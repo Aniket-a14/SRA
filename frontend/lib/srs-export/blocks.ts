@@ -283,16 +283,21 @@ export const figure = (
     const bytes = dataUrl ? dataUrlToUint8(dataUrl) : null;
 
     if (bytes) {
-        // Fit within a portrait content column (~600px), preserving the diagram's true aspect
-        // ratio read straight from the PNG IHDR header.
-        const maxW = 600;
-        const maxH = 760;
+        // Balance diagram placement inside Word's ~624px printable column width:
+        // keep diagrams readable (at least minW when aspect permits) while bounding
+        // tall/wide diagrams so figure captions stay on the same page.
+        const minW = 280;
+        const maxW = 550;
+        const maxH = 420;
         const intrinsic = pngDimensions(bytes);
-        let width = maxW;
-        let height = Math.round(maxW * 0.62);
+        let width = 480;
+        let height = Math.round(width * 0.62);
         if (intrinsic) {
             const ratio = intrinsic.height / intrinsic.width;
-            width = Math.min(maxW, intrinsic.width);
+            // All exported diagram captures run at 2x scale (>= 624px wide); halve 2x captures so
+            // physical size in Word matches the intended layout rather than stretching edge-to-edge.
+            const preferredW = intrinsic.width >= 600 ? Math.round(intrinsic.width / 2) : intrinsic.width;
+            width = Math.max(minW, Math.min(maxW, preferredW));
             height = Math.round(width * ratio);
             if (height > maxH) {
                 height = maxH;

@@ -72,6 +72,9 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
         '\\documentclass{article}\\begin{document}^^5cinput{/etc/passwd}\\end{document}',
         '\\documentclass{article}\\begin{document}\\includegraphics{/etc/passwd.png}\\end{document}',
         '\\documentclass{article}\\begin{document}\\includegraphics{diagrams/undeclared.png}\\end{document}',
+        '\\documentclass{article}\\usepackage[utf8]{inputenc,catchfile}\\begin{document}x\\end{document}',
+        '\\documentclass{article}\\usepackage[unclosed\n\\usepackage{verbatim}\\begin{document}x\\end{document}',
+        '\\documentclass{article}\\begin{document}\\includegraphics[unclosed\n\\includegraphics{/etc/passwd.png}\\end{document}',
     ])('blocks unsafe LaTeX file-read or undeclared asset directive before invoking Tectonic: %s', async (dangerousTex) => {
         await expect(compileLatexToPdf({
             tex: dangerousTex,
@@ -79,6 +82,15 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
         })).rejects.toMatchObject({ statusCode: 400 });
 
         expect(mockCompile).not.toHaveBeenCalled();
+    });
+
+    it('scans pathological repeated \\usepackage[ / \\includegraphics[ prefixes in linear time', async () => {
+        mockCompile.mockResolvedValue({ success: true, pdfBuffer: Buffer.from('%PDF-1.4'), stdout: '', stderr: '', failure: null });
+        const t0 = Date.now();
+        await compileLatexToPdf({
+            tex: '\\documentclass{article}\\begin{document}' + '\\usepackage['.repeat(5000) + '\\includegraphics['.repeat(5000) + '\\end{document}'
+        });
+        expect(Date.now() - t0).toBeLessThan(200);
     });
 
     it('rejects path traversal and disallowed asset filenames with 400', async () => {

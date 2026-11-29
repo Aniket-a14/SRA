@@ -105,15 +105,16 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             const wrapper = document.createElement('div');
 
             if (isFlexible) {
-                // MERMAID FIX: Unbounded growth
-                wrapper.style.display = 'inline-block'; // Shrink wrap or expand
+                // MERMAID FIX: Let the rendered SVG define its natural bounding box without
+                // forcing a huge 1200x800 white margin around compact diagrams.
+                wrapper.style.display = 'inline-block';
                 wrapper.style.width = 'auto';
                 wrapper.style.height = 'auto';
-                // Respect the REQUESTED min size, but allow growing
-                wrapper.style.minWidth = `${width}px`;
-                wrapper.style.minHeight = `${height}px`;
+                wrapper.style.minWidth = '240px';
+                wrapper.style.minHeight = '140px';
+                wrapper.style.padding = '16px';
             } else {
-                // REACT FLOW FIX: Strict box
+                // REACT FLOW FIX: Strict viewport box so fitView centers the graph cleanly
                 wrapper.style.display = 'flex';
                 wrapper.style.flexDirection = 'column';
                 wrapper.style.width = `${width}px`;
@@ -134,11 +135,11 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             // BRUTE FORCE STYLES: Manually paint it black
             // This bypasses CSS isolation, Shadow DOM, and library limitations.
             const svgElements = wrapper.querySelectorAll('svg');
-            let contentWidth = width;
-            let contentHeight = height;
+            let contentWidth = isFlexible ? 0 : width;
+            let contentHeight = isFlexible ? 0 : height;
 
             svgElements.forEach(svg => {
-                // 1. DIMENSION SYNC (Crucial for Mermaid clipping fix)
+                // 1. DIMENSION SYNC (Crucial for Mermaid clipping fix without excess whitespace)
                 if (isFlexible && svg.getAttribute('viewBox')) {
                     const viewBox = svg.getAttribute('viewBox')!.split(' ').map(parseFloat);
                     if (viewBox.length === 4) {
@@ -205,8 +206,8 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             });
 
             try {
-                const captureWidth = isFlexible ? contentWidth + 40 : width;
-                const captureHeight = isFlexible ? contentHeight + 40 : height;
+                const captureWidth = isFlexible ? Math.max(280, Math.min(2200, Math.ceil(contentWidth))) + 32 : width;
+                const captureHeight = isFlexible ? Math.max(160, Math.min(1800, Math.ceil(contentHeight))) + 32 : height;
 
                 if (isFlexible) {
                     wrapper.style.width = `${captureWidth}px`;
@@ -218,6 +219,7 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
                     backgroundColor: 'white',
                     width: captureWidth,
                     height: captureHeight,
+                    pixelRatio: 2,
                     filter: (node) => !node.classList?.contains('react-flow__controls'),
                     skipFonts: true,
                     style: { transform: 'scale(1)', opacity: '1' }

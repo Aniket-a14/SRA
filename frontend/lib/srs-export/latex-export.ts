@@ -110,12 +110,61 @@ export function formatLatexText(text: string): string {
         .join("");
 }
 
+const wrapLongRawTokens = (text: string, chunkLen = 24): string[] => {
+    // Split raw string into pieces so each >chunkLen unbroken non-space run gets a LaTeX \hspace{0pt} break opportunity.
+    const parts: string[] = [];
+    for (const seg of text.split(/(\s+)/)) {
+        if (!seg || /^\s+$/.test(seg) || seg.length <= chunkLen) {
+            parts.push(seg);
+        } else {
+            for (let i = 0; i < seg.length; i += chunkLen) {
+                parts.push(seg.slice(i, i + chunkLen));
+                if (i + chunkLen < seg.length) parts.push("\x00");
+            }
+        }
+    }
+    return parts;
+};
+
+const needsFixedFirstCol = (labels: string[]): boolean =>
+    labels.some((l) => l.length > 32);
+
+function escapeTableCell(raw: string): string {
+    if (!raw) return "";
+    return wrapLongRawTokens(String(raw))
+        .map((p) => (p === "\x00" ? "\\hspace{0pt}" : escapeLatex(p)))
+        .join("");
+}
+
+function formatTableCell(raw: string): string {
+    const clean = toStr(raw);
+    if (!clean) return "";
+    const parts = clean.split(/(\*\*.*?\*\*|`.*?`)/g).filter(Boolean);
+    return parts
+        .map((part) => {
+            if (part.startsWith("**") && part.endsWith("**")) {
+                return `\\textbf{${escapeTableCell(part.slice(2, -2))}}`;
+            }
+            if (part.startsWith("`") && part.endsWith("`")) {
+                return `\\texttt{${escapeTableCell(part.slice(1, -1))}}`;
+            }
+            return escapeTableCell(part);
+        })
+        .join("");
+}
+
 const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{6pt}";
+
+export interface DiagramBoxDimensions {
+    widthIn: number;
+    heightIn: number;
+}
 
 class LatexRenderer implements SectionRenderer {
     constructor(
         private readonly acronym: string,
         private readonly diagramFiles: Record<string, string> = {},
+        private readonly diagramDimensions: Record<string, DiagramBoxDimensions> = {},
     ) {}
 
     sectionHeading(section: FormatSection): string[] {
@@ -159,20 +208,31 @@ class LatexRenderer implements SectionRenderer {
         return this.userClassesTable("User Class", items);
     }
 
-    private userClassesTable(headerLabel: string, items: AnyData[]): string[] {
+    private twoColTable(leftHeader: string, rightHeader: string, rows: Array<[string, string]>): string[] {
+        const colSpec = needsFixedFirstCol(rows.map(([left]) => left))
+            ? "{>{\\raggedright\\arraybackslash}p{0.28\\linewidth} X}"
+            : "{l X}";
         return [
             "\\begin{table}[h!]",
             "\\centering",
-            "\\begin{tabularx}{\\linewidth}{l X}",
+            `\\begin{tabularx}{\\linewidth}${colSpec}`,
             "\\toprule",
-            `\\textbf{${headerLabel}} & \\textbf{Characteristics \\& Responsibilities} \\\\`,
+            `\\textbf{${leftHeader}} & \\textbf{${rightHeader}} \\\\`,
             "\\midrule",
-            ...items.map((u) => `\\textbf{${escapeLatex(safeField(u.userClass || u.name) || "User")}} & ${formatLatexText(safeField(u.characteristics || u.description))} \\\\`),
+            ...rows.map(([left, right]) => `\\textbf{${escapeTableCell(left)}} & ${formatTableCell(right)} \\\\`),
             "\\bottomrule",
             "\\end{tabularx}",
             "\\end{table}",
             "",
         ];
+    }
+
+    private userClassesTable(headerLabel: string, items: AnyData[]): string[] {
+        return this.twoColTable(
+            headerLabel,
+            "Characteristics \\& Responsibilities",
+            items.map((u) => [safeField(u.userClass || u.name) || "User", safeField(u.characteristics || u.description)]),
+        );
     }
 
     private fallbackId(req: NormalizedRequirement): string {
@@ -239,19 +299,11 @@ class LatexRenderer implements SectionRenderer {
 
     stakeholdersTable(items: AnyData[]): string[] {
         if (items.length === 0) return [];
-        return [
-            "\\begin{table}[h!]",
-            "\\centering",
-            "\\begin{tabularx}{\\linewidth}{l X}",
-            "\\toprule",
-            "\\textbf{Stakeholder Role} & \\textbf{Core Interest \\& Success Measure} \\\\",
-            "\\midrule",
-            ...items.map((s) => `\\textbf{${escapeLatex(safeField(s.role))}} & ${formatLatexText(safeField(s.interest))} \\\\`),
-            "\\bottomrule",
-            "\\end{tabularx}",
-            "\\end{table}",
-            "",
-        ];
+        return this.twoColTable(
+            "Stakeholder Role",
+            "Core Interest \\& Success Measure",
+            items.map((s) => [safeField(s.role), safeField(s.interest)]),
+        );
     }
 
     personaBlock(persona: AnyData): string[] {
@@ -302,19 +354,11 @@ class LatexRenderer implements SectionRenderer {
 
     glossaryTable(items: AnyData[]): string[] {
         if (items.length === 0) return [];
-        return [
-            "\\begin{table}[h!]",
-            "\\centering",
-            "\\begin{tabularx}{\\linewidth}{l X}",
-            "\\toprule",
-            "\\textbf{Term / Acronym} & \\textbf{Formal Definition} \\\\",
-            "\\midrule",
-            ...items.map((item) => `\\textbf{${escapeLatex(safeField(item.term || item.name))}} & ${formatLatexText(safeField(item.definition || item.description))} \\\\`),
-            "\\bottomrule",
-            "\\end{tabularx}",
-            "\\end{table}",
-            "",
-        ];
+        return this.twoColTable(
+            "Term / Acronym",
+            "Formal Definition",
+            items.map((item) => [safeField(item.term || item.name), safeField(item.definition || item.description)]),
+        );
     }
 
     diagramsBlock(models: AnyData | undefined): string[] {
@@ -323,11 +367,15 @@ class LatexRenderer implements SectionRenderer {
         const pushDiagram = (key: string, title: string, caption: string, code: string) => {
             const imgPath = this.diagramFiles[key];
             if (imgPath) {
+                const dims = this.diagramDimensions[key];
+                const sizeSpec = dims
+                    ? `width=${dims.widthIn.toFixed(2)}in,height=${dims.heightIn.toFixed(2)}in,keepaspectratio`
+                    : "width=0.88\\linewidth,height=0.42\\textheight,keepaspectratio";
                 lines.push(
                     `\\subsection{${escapeLatex(title)}}`,
                     "\\begin{figure}[H]",
                     "\\centering",
-                    `\\includegraphics[width=\\linewidth,height=0.45\\textheight,keepaspectratio]{${imgPath}}`,
+                    `\\includegraphics[${sizeSpec}]{${imgPath}}`,
                     `\\caption{${escapeLatex(caption)}}`,
                     "\\end{figure}",
                     ""
@@ -367,6 +415,7 @@ class LatexRenderer implements SectionRenderer {
 
 export interface LatexExportOptions {
     diagramFiles?: Record<string, string>;
+    diagramDimensions?: Record<string, DiagramBoxDimensions>;
 }
 
 /**
@@ -384,7 +433,7 @@ export function exportSrsToLatex(
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
     const anyData = data as unknown as AnyData;
-    const renderer = new LatexRenderer(acronym, options.diagramFiles);
+    const renderer = new LatexRenderer(acronym, options.diagramFiles, options.diagramDimensions);
 
     const lines: string[] = [];
 

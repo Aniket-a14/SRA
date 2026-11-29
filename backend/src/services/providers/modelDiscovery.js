@@ -19,6 +19,57 @@ export class ModelDiscoveryError extends Error {
     }
 }
 
+/**
+ * Compute a deterministic quality/recency rank tuple so discovered models are listed
+ * best-first (`[tier, major, minor, patch, stable, isLatest, dateScore]`).
+ * Tiers: 4 = pro/opus/ultra, 3 = flagship/flash/sonnet, 2 = mini/haiku/lite/fast, 1 = nano/micro.
+ */
+export function getModelRankTuple(id) {
+    const raw = String(id || '').replace(/^models\//, '').toLowerCase();
+    let tier = 3;
+    if (/(?:^|-)(?:nano|micro)(?:-|$)/.test(raw)) tier = 1;
+    else if (/(?:^|-)(?:mini|haiku|lite|fast)(?:-|$)/.test(raw)) tier = 2;
+    else if (/(?:^|-)(?:pro|opus|ultra)(?:-|$)/.test(raw)) tier = 4;
+
+    const stable = /(?:^|-)(?:preview|exp|experimental|beta|alpha)(?:-|$)/.test(raw) ? 0 : 1;
+    const isLatest = /(?:^|-)latest(?:-|$)/.test(raw) ? 1 : 0;
+
+    let dateScore = 0;
+    let base = raw;
+    const ymdTight = base.match(/-(\d{8})$/);
+    const ymdDash = base.match(/-(\d{4})-(\d{2})-(\d{2})$/);
+    const mdDash = base.match(/-(\d{2})-(\d{4})$/) || base.match(/-(\d{2})-(\d{2})$/);
+    if (ymdTight) {
+        dateScore = Number(ymdTight[1]);
+        base = base.slice(0, -ymdTight[0].length);
+    } else if (ymdDash) {
+        dateScore = Number(`${ymdDash[1]}${ymdDash[2]}${ymdDash[3]}`);
+        base = base.slice(0, -ymdDash[0].length);
+    } else if (mdDash) {
+        dateScore = Number(mdDash[2].length === 4 ? `${mdDash[2]}${mdDash[1]}` : `${mdDash[1]}${mdDash[2]}`);
+        base = base.slice(0, -mdDash[0].length);
+    }
+
+    const verMatch = base.match(/(?:^|[-/])(?:gpt-|o(?=\d)|gemini-|claude-(?:opus-|sonnet-|haiku-)?|grok-)?(\d+)(?:[.-](\d+))?(?:[.-](\d+))?/);
+    const major = verMatch ? Number(verMatch[1]) : 0;
+    const minor = verMatch?.[2] ? Number(verMatch[2]) : 0;
+    const patch = verMatch?.[3] ? Number(verMatch[3]) : 0;
+
+    return [tier, major, minor, patch, stable, isLatest, dateScore];
+}
+
+/** Comparator for descending best-first ordering of model objects (`{ id }`) or ids. */
+export function compareModelsBestFirst(a, b) {
+    const aId = typeof a === 'string' ? a : a?.id;
+    const bId = typeof b === 'string' ? b : b?.id;
+    const ta = getModelRankTuple(aId);
+    const tb = getModelRankTuple(bId);
+    for (let i = 0; i < ta.length; i++) {
+        if (tb[i] !== ta[i]) return tb[i] - ta[i];
+    }
+    return String(aId).localeCompare(String(bId));
+}
+
 /** Derive a short, human-friendly label from a raw model id. */
 export function formatModelLabel(id) {
     return String(id)
@@ -51,8 +102,8 @@ async function listOpenAICompatible(apiKey, { baseURL, includeRe, excludeRe }) {
     const ids = (res?.data || [])
         .map((m) => m.id)
         .filter((id) => (includeRe ? includeRe.test(id) : true) && !(excludeRe && excludeRe.test(id)));
-    // Newest-looking ids first (rough: longer version numbers / reverse-alpha), de-duped.
-    return [...new Set(ids)].sort().reverse();
+    // Sort newest/most-capable first, de-duped.
+    return [...new Set(ids)].sort(compareModelsBestFirst);
 }
 
 async function discoverOpenAI(apiKey) {
@@ -196,7 +247,7 @@ export async function discoverModels(provider, apiKey) {
         if (!models.length) {
             throw new ModelDiscoveryError('Key verified but no generation models are available for it.', 'unavailable');
         }
-        return { provider: normalized, models };
+        return { provider: normalized, models: [...models].sort(compareModelsBestFirst) };
     } catch (error) {
         if (error instanceof ModelDiscoveryError) throw error;
         logger.warn({ msg: '[modelDiscovery] verification failed', provider: normalized, error: error.message });

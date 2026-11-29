@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { exportSrsToPdf } from "./pdf-export";
+import { exportSrsToPdf, computePdfImageBounds, pngDimensionsFromDataUrl } from "./pdf-export";
 import { exportSrsToLatex, escapeLatex } from "./latex-export";
 import { generateSrsDocx } from "./generator";
 import { coerceText, prose } from "./blocks";
@@ -165,5 +165,32 @@ describe("Word (.docx) resilient coercion on non-string LLM output", () => {
         expect(tex).toContain("\\subsection{Real Auth Flow}");
         expect(tex).toContain("diagrams/additional-0.png");
         expect(tex).not.toContain("Empty Ghost");
+    });
+
+    it("clamps PDF diagram bounds so images are neither too large nor too small", () => {
+        const tiny = computePdfImageBounds(240, 160);
+        expect(tiny.widthIn).toBeGreaterThanOrEqual(3.1);
+        expect(tiny.widthIn).toBeLessThanOrEqual(5.9);
+
+        const ultraWide = computePdfImageBounds(3200, 900);
+        expect(ultraWide.widthIn).toBeLessThanOrEqual(5.9);
+        expect(ultraWide.heightIn).toBeGreaterThanOrEqual(1.6);
+
+        const tall = computePdfImageBounds(600, 1600);
+        expect(tall.heightIn).toBeLessThanOrEqual(4.4);
+        expect(tall.widthIn).toBeLessThanOrEqual(5.9);
+
+        expect(pngDimensionsFromDataUrl(ONE_PIXEL_PNG)).toEqual({ width: 1, height: 1 });
+    });
+
+    it("wraps oversized unbroken glossary terms in LaTeX tables so Tectonic never hits Dimension too large", () => {
+        const degenerate = {
+            ...ieee830Fixture,
+            glossary: [{ term: "ActionItemIdStringMap".repeat(40), definition: "**LongTokenValueWithoutSpaces".repeat(2) + "**" }],
+        } as unknown as AnalysisResult;
+
+        const { tex } = exportSrsToLatex(degenerate, "Glossary Check", "ieee830", new Date("2026-09-14T00:00:00Z"));
+        expect(tex).toContain("p{0.28\\linewidth}");
+        expect(tex).toContain("\\hspace{0pt}");
     });
 });
