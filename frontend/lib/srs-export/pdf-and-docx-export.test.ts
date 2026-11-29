@@ -2,8 +2,10 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { exportSrsToPdf } from "./pdf-export";
 import { exportSrsToLatex, escapeLatex } from "./latex-export";
 import { generateSrsDocx } from "./generator";
+import { coerceText, prose } from "./blocks";
 import { ieee830Fixture, iso29148Fixture, volereFixture, agilePrdFixture } from "./__fixtures__/comprehensive-fixture";
 import type { AnalysisResult } from "@/types/analysis";
+import JSZip from "jszip";
 
 const ONE_PIXEL_PNG =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -115,4 +117,53 @@ describe("Word (.docx) resilient coercion on non-string LLM output", () => {
             expect(blob.size).toBeGreaterThan(1000);
         }
     );
+
+    it("coerces arrays of object items in prose without dropping descriptions", () => {
+        const coerced = coerceText([{ description: "Alpha" }, { description: "Beta" }]);
+        expect(coerced).toBe("Alpha\nBeta");
+        const blocks = prose([{ description: "Alpha" }, { description: "Beta" }]);
+        expect(blocks).toHaveLength(1);
+    });
+
+    it("preserves { text } description inside RequirementShell in .docx", async () => {
+        const isoWithTextObj = {
+            projectTitle: "Crypto Check",
+            systemFunctions: [
+                {
+                    name: "Transport Security",
+                    description: "TLS termination",
+                    functionalRequirements: [
+                        { id: "REQ-9", description: { text: "Encrypt traffic" }, rationale: { summary: "Compliance" } },
+                    ],
+                },
+            ],
+        } as unknown as AnalysisResult;
+
+        const blob = await generateSrsDocx(isoWithTextObj, "Crypto Check", "iso29148", {});
+        const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+        const docXml = await zip.file("word/document.xml")?.async("string");
+        expect(docXml).toContain("Encrypt traffic");
+        expect(docXml).toContain("Compliance");
+    });
+
+    it("aligns additionalDiagrams indices with capture sequence when empty entries precede valid ones", () => {
+        const dataWithEmptyDiagram = {
+            ...ieee830Fixture,
+            appendices: {
+                analysisModels: {
+                    additionalDiagrams: [
+                        { type: "flowchart", title: "Empty Ghost", caption: "Should be skipped", code: "   " },
+                        { type: "sequenceDiagram", title: "Real Auth Flow", caption: "Valid sequence", code: "sequenceDiagram\nUser->>API: Login" },
+                    ],
+                },
+            },
+        } as unknown as AnalysisResult;
+
+        const { tex } = exportSrsToLatex(dataWithEmptyDiagram, "Diagram Check", "ieee830", new Date("2026-09-14T00:00:00Z"), {
+            diagramFiles: { "additional-0": "diagrams/additional-0.png" },
+        });
+        expect(tex).toContain("\\subsection{Real Auth Flow}");
+        expect(tex).toContain("diagrams/additional-0.png");
+        expect(tex).not.toContain("Empty Ghost");
+    });
 });

@@ -18,9 +18,12 @@ import { toStr } from "./section-walker";
 // Text helpers
 // ---------------------------------------------------------------------------
 
-const coerceText = (value: unknown): string => {
+export const coerceText = (value: unknown): string => {
     if (typeof value === "string") return value;
     if (typeof value === "number" || typeof value === "boolean") return String(value);
+    if (Array.isArray(value)) {
+        return value.map((item) => coerceText(item)).filter(Boolean).join("\n");
+    }
     const viaWalker = toStr(value);
     if (viaWalker) return viaWalker;
     if (value && typeof value === "object") {

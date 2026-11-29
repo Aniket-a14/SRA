@@ -11,19 +11,15 @@ import {
     glossaryTable,
     normalizeItem,
     richRuns,
+    coerceText,
 } from "./blocks";
-import { toStr } from "./section-walker";
 import { analysisModelsSection } from "./sections";
 
 type AnyData = Record<string, unknown>;
 
 const asArray = (v: unknown): AnyData[] => (Array.isArray(v) ? v as AnyData[] : []);
 const isShell = (r: unknown): r is RequirementShell => !!r && typeof r === "object" && "description" in (r as object);
-const safeStr = (v: unknown): string => {
-    if (typeof v === "string") return v;
-    if (typeof v === "number" || typeof v === "boolean") return String(v);
-    return toStr(v);
-};
+const safeStr = coerceText;
 
 /** Render a requirement list whose items are plain strings (IEEE) or Volere shells. */
 function requirementBlocks(items: unknown, prefix: string): DocBlock[] {

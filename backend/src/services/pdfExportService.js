@@ -9,6 +9,10 @@ const MAX_ASSETS = 25;
 const MAX_TOTAL_ASSET_BYTES = 8 * 1024 * 1024;
 const SAFE_ASSET_PATH_RE = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:png|jpe?g)$/;
 const DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/;
+const TEX_HEX_ESCAPE_RE = /\^\^[0-9a-f]{2}/i;
+const FORBIDDEN_TEX_PRIMITIVE_RE = /\\(?:input|include|InputIfFileExists|verbatiminput|VerbatimInput|lstinputlisting|openin|openout|read|readline|immediate|write|newwrite|newread|special|directlua|latelua|luaexec|luadirect|catcode|csname|endcsname|scantokens)\b/i;
+const FORBIDDEN_PACKAGE_RE = /\\usepackage(?:\s*\[[^\]]*\])?\s*\{[^}]*\b(?:verbatim|catchfile|luacode|luatex|shellesc|write18|import|currfile)\b[^}]*\}/i;
+const INCLUDEGRAPHICS_RE = /\\includegraphics(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}/g;
 
 /**
  * Strip `data:image/...;base64,` if present and validate base64-encoded image bytes.
@@ -27,6 +31,30 @@ function decodeAsset(raw) {
 }
 
 /**
+ * Reject LaTeX directives that attempt filesystem reads, writes, dynamic macro
+ * resolution (`\csname`/`\catcode`), Lua execution, or undeclared graphics paths.
+ */
+function assertSafeLatexSource(tex, assets) {
+    if (TEX_HEX_ESCAPE_RE.test(tex)) {
+        throw Object.assign(new Error('Disallowed LaTeX character escape sequence'), { statusCode: 400 });
+    }
+    const primitive = tex.match(FORBIDDEN_TEX_PRIMITIVE_RE);
+    if (primitive) {
+        throw Object.assign(new Error(`Disallowed LaTeX command: ${primitive[0]}`), { statusCode: 400 });
+    }
+    const forbiddenPkg = tex.match(FORBIDDEN_PACKAGE_RE);
+    if (forbiddenPkg) {
+        throw Object.assign(new Error('Disallowed LaTeX package in export source'), { statusCode: 400 });
+    }
+    for (const match of tex.matchAll(INCLUDEGRAPHICS_RE)) {
+        const refPath = (match[1] || '').trim();
+        if (!SAFE_ASSET_PATH_RE.test(refPath) || refPath.includes('..') || !Object.hasOwn(assets, refPath)) {
+            throw Object.assign(new Error(`Undeclared or unsafe \\includegraphics reference: ${refPath}`), { statusCode: 400 });
+        }
+    }
+}
+
+/**
  * Ensure `relPath` stays strictly inside `workDir` with no path traversal.
  */
 function resolveSafeAssetPath(workDir, relPath) {
@@ -41,8 +69,20 @@ function resolveSafeAssetPath(workDir, relPath) {
     return resolved;
 }
 
-function buildTectonicEnv() {
-    const env = { ...process.env };
+function buildTectonicEnv(workDir) {
+    // Pass only a minimal, secret-free environment to the Tectonic subprocess.
+    const env = {
+        PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+        TMPDIR: workDir,
+        TEMP: workDir,
+        TMP: workDir,
+        HOME: process.platform === 'darwin' && process.env.HOME ? process.env.HOME : workDir,
+        openin_any: 'p',
+        openout_any: 'p',
+    };
+    for (const key of ['LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
+        if (process.env[key]) env[key] = process.env[key];
+    }
     if (process.env.TECTONIC_CACHE_DIR) {
         env.XDG_CACHE_HOME = process.env.TECTONIC_CACHE_DIR;
     } else if (process.platform !== 'darwin') {
@@ -67,7 +107,10 @@ export async function compileLatexToPdf({ tex, assets = {} } = {}) {
         throw Object.assign(new Error('LaTeX source exceeds 2 MB limit'), { statusCode: 400 });
     }
 
-    const assetEntries = assets && typeof assets === 'object' ? Object.entries(assets) : [];
+    const safeAssets = assets && typeof assets === 'object' ? assets : {};
+    assertSafeLatexSource(tex, safeAssets);
+
+    const assetEntries = Object.entries(safeAssets);
     if (assetEntries.length > MAX_ASSETS) {
         throw Object.assign(new Error(`Too many diagram assets (max ${MAX_ASSETS})`), { statusCode: 400 });
     }
@@ -92,10 +135,11 @@ export async function compileLatexToPdf({ tex, assets = {} } = {}) {
         const result = await compile({
             texFile,
             outputDir: workDir,
+            cwd: workDir,
             returnBuffer: true,
             untrusted: true,
             timeout: 180_000,
-            env: buildTectonicEnv(),
+            env: buildTectonicEnv(workDir),
         });
 
         if (!result.success || !result.pdfBuffer) {

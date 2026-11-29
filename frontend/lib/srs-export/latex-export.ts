@@ -353,9 +353,9 @@ class LatexRenderer implements SectionRenderer {
         }
         pushDiagram("entityRelationship", "Entity Relationship Diagram", "Entity Relationship Model (Mermaid Source)", getDiagramCode(models.entityRelationshipDiagram));
 
-        const additional = Array.isArray(models.additionalDiagrams) ? (models.additionalDiagrams as AnyData[]) : [];
+        const additional = (Array.isArray(models.additionalDiagrams) ? (models.additionalDiagrams as AnyData[]) : [])
+            .filter((d) => d && typeof d === "object" && getDiagramCode(d).trim().length > 0);
         additional.forEach((d, idx) => {
-            if (!d || typeof d !== "object") return;
             const title = safeField(d.title) || `Additional Model ${idx + 1}`;
             const caption = safeField(d.caption) || title;
             const code = getDiagramCode(d);

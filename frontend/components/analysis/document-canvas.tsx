@@ -80,6 +80,8 @@ export function DocumentCanvas({
     const authFetch = useAuthFetch()
     const [isInspectorOpen, setIsInspectorOpen] = React.useState(false)
     const [isDfdOpen, setIsDfdOpen] = React.useState(false)
+    const [isPdfExporting, setIsPdfExporting] = React.useState(false)
+    const isPdfExportingRef = React.useRef(false)
 
     return (
         <div className={cn("flex flex-col h-full bg-background", className)}>
@@ -186,7 +188,11 @@ export function DocumentCanvas({
                                     {listFormats().map((fmt) => (
                                         <DropdownMenuItem
                                             key={fmt.id}
+                                            disabled={isPdfExporting}
                                             onClick={async () => {
+                                                if (isPdfExportingRef.current) return;
+                                                isPdfExportingRef.current = true;
+                                                setIsPdfExporting(true);
                                                 const loading = toast.loading(`Compiling ${fmt.name} LaTeX to PDF...`);
                                                 try {
                                                     const { saveAs } = await import("file-saver");
@@ -201,6 +207,9 @@ export function DocumentCanvas({
                                                     console.error("SRS PDF Export Failed", err);
                                                     const msg = err instanceof Error ? err.message : "Failed to compile PDF from LaTeX";
                                                     toast.error(msg, { id: loading });
+                                                } finally {
+                                                    isPdfExportingRef.current = false;
+                                                    setIsPdfExporting(false);
                                                 }
                                             }}
                                         >
@@ -361,17 +370,26 @@ export function DocumentCanvas({
                             }}>
                                 Print Page
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={async () => {
-                                try {
-                                    toast.info("Generating bundle...");
-                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Analysis";
-                                    await downloadBundle(analysis, projectTitle, token, authFetch);
-                                    toast.success("Bundle downloaded successfully");
-                                } catch (err) {
-                                    console.error("Bundle Export Failed", err);
-                                    toast.error("Failed to generate Download Bundle");
-                                }
-                            }}>
+                            <DropdownMenuItem
+                                disabled={isPdfExporting}
+                                onClick={async () => {
+                                    if (isPdfExportingRef.current) return;
+                                    isPdfExportingRef.current = true;
+                                    setIsPdfExporting(true);
+                                    try {
+                                        toast.info("Generating bundle...");
+                                        const projectTitle = analysis.projectTitle || analysis.title || "Project_Analysis";
+                                        await downloadBundle(analysis, projectTitle, token, authFetch);
+                                        toast.success("Bundle downloaded successfully");
+                                    } catch (err) {
+                                        console.error("Bundle Export Failed", err);
+                                        toast.error("Failed to generate Download Bundle");
+                                    } finally {
+                                        isPdfExportingRef.current = false;
+                                        setIsPdfExporting(false);
+                                    }
+                                }}
+                            >
                                 Download Complete Bundle (.zip)
                             </DropdownMenuItem>
                         </DropdownMenuContent>
