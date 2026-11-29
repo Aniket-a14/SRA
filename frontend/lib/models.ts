@@ -73,6 +73,55 @@ interface ProviderKeyLike {
 }
 
 /**
+ * Compute a deterministic quality/recency rank tuple so discovered models appear
+ * best-first (`[tier, major, minor, patch, stable, isLatest, dateScore]`).
+ */
+export function getModelRankTuple(id: string): number[] {
+    const raw = String(id || "").replace(/^models\//, "").toLowerCase()
+    let tier = 3
+    if (/(?:^|-)(?:nano|micro)(?:-|$)/.test(raw)) tier = 1
+    else if (/(?:^|-)(?:mini|haiku|lite|fast)(?:-|$)/.test(raw)) tier = 2
+    else if (/(?:^|-)(?:pro|opus|ultra)(?:-|$)/.test(raw)) tier = 4
+
+    const stable = /(?:^|-)(?:preview|exp|experimental|beta|alpha)(?:-|$)/.test(raw) ? 0 : 1
+    const isLatest = /(?:^|-)latest(?:-|$)/.test(raw) ? 1 : 0
+
+    let dateScore = 0
+    let base = raw
+    const ymdTight = base.match(/-(\d{8})$/)
+    const ymdDash = base.match(/-(\d{4})-(\d{2})-(\d{2})$/)
+    const mdDash = base.match(/-(\d{2})-(\d{4})$/) || base.match(/-(\d{2})-(\d{2})$/)
+    if (ymdTight) {
+        dateScore = Number(ymdTight[1])
+        base = base.slice(0, -ymdTight[0].length)
+    } else if (ymdDash) {
+        dateScore = Number(`${ymdDash[1]}${ymdDash[2]}${ymdDash[3]}`)
+        base = base.slice(0, -ymdDash[0].length)
+    } else if (mdDash) {
+        dateScore = Number(mdDash[2].length === 4 ? `${mdDash[2]}${mdDash[1]}` : `${mdDash[1]}${mdDash[2]}`)
+        base = base.slice(0, -mdDash[0].length)
+    }
+
+    const verMatch = base.match(/(?:^|[-/])(?:gpt-|o(?=\d)|gemini-|claude-(?:opus-|sonnet-|haiku-)?|grok-)?(\d+)(?:[.-](\d+))?(?:[.-](\d+))?/)
+    const major = verMatch ? Number(verMatch[1]) : 0
+    const minor = verMatch?.[2] ? Number(verMatch[2]) : 0
+    const patch = verMatch?.[3] ? Number(verMatch[3]) : 0
+
+    return [tier, major, minor, patch, stable, isLatest, dateScore]
+}
+
+export function compareModelsBestFirst(a: { id?: string; value?: string }, b: { id?: string; value?: string }): number {
+    const aId = a.id ?? a.value ?? ""
+    const bId = b.id ?? b.value ?? ""
+    const ta = getModelRankTuple(aId)
+    const tb = getModelRankTuple(bId)
+    for (let i = 0; i < ta.length; i++) {
+        if (tb[i] !== ta[i]) return tb[i] - ta[i]
+    }
+    return aId.localeCompare(bId)
+}
+
+/**
  * Build the list of models the user can actually generate with — driven entirely by
  * the provider keys they've configured (generation is BYOK for every provider). Gemini
  * contributes its discovered models, or the curated fallback list if the key was saved
@@ -83,14 +132,14 @@ export function buildModelOptions(providerKeys: ProviderKeyLike[]): ModelOption[
     const options: ModelOption[] = []
 
     for (const key of providerKeys) {
-        const discovered = Array.isArray(key.availableModels) ? key.availableModels : []
+        const discovered = Array.isArray(key.availableModels) ? [...key.availableModels].sort(compareModelsBestFirst) : []
         if (key.provider === "GEMINI") {
             if (discovered.length > 0) {
                 for (const m of discovered) {
                     options.push({ provider: "GEMINI", value: m.id, label: m.label || formatModelLabel(m.id) })
                 }
             } else {
-                options.push(...GEMINI_PLATFORM_MODELS)
+                options.push(...[...GEMINI_PLATFORM_MODELS].sort(compareModelsBestFirst))
             }
             continue
         }

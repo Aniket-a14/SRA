@@ -294,8 +294,9 @@ export const figure = (
         let height = Math.round(width * 0.62);
         if (intrinsic) {
             const ratio = intrinsic.height / intrinsic.width;
-            // Account for 2x retina capture while clamping to comfortable document bounds.
-            const preferredW = intrinsic.width > 900 ? Math.round(intrinsic.width / 2) : intrinsic.width;
+            // All exported diagram captures run at 2x scale (>= 624px wide); halve 2x captures so
+            // physical size in Word matches the intended layout rather than stretching edge-to-edge.
+            const preferredW = intrinsic.width >= 600 ? Math.round(intrinsic.width / 2) : intrinsic.width;
             width = Math.max(minW, Math.min(maxW, preferredW));
             height = Math.round(width * ratio);
             if (height > maxH) {

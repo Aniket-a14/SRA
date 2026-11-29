@@ -182,4 +182,15 @@ describe("Word (.docx) resilient coercion on non-string LLM output", () => {
 
         expect(pngDimensionsFromDataUrl(ONE_PIXEL_PNG)).toEqual({ width: 1, height: 1 });
     });
+
+    it("wraps oversized unbroken glossary terms in LaTeX tables so Tectonic never hits Dimension too large", () => {
+        const degenerate = {
+            ...ieee830Fixture,
+            glossary: [{ term: "ActionItemIdStringMap".repeat(40), definition: "**LongTokenValueWithoutSpaces".repeat(2) + "**" }],
+        } as unknown as AnalysisResult;
+
+        const { tex } = exportSrsToLatex(degenerate, "Glossary Check", "ieee830", new Date("2026-09-14T00:00:00Z"));
+        expect(tex).toContain("p{0.28\\linewidth}");
+        expect(tex).toContain("\\hspace{0pt}");
+    });
 });

@@ -219,6 +219,7 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
                     backgroundColor: 'white',
                     width: captureWidth,
                     height: captureHeight,
+                    pixelRatio: 2,
                     filter: (node) => !node.classList?.contains('react-flow__controls'),
                     skipFonts: true,
                     style: { transform: 'scale(1)', opacity: '1' }
