@@ -7,26 +7,16 @@ import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-
-interface Issue {
-    id: string;
-    severity: 'critical' | 'warning' | 'info';
-    message?: string;
-    title?: string;
-    description?: string;
-    section?: string;
-    conflict_type?: 'HARD_CONFLICT' | 'SOFT_DRIFT' | 'NONE';
-    suggested_fix?: string;
-}
+import type { ValidationIssue } from "@/types/analysis"
 
 interface ValidationReportProps {
-    issues: Issue[];
+    issues: ValidationIssue[];
     clarificationQuestions?: string[];
     onProceed: () => void;
     isProceeding?: boolean;
-    onSubmitClarifications?: (answers: Record<string, string>) => void;
     onAutoFix?: (issueId: string) => void;
     isFixing?: string | null;
+    fixSuggestions?: Record<string, string>;
     /** The brief captured in the composer — editable here, never re-asked from scratch. */
     projectName: string;
     description: string;
@@ -51,9 +41,9 @@ export function ValidationReport({
     clarificationQuestions = [],
     onProceed,
     isProceeding,
-    onSubmitClarifications,
     onAutoFix,
     isFixing,
+    fixSuggestions = {},
     projectName,
     description,
     onBriefChange,
@@ -66,27 +56,16 @@ export function ValidationReport({
     const visibleIssues = issues.filter(i => !dismissedIds.has(i.id));
     const criticalCount = visibleIssues.filter(i => i.severity === 'critical').length;
     const warningCount = visibleIssues.filter(i => i.severity === 'warning').length;
-    const [answers, setAnswers] = useState<Record<string, string>>({});
-
+    const needsClarification = clarificationQuestions.length > 0;
+    const clarity = Math.max(0, 100 - criticalCount * 15 - warningCount * 5);
     // Only genuine blockers in a verdict we actually received may gate generation. A check
     // that never ran must not: otherwise an unavailable AI service silently becomes a hard
     // stop on the whole product, with nothing the user can do to clear it.
     const isBlocked = criticalCount > 0;
-    const isClarificationNeeded = clarificationQuestions.length > 0;
 
     const handleDismiss = (id: string) => {
         setDismissedIds(prev => new Set(prev).add(id));
     };
-
-    const handleAnswerChange = (idx: number, value: string) => {
-        setAnswers(prev => ({ ...prev, [idx]: value }));
-    }
-
-    const handleSubmitClarifications = () => {
-        if (onSubmitClarifications) {
-            onSubmitClarifications(answers);
-        }
-    }
 
     const briefEditor = (
         <Card>
@@ -128,11 +107,11 @@ export function ValidationReport({
                 closed, say what closed it and what opens it again. */}
             <p className="text-xs text-muted-foreground max-w-md">
                 {isBlocked
-                    ? `${criticalCount} item${criticalCount === 1 ? "" : "s"} must be resolved first — edit your brief and re-run the check, apply a suggested fix, or dismiss any finding you disagree with.`
+                    ? `${criticalCount} item${criticalCount === 1 ? "" : "s"} must be resolved first. Edit your brief and re-run the check, or dismiss any finding you disagree with.`
                     : " "}
             </p>
             <div className="flex flex-wrap items-center gap-3">
-                <Button variant="outline" onClick={onRevalidate} disabled={isValidating || isProceeding}>
+                <Button variant="outline" onClick={onRevalidate} disabled={isValidating || isProceeding || !!isFixing}>
                     {isValidating
                         ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Checking…</>
                         : <><RotateCcw className="h-4 w-4 mr-2" /> {hasValidated ? "Re-run check" : "Run check"}</>}
@@ -145,61 +124,6 @@ export function ValidationReport({
             </div>
         </div>
     );
-
-    if (isClarificationNeeded) {
-        return (
-            <div className="max-w-4xl mx-auto space-y-6 p-6">
-                <div>
-                    <h2 className="text-2xl font-bold tracking-tight">A few things need clarifying</h2>
-                    <p className="text-muted-foreground">
-                        Answer these so the generator never has to guess at your intent.
-                    </p>
-                </div>
-
-                {briefEditor}
-
-                <Card className="border-amber-200 bg-amber-50/50">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <HelpCircle className="h-5 w-5 text-amber-600" />
-                            Questions about your brief
-                        </CardTitle>
-                        <CardDescription>
-                            These are the gaps that would otherwise be filled in with assumptions.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-6">
-                        {clarificationQuestions.map((question, idx) => (
-                            <div key={idx} className="space-y-2">
-                                <p className="font-medium text-sm">{idx + 1}. {question}</p>
-                                <Textarea
-                                    placeholder="Type your answer here..."
-                                    value={answers[idx] || ""}
-                                    onChange={(e) => handleAnswerChange(idx, e.target.value)}
-                                    className="bg-white"
-                                />
-                            </div>
-                        ))}
-                    </CardContent>
-                </Card>
-
-                <div className="flex flex-wrap justify-end items-center gap-3 sticky bottom-0 -mx-6 px-6 py-4 bg-background border-t z-10">
-                    <Button variant="outline" onClick={onRevalidate} disabled={isValidating}>
-                        {isValidating
-                            ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Checking…</>
-                            : <><RotateCcw className="h-4 w-4 mr-2" /> Re-run check</>}
-                    </Button>
-                    <Button
-                        onClick={handleSubmitClarifications}
-                        disabled={Object.keys(answers).length < clarificationQuestions.length}
-                        size="lg"
-                    >
-                        Submit answers
-                    </Button>
-                </div>
-            </div>
-        )
-    }
 
     return (
         <div className="max-w-4xl mx-auto space-y-6 p-6">
@@ -214,7 +138,7 @@ export function ValidationReport({
                     <Badge variant="destructive" className="px-4 py-1 text-sm">
                         Needs attention
                     </Badge>
-                ) : hasValidated && !validationError ? (
+                ) : hasValidated && !validationError && !needsClarification ? (
                     <Badge variant="outline" className="px-4 py-1 text-sm text-green-600 border-green-600">
                         Ready to generate
                     </Badge>
@@ -222,6 +146,25 @@ export function ValidationReport({
             </div>
 
             {briefEditor}
+
+            {needsClarification && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2">
+                            <HelpCircle className="h-5 w-5 text-amber-600" />
+                            Questions about your brief
+                        </CardTitle>
+                        <CardDescription>Add your answers to the brief and re-run the check.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <ol className="list-decimal space-y-2 pl-5 text-sm">
+                            {clarificationQuestions.map((question, index) => (
+                                <li key={index}>{question}</li>
+                            ))}
+                        </ol>
+                    </CardContent>
+                </Card>
+            )}
 
             {/* The check could not run. This is a technical failure, not a verdict on the
                 brief — say so, and leave generation available rather than stranding the user
@@ -254,7 +197,7 @@ export function ValidationReport({
                 </Card>
             )}
 
-            {hasValidated && !validationError && (
+            {hasValidated && !validationError && (issues.length > 0 || !needsClarification) && (
                 <>
                     <div className="grid gap-4 md:grid-cols-3">
                         <Card>
@@ -282,14 +225,13 @@ export function ValidationReport({
                                 <CardTitle className="text-sm font-medium">Clarity</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-green-600 flex items-center gap-2">
-                                    <CheckCircle className="h-6 w-6" /> {(() => {
-                                        const blockerWeight = 15;
-                                        const warningWeight = 5;
-                                        const totalDeduction = (criticalCount * blockerWeight) + (warningCount * warningWeight);
-                                        return Math.max(0, Math.round(100 - totalDeduction));
-                                    })()}%
-                                </div>
+                                {needsClarification ? (
+                                    <p className="text-sm text-amber-600">Review the questions above</p>
+                                ) : (
+                                    <div className="text-2xl font-bold text-green-600 flex items-center gap-2">
+                                        <CheckCircle className="h-6 w-6" /> {clarity}%
+                                    </div>
+                                )}
                             </CardContent>
                         </Card>
                     </div>
@@ -303,7 +245,9 @@ export function ValidationReport({
                             {visibleIssues.length === 0 && (
                                 <div className="text-center py-8 text-muted-foreground">
                                     <CheckCircle className="h-12 w-12 text-green-500 mx-auto mb-4" />
-                                    <p>Nothing to flag — your brief is clear enough to generate from.</p>
+                                    <p>{needsClarification
+                                        ? "No additional findings. Review the clarification questions."
+                                        : "Nothing to flag. Your brief is clear enough to generate from."}</p>
                                 </div>
                             )}
                             {visibleIssues.map((issue) => (
@@ -319,7 +263,9 @@ export function ValidationReport({
                                     <div className="flex-1 min-w-0">
                                         <h4 className="text-sm font-semibold flex flex-wrap items-center gap-2">
                                             {issue.title || issue.message}
-                                            {issue.section && <Badge variant="secondary" className="text-[10px]">{issue.section}</Badge>}
+                                            {(issue.section || issue.section_id) && (
+                                                <Badge variant="secondary" className="text-[10px]">{issue.section || issue.section_id}</Badge>
+                                            )}
                                             {issue.conflict_type === 'HARD_CONFLICT' && <Badge variant="destructive" className="text-[10px] bg-red-600">CONFLICT</Badge>}
                                             {issue.conflict_type === 'SOFT_DRIFT' && <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-600">SCOPE DRIFT</Badge>}
                                         </h4>
@@ -329,21 +275,25 @@ export function ValidationReport({
                                         <p className="text-xs font-medium text-foreground/70 mt-2">
                                             {issue.severity === 'critical' ? "Must be resolved before generating." : "Recommended, not required."}
                                         </p>
-                                        {issue.suggested_fix && (
+                                        {(issue.suggested_fix || onAutoFix) && (
                                             <div className="mt-2 space-y-2">
-                                                <div className="text-xs bg-muted/50 p-2 rounded text-foreground/80 border border-border/50">
-                                                    <span className="font-semibold text-primary/80">Suggestion: </span>{issue.suggested_fix}
-                                                </div>
-                                                <Button
-                                                    size="sm"
-                                                    variant="secondary"
-                                                    className="h-7 text-[10px] gap-1.5"
-                                                    onClick={() => onAutoFix && onAutoFix(issue.id)}
-                                                    disabled={isFixing === issue.id}
-                                                >
-                                                    <ShieldAlert className="h-3 w-3" />
-                                                    {isFixing === issue.id ? "Fixing..." : "Apply AI Fix"}
-                                                </Button>
+                                                {(fixSuggestions[issue.id] || issue.suggested_fix) && (
+                                                    <p role="status" className="whitespace-pre-wrap text-xs bg-muted/50 p-2 rounded text-foreground/80 border border-border/50">
+                                                        {fixSuggestions[issue.id] || issue.suggested_fix}
+                                                    </p>
+                                                )}
+                                                {onAutoFix && (
+                                                    <Button
+                                                        size="sm"
+                                                        variant="secondary"
+                                                        className="h-7 text-[10px] gap-1.5"
+                                                        onClick={() => onAutoFix(issue.id)}
+                                                        disabled={!!isFixing || isValidating || isProceeding}
+                                                    >
+                                                        <ShieldAlert className="h-3 w-3" />
+                                                        {isFixing === issue.id ? "Getting suggestion…" : "Suggest a fix"}
+                                                    </Button>
+                                                )}
                                             </div>
                                         )}
                                     </div>

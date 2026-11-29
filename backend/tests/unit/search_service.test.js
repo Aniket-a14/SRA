@@ -93,7 +93,7 @@ describe('Global Search Service & Controller', () => {
 
         expect(mockKnowledgeChunkFindMany).toHaveBeenCalledTimes(1);
         const chunkWhere = mockKnowledgeChunkFindMany.mock.calls[0][0].where;
-        expect(chunkWhere.userId).toBe(USER_ID);
+        expect(chunkWhere.sourceAnalysis.userId).toBe(USER_ID);
 
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
             success: true,

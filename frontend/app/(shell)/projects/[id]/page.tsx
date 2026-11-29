@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/alert-dialog"
 
 export default function ProjectDetailPage() {
-    const { token } = useAuth();
+    const { token, isLoading: isAuthLoading } = useAuth();
     const params = useParams();
     const router = useRouter();
     const [project, setProject] = useState<Project | null>(null);
@@ -53,10 +53,13 @@ export default function ProjectDetailPage() {
             }
         };
 
-        if (token && params.id) {
+        if (isAuthLoading) return;
+        if (!token) {
+            router.replace("/auth/login");
+        } else if (params.id) {
             loadProject(params.id as string);
         }
-    }, [token, params.id, router]);
+    }, [token, isAuthLoading, params.id, router]);
 
     const handleUpdate = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -110,8 +113,9 @@ export default function ProjectDetailPage() {
             {isEditing ? (
                 <form onSubmit={handleUpdate} className="border border-foreground/10 p-6 mb-10 space-y-4">
                     <div>
-                        <label className="block text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">Project name</label>
+                        <label htmlFor="project-name" className="block text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">Project name</label>
                         <Input
+                            id="project-name"
                             type="text"
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
@@ -119,8 +123,9 @@ export default function ProjectDetailPage() {
                         />
                     </div>
                     <div>
-                        <label className="block text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">Description</label>
+                        <label htmlFor="project-description" className="block text-xs font-mono uppercase tracking-wide text-muted-foreground mb-2">Description</label>
                         <Textarea
+                            id="project-description"
                             value={editDesc}
                             onChange={(e) => setEditDesc(e.target.value)}
                             rows={3}
@@ -147,7 +152,11 @@ export default function ProjectDetailPage() {
                         </div>
                     </div>
                     <div className="flex gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => setIsEditing(true)} aria-label="Edit project">
+                        <Button variant="ghost" size="icon" onClick={() => {
+                            setEditName(project.name);
+                            setEditDesc(project.description || "");
+                            setIsEditing(true);
+                        }} aria-label="Edit project">
                             <Edit2 size={16} />
                         </Button>
                         <AlertDialog>

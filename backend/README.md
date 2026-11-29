@@ -88,7 +88,7 @@ The backend supports bi-directional synchronization with the **SRA CLI**:
 -   **Downstream**:
     -   **PostgreSQL**: Persistence for Users, Projects, and Analysis history.
     -   **Upstash QStash**: Async task queue for reliable long-running processes.
-    -   **Google Gemini**: Intelligence provider for all requirement generation.
+    -   **Google Gemini**: Platform embeddings for knowledge retrieval. Generation uses the user's selected provider and key.
 
 ## 🚀 Setup & Deployment
 
@@ -132,6 +132,16 @@ The backend supports bi-directional synchronization with the **SRA CLI**:
     ```bash
     pnpm run dev
     ```
+
+### Verify the Gemini embedding key
+
+From the backend directory, run the following with `.env` configured.
+
+```bash
+node src/scripts/verify_embedding.js
+```
+
+The probe calls the configured embedding model directly and exits with a nonzero status if the request fails or the vector has the wrong shape. Keep `GEMINI_EMBEDDING_DIMENSIONS` at 768 to match the database columns. Keep the deployed embedding model when rotating the key so existing vectors stay comparable. The public readiness endpoint reports whether the key is configured.
 
 ## 🔒 Security Features
 

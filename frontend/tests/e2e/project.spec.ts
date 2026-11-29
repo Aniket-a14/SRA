@@ -56,6 +56,17 @@ test.describe("projects", () => {
 
         await card.click()
         await expect(page).toHaveURL(new RegExp(`/projects/${created.id}$`))
+        await page.getByRole("button", { name: "Edit project" }).click()
+        await page.getByRole("textbox", { name: "Project name" }).fill("Unsaved project name")
+        await page.getByRole("button", { name: "Cancel", exact: true }).click()
+        await page.getByRole("button", { name: "Edit project" }).click()
+        await expect(page.getByRole("textbox", { name: "Project name" })).toHaveValue(created.name)
+    })
+
+    test("redirects anonymous visitors opening a project directly to sign-in", async ({ page }) => {
+        await mockAuth(page)
+        await page.goto("/projects/private-project")
+        await expect(page).toHaveURL(/\/auth\/login$/)
     })
 
     test("lists existing projects on load", async ({ page }) => {

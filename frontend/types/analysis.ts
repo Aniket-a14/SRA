@@ -118,6 +118,7 @@ export interface ValidationIssue {
     title?: string;
     description?: string;
     section?: string;
+    section_id?: string;
     conflict_type?: 'HARD_CONFLICT' | 'SOFT_DRIFT' | 'NONE'; // From prompt
     suggested_fix?: string;
 }

@@ -1,25 +1,33 @@
-import { embedText } from "../services/knowledge/embeddingService.js";
+import { pathToFileURL } from "node:url";
 import dotenv from "dotenv";
+import { getEmbeddingDimensions, getEmbeddingModel } from "../config/models.js";
 
-// Ensure env vars are loaded if not already by the service
-dotenv.config();
-
-async function verify() {
-    console.log("Starting embedding verification...");
+export async function verifyEmbedding() {
     try {
-        const text = "This is a test sentence for embedding verification.";
-        const embedding = await embedText(text);
-
-        if (embedding && Array.isArray(embedding) && embedding.length > 0) {
-            console.log("SUCCESS: Embedding generated successfully.");
-            console.log("Embedding length:", embedding.length);
-            console.log("Sample:", embedding.slice(0, 5));
-        } else {
-            console.error("FAILURE: Embedding returned but format is invalid.", embedding);
+        const modelName = getEmbeddingModel();
+        const dimensions = getEmbeddingDimensions();
+        const { genAI } = await import("../config/gemini.js");
+        const model = genAI.getGenerativeModel({ model: modelName }, { signal: AbortSignal.timeout(15_000) });
+        const result = await model.embedContent({
+            content: { parts: [{ text: "SRA embedding connectivity check." }] },
+            outputDimensionality: dimensions,
+        });
+        const values = result.embedding?.values;
+        if (!Array.isArray(values) || values.length !== dimensions || !values.every(Number.isFinite)) {
+            console.error(`Gemini returned an invalid embedding. Expected ${dimensions} finite values.`);
+            return 1;
         }
+
+        console.log(`Gemini embedding verified (${modelName}, ${dimensions} dimensions).`);
+        return 0;
     } catch (error) {
-        console.error("FAILURE: Error generating embedding:", error);
+        const status = Number.isInteger(error?.status) ? ` (HTTP ${error.status})` : "";
+        console.error(`Gemini embedding check failed${status}. Verify the key, model, and dimensions.`);
+        return 1;
     }
 }
 
-verify();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    dotenv.config({ quiet: true });
+    process.exitCode = await verifyEmbedding();
+}

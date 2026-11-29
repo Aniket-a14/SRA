@@ -15,7 +15,7 @@ import { Slider } from "@/components/ui/slider"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
-import { buildModelOptions } from "@/lib/models"
+import { buildModelOptions, type AiProviderEnum, type ModelOption } from "@/lib/models"
 import { listFormatSpecs } from "@/lib/formats"
 import { runValidation } from "@/lib/analysis-api"
 import { requestNotificationPermission } from "@/lib/notifications"
@@ -55,6 +55,15 @@ function canonicalProvider(provider: string | undefined): string {
     if (value === "XAI") return "GROK"
     return value
 }
+
+const settingsProviders: Record<AiProviderEnum, NonNullable<PromptSettings["modelProvider"]>> = {
+    GEMINI: "google",
+    OPENAI: "openai",
+    CLAUDE: "claude",
+    GROK: "grok",
+}
+
+const modelId = (model: ModelOption) => `${model.provider}:${model.value}`
 
 const EXAMPLES = [
     "A subscription billing platform with tiered plans, dunning, and Stripe payouts.",
@@ -100,15 +109,19 @@ function NewAnalysisContent() {
     }))
     const [providerKeys, setProviderKeys] = useState<ProviderKeyLite[]>([])
     const [keysLoaded, setKeysLoaded] = useState(false)
-    const [contextProjectName, setContextProjectName] = useState<string>("")
+    const [keysError, setKeysError] = useState(false)
+    const [keyLoadAttempt, setKeyLoadAttempt] = useState(0)
+    const [contextProject, setContextProject] = useState<{ id: string; name: string } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
 
     useEffect(() => {
+        let active = true
         if (projectId && token) {
             fetchProject(token, projectId).then(p => {
-                setContextProjectName(p.name)
+                if (!active) return
+                setContextProject({ id: projectId, name: p.name })
                 if (p.settings) {
                     setSettings(prev => ({
                         ...prev,
@@ -116,42 +129,52 @@ function NewAnalysisContent() {
                         ...(initialFormat ? { format: initialFormat } : {})
                     }))
                 }
-            }).catch(() => setContextProjectName("Unknown project"))
+            }).catch(() => {
+                if (active) setContextProject({ id: projectId, name: "Unknown project" })
+            })
         }
+        return () => { active = false }
     }, [projectId, token, initialFormat])
 
     useEffect(() => {
         if (!token) return
+        const request = new AbortController()
         fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`, {
-            headers: { Authorization: `Bearer ${token}` }
+            headers: { Authorization: `Bearer ${token}` },
+            signal: request.signal,
         })
-            .then(res => res.ok ? res.json() : { data: [] })
+            .then(res => {
+                if (!res.ok) throw new Error("Provider key request failed")
+                return res.json()
+            })
             .then(json => {
                 const keys = (json.data || json) as ProviderKeyLite[]
-                const active = Array.isArray(keys) ? keys.filter(k => k.isActive) : []
-                setProviderKeys(active)
-                // Make sure the selected model is one the user can actually run; otherwise
-                // the picker stays stuck on an unusable default (e.g. Gemini with no key).
-                const options = buildModelOptions(active)
-                if (options.length > 0) {
-                    setSettings(prev => (
-                        options.some(m => m.value === prev.modelName)
-                            ? prev
-                            : { ...prev, modelName: options[0].value, modelProvider: options[0].provider as PromptSettings["modelProvider"] }
-                    ))
+                if (!Array.isArray(keys)) throw new Error("Invalid provider key response")
+                if (!request.signal.aborted) {
+                    setProviderKeys(keys.filter(k => k.isActive))
+                    setKeysError(false)
                 }
             })
-            .catch(() => { /* non-fatal — surfaces as the "add a key" state below */ })
-            .finally(() => setKeysLoaded(true))
-    }, [token])
+            .catch(() => {
+                if (!request.signal.aborted) setKeysError(true)
+            })
+            .finally(() => {
+                if (!request.signal.aborted) setKeysLoaded(true)
+            })
+        return () => request.abort()
+    }, [token, keyLoadAttempt])
 
     // Models the user can actually generate with — driven entirely by their own keys.
     const modelOptions = useMemo(() => buildModelOptions(providerKeys), [providerKeys])
-    const hasNoKeys = keysLoaded && providerKeys.length === 0
-    const fallbackOptions = useMemo(() => modelOptions.filter((model) => (
-        !(model.value === settings.modelName
-            && canonicalProvider(model.provider) === canonicalProvider(settings.modelProvider))
-    )), [modelOptions, settings.modelName, settings.modelProvider])
+    const hasNoKeys = keysLoaded && !keysError && providerKeys.length === 0
+    const selectedModel = modelOptions.find(model => (
+        model.value === settings.modelName
+        && canonicalProvider(model.provider) === canonicalProvider(settings.modelProvider)
+    )) ?? modelOptions.find(model => !quota[quotaKey(model.provider, model.value)]?.isExhausted)
+    const fallbackOptions = useMemo(() => modelOptions.filter(model => model !== selectedModel), [modelOptions, selectedModel])
+    const projectLoading = Boolean(projectId && token && contextProject?.id !== projectId)
+    const modelUsable = keysLoaded && !keysError && selectedModel
+        && !quota[quotaKey(selectedModel.provider, selectedModel.value)]?.isExhausted
     const availableFallbackOptions = useMemo(() => fallbackOptions.filter((model) => (
         !quota[quotaKey(model.provider, model.value)]?.isExhausted
     )), [fallbackOptions, quota])
@@ -198,8 +221,7 @@ function NewAnalysisContent() {
             toast.error("You must be logged in to start an analysis.")
             return
         }
-        if (hasNoKeys) {
-            toast.error("Add your own API key in Settings before generating.")
+        if (isAnalyzing || projectLoading || !modelUsable) {
             return
         }
         if (settings.allowModelFallback === true && eligibleFallbackModels.length === 0) {
@@ -244,6 +266,8 @@ function NewAnalysisContent() {
                     projectId: projectId || undefined,
                     settings: {
                         ...settings,
+                        modelName: selectedModel.value,
+                        modelProvider: settingsProviders[selectedModel.provider],
                         // Project settings can contain a fallback that was later made primary,
                         // removed from a provider key, or exhausted. Submit only choices that
                         // are still visible and usable in this run.
@@ -302,7 +326,7 @@ function NewAnalysisContent() {
                     <div className="mb-6 mx-auto w-fit border border-foreground/10 rounded-full px-3 py-1.5 flex items-center gap-2 text-xs">
                         <Folder size={13} className="text-muted-foreground" />
                         <span className="text-muted-foreground">Adding to</span>
-                        <strong className="font-medium">{contextProjectName || "…"}</strong>
+                        <strong className="font-medium">{projectLoading ? "…" : contextProject?.name}</strong>
                     </div>
                 )}
 
@@ -350,13 +374,15 @@ function NewAnalysisContent() {
                                 Radix portal inside another breaks the dropdown's collision
                                 detection, which is what clipped the list before. */}
                             <Select
-                                value={settings.modelName || ""}
+                                value={selectedModel ? modelId(selectedModel) : ""}
+                                disabled={!keysLoaded || keysError}
                                 onValueChange={(val) => {
-                                    const model = modelOptions.find(m => m.value === val)
+                                    const model = modelOptions.find(m => modelId(m) === val)
+                                    if (!model) return
                                     setSettings(prev => ({
                                         ...prev,
-                                        modelName: val,
-                                        modelProvider: model?.provider as PromptSettings["modelProvider"]
+                                        modelName: model.value,
+                                        modelProvider: settingsProviders[model.provider]
                                     }))
                                 }}
                             >
@@ -371,7 +397,7 @@ function NewAnalysisContent() {
                                 <SelectContent align="start" className="max-w-[calc(100vw-2rem)]">
                                     {modelOptions.length === 0 ? (
                                         <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                                            Add a provider key in Settings
+                                            {hasNoKeys ? "Add a provider key in Settings" : "Verify an available model in Settings"}
                                         </div>
                                     ) : modelOptions.map(m => {
                                         const q = quota[quotaKey(m.provider, m.value)]
@@ -379,7 +405,7 @@ function NewAnalysisContent() {
                                         return (
                                             <SelectItem
                                                 key={`${m.provider}:${m.value}`}
-                                                value={m.value}
+                                                value={modelId(m)}
                                                 // Out of quota means the run would die partway
                                                 // through, so the choice is removed rather than
                                                 // merely warned about.
@@ -456,7 +482,7 @@ function NewAnalysisContent() {
                                                 <Checkbox
                                                     id="allow-model-fallback"
                                                     checked={settings.allowModelFallback === true}
-                                                    disabled={availableFallbackOptions.length === 0}
+                                                    disabled={settings.allowModelFallback !== true && availableFallbackOptions.length === 0}
                                                     onCheckedChange={(checked) => setSettings(prev => ({
                                                         ...prev,
                                                         allowModelFallback: checked === true,
@@ -514,7 +540,12 @@ function NewAnalysisContent() {
                                                 </div>
                                             )}
 
-                                            {fallbackOptions.length === 0 && (
+                                            {settings.allowModelFallback === true && availableFallbackOptions.length === 0 && (
+                                                <p className="pl-6 text-[11px] text-amber-700">
+                                                    Turn off fallback to continue with the primary model.
+                                                </p>
+                                            )}
+                                            {settings.allowModelFallback !== true && fallbackOptions.length === 0 && (
                                                 <p className="pl-6 text-[11px] text-muted-foreground">
                                                     Add or verify another provider model in Settings to enable fallback.
                                                 </p>
@@ -582,7 +613,7 @@ function NewAnalysisContent() {
                             size="icon"
                             className="h-8 w-8 rounded-full bg-foreground hover:bg-foreground/90 text-background shrink-0 disabled:opacity-40"
                             onClick={handleAnalyze}
-                            disabled={isAnalyzing || !description.trim() || hasNoKeys
+                            disabled={isAnalyzing || !description.trim() || (Boolean(token) && (projectLoading || !modelUsable))
                                 || (settings.allowModelFallback === true && eligibleFallbackModels.length === 0)}
                             aria-label="Start analysis"
                         >
@@ -591,6 +622,16 @@ function NewAnalysisContent() {
                     </div>
                 </div>
 
+                {keysError && (
+                    <div role="alert" className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 px-3 py-2 text-xs">
+                        <span>Provider keys could not be loaded.</span>
+                        <Button variant="outline" size="sm" onClick={() => {
+                            setKeysError(false)
+                            setKeysLoaded(false)
+                            setKeyLoadAttempt(attempt => attempt + 1)
+                        }}>Retry</Button>
+                    </div>
+                )}
                 {hasNoKeys && (
                     <Link
                         href="/settings"
