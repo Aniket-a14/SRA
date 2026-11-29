@@ -141,7 +141,8 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         // Serialize identical submissions across tabs before rechecking the row.
         // The lock is transaction scoped and released before the queue publish.
         const dedupKey = JSON.stringify([userId, normalizedProjectId, normalizedParentId, normalizedRootId, inputHash, settingsHash]);
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))`;
+        // Cast void to text because Prisma $queryRaw cannot deserialize PostgreSQL void columns.
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))::text AS locked`;
         const duplicate = await findMatchingActiveJob(tx, lookup, inputHash, settingsHash);
         if (duplicate) return duplicate;
         if (!finalRootId) {
