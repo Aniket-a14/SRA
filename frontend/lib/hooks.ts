@@ -119,6 +119,7 @@ export function useAuthFetch() {
  */
 export function useAnalysisProgress(id: string | null, active: boolean, onTerminal?: () => void): AnalysisProgress {
     const { token } = useAuth();
+    const authFetch = useAuthFetch();
     const [progress, setProgress] = useState<AnalysisProgressEvent | null>(null);
     // Split so a retry can rewind the section being drafted without erasing the sections
     // already finished — `tokenReset` used to clear everything on screen.
@@ -129,6 +130,18 @@ export function useAnalysisProgress(id: string | null, active: boolean, onTermin
     const [attempt, setAttempt] = useState(0);
     const doneRef = useRef(false);
     const failuresRef = useRef(0);
+    const previousRunRef = useRef<{ id: string | null; active: boolean }>({ id: null, active: false });
+
+    useEffect(() => {
+        const previous = previousRunRef.current;
+        previousRunRef.current = { id, active };
+        if (id !== previous.id || (active && !previous.active)) {
+            setProgress(null);
+            setCommitted("");
+            setLive("");
+            failuresRef.current = 0;
+        }
+    }, [id, active]);
 
     useEffect(() => {
         onTerminalRef.current = onTerminal;
@@ -160,7 +173,7 @@ export function useAnalysisProgress(id: string | null, active: boolean, onTermin
 
         (async () => {
             try {
-                const res = await fetch(`${BACKEND_URL}/analyze/${id}/stream`, {
+                const res = await authFetch(`${BACKEND_URL}/analyze/${id}/stream`, {
                     headers: { Authorization: `Bearer ${token}` },
                     signal: controller.signal
                 });
@@ -172,7 +185,15 @@ export function useAnalysisProgress(id: string | null, active: boolean, onTermin
 
                 await readSSEStream(res, (data) => {
                     const parsed = data as AnalysisProgressEvent;
-                    failuresRef.current = 0; // the stream works; the next drop starts fresh
+                    // A transport-only unavailable event closes the stream, not the job.
+                    // Preserve the last stage and reconnect with backoff.
+                    if (parsed.stage === "unavailable") {
+                        setProgress(previous => previous
+                            ? { ...previous, message: parsed.message }
+                            : { ...parsed, stage: "", terminal: false });
+                        return;
+                    }
+                    failuresRef.current = 0;
 
                     // Token frames carry no message and must not displace the stage label.
                     if (parsed.sectionBreak) {
@@ -191,7 +212,11 @@ export function useAnalysisProgress(id: string | null, active: boolean, onTermin
                         return;
                     }
 
-                    setProgress(parsed);
+                    setProgress(previous =>
+                        parsed.stage === "model_fallback"
+                            ? { ...parsed, stage: previous?.stage || "" }
+                            : parsed
+                    );
                     if (parsed.terminal) {
                         doneRef.current = true;
                         onTerminalRef.current?.();
@@ -211,7 +236,7 @@ export function useAnalysisProgress(id: string | null, active: boolean, onTermin
             controller.abort();
             if (reconnect) clearTimeout(reconnect);
         };
-    }, [id, token, active, attempt]);
+    }, [id, token, active, attempt, authFetch]);
 
     // Reconnect the moment the tab comes back rather than waiting out the backoff, which is
     // the case the user actually sees: switch away mid-run, come back, expect live progress.

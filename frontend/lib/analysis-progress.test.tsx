@@ -13,7 +13,8 @@ import { useAnalysisProgress } from "./hooks"
  */
 
 const token = "test-token"
-vi.mock("./auth-context", () => ({ useAuth: () => ({ token }) }))
+const refreshAccessToken = vi.fn().mockResolvedValue({ token: null })
+vi.mock("./auth-context", () => ({ useAuth: () => ({ token, refreshAccessToken }) }))
 
 /** A text/event-stream Response carrying `events`, then ending. */
 const sseResponse = (events: object[], { ok = true, status = 200 } = {}) => ({
@@ -75,6 +76,48 @@ describe("useAnalysisProgress", () => {
 
         await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
         expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("reconnects after a stream-only outage and keeps the prior stage", async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(sseResponse([{ stage: "architect", message: "Designing" }]))
+            .mockResolvedValueOnce(sseResponse([{ stage: "unavailable", terminal: true, message: "Temporarily unavailable" }]))
+            .mockResolvedValue(sseResponse([{ stage: "developer_features", message: "Writing features" }]))
+        vi.stubGlobal("fetch", fetchMock)
+        const onTerminal = vi.fn()
+        const { result } = renderHook(() => useAnalysisProgress("a1", true, onTerminal))
+        await waitFor(() => expect(result.current.event?.stage).toBe("architect"))
+        await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+        await waitFor(() => expect(result.current.event?.message).toBe("Temporarily unavailable"))
+        expect(result.current.event?.stage).toBe("architect")
+        expect(onTerminal).not.toHaveBeenCalled()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        await waitFor(() => expect(result.current.event?.stage).toBe("developer_features"))
+    })
+
+    it("reports a model fallback without rewinding the displayed phase", async () => {
+        const fetchMock = vi.fn().mockResolvedValue(sseResponse([
+            { stage: "developer_features", message: "Writing features" },
+            { stage: "model_fallback", message: "Using backup model", modelName: "backup" },
+        ]))
+        vi.stubGlobal("fetch", fetchMock)
+        const { result } = renderHook(() => useAnalysisProgress("a1", true))
+        await waitFor(() => expect(result.current.event?.message).toBe("Using backup model"))
+        expect(result.current.event?.stage).toBe("developer_features")
+    })
+
+    it("clears old progress when the same analysis resumes", async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(sseResponse([{ stage: "failed", message: "Old failure", terminal: true, status: "FAILED" }]))
+            .mockResolvedValue(sseResponse([]))
+        vi.stubGlobal("fetch", fetchMock)
+        const { result, rerender } = renderHook(({ active }) => useAnalysisProgress("a1", active), {
+            initialProps: { active: true }
+        })
+        await waitFor(() => expect(result.current.event?.stage).toBe("failed"))
+        rerender({ active: false })
+        rerender({ active: true })
+        await waitFor(() => expect(result.current.event).toBeNull())
     })
 
     it("does not retry a stream the server refused to authorise", async () => {

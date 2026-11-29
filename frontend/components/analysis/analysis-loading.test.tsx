@@ -94,6 +94,12 @@ describe("phaseIndexFor", () => {
             expect(phaseIndexFor(stage)).toBe(phaseIndexFor("developer_shell"))
         }
         expect(phaseIndexFor("reflection_refine")).toBe(phaseIndexFor("reflection"))
+        for (const stage of ["architect_retrieval", "architect_components", "architect_data", "architect_principles"]) {
+            expect(phaseIndexFor(stage)).toBe(phaseIndexFor("architect"))
+        }
+        expect(phaseIndexFor("format_draft")).toBe(phaseIndexFor("developer_shell"))
+        expect(phaseIndexFor("audit_complete")).toBe(phaseIndexFor("final_evaluation"))
+        expect(phaseIndexFor("evaluation_complete")).toBe(phaseIndexFor("final_evaluation"))
     })
 
     it("falls back to the first phase for an unknown or absent stage", () => {

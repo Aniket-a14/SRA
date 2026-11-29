@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { fetchProject, updateProject, deleteProject } from "@/lib/projects-api";
+import { useAuthFetch, useRevalidateOnRestore } from "@/lib/hooks";
+import { createAuthFetcher } from "@/lib/swr-utils";
+import useSWR from "swr";
+import { updateProject, deleteProject } from "@/lib/projects-api";
 import { Project } from "@/types/project";
 import { cleanInputText } from "@/lib/utils";
 
@@ -32,34 +35,26 @@ export default function ProjectDetailPage() {
     const { token, isLoading: isAuthLoading } = useAuth();
     const params = useParams();
     const router = useRouter();
-    const [project, setProject] = useState<Project | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
+    const authFetch = useAuthFetch();
+    const projectId = typeof params.id === "string" ? params.id : null;
+    const { data: project, error, isLoading, mutate } = useSWR<Project>(
+        token && projectId ? [`${process.env.NEXT_PUBLIC_BACKEND_URL}/projects/${projectId}`, token] : null,
+        createAuthFetcher(authFetch),
+        {
+            refreshInterval: data => data?.analyses?.some(a => ["PENDING", "IN_PROGRESS", "QUEUED"].includes(a.status || "")) ? 3000 : 0,
+            shouldRetryOnError: (err) => ![401, 403, 404].includes(err?.status),
+            errorRetryInterval: 3000,
+            revalidateOnFocus: true,
+        }
+    );
+    useRevalidateOnRestore(() => { void mutate(); }, !!token && !!projectId);
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState("");
     const [editDesc, setEditDesc] = useState("");
 
     useEffect(() => {
-        const loadProject = async (id: string) => {
-            try {
-                const data = await fetchProject(token!, id);
-                setProject(data);
-                setEditName(data.name);
-                setEditDesc(data.description || "");
-            } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Failed to load project");
-                router.push("/projects");
-            } finally {
-                setIsLoading(false);
-            }
-        };
-
-        if (isAuthLoading) return;
-        if (!token) {
-            router.replace("/auth/login");
-        } else if (params.id) {
-            loadProject(params.id as string);
-        }
-    }, [token, isAuthLoading, params.id, router]);
+        if (!isAuthLoading && !token) router.replace("/auth/login");
+    }, [isAuthLoading, token, router]);
 
     const handleUpdate = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -68,7 +63,7 @@ export default function ProjectDetailPage() {
                 name: editName,
                 description: editDesc
             });
-            setProject(updated);
+            await mutate(current => current ? { ...current, ...updated } : updated, { revalidate: true });
             setIsEditing(false);
             toast.success("Project updated");
         } catch (e) {
@@ -86,7 +81,7 @@ export default function ProjectDetailPage() {
         }
     };
 
-    if (isLoading) return (
+    if (isLoading || isAuthLoading) return (
         <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
             <Skeleton className="h-4 w-24 mb-8" />
             <Skeleton className="h-9 w-1/2" />
@@ -102,7 +97,12 @@ export default function ProjectDetailPage() {
             </div>
         </div>
     );
-    if (!project) return null;
+    if (!project) return error ? (
+        <div className="p-8" role="alert">
+            <p>Could not load this project.</p>
+            <Button variant="outline" onClick={() => void mutate()}>Retry</Button>
+        </div>
+    ) : null;
 
     return (
         <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
@@ -211,6 +211,9 @@ export default function ProjectDetailPage() {
                                     </p>
                                     <div className="flex justify-between mt-2 text-xs text-muted-foreground font-mono">
                                         <span>{formatAbsolute(analysis.createdAt)}</span>
+                                        <span>{analysis.status === "FAILED" ? (analysis.resultQuality === "PARTIAL" ? "Failed · partial draft" : "Failed") :
+                                            ["PENDING", "IN_PROGRESS", "QUEUED"].includes(analysis.status || "") ? "In progress" :
+                                                analysis.status === "COMPLETED" ? (analysis.resultQuality === "PARTIAL" ? "Partial" : "Complete") : analysis.status}</span>
                                     </div>
                                 </div>
                             </Link>

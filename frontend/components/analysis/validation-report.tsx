@@ -27,6 +27,9 @@ interface ValidationReportProps {
     validationError?: { title?: string; message?: string } | null;
     /** False until a check has actually produced a verdict. */
     hasValidated?: boolean;
+    validationStatus?: string;
+    briefChanged?: boolean;
+    recheckRequired?: boolean;
 }
 
 /**
@@ -51,6 +54,9 @@ export function ValidationReport({
     isValidating,
     validationError,
     hasValidated,
+    validationStatus,
+    briefChanged,
+    recheckRequired,
 }: ValidationReportProps) {
     const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
     const visibleIssues = issues.filter(i => !dismissedIds.has(i.id));
@@ -61,7 +67,8 @@ export function ValidationReport({
     // Only genuine blockers in a verdict we actually received may gate generation. A check
     // that never ran must not: otherwise an unavailable AI service silently becomes a hard
     // stop on the whole product, with nothing the user can do to clear it.
-    const isBlocked = criticalCount > 0;
+    const isBlocked = !!briefChanged || !!recheckRequired || validationStatus === "FAIL" ||
+        validationStatus === "CLARIFICATION_REQUIRED" || needsClarification || criticalCount > 0;
 
     const handleDismiss = (id: string) => {
         setDismissedIds(prev => new Set(prev).add(id));
@@ -107,7 +114,7 @@ export function ValidationReport({
                 closed, say what closed it and what opens it again. */}
             <p className="text-xs text-muted-foreground max-w-md">
                 {isBlocked
-                    ? `${criticalCount} item${criticalCount === 1 ? "" : "s"} must be resolved first. Edit your brief and re-run the check, or dismiss any finding you disagree with.`
+                    ? "Update your brief and re-run the check before generating."
                     : " "}
             </p>
             <div className="flex flex-wrap items-center gap-3">
@@ -119,7 +126,7 @@ export function ValidationReport({
                 <Button onClick={onProceed} disabled={isBlocked || isProceeding || isValidating} size="lg">
                     {isProceeding
                         ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Starting…</>
-                        : <><Sparkles className="h-4 w-4 mr-2" /> Generate specification</>}
+                        : <><Sparkles className="h-4 w-4 mr-2" /> {hasValidated ? "Generate specification" : "Generate without check"}</>}
                 </Button>
             </div>
         </div>
@@ -192,7 +199,9 @@ export function ValidationReport({
             {!hasValidated && !validationError && (
                 <Card>
                     <CardContent className="py-6 text-center text-muted-foreground text-sm">
-                        Your brief has not been checked yet. Run the check, or generate straight away.
+                        {recheckRequired
+                            ? "Your brief was updated after a failed or incomplete check. Re-run the check before generating."
+                            : "Your brief has not been checked yet. Run the check, or generate straight away."}
                     </CardContent>
                 </Card>
             )}

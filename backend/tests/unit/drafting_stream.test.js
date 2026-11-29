@@ -1,3 +1,5 @@
+import { jest } from '@jest/globals';
+import { withWorkerBudget } from '../../src/utils/providerDeadline.js';
 import { BaseAgent } from '../../src/agents/BaseAgent.js';
 import { createTokenBroadcaster } from '../../src/services/pipeline/tokenStream.js';
 
@@ -65,6 +67,32 @@ describe('drafting token stream', () => {
         expect(events.some(e => e.tokenReset)).toBe(true);
         const afterReset = events.slice(events.findIndex(e => e.tokenReset) + 1);
         expect(afterReset.map(e => e.token || '').join('')).toBe('Restarted\n');
+    });
+
+    it('rewinds an unfinished live section when the worker deadline interrupts the provider', async () => {
+        const originalMock = process.env.MOCK_AI;
+        process.env.MOCK_AI = 'false';
+        jest.useFakeTimers();
+        try {
+            const events = [];
+            const agent = new BaseAgent('Test Developer', { provider: 'GEMINI', modelName: 'fixture' });
+            agent.getAdapter = () => ({
+                generateContentStream: async function* () {
+                    yield '{"name":"Unfinished';
+                    await new Promise(() => {});
+                }
+            });
+            const call = withWorkerBudget({ remainingMs: () => 1000 }, () =>
+                agent.callLLM('brief', 0.7, true, null, 0, 0, { onStream: event => events.push(event) })
+            );
+            const rejected = expect(call).rejects.toMatchObject({ invocationDeadline: true });
+            await jest.advanceTimersByTimeAsync(1000);
+            await rejected;
+            expect(events.map(event => event.type)).toEqual(['delta', 'reset']);
+        } finally {
+            jest.useRealTimers();
+            process.env.MOCK_AI = originalMock;
+        }
     });
 
     it('newDocument keeps finished text but clears scanner state between sections', async () => {

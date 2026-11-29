@@ -8,7 +8,12 @@ const CACHE_KEY = (userId) => `user:analyses:v2:${userId}`;
 
 const redisDel = jest.fn();
 const analysisUpdate = jest.fn().mockResolvedValue({ count: 1 });
+const findFirst = jest.fn().mockResolvedValue(null);
+const findMany = jest.fn().mockResolvedValue([]);
 const findUnique = jest.fn();
+const txFindFirst = jest.fn().mockResolvedValue(null);
+const txFindMany = jest.fn().mockResolvedValue([]);
+const txLock = jest.fn().mockResolvedValue([]);
 
 jest.unstable_mockModule('../../src/config/redis.js', () => ({
     getRedisClient: () => ({ del: redisDel })
@@ -17,13 +22,16 @@ jest.unstable_mockModule('../../src/config/redis.js', () => ({
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
         analysis: {
-            findFirst: jest.fn().mockResolvedValue(null),
+            findFirst,
+            findMany,
             findUnique,
             updateMany: analysisUpdate
         },
         $transaction: jest.fn(async (fn) => fn({
+            $queryRaw: txLock,
             analysis: {
-                findFirst: jest.fn().mockResolvedValue(null),
+                findFirst: txFindFirst,
+                findMany: txFindMany,
                 create: jest.fn(async ({ data }) => data)
             }
         }))
@@ -54,13 +62,17 @@ jest.unstable_mockModule('@upstash/qstash', () => ({
 // Read at module scope by queueService, so it has to exist before the import.
 process.env.BACKEND_URL = 'https://backend.test';
 
-const { addAnalysisJob } = await import('../../src/services/queueService.js');
+const { addAnalysisJob, resumeAnalysisJob } = await import('../../src/services/queueService.js');
 
 describe('analyses list cache invalidation on create', () => {
     const USER = 'user-1';
 
     beforeEach(() => {
         jest.clearAllMocks();
+        findFirst.mockResolvedValue(null);
+        findMany.mockResolvedValue([]);
+        txFindFirst.mockResolvedValue(null);
+        txFindMany.mockResolvedValue([]);
         publishJSON.mockResolvedValue({ messageId: 'msg-1' });
         findUnique.mockResolvedValue({ id: 'a1', userId: USER, status: 'PENDING', updatedAt: new Date() });
         // Force the real dispatch path rather than the in-process mock queue.
@@ -96,7 +108,7 @@ describe('analyses list cache invalidation on create', () => {
             throw new Error('QStash unreachable');
         });
 
-        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {})).rejects.toThrow('QStash unreachable');
+        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {})).resolves.toMatchObject({ status: 'FAILED', id: expect.any(String) });
 
         expect(analysisUpdate).toHaveBeenCalled();
         expect(redisDel).toHaveBeenCalledWith(CACHE_KEY(USER));
@@ -108,6 +120,97 @@ describe('analyses list cache invalidation on create', () => {
         await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {}))
             .resolves.toMatchObject({ status: 'IN_PROGRESS' });
         expect(analysisUpdate).not.toHaveBeenCalled();
+    });
+
+    it('reuses a matching active job created by a concurrent tab after acquiring the lock', async () => {
+        txFindFirst.mockResolvedValue({ id: 'existing', status: 'IN_PROGRESS' });
+        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {}))
+            .resolves.toEqual({ id: 'existing', status: 'IN_PROGRESS' });
+        expect(txLock).toHaveBeenCalledTimes(1);
+        expect(txFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: { in: ['PENDING', 'IN_PROGRESS'] } })
+        }));
+        expect(publishJSON).not.toHaveBeenCalled();
+    });
+
+    it('uses different identities for different document formats but ignores transient reuse data', async () => {
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { format: 'ieee830', reuseMetadata: { found: true } });
+        const first = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { format: 'agile-prd' });
+        const different = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { reuseMetadata: { found: false }, format: 'ieee830' });
+        const same = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+        expect(different).not.toBe(first);
+        expect(same).toBe(first);
+    });
+
+    it('normalizes undefined projectId to null in the active-job lookup', async () => {
+        await addAnalysisJob(USER, 'build a file transfer portal', undefined, { format: 'ieee830' });
+        expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ projectId: null, parentId: null })
+        }));
+    });
+
+    it('reuses a matching legacy active row lacking settingsHash, without collapsing mismatched settings', async () => {
+        findMany.mockResolvedValueOnce([{
+            id: 'legacy-different',
+            status: 'IN_PROGRESS',
+            rootId: 'legacy-different',
+            metadata: { promptSettings: { format: 'agile-prd' } }
+        }]);
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { format: 'ieee830' });
+        expect(publishJSON).toHaveBeenCalledTimes(1);
+
+        jest.clearAllMocks();
+        findFirst.mockResolvedValue(null);
+        findMany.mockResolvedValueOnce([{
+            id: 'legacy-match',
+            status: 'PENDING',
+            rootId: 'legacy-match',
+            metadata: { promptSettings: { format: 'ieee830', reuseMetadata: { found: true } } }
+        }]);
+        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, { format: 'ieee830' }))
+            .resolves.toEqual({ id: 'legacy-match', status: 'PENDING' });
+        expect(publishJSON).not.toHaveBeenCalled();
+    });
+
+    it('recomputes settingsHash when resuming with a replacement model so old-model submits do not match it', async () => {
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { modelProvider: 'GEMINI', modelName: 'old-model' });
+        const originalHash = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { modelProvider: 'GEMINI', modelName: 'new-model' });
+        const newModelHash = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+
+        findUnique.mockResolvedValueOnce({
+            id: 'failed-1',
+            userId: USER,
+            status: 'FAILED',
+            inputText: 'build a file transfer portal',
+            projectId: null,
+            parentId: null,
+            rootId: 'failed-1',
+            updatedAt: new Date(),
+            resultQuality: 'NONE',
+            metadata: {
+                inputHash: 'existing-input-hash',
+                settingsHash: originalHash,
+                promptSettings: { modelProvider: 'GEMINI', modelName: 'old-model' },
+                failureReason: 'quota exceeded'
+            }
+        });
+
+        await resumeAnalysisJob(USER, 'failed-1', { modelProvider: 'GEMINI', modelName: 'new-model' });
+
+        expect(analysisUpdate).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: 'PENDING',
+                metadata: expect.objectContaining({
+                    settingsHash: newModelHash,
+                    promptSettings: { modelProvider: 'GEMINI', modelName: 'new-model' }
+                })
+            })
+        }));
+        expect(newModelHash).not.toBe(originalHash);
     });
 
 });

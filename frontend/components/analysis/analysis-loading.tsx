@@ -25,8 +25,10 @@ const isWritingStage = (stage?: string | null) =>
 
 export function phaseIndexFor(stage?: string | null) {
     if (!stage) return 0
-    if (isWritingStage(stage)) return 3
+    if (stage.startsWith("architect")) return 2
+    if (isWritingStage(stage) || stage === "format_draft") return 3
     if (stage.startsWith("reflection")) return 5
+    if (stage === "audit_complete" || stage === "evaluation_complete") return 6
     if (stage === "completed" || stage === "failed") return PHASES.length - 1
     const found = PHASES.findIndex(p => p.key === stage)
     return found === -1 ? 0 : found

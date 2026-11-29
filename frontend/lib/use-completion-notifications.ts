@@ -106,7 +106,15 @@ export function useCompletionNotifications(
         // First pass records where everything already stood. Without this, opening the app
         // with a history of finished runs would fire a notification for each of them.
         if (!seeded.current) {
-            analyses.forEach((a) => previousStatus.current.set(a.id, (a.status || "").toUpperCase()));
+            analyses.forEach((analysis) => {
+                const status = (analysis.status || "").toUpperCase();
+                previousStatus.current.set(analysis.id, status);
+                // A page can be reopened after the user already resumed the job.
+                if (status === "PENDING" || status === "IN_PROGRESS" || status === "QUEUED") {
+                    seen.current.delete(analysis.id);
+                }
+            });
+            persistSeen(seen.current);
             seeded.current = true;
             return;
         }
@@ -118,7 +126,14 @@ export function useCompletionNotifications(
             const before = previousStatus.current.get(analysis.id);
             previousStatus.current.set(analysis.id, status);
 
-            const wasRunning = before === "PENDING" || before === "IN_PROGRESS";
+            const wasRunning = before === "PENDING" || before === "IN_PROGRESS" || before === "QUEUED";
+            const isRunning = status === "PENDING" || status === "IN_PROGRESS" || status === "QUEUED";
+            if (before && TERMINAL.has(before) && isRunning) {
+                // The same analysis ID can be resumed. A new attempt must be allowed
+                // to announce its own terminal outcome, even if it fails again.
+                seen.current.delete(analysis.id);
+                persistSeen(seen.current);
+            }
             if (!wasRunning || !TERMINAL.has(status)) continue;
             if (seen.current.has(analysis.id)) continue;
 
@@ -134,7 +149,11 @@ export function useCompletionNotifications(
         // browser paints — and this is a notification, not something the current frame
         // depends on. Announcing and badging belong together, so both move.
         queueMicrotask(() => {
-            setUnreadIds((prev) => [...prev, ...justFinished.map((a) => a.id)]);
+            setUnreadIds((prev) => {
+                const next = new Set(prev);
+                for (const analysis of justFinished) next.add(analysis.id);
+                return [...next];
+            });
             announceRef.current(justFinished);
         });
         // statusSignature is the real dependency; `analyses` is read through it.

@@ -167,6 +167,8 @@ We use `helmet` to enforce a strict CSP.
 
 - The worker saves each completed architecture section, feature chunk and review step. The production worker uses a 240-second budget inside the 300-second Vercel limit, then dispatches another invocation with the same analysis ID.
 - If a model runs out of quota, wait for the quota to reset or select another model using **Resume**. SRA keeps the last completed checkpoint. A saved partial document can be downloaded from the failure screen.
+- Active submissions with the same brief, project, parent and generation settings reuse the same record. The database serializes concurrent submissions before checking for an existing run. Jobs created before this change lack a settings fingerprint and are not reused; once they finish, new submissions use the new identity.
+- If the queue rejects a submission after its record is created, the response returns the saved failed record ID. The analysis page can open that record and offer Resume.
 - QStash sends a signed POST to `/api/worker/reconcile` on the existing schedule. Empty scheduled requests must be verified as empty. The sweep marks active records with no update for 30 minutes as failed and eligible to resume. When diagnosing an interruption, look for `Worker yielded to continuation`, `Developer feature chunk started`, and `Reconciliation sweep complete` in the backend logs.
 - Exercise checkpoint recovery locally with `pnpm --dir backend test --runInBand analysis_recovery_eval`. The eval simulates multiple invocation lengths and checks that every requested feature appears exactly once.
 

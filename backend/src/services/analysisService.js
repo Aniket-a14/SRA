@@ -203,7 +203,11 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         providerConfig = {
             provider, apiKey, modelName, inputTokenLimit, outputTokenLimit, userId,
             allowModelFallback: settings?.allowModelFallback === true,
-            fallbackModels: settings?.fallbackModels
+            fallbackModels: settings?.fallbackModels,
+            onModelFallback: ({ provider: nextProvider, modelName: nextModel, agent }) =>
+                emitProgress('model_fallback', `Using ${nextModel} for ${agent} after the selected model became unavailable.`, {
+                    modelProvider: nextProvider, modelName: nextModel, fallback: true
+                })
         };
 
         // Provider-aware cooldown: the sleeps below exist only to respect Gemini free-tier
