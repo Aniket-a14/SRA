@@ -10,6 +10,7 @@ import dotenv from 'dotenv';
 dotenv.config({ quiet: true });
 
 import { CLI_VERSION } from '../src/lib/version.js';
+import { SUPPORTED_PROVIDER_LIST } from '../src/lib/providers.js';
 import { init } from '../src/commands/init.js';
 import { sync } from '../src/commands/sync.js';
 import { check } from '../src/commands/check.js';
@@ -18,6 +19,8 @@ import { push } from '../src/commands/push.js';
 import { doctor } from '../src/commands/doctor.js';
 import { review } from '../src/commands/review.js';
 import { analyze } from '../src/commands/analyze.js';
+import { resume } from '../src/commands/resume.js';
+import { providers } from '../src/commands/providers.js';
 import { status } from '../src/commands/status.js';
 import { list, projects } from '../src/commands/list.js';
 import { formats } from '../src/commands/formats.js';
@@ -48,14 +51,25 @@ program
     .description('Start an analysis from a file (or stdin) and wait for the spec')
     .option('-f, --format <id>', 'output format (see `sra formats`)')
     .option('-p, --project <id>', 'attach the analysis to a project')
-    .option('--provider <name>', 'gemini | openai | claude | grok | groq')
+    .option('--provider <name>', SUPPORTED_PROVIDER_LIST)
     .option('--model <name>', 'model id to run on (must belong to your key)')
+    .option('--fallback <specs...>', 'ordered fallback <provider>:<model> pairs on rate/quota failure')
     .option('--profile <name>', 'generation persona')
     .option('--depth <n>', 'detail level, 1-5')
     .option('--strictness <n>', 'quality strictness, 1-5')
     .option('--no-wait', 'queue and exit instead of following the run')
     .option('--json', 'machine-readable output')
     .action(analyze);
+
+program
+    .command('resume')
+    .description('Resume a failed or paused analysis from its saved checkpoint')
+    .option('-a, --analysis <id>', 'resume a specific analysis')
+    .option('--provider <name>', `switch provider (${SUPPORTED_PROVIDER_LIST})`)
+    .option('--model <name>', 'model id on the selected provider')
+    .option('--no-wait', 'queue and exit instead of following the run')
+    .option('--json', 'machine-readable output')
+    .action(resume);
 
 program
     .command('reverse')
@@ -66,8 +80,9 @@ program
     .option('-n, --notes <text>', 'context the code cannot convey (audience, domain, goals)')
     .option('-y, --yes', 'skip the confirmation prompt')
     .option('--dry-run', 'write the digest locally without calling the platform')
-    .option('--provider <name>', 'gemini | openai | claude | grok | groq')
+    .option('--provider <name>', SUPPORTED_PROVIDER_LIST)
     .option('--model <name>', 'model id to run on (must belong to your key)')
+    .option('--fallback <specs...>', 'ordered fallback <provider>:<model> pairs on rate/quota failure')
     .option('--no-wait', 'queue and exit instead of following the run')
     .option('--json', 'machine-readable output')
     .action(reverse);
@@ -109,6 +124,13 @@ program
     .option('-w, --watch', 'stream pipeline progress until the run finishes')
     .option('--json', 'machine-readable output')
     .action(status);
+
+program
+    .command('providers')
+    .alias('models')
+    .description('List configured BYOK provider keys, discovered models, and live quotas')
+    .option('--json', 'machine-readable output')
+    .action(providers);
 
 program
     .command('list')

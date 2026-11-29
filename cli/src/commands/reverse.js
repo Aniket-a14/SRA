@@ -8,6 +8,7 @@ import { configManager } from '../config/config-manager.js';
 import { scanCodebase, buildDigest, findEvidence } from '../lib/scanner.js';
 import { followAnalysis, describeStage } from '../lib/progress.js';
 import { fetchFormats, DEFAULT_FORMAT_ID } from '../lib/formats.js';
+import { buildGenerationSettings } from '../lib/providers.js';
 import { sync } from './sync.js';
 import { readSpec, writeSpec } from '../lib/spec.js';
 
@@ -82,11 +83,21 @@ export async function reverse(options = {}) {
         }
     }
 
-    logger.startSpinner('Queueing analysis...');
+    let settings;
+    try {
+        settings = buildGenerationSettings({
+            format,
+            provider: options.provider,
+            model: options.model,
+            fallback: options.fallback
+        }, { defaultProfile: 'technical' });
+    } catch (error) {
+        logger.error('Invalid generation options', error.message);
+        process.exitCode = 1;
+        return;
+    }
 
-    const settings = { format, profile: 'technical' };
-    if (options.provider) settings.modelProvider = options.provider;
-    if (options.model) settings.modelName = options.model;
+    logger.startSpinner('Queueing analysis...');
 
     let job;
     try {
@@ -132,7 +143,7 @@ export async function reverse(options = {}) {
     if (outcome.status !== 'COMPLETED') {
         logger.stopSpinner(false, `Analysis ${outcome.status.toLowerCase()}.`);
         if (outcome.status === 'FAILED') {
-            logger.info(`Checkpoints are kept — resume it from the web app, or re-run once the cause is fixed.`);
+            logger.info(`Checkpoints are kept — run ${chalk.bold('sra resume')} (or ${chalk.bold('sra resume --provider <name> --model <id>')}) to continue.`);
         }
         process.exitCode = 1;
         return;
@@ -140,7 +151,7 @@ export async function reverse(options = {}) {
 
     logger.stopSpinner(true, 'Specification generated.');
 
-    const spec = await sync({ analysis: analysisId, json: false });
+    const spec = await sync({ analysis: analysisId, json: options.json, emitJson: false });
     if (!spec) return;
 
     const linked = await linkEvidence(scan, cwd);

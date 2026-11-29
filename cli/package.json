@@ -1,7 +1,7 @@
 {
     "name": "@sra-srs/sra-cli",
-    "version": "4.2.2",
-    "description": "CLI tool to synchronize, trace, and verify IEEE-830 software requirements locally with SRA.",
+    "version": "4.3.0",
+    "description": "CLI tool to generate, synchronize, trace, and verify multi-format (IEEE 830, ISO 29148, Volere, Agile PRD) software requirements locally with SRA.",
     "main": "bin/sra.js",
     "type": "module",
     "bin": {
@@ -34,19 +34,19 @@
         "url": "git+https://github.com/Aniket-a14/SRA.git"
     },
     "dependencies": {
-        "axios": "^1.20.0",
+        "axios": "^1.21.1",
         "chalk": "^6.0.1",
-        "commander": "^15.0.0",
-        "dotenv": "^18.0.9",
-        "figlet": "^1.12.0",
-        "inquirer": "^14.2.4",
-        "ora": "^9.4.1"
+        "commander": "^15.1.0",
+        "dotenv": "^18.0.10",
+        "figlet": "^1.13.0",
+        "inquirer": "^14.3.1",
+        "ora": "^10.0.0"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "cross-env": "^10.1.0",
-        "eslint": "^10.13.0",
-        "globals": "^17.13.0",
+        "eslint": "^10.16.0",
+        "globals": "^17.14.0",
         "jest": "^30.5.2"
     }
 }

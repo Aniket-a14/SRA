@@ -10,7 +10,7 @@ import { extractFeatures, mergeLocalState, readSpec, writeSpec, SPEC_FILE } from
  * @param {{ analysis?: string, json?: boolean }} [options]
  */
 export async function sync(options = {}) {
-    logger.setJsonMode(options.json);
+    if (options.json !== undefined) logger.setJsonMode(options.json);
     logger.info('Syncing specification from remote...');
 
     const config = await configManager.load();
@@ -98,7 +98,7 @@ export async function sync(options = {}) {
         logger.warn('This analysis finished with a PARTIAL result — some sections were skipped upstream.');
     }
 
-    if (options.json) {
+    if (options.json && options.emitJson !== false) {
         logger.json({ analysisId: spec.analysisId, formatId, version: spec.version, features: spec.features.length });
     }
 

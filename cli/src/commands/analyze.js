@@ -5,6 +5,7 @@ import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
 import { fetchFormats, DEFAULT_FORMAT_ID } from '../lib/formats.js';
 import { followAnalysis, describeStage } from '../lib/progress.js';
+import { buildGenerationSettings } from '../lib/providers.js';
 import { sync } from './sync.js';
 
 const MAX_INPUT_CHARS = 50000;
@@ -62,12 +63,22 @@ export async function analyze(source, options = {}) {
         format = defaultFormatId || DEFAULT_FORMAT_ID;
     }
 
-    const settings = { format };
-    if (options.profile) settings.profile = options.profile;
-    if (options.provider) settings.modelProvider = options.provider;
-    if (options.model) settings.modelName = options.model;
-    if (options.depth) settings.depth = Number(options.depth);
-    if (options.strictness) settings.strictness = Number(options.strictness);
+    let settings;
+    try {
+        settings = buildGenerationSettings({
+            format,
+            profile: options.profile,
+            provider: options.provider,
+            model: options.model,
+            depth: options.depth,
+            strictness: options.strictness,
+            fallback: options.fallback
+        });
+    } catch (error) {
+        logger.error('Invalid generation options', error.message);
+        process.exitCode = 1;
+        return;
+    }
 
     logger.startSpinner(`Queueing analysis (${format})...`);
 
@@ -116,12 +127,15 @@ export async function analyze(source, options = {}) {
 
     if (outcome.status !== 'COMPLETED') {
         logger.stopSpinner(false, `Analysis ${outcome.status.toLowerCase()}.`);
+        if (outcome.status === 'FAILED') {
+            logger.info(`Checkpoints are kept — run ${chalk.bold('sra resume')} (or ${chalk.bold('sra resume --provider <name> --model <id>')}) to continue.`);
+        }
         process.exitCode = 1;
         return;
     }
 
     logger.stopSpinner(true, 'Specification generated.');
-    const spec = await sync({ analysis: analysisId });
+    const spec = await sync({ analysis: analysisId, json: options.json, emitJson: false });
 
     if (options.json && spec) {
         logger.json({ analysisId, formatId: spec.formatId, version: spec.version, features: spec.features.length });

@@ -68,12 +68,14 @@ sra reverse --notes "Internal billing tool for the finance team."
 |---|---|
 | `sra init` | Links the folder to an analysis; writes `sra.config.json` and syncs. |
 | `sra analyze [source]` | Starts an analysis from a file or stdin and follows it to completion. |
+| `sra resume` | Resumes a failed or paused analysis from its checkpoint, optionally switching models. |
 | `sra reverse` | Generates a specification from the codebase in this directory. |
 | `sra sync` | Pulls the latest document into `sra.spec.json`. |
 | `sra check` | Verifies requirements trace to files in the working tree. |
 | `sra review` | Steps through requirements and records a human decision on each. |
 | `sra push` | Publishes verification results and review decisions. |
 | `sra status` | Shows the linked analysis; `--watch` follows a running one. |
+| `sra providers` | Lists configured BYOK provider keys, discovered models, and live quota. |
 | `sra list` / `sra projects` | Lists analyses / projects on the account. |
 | `sra formats` | Shows the specification formats the platform can generate. |
 | `sra doctor` | Diagnoses setup, credentials, connectivity and provider keys. |
@@ -81,15 +83,21 @@ sra reverse --notes "Internal billing tool for the finance team."
 Every read-only command accepts `--json` for scripting; in that mode stdout carries the payload
 and nothing else. Add `--verbose` (or set `DEBUG`) for request-level tracing.
 
-### `sra analyze [source]`
+### `sra analyze [source]` & `sra resume`
 
 Reads a file, or stdin when passed `-` or piped to. Queues the analysis, then streams the
 pipeline's real stages — product owner, RAG retrieval, architect, drafting, review — over the
 platform's SSE channel, falling back to polling when live progress is unavailable. On success
 it syncs the result automatically.
 
+Supports all 5 BYOK providers (`gemini`, `openai`, `claude`, `grok`, `groq`), non-Gemini
+required `--model`, and ordered cross-provider fallback via `--fallback`:
+
 ```bash
+sra providers                                                    # inspect keys, models & quotas
 sra analyze spec.md --format volere --provider openai --model gpt-4o
+sra analyze spec.md --provider groq --model openai/gpt-oss-120b --fallback groq:openai/gpt-oss-20b
+sra resume --provider gemini --model gemini-3.5-flash            # switch model from saved checkpoint
 cat notes.txt | sra analyze - --no-wait
 ```
 

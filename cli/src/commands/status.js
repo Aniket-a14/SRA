@@ -43,6 +43,7 @@ export async function status(options = {}) {
         return;
     }
 
+    const promptSettings = analysis.metadata?.promptSettings;
     const summary = {
         analysisId: analysis.id,
         title: analysis.title,
@@ -51,10 +52,13 @@ export async function status(options = {}) {
         version: analysis.version,
         formatId: analysis.resultJson?.formatId || null,
         projectId: analysis.projectId,
+        modelProvider: promptSettings?.modelProvider || null,
+        modelName: promptSettings?.modelName || null,
         isFinalized: Boolean(analysis.isFinalized),
         updatedAt: analysis.updatedAt
     };
 
+    const modelLabel = [summary.modelProvider, summary.modelName].filter(Boolean).join(':');
     logger.raw('');
     logger.table([
         ['Analysis', summary.analysisId],
@@ -63,6 +67,7 @@ export async function status(options = {}) {
         ['Result quality', summary.resultQuality || '—'],
         ['Version', `v${summary.version}`],
         ['Format', summary.formatId || '—'],
+        ...(modelLabel ? [['Model', modelLabel]] : []),
         ['Finalized', summary.isFinalized ? 'yes' : 'no'],
         ['Last updated', summary.updatedAt ? new Date(summary.updatedAt).toLocaleString() : '—']
     ]);
@@ -74,7 +79,7 @@ export async function status(options = {}) {
         logger.warn('Finished with a PARTIAL result — some sections were skipped upstream.');
     }
     if (summary.status === 'FAILED') {
-        logger.warn('The run failed. Checkpoints are kept — it can be resumed from the web app.');
+        logger.warn(`The run failed. Checkpoints are kept — run ${chalk.bold('sra resume')} (or ${chalk.bold('sra resume --provider <name> --model <id>')}) to continue.`);
     }
 
     if (!options.watch) {
@@ -95,7 +100,7 @@ export async function status(options = {}) {
 
     if (outcome.status === 'COMPLETED') {
         logger.stopSpinner(true, 'Analysis complete.');
-        await sync({ analysis: analysisId });
+        await sync({ analysis: analysisId, json: options.json, emitJson: false });
     } else {
         logger.stopSpinner(false, `Analysis ${outcome.status.toLowerCase()}.`);
         process.exitCode = 1;

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { configManager } from '../config/config-manager.js';
 import { logger } from '../utils/logger.js';
+import { CLI_VERSION } from '../lib/version.js';
 
 const DEFAULT_TRUSTED_HOSTS = [
     'sra-backend-six.vercel.app',
@@ -51,6 +52,10 @@ export function describeError(error) {
     // never says what to do about it. The fix is always the same, so name it.
     if (error?.response?.status === 401) {
         return 'Unauthorized — SRA_API_KEY is missing, expired or revoked. Generate a new key in the web app under Settings.';
+    }
+    if (error?.response?.status === 413) {
+        const detail = typeof data === 'object' ? (data?.message || data?.error) : null;
+        return detail || 'Payload or token-per-minute limit exceeded — pick a model with a higher limit or shorten the input.';
     }
     if (error?.response?.status === 429) {
         return 'Rate limited — the platform asked the CLI to slow down. Retry in a moment.';
@@ -110,7 +115,7 @@ class ApiClient {
             timeout: DEFAULT_TIMEOUT_MS,
             headers: {
                 'Content-Type': 'application/json',
-                'User-Agent': 'SRA-CLI/Enterprise'
+                'User-Agent': `SRA-CLI/${CLI_VERSION}`
             }
         });
 
