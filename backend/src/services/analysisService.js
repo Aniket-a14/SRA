@@ -110,8 +110,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
     // Section-level progress for the SSE stream endpoint (GET /api/analysis/:id/stream) —
     // best-effort only, never lets a broadcast failure affect the actual pipeline run.
+    let runDispatchId;
     const emitProgress = (stage, message, extra = {}) => {
-        publishProgress(analysisId, { stage, message, ...extra }).catch(() => {});
+        publishProgress(analysisId, { stage, message, ...extra, ...(extra.terminal && { dispatchId: runDispatchId ?? null }) }).catch(() => {});
     };
 
     // RESUME SUPPORT — load any checkpoint a prior failed run left behind so the expensive
@@ -121,17 +122,21 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     let persistedMeta = {};
     let checkpoint = {};
     let lastSavedStage;
+    let madeProgress = false;
     if (analysisId) {
         try {
             const existingRow = await prisma.analysis.findUnique({ where: { id: analysisId }, select: { metadata: true } });
             persistedMeta = existingRow?.metadata || {};
             checkpoint = persistedMeta.checkpoint || {};
+            runDispatchId = persistedMeta.workerDispatchId;
         } catch (e) {
             if (budget) throw e;
             logger.warn({ msg: 'Could not load checkpoint (starting fresh)', error: e.message, analysisId });
         }
     }
     const isResume = Object.keys(checkpoint).length > 0;
+    lastSavedStage = persistedMeta.checkpointStage ?? (isResume ? 'checkpoint_resume' : undefined);
+    const canRetryWithoutProgress = !persistedMeta.checkpointRetryUsed;
     if (isResume) logger.info({ msg: '[Resume] Continuing analysis from checkpoint', analysisId, stages: Object.keys(checkpoint) });
     srsDraft = structuredClone(checkpoint.srsDraft ?? null);
 
@@ -139,9 +144,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         if (!analysisId) return;
         const next = { ...checkpoint, ...patch };
         const durable = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
-        await prisma.analysis.update({ where: { id: analysisId }, data: { metadata: { ...persistedMeta, checkpoint: durable } } });
+        const savedStage = stage || lastSavedStage;
+        const nextMeta = { ...persistedMeta, checkpointStage: savedStage, checkpointRetryUsed: false };
+        await prisma.analysis.update({ where: { id: analysisId }, data: { metadata: { ...nextMeta, checkpoint: durable } } });
+        persistedMeta = nextMeta;
         checkpoint = structuredClone(durable);
-        lastSavedStage = stage || lastSavedStage;
+        lastSavedStage = savedStage;
+        madeProgress = true;
         logger.debug({ msg: 'Analysis checkpoint saved', analysisId, stage });
     };
 
@@ -172,9 +181,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     };
 
     const beforeModelSection = () => {
-        // A fresh invocation must attempt work even if setup consumed most of its budget.
-        // The provider deadline will stop it if it cannot make any new progress.
-        if (budget && lastSavedStage) budget.assertBudgetFor(lastSavedStage, STAGE_COST_MS.model_section);
+        if (!budget || !lastSavedStage) return;
+        if (madeProgress || canRetryWithoutProgress) {
+            budget.assertBudgetFor(lastSavedStage, STAGE_COST_MS.model_section);
+        }
+        // A retry that already spent its allowance must attempt the remaining work.
+        // The provider timer stops it if it runs out of time again.
     };
 
     try {
@@ -299,6 +311,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             }, 'architect');
         }
 
+        const repairAndCheckpointDiagrams = () => validateAndAutoRepairDiagrams(
+            srsDraft, { ...settings, ...asAiSettings(providerConfig) }, {
+                completed: checkpoint.diagramRepairCompleted,
+                onCompleted: completed => checkpointAndYield({ srsDraft, diagramRepairCompleted: completed }, 'diagram_repair')
+            }
+        );
+
         // 3. Developer: Write initial draft.
         // IEEE-830 uses the legacy sectional path + full surgical reflection loop. Other formats
         // use the descriptor-driven generator (schema-constrained to the chosen format), with an
@@ -330,9 +349,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             if (!checkpoint.diagramsRepaired) {
                 logger.info("--> Service: Pre-Audit Diagram Repair");
                 emitProgress('diagram_repair', 'Validating and auto-repairing diagrams...');
-                await validateAndAutoRepairDiagrams(srsDraft, { ...settings, ...asAiSettings(providerConfig) });
+                await repairAndCheckpointDiagrams();
                 await checkpointAndYieldBefore(
-                    { srsDraft, diagramsRepaired: true }, 'diagram_repair', STAGE_COST_MS.reflection_pass
+                    { srsDraft, diagramsRepaired: true, diagramRepairCompleted: undefined }, 'diagram_repair', STAGE_COST_MS.reflection_pass
                 );
             }
 
@@ -388,9 +407,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 if (!checkpoint.diagramsRepaired) {
                     logger.info("--> Service: Pre-Audit Diagram Repair (format)");
                     emitProgress('diagram_repair', 'Validating and auto-repairing diagrams...');
-                    await validateAndAutoRepairDiagrams(srsDraft, { ...settings, ...asAiSettings(providerConfig) });
+                    await repairAndCheckpointDiagrams();
                     await checkpointAndYieldBefore(
-                        { srsDraft, diagramsRepaired: true }, 'diagram_repair', STAGE_COST_MS.reflection_pass
+                        { srsDraft, diagramsRepaired: true, diagramRepairCompleted: undefined }, 'diagram_repair', STAGE_COST_MS.reflection_pass
                     );
                 }
                 finalIndustryAudit = checkpoint.auditDone || await auditFormatDoc({
@@ -472,16 +491,23 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             throw new Error(response.error || "AI Analysis execution failed to return valid SRS");
         }
     } catch (caught) {
-        const error = caught?.invocationDeadline && lastSavedStage ? new PipelinePausedError(lastSavedStage) : caught;
-        // A budget yield is not a failure — the checkpoint is durable and the worker is
-        // about to continue the run in a fresh invocation. It must escape before the
-        // handling below, which would otherwise mark a half-finished run FAILED or, worse,
-        // hit the failsafe and persist the partial draft as a COMPLETED analysis.
-        if (error?.paused) {
-            logger.info({ msg: '[Pipeline] Yielding to a new invocation', analysisId, stage: error.stage });
-            emitProgress(error.stage, 'Continuing in a new worker invocation...', { paused: true });
-            throw error;
+        const budgetStopped = caught?.paused || caught?.invocationDeadline;
+        if (budgetStopped && isResume && !madeProgress && canRetryWithoutProgress) {
+            // Allow one fresh invocation at this exact checkpoint, then require a new
+            // durable write before another retry. Manual resumes reset the allowance.
+            persistedMeta = { ...persistedMeta, checkpointRetryUsed: true };
+            await prisma.analysis.update({
+                where: { id: analysisId },
+                data: { metadata: { ...persistedMeta, checkpoint } }
+            });
         }
+        if (budgetStopped && (madeProgress || (isResume && canRetryWithoutProgress))) {
+            const pause = caught.paused ? caught : new PipelinePausedError(lastSavedStage);
+            logger.info({ msg: '[Pipeline] Yielding to a new invocation', analysisId, stage: pause.stage, madeProgress });
+            emitProgress(pause.stage, 'Continuing in a new worker invocation...', { paused: true });
+            throw pause;
+        }
+        const error = caught?.paused ? new Error('AI Request Timeout', { cause: caught }) : caught;
 
         logger.error({ msg: "AI Analysis execution failed", error: error.message, stack: error.stack });
 
@@ -602,6 +628,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     analysisMeta = fallbackMeta;
                     return;
                 } catch (handoffError) {
+                    if (handoffError.preparedDispatchId) throw handoffError;
                     // Continue through the normal failure persistence below. The row must
                     // not remain IN_PROGRESS when the handoff itself could not be queued.
                     logger.error({
@@ -616,8 +643,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // Keep the same analysis and its last durable checkpoint. A draft remains
         // viewable, but a failed audit or evaluation still needs a resume.
         if (analysisId) {
+            const failedDraft = checkpoint.srsDraft ?? null;
             const resumable = true;
-            const resultQuality = srsDraft ? 'PARTIAL' : 'NONE';
+            const resultQuality = failedDraft ? 'PARTIAL' : 'NONE';
             const userFriendlyError = fallbackChainExhausted
                 ? 'Every approved fallback model was unavailable or out of quota. Add another approved model and resume.'
                 : failureReason;
@@ -626,9 +654,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 data: {
                     status: 'FAILED',
                     resultQuality,
-                    title: srsDraft?.projectTitle || 'Analysis failed',
-                    ...(srsDraft && {
-                        resultJson: { ...srsDraft, formatId: spec.id, formatName: spec.name }
+                    title: failedDraft?.projectTitle || 'Analysis failed',
+                    ...(failedDraft && {
+                        resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
                     }),
                     metadata: {
                         ...persistedMeta,
@@ -640,8 +668,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         userFriendlyError,
                         failureCode: failure.code,
                         retryable: failure.retryable,
-                        isPartial: Boolean(srsDraft),
-                        ...(srsDraft && { diagramSummary: summarizeGeneratedDiagrams(srsDraft) })
+                        isPartial: Boolean(failedDraft),
+                        ...(failedDraft && { diagramSummary: summarizeGeneratedDiagrams(failedDraft) })
                     }
                 }
             });
@@ -650,7 +678,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 terminal: true, status: 'FAILED', resultQuality, resumable,
                 failureCode: failure.code, retryable: failure.retryable
             });
-            if (srsDraft) return;
+            if (failedDraft) return;
         }
         throw new Error(failureReason, { cause: caught });
     }
@@ -744,7 +772,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             checkpoint: _checkpoint, failureReason: _failureReason, userFriendlyError: _userFriendlyError,
             failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage, resumable: _resumable,
             isPartial: _partial, diagramSummary: _diagramSummary,
-            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...existingMeta
+            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed,
+            checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed, ...existingMeta
         } = existing.metadata || {};
 
         const result = await tx.analysis.update({

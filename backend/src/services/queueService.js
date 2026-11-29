@@ -102,6 +102,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // 1. Create the Analysis record immediately with PENDING status
     let finalRootId = rootId;
     const newId = crypto.randomUUID();
+    const initialDispatchId = crypto.randomUUID();
 
     await prisma.$transaction(async (tx) => {
         if (!finalRootId) {
@@ -123,7 +124,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                         trigger: 'initial',
                         source: 'ai',
                         promptSettings: settings,
-                        inputHash
+                        inputHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
                     }
                 }
             });
@@ -145,7 +146,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 trigger: 'initial',
                 source: 'ai',
                 promptSettings: settings,
-                inputHash // Store hash for idempotency lookup
+                inputHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
             }
         }));
     });
@@ -158,6 +159,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     await invalidateUserAnalysesCache(userId);
 
     const payload = {
+        dispatchId: initialDispatchId,
         analysisId: newId, // Pass the ID we just created
         userId,
         text,
@@ -180,7 +182,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
             } catch (error) {
                 log.error({ msg: "MOCK_QSTASH: Local job failed", error: error.message, stack: error.stack });
                 const row = await prisma.analysis.findUnique({ where: { id: newId } }).catch(() => null);
-                if (row?.status === 'PENDING') await failInterruptedJob(row, HANDOFF_FAILED).catch(() => {});
+                if (row && row.metadata?.workerDispatchId === initialDispatchId && ['PENDING', 'IN_PROGRESS'].includes(row.status)) await failInterruptedJob(row, row.status === 'PENDING' ? HANDOFF_FAILED : 'The local analysis worker stopped. Resume the analysis to continue.').catch(() => {});
             }
         })();
 
@@ -202,7 +204,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         log.error({ msg: "Failed to send job to QStash", error: error.message, analysisId: newId });
         const queued = await prisma.analysis.findUnique({ where: { id: newId } });
         // A late publish error cannot fail work that QStash already delivered.
-        if (queued?.status === 'PENDING') {
+        if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === initialDispatchId && !queued.metadata?.workerDispatchClaimed) {
             const failed = await failInterruptedJob(queued, 'Could not queue this analysis. Resume to try again.');
             if (!failed) {
                 const current = await prisma.analysis.findUnique({ where: { id: newId } });
@@ -264,22 +266,27 @@ export const enqueueContinuation = async (payload, stage) => {
             retries: 3
         }), 15000));
     } catch (error) {
-        const queued = await prisma.analysis.findUnique({ where: { id: row.id } });
-        if (queued?.status === 'FAILED') return { continued: false, failed: true };
-        if (queued && (queued.metadata?.workerDispatchId !== dispatchId || queued.metadata.workerDispatchClaimed)) {
-            // The publish response can be lost after QStash already delivered the job.
-            return { continued: true };
-        }
-        if (queued?.status === 'IN_PROGRESS') {
-            const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
-            if (failed) return { continued: false, failed: true };
-            const current = await prisma.analysis.findUnique({ where: { id: row.id } });
-            if (current?.status === 'FAILED') return { continued: false, failed: true };
-            if (current && (current.metadata?.workerDispatchId !== dispatchId || current.metadata.workerDispatchClaimed)) {
+        try {
+            const queued = await prisma.analysis.findUnique({ where: { id: row.id } });
+            if (queued?.status === 'FAILED') return { continued: false, failed: true };
+            if (queued && (queued.metadata?.workerDispatchId !== dispatchId || queued.metadata.workerDispatchClaimed)) {
                 return { continued: true };
             }
+            if (queued?.status === 'IN_PROGRESS') {
+                const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
+                if (failed) return { continued: false, failed: true };
+                const current = await prisma.analysis.findUnique({ where: { id: row.id } });
+                if (current?.status === 'FAILED') return { continued: false, failed: true };
+                if (current && (current.metadata?.workerDispatchId !== dispatchId || current.metadata.workerDispatchClaimed)) {
+                    return { continued: true };
+                }
+            }
+            throw error;
+        } catch (recoveryError) {
+            const tagged = new Error('Could not resolve continuation handoff', { cause: recoveryError });
+            tagged.preparedDispatchId = dispatchId;
+            throw tagged;
         }
-        throw error;
     }
 
     log.info({ msg: "Analysis continuation queued", analysisId: payload.analysisId, stage, jobId: result.messageId });
@@ -358,7 +365,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         data: {
             status: 'PENDING',
             title: 'Resuming analysis…',
-            metadata: { ...resumeMeta, promptSettings: settings, workerDispatchId: dispatchId, workerDispatchClaimed: false }
+            metadata: { ...resumeMeta, checkpointRetryUsed: false, promptSettings: settings, workerDispatchId: dispatchId, workerDispatchClaimed: false }
         }
     });
     if (!count) throw Object.assign(new Error('Analysis state changed. Refresh and try again.'), { statusCode: 409 });

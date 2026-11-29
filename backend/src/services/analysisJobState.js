@@ -47,7 +47,7 @@ export async function failInterruptedJob(row, message) {
     if (count) {
         await Promise.all([
             invalidateAnalysisList(row.userId),
-            publishProgress(row.id, { stage: 'failed', terminal: true, status: 'FAILED', resultQuality, resumable, message })
+            publishProgress(row.id, { stage: 'failed', terminal: true, status: 'FAILED', resultQuality, resumable, message, dispatchId: metadata.workerDispatchId ?? null })
         ]);
     }
     return count;

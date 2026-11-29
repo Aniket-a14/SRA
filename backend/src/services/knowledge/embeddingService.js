@@ -1,4 +1,4 @@
-import { withProviderDeadline, waitForProviderRetry } from '../../utils/providerDeadline.js';
+import { withProviderDeadline, waitForProviderRetry, PROVIDER_TIMEOUT } from '../../utils/providerDeadline.js';
 import { genAI } from "../../config/gemini.js";
 import { getEmbeddingModel, getEmbeddingDimensions } from "../../config/models.js";
 import { getRedisClient } from "../../config/redis.js";
@@ -66,7 +66,7 @@ export async function embedText(text, retries = 3, initialDelay = 2000) {
         } catch (error) {
             if (error.invocationDeadline) throw error;
             attempt++;
-            const isRetryable = error.message?.includes("fetch failed") || error.message?.includes("ECONNREFUSED") || error.message?.includes("ETIMEDOUT") || error.message?.includes("UND_ERR_CONNECT_TIMEOUT") || error.message?.includes("429") || error.message?.includes("503");
+            const isRetryable = error.code === PROVIDER_TIMEOUT || error.message?.includes("fetch failed") || error.message?.includes("ECONNREFUSED") || error.message?.includes("ETIMEDOUT") || error.message?.includes("UND_ERR_CONNECT_TIMEOUT") || error.message?.includes("429") || error.message?.includes("503");
 
             if (isRetryable && attempt < retries) {
                 logger.warn({ msg: `[Embedding Service] Retryable error. Retrying in ${delay}ms...`, error: error.message, attempt, retries });

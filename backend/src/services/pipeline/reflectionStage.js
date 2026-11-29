@@ -222,6 +222,11 @@ export async function runReflectionLoop({
 
         if ((isApproved || isExceptional) && isHighQuality) {
             logger.info(`    [OK] Quality threshold met${isExceptional && !isApproved ? " (Exceptional Score Override)" : ""}. Exiting reflection loop.`);
+            if (bestScore > 0) {
+                srsDraft = bestDraft;
+                allFeatures = bestFeatures;
+                finalIndustryAudit = bestAudit;
+            }
             await onPassComplete?.({ loopCount, finalIndustryAudit, srsDraft, allFeatures, done: true });
             break;
         }

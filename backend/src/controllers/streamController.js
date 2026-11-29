@@ -4,6 +4,7 @@ import { failureDetails } from '../services/analysisJobState.js';
 import { progressChannel } from '../services/progressService.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import logger from '../config/logger.js';
+import prisma from '../config/prisma.js';
 
 export const streamAnalysisProgress = async (req, res, next) => {
     const { id } = req.params;
@@ -59,11 +60,25 @@ export const streamAnalysisProgress = async (req, res, next) => {
     };
 
     subscriber.on('message', async (_channel, message) => {
-        await sse.writeEvent(message);
         try {
-            if (JSON.parse(message).terminal) cleanup();
-        } catch {
-            // malformed payload — ignore, connection stays open for the next event
+            const event = JSON.parse(message);
+            if (event.terminal && event.status) {
+                const current = await prisma.analysis.findFirst({
+                    where: { id, userId: req.user.userId },
+                    select: { status: true, metadata: true }
+                });
+                if (!current || current.status !== event.status) return;
+                if (event.status === 'FAILED' &&
+                    (current.metadata?.workerDispatchId ?? null) !== (event.dispatchId ?? null)) return;
+                delete event.dispatchId;
+                await sse.writeEvent(event);
+                cleanup();
+                return;
+            }
+            await sse.writeEvent(event);
+            if (event.terminal) cleanup();
+        } catch (error) {
+            logger.warn({ msg: 'Could not verify progress event', error: error.message, analysisId: id });
         }
     });
 

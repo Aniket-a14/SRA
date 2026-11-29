@@ -72,16 +72,13 @@ export const pruneAuditLog = async () => {
 };
 
 export const runReconciliation = async () => {
-    // Sequential rather than parallel for the deletion purge: it runs multi-statement
-    // transactions across most tables in the schema, and racing it against the other sweeps
-    // buys nothing on a job that runs every 15 minutes.
+    // Run retention work first. A slow batch of stale workers must not postpone it.
+    const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
+    const auditPruned = await pruneAuditLog();
     const [failedCount, prunedCount] = await Promise.all([
         reconcileStaleInProgress(),
         pruneOrphanedDrafts()
     ]);
-
-    const auditPruned = await pruneAuditLog();
-    const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
 
     return { failedCount, prunedCount, auditPruned, deletionsDue, accountsPurged };
 };

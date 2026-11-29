@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const workerBudget = new AsyncLocalStorage();
 const WORKER_ATTEMPT_MS = 120000;
+export const PROVIDER_TIMEOUT = 'PROVIDER_TIMEOUT';
 
 export const withWorkerBudget = (budget, work) => workerBudget.run(budget, work);
 
@@ -12,6 +13,7 @@ export async function withProviderDeadline(work, timeoutMs = 360000) {
     const remaining = budget?.remainingMs() ?? Infinity;
     const attemptMs = Math.min(timeoutMs, budget ? WORKER_ATTEMPT_MS : Infinity);
     const error = Object.assign(new Error('AI Request Timeout'), {
+        code: PROVIDER_TIMEOUT,
         invocationDeadline: remaining <= attemptMs
     });
     if (remaining <= 0) throw error;
@@ -33,7 +35,7 @@ export async function withProviderDeadline(work, timeoutMs = 360000) {
 export async function waitForProviderRetry(ms) {
     const remaining = workerBudget.getStore()?.remainingMs() ?? Infinity;
     if (remaining <= ms) {
-        throw Object.assign(new Error('AI Request Timeout'), { invocationDeadline: true });
+        throw Object.assign(new Error('AI Request Timeout'), { code: PROVIDER_TIMEOUT, invocationDeadline: true });
     }
     await sleep(ms);
 }

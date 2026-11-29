@@ -87,3 +87,10 @@ describe('wrapped generation failures', () => {
         expect(failure.message).not.toContain('private diagnostic');
     });
 });
+
+it('uses the provider status instead of incidental numbers in its message', () => {
+    const outage = Object.assign(new Error('Service unavailable for model build 401'), { status: 503 });
+    expect(sanitizeError(new Error('wrapped', { cause: outage })).statusCode).toBe(503);
+    const auth = Object.assign(new Error('Provider 503'), { status: 401 });
+    expect(sanitizeError(new Error('wrapped', { cause: auth })).statusCode).toBe(401);
+});

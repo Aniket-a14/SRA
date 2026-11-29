@@ -6,14 +6,19 @@ import { repairDiagram } from '../aiService.js';
  * the reflection loop scores the draft so a minor syntax slip (legacy `graph` prefix, bad ERD
  * colon/quoting, invalid keys) doesn't tank the quality audit. Mutates `srs` in place.
  *
- * Extracted verbatim from analysisService.performAnalysis — behavior is unchanged.
+ * Callers can checkpoint each repair so an invocation only repeats interrupted work.
  *
  * @param {object} srs - the assembled SRS draft (mutated in place)
  * @param {object} settings - prompt/model settings forwarded to repairDiagram
  */
-export async function validateAndAutoRepairDiagrams(srs, settings) {
+export async function validateAndAutoRepairDiagrams(srs, settings, { completed = [], onCompleted } = {}) {
     if (!srs.appendices?.analysisModels) return;
 
+    const saved = new Set(completed);
+    const markCompleted = async position => {
+        saved.add(position);
+        await onCompleted?.([...saved]);
+    };
     const models = srs.appendices.analysisModels;
     const diagramTypes = [
         { key: 'flowchartDiagram', name: 'Flowchart' },
@@ -22,6 +27,8 @@ export async function validateAndAutoRepairDiagrams(srs, settings) {
     ];
 
     for (const { key, name } of diagramTypes) {
+        const position = `fixed:${key}`;
+        if (saved.has(position)) continue;
         const diagram = models[key];
         if (diagram && diagram.code) {
             let needsRepair = false;
@@ -68,6 +75,7 @@ export async function validateAndAutoRepairDiagrams(srs, settings) {
                     if (err.invocationDeadline) throw err;
                     logger.warn(`[Diagram Repair] Repair failed for ${name}: ${err.message}`);
                 }
+                await markCompleted(position);
             }
         }
     }
@@ -77,7 +85,9 @@ export async function validateAndAutoRepairDiagrams(srs, settings) {
     // journey, gantt, …) has no per-type heuristic yet, so we normalise and leave the rest
     // to the renderer's own error handling rather than risk mangling valid syntax.
     if (Array.isArray(models.additionalDiagrams)) {
-        for (const diagram of models.additionalDiagrams) {
+        for (const [index, diagram] of models.additionalDiagrams.entries()) {
+            const position = `extra:${index}`;
+            if (saved.has(position)) continue;
             if (!diagram || typeof diagram.code !== 'string' || !diagram.code.trim()) continue;
             let code = diagram.code.trim();
 
@@ -93,6 +103,7 @@ export async function validateAndAutoRepairDiagrams(srs, settings) {
                     diagram.code = code;
                     logger.warn(`[Diagram Repair] Repair failed for additional diagram ${label}: ${err.message}`);
                 }
+                await markCompleted(position);
             }
         }
     }

@@ -72,8 +72,11 @@ export const processJob = async (req, res, next) => {
         if (claimed) {
             try {
                 const row = await prisma.analysis.findUnique({ where: { id: claimed.analysisId } });
-                if (row?.status === 'IN_PROGRESS' && row.userId === claimed.userId &&
-                    row.metadata?.workerDispatchId === claimed.dispatchId && row.metadata?.workerDispatchClaimed) {
+                const prepared = error.preparedDispatchId;
+                const ownsDispatch = prepared
+                    ? row?.metadata?.workerDispatchId === prepared && !row?.metadata?.workerDispatchClaimed
+                    : row?.metadata?.workerDispatchId === claimed.dispatchId && row?.metadata?.workerDispatchClaimed;
+                if (row?.status === 'IN_PROGRESS' && row.userId === claimed.userId && ownsDispatch) {
                     await failInterruptedJob(row, JOB_INTERRUPTED);
                 }
             } catch (persistError) {

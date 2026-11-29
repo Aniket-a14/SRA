@@ -228,6 +228,11 @@ describe('performAnalysis — yielding in the tail', () => {
         mockGenerateSrsSections.mockRejectedValueOnce(Object.assign(new Error('AI Request Timeout'), {
             invocationDeadline: true
         }));
+        await expect(run(createStageBudget(240000))).rejects.toMatchObject({ paused: true });
+        expect(analysisRow.metadata.checkpointRetryUsed).toBe(true);
+        mockGenerateSrsSections.mockRejectedValueOnce(Object.assign(new Error('AI Request Timeout'), {
+            invocationDeadline: true
+        }));
         await expect(run(createStageBudget(240000))).rejects.toThrow(/took too long/i);
         expect(mockAnalysisUpdate.mock.calls.at(-1)[0].data).toMatchObject({
             status: 'FAILED', metadata: { resumable: true, retryable: true, failureCode: 'SYS_003' }

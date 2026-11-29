@@ -88,7 +88,13 @@ describe('analyses list cache invalidation on create', () => {
 
     it('also drops the cache when dispatch fails and the row is marked FAILED', async () => {
         // The row flips to FAILED here; if the list stays cached the user sees no change at all.
-        publishJSON.mockRejectedValue(new Error('QStash unreachable'));
+        publishJSON.mockImplementation(async ({ body }) => {
+            findUnique.mockResolvedValue({
+                id: body.analysisId, userId: USER, status: 'PENDING', updatedAt: new Date(),
+                metadata: { workerDispatchId: body.dispatchId, workerDispatchClaimed: false }
+            });
+            throw new Error('QStash unreachable');
+        });
 
         await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {})).rejects.toThrow('QStash unreachable');
 
