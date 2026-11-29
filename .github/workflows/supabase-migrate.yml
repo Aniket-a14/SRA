@@ -1,0 +1,130 @@
+name: Supabase Migrations
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "backend/prisma/**"
+      - ".github/workflows/supabase-migrate.yml"
+  push:
+    branches: [ "main" ]
+    paths:
+      - "backend/prisma/migrations/**"
+      - "backend/prisma/schema.prisma"
+      - ".github/workflows/supabase-migrate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-migrate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate-migrations:
+    name: Validate Prisma Schema & Migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Match production Supabase Postgres 17 + pgvector extension
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sra_migrate_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/sra_migrate_ci
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/sra_migrate_ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate schema.prisma
+        run: pnpm --filter backend exec prisma validate
+
+      - name: Test full migration chain from empty DB
+        run: |
+          pnpm --filter backend exec prisma migrate deploy
+          pnpm --filter backend exec prisma migrate status
+
+  deploy-supabase:
+    name: Deploy Migrations to Supabase (sradb)
+    needs: validate-migrations
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy pending migrations to Supabase
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DIRECT_URL" ] && [ -z "$DATABASE_URL" ]; then
+            echo "::error::Neither DIRECT_URL nor DATABASE_URL secret is set in GitHub Actions."
+            exit 1
+          fi
+          pnpm --filter backend exec prisma migrate deploy
+          pnpm --filter backend exec prisma migrate status
