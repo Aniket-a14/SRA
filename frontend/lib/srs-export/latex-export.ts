@@ -112,10 +112,16 @@ export function formatLatexText(text: string): string {
 
 const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{6pt}";
 
+export interface DiagramBoxDimensions {
+    widthIn: number;
+    heightIn: number;
+}
+
 class LatexRenderer implements SectionRenderer {
     constructor(
         private readonly acronym: string,
         private readonly diagramFiles: Record<string, string> = {},
+        private readonly diagramDimensions: Record<string, DiagramBoxDimensions> = {},
     ) {}
 
     sectionHeading(section: FormatSection): string[] {
@@ -323,11 +329,15 @@ class LatexRenderer implements SectionRenderer {
         const pushDiagram = (key: string, title: string, caption: string, code: string) => {
             const imgPath = this.diagramFiles[key];
             if (imgPath) {
+                const dims = this.diagramDimensions[key];
+                const sizeSpec = dims
+                    ? `width=${dims.widthIn.toFixed(2)}in,height=${dims.heightIn.toFixed(2)}in,keepaspectratio`
+                    : "width=0.88\\linewidth,height=0.42\\textheight,keepaspectratio";
                 lines.push(
                     `\\subsection{${escapeLatex(title)}}`,
                     "\\begin{figure}[H]",
                     "\\centering",
-                    `\\includegraphics[width=\\linewidth,height=0.45\\textheight,keepaspectratio]{${imgPath}}`,
+                    `\\includegraphics[${sizeSpec}]{${imgPath}}`,
                     `\\caption{${escapeLatex(caption)}}`,
                     "\\end{figure}",
                     ""
@@ -367,6 +377,7 @@ class LatexRenderer implements SectionRenderer {
 
 export interface LatexExportOptions {
     diagramFiles?: Record<string, string>;
+    diagramDimensions?: Record<string, DiagramBoxDimensions>;
 }
 
 /**
@@ -384,7 +395,7 @@ export function exportSrsToLatex(
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
     const anyData = data as unknown as AnyData;
-    const renderer = new LatexRenderer(acronym, options.diagramFiles);
+    const renderer = new LatexRenderer(acronym, options.diagramFiles, options.diagramDimensions);
 
     const lines: string[] = [];
 
