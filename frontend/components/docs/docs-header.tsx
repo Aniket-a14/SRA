@@ -5,7 +5,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Menu, Search, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { DocsSidebar } from "./docs-sidebar"
 import { DOCS_CATEGORIES } from "@/lib/docs-data"
 
@@ -38,8 +38,10 @@ export function DocsHeader({ onSearchClick }: DocsHeaderProps) {
                     <SheetContent side="left" className="p-0 w-72 sm:w-80">
                         <SheetHeader className="sr-only">
                             <SheetTitle>Documentation Navigation</SheetTitle>
+                            <SheetDescription>Browse chapters and sections.</SheetDescription>
                         </SheetHeader>
                         <DocsSidebar
+                            onNavigate={() => setMobileOpen(false)}
                             onSearchClick={() => {
                                 setMobileOpen(false)
                                 onSearchClick()
@@ -71,6 +73,7 @@ export function DocsHeader({ onSearchClick }: DocsHeaderProps) {
                     size="sm"
                     className="h-8 gap-2 text-xs border-foreground/10 text-muted-foreground hover:text-foreground bg-muted/20"
                     onClick={onSearchClick}
+                    aria-label="Search documentation"
                 >
                     <Search className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Search</span>

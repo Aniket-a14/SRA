@@ -89,7 +89,7 @@ export const globalSearch = async (req, res, next) => {
             // 3. Search Knowledge Chunks
             prisma.knowledgeChunk.findMany({
                 where: {
-                    userId,
+                    sourceAnalysis: { userId },
                     OR: [
                         { type: { contains: sanitizedQuery, mode: 'insensitive' } },
                         { tags: { hasSome: [sanitizedQuery.toLowerCase()] } }

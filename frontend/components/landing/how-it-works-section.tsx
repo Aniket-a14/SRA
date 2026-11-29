@@ -7,13 +7,13 @@ const steps = [
     number: "I",
     title: "Describe your system",
     description: "Paste raw stakeholder notes, meeting transcripts, or a rough project brief. No structure required — the pipeline figures out scope, features, and stakeholders from plain text.",
-    code: `POST /api/analysis
+    code: `POST /api/analyze
+Authorization: Bearer <access_token>
+Content-Type: application/json
 
 {
-  "projectName": "Inventory Manager",
-  "rawText": "Warehouse staff need to scan
-    incoming stock, flag low quantities,
-    and generate reorder reports..."
+  "text": "Warehouse staff scan incoming stock and flag low quantities.",
+  "draft": true
 }`,
   },
   {

@@ -26,6 +26,7 @@ coverage/
 # Environment
 .env
 .env.local
+/g_key.txt
 
 # Backups
 /backups

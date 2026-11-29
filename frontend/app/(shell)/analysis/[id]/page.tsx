@@ -103,6 +103,7 @@ function AnalysisDetailContent() {
     const [isValidating, setIsValidating] = useState(false)
     const [isProceeding, setIsProceeding] = useState(false)
     const [isFixing, setIsFixing] = useState<string | null>(null);
+    const [fixSuggestions, setFixSuggestions] = useState<Record<string, string>>({});
     const [isResuming, setIsResuming] = useState(false);
     const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
 
@@ -280,13 +281,12 @@ function AnalysisDetailContent() {
                 return;
             }
 
+            setFixSuggestions({});
             mutate(response.data, false);
-
             const found = result.metadata?.validationResult?.issues || [];
+            const questionCount = result.metadata?.validationResult?.clarification_questions?.length || 0;
             setValidationIssues(found);
-            toast.success(found.length === 0
-                ? "Checked — nothing to flag."
-                : `Checked — ${found.length} thing${found.length === 1 ? "" : "s"} to look at.`);
+            toast.success(found.length > 0 || questionCount > 0 ? "Check complete." : "Checked. Nothing to flag.");
         } catch (err: unknown) {
             console.error("Validation failed:", err);
             toast.error("Failed to run validation. Please check your connection and try again.");
@@ -302,34 +302,13 @@ function AnalysisDetailContent() {
         }
 
         setIsFixing(issueId);
-        const loadingToast = toast.loading("AI is repairing your requirement...");
 
         try {
             const { fixedText } = await autoFixIssue(id, token, issueId);
-
-            const issues: ValidationIssue[] = analysis?.metadata?.validationResult?.issues || [];
-            const issue = issues.find(i => i.id === issueId);
-
-            if (issue && issue.section) {
-                const section = issue.section.toLowerCase();
-                setDraftData(prev => {
-                    if (!prev) return prev;
-                    const next = { ...prev } as unknown as SRSIntakeModel;
-
-                    if (section.includes('introduction') || section.includes('purpose') || section.includes('description')) {
-                        if (next.details?.fullDescription) {
-                            next.details.fullDescription.content = fixedText;
-                        }
-                    }
-                    return next;
-                });
-                toast.success("AI fix applied! You can now review and re-validate.", { id: loadingToast });
-            } else {
-                toast.info(`AI suggestion: ${fixedText}`, { id: loadingToast, duration: 5000 });
-            }
+            setFixSuggestions(prev => ({ ...prev, [issueId]: fixedText }));
         } catch (e: unknown) {
-            const errorMessage = e instanceof Error ? e.message : "Failed to apply auto-fix.";
-            toast.error(errorMessage, { id: loadingToast });
+            const errorMessage = e instanceof Error ? e.message : "Failed to get a suggestion.";
+            toast.error(errorMessage);
         } finally {
             setIsFixing(null);
         }
@@ -528,10 +507,12 @@ function AnalysisDetailContent() {
                 <div className="flex-1 overflow-auto">
                     <ValidationReport
                         issues={validationResult?.issues || []}
+                        clarificationQuestions={hasValidated ? validationResult?.clarification_questions : undefined}
                         onProceed={handleProceedToAnalysis}
                         isProceeding={isProceeding}
                         onAutoFix={handleAutoFix}
                         isFixing={isFixing}
+                        fixSuggestions={fixSuggestions}
                         projectName={draftData?.details?.projectName?.content || ""}
                         description={draftData?.details?.fullDescription?.content || ""}
                         onBriefChange={handleBriefChange}
@@ -574,6 +555,8 @@ function AnalysisDetailContent() {
                         <button
                             type="button"
                             onClick={() => setView('chat')}
+                            aria-label="Conversation"
+                            aria-pressed={view === 'chat'}
                             className={cn(
                                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                                 view === 'chat' ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
@@ -584,6 +567,8 @@ function AnalysisDetailContent() {
                         <button
                             type="button"
                             onClick={() => setView('document')}
+                            aria-label="Document"
+                            aria-pressed={view === 'document'}
                             className={cn(
                                 "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
                                 view === 'document' ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"

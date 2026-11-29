@@ -68,9 +68,12 @@ export const getEmbeddingModel = () => requireModelEnv('GEMINI_EMBEDDING_MODEL',
  */
 export const getEmbeddingDimensions = () => {
     const raw = requireModelEnv('GEMINI_EMBEDDING_DIMENSIONS', 'RAG embeddings');
-    const dimensions = Number.parseInt(raw, 10);
-    if (!Number.isInteger(dimensions) || dimensions <= 0) {
-        throw new Error(`[models] GEMINI_EMBEDDING_DIMENSIONS must be a positive integer (got "${raw}")`);
+    if (!/^[1-9]\d*$/.test(raw)) {
+        throw new Error('[models] GEMINI_EMBEDDING_DIMENSIONS must be a positive integer');
     }
-    return dimensions;
+    const schemaDimensions = 768;
+    if (Number(raw) !== schemaDimensions) {
+        throw new Error(`[models] GEMINI_EMBEDDING_DIMENSIONS must match the database vector width (${schemaDimensions})`);
+    }
+    return schemaDimensions;
 };

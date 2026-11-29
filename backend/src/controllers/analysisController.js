@@ -722,6 +722,7 @@ export const finalizeAnalysis = async (req, res, next) => {
                         hash: chunk.hash,
                         tags: chunk.tags,
                         qualityScore: chunk.qualityScore,
+                        userId: req.user.userId,
                         sourceAnalysisId: id
                     }))
                 });

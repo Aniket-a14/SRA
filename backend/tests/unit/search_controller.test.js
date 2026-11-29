@@ -67,7 +67,10 @@ describe('globalSearch', () => {
 
         expect(mockAnalysisFindMany.mock.calls[0][0].where.userId).toBe('user-42');
         expect(mockProjectFindMany.mock.calls[0][0].where.userId).toBe('user-42');
-        expect(mockKnowledgeChunkFindMany.mock.calls[0][0].where.userId).toBe('user-42');
+        expect(mockKnowledgeChunkFindMany.mock.calls[0][0].where).toEqual({
+            sourceAnalysis: { userId: 'user-42' },
+            OR: expect.any(Array),
+        });
     });
 
     it('formats results with a contextual snippet around the match', async () => {

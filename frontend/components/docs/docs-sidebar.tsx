@@ -22,10 +22,11 @@ import { Button } from "@/components/ui/button"
 
 interface DocsSidebarProps {
     onSearchClick: () => void
+    onNavigate?: () => void
     className?: string
 }
 
-export function DocsSidebar({ onSearchClick, className }: DocsSidebarProps) {
+export function DocsSidebar({ onSearchClick, onNavigate, className }: DocsSidebarProps) {
     const pathname = usePathname()
     const currentSlug = pathname.replace("/docs/", "").replace("/docs", "")
 
@@ -69,7 +70,7 @@ export function DocsSidebar({ onSearchClick, className }: DocsSidebarProps) {
             {/* Top Branding & Search */}
             <div className="p-4 border-b border-foreground/10 shrink-0 space-y-3">
                 <div className="flex items-center justify-between">
-                    <Link href="/docs" className="flex items-center gap-2 group">
+                    <Link href="/docs" onNavigate={onNavigate} className="flex items-center gap-2 group">
                         <span className="text-xl font-display font-bold tracking-tight text-foreground group-hover:text-primary transition-colors">
                             SRA
                         </span>
@@ -130,6 +131,7 @@ export function DocsSidebar({ onSearchClick, className }: DocsSidebarProps) {
                     <div className="mb-3">
                         <Link
                             href="/docs"
+                            onNavigate={onNavigate}
                             className={cn(
                                 "flex items-center gap-2 px-2 py-1.5 transition-colors group border-l-2",
                                 pathname === "/docs"
@@ -151,6 +153,7 @@ export function DocsSidebar({ onSearchClick, className }: DocsSidebarProps) {
                                 index={catIdx + 1}
                                 isOpen={isFolderOpen(cat.slug)}
                                 onToggle={(e) => toggleFolder(cat.slug, e)}
+                                onNavigate={onNavigate}
                                 currentPathname={pathname}
                             />
                         ))}
@@ -166,7 +169,7 @@ export function DocsSidebar({ onSearchClick, className }: DocsSidebarProps) {
                     asChild
                     className="w-full justify-start gap-2 text-xs text-muted-foreground hover:text-foreground h-8 font-sans"
                 >
-                    <Link href="/analysis">
+                    <Link href="/analysis" onNavigate={onNavigate}>
                         <ArrowLeft className="h-3.5 w-3.5" />
                         <span>Return to Workspace</span>
                     </Link>
@@ -181,6 +184,7 @@ interface CategoryTreeNodeProps {
     index: number
     isOpen: boolean
     onToggle: (e: React.MouseEvent) => void
+    onNavigate?: () => void
     currentPathname: string
 }
 
@@ -189,6 +193,7 @@ function CategoryTreeNode({
     index,
     isOpen,
     onToggle,
+    onNavigate,
     currentPathname
 }: CategoryTreeNodeProps) {
     const isCategoryActive = currentPathname === `/docs/${category.slug}`
@@ -206,6 +211,7 @@ function CategoryTreeNode({
             >
                 <Link
                     href={`/docs/${category.slug}`}
+                    onNavigate={onNavigate}
                     className="flex items-center gap-1.5 min-w-0 flex-1 py-0.5"
                 >
                     <span className="text-[10px] text-muted-foreground font-mono shrink-0">
@@ -243,26 +249,28 @@ function CategoryTreeNode({
                             {/* Tree branch connector line ├── */}
                             <span className="absolute -left-3 top-2.5 w-2.5 h-px bg-foreground/20 group-hover:bg-foreground/40 transition-colors" />
 
-                            <a
+                            <Link
                                 href={`/docs/${category.slug}#${section.id}`}
+                                onNavigate={onNavigate}
                                 className="flex items-center gap-1.5 py-1 px-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/10 transition-colors rounded-xs truncate font-sans block"
                             >
                                 <FileCode2 className="h-3 w-3 shrink-0 text-muted-foreground/70 group-hover:text-primary transition-colors" />
                                 <span className="truncate">{section.title}</span>
-                            </a>
+                            </Link>
 
                             {/* Level 2 Subsections (if present) */}
                             {section.subsections && section.subsections.length > 0 && (
                                 <div className="ml-3 pl-2.5 border-l border-foreground/10 my-0.5 space-y-0.5">
                                     {section.subsections.map((sub) => (
-                                        <a
+                                        <Link
                                             key={sub.id}
                                             href={`/docs/${category.slug}#${sub.id}`}
+                                            onNavigate={onNavigate}
                                             className="block py-0.5 px-1.5 text-[10px] text-muted-foreground/70 hover:text-foreground hover:bg-muted/10 transition-colors truncate font-sans"
                                         >
                                             <span className="text-primary/50 mr-1">└</span>
                                             {sub.title}
-                                        </a>
+                                        </Link>
                                     ))}
                                 </div>
                             )}
