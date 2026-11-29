@@ -41,6 +41,7 @@ RUN addgroup -g 1001 -S nodejs && \
 COPY --from=build --chown=nodejs:nodejs /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
 COPY --from=build --chown=nodejs:nodejs /app/backend/package.json ./backend/
 COPY --from=build --chown=nodejs:nodejs /app/node_modules ./node_modules
+COPY --from=build --chown=nodejs:nodejs /app/backend/node_modules ./backend/node_modules
 COPY --from=build --chown=nodejs:nodejs /app/backend/src ./backend/src
 COPY --from=build --chown=nodejs:nodejs /app/backend/prisma ./backend/prisma
 COPY --from=build --chown=nodejs:nodejs /app/backend/prisma.config.js ./backend/
