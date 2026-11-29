@@ -28,7 +28,12 @@ const verifyQStash = async (req, res, next) => {
     }
 
     const signature = req.headers["upstash-signature"];
-    const body = req.rawBody ? req.rawBody.toString() : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+    // A bodyless scheduled POST bypasses Express's JSON parser. Only use the empty
+    // string when the transport confirms no bytes were sent.
+    if (!req.rawBody && (req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0)) {
+        return res.status(401).send("Invalid Signature");
+    }
+    const body = req.rawBody?.toString('utf8') ?? '';
 
     // Derive from the actual request path (not hardcoded to /process) so this
     // middleware verifies correctly on every route it's mounted on, e.g. /reconcile —

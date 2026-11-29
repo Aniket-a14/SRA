@@ -71,3 +71,19 @@ describe('sanitizeError', () => {
         expect(result.message).not.toContain('.js:');
     });
 });
+
+describe('wrapped generation failures', () => {
+    it.each([
+        [new Error('AI Request Timeout'), 504, /resume/i],
+        [Object.assign(new Error('private diagnostic'), { status: 500 }), 503, /resume/i],
+        [Object.assign(new Error('private diagnostic'), { status: 404 }), 404, /different model/i],
+        [Object.assign(new Error('private diagnostic'), { status: 400, code: 'API_KEY_INVALID' }), 401, /settings/i],
+        [Object.assign(new Error('private diagnostic'), { code: 'AI_STRUCTURED_OUTPUT_INVALID' }), 502, /different model/i],
+        [Object.assign(new Error('private diagnostic'), { truncated: true }), 502, /output limit/i]
+    ])('maps a wrapped SDK failure to actionable text', (cause, statusCode, action) => {
+        const failure = sanitizeError(new Error('Generation failed', { cause }), { providerHint: 'GEMINI', analysis: true });
+        expect(failure.statusCode).toBe(statusCode);
+        expect(failure.message).toMatch(action);
+        expect(failure.message).not.toContain('private diagnostic');
+    });
+});

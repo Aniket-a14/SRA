@@ -1,3 +1,4 @@
+import { withProviderDeadline, waitForProviderRetry } from '../../utils/providerDeadline.js';
 import { genAI } from "../../config/gemini.js";
 import { getEmbeddingModel, getEmbeddingDimensions } from "../../config/models.js";
 import { getRedisClient } from "../../config/redis.js";
@@ -45,10 +46,10 @@ export async function embedText(text, retries = 3, initialDelay = 2000) {
     while (attempt < retries) {
         try {
             const model = genAI.getGenerativeModel({ model: getEmbeddingModel() });
-            const result = await model.embedContent({
+            const result = await withProviderDeadline(signal => model.embedContent({
                 content: { parts: [{ text }] },
                 outputDimensionality: getEmbeddingDimensions()
-            });
+            }, { signal }), 15000);
 
             const embedding = result.embedding.values;
 
@@ -63,12 +64,13 @@ export async function embedText(text, retries = 3, initialDelay = 2000) {
 
             return embedding;
         } catch (error) {
+            if (error.invocationDeadline) throw error;
             attempt++;
             const isRetryable = error.message?.includes("fetch failed") || error.message?.includes("ECONNREFUSED") || error.message?.includes("ETIMEDOUT") || error.message?.includes("UND_ERR_CONNECT_TIMEOUT") || error.message?.includes("429") || error.message?.includes("503");
 
             if (isRetryable && attempt < retries) {
                 logger.warn({ msg: `[Embedding Service] Retryable error. Retrying in ${delay}ms...`, error: error.message, attempt, retries });
-                await new Promise(resolve => setTimeout(resolve, delay));
+                await waitForProviderRetry(delay);
                 delay *= 2;
                 continue;
             }

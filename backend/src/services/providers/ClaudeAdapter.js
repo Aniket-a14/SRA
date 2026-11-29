@@ -17,7 +17,7 @@ export class ClaudeAdapter {
         this.lastRateLimit = null;
     }
 
-    async generateContent({ prompt, systemInstruction, maxOutputTokens, jsonMode, modelName }) {
+    async generateContent({ prompt, systemInstruction, maxOutputTokens, jsonMode, modelName, signal }) {
         const model = modelName || DEFAULT_MODEL();
         const { data: message, response } = await this.client.messages.create({
             model,
@@ -35,7 +35,7 @@ export class ClaudeAdapter {
                         : prompt
                 }
             ]
-        }).withResponse();
+        }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
 

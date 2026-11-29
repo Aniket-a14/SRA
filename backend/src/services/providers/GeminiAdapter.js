@@ -24,7 +24,7 @@ export class GeminiAdapter {
         this.lastRateLimit = null;
     }
 
-    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName }) {
+    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal }) {
         const model = this.client.getGenerativeModel({
             model: modelName || DEFAULT_MODEL(),
             ...(systemInstruction && { systemInstruction }),
@@ -35,7 +35,7 @@ export class GeminiAdapter {
                 ...(responseSchema && { responseSchema })
             }
         });
-        const result = await model.generateContent(prompt);
+        const result = await model.generateContent(prompt, { signal });
 
         // `text()` happily returns the partial payload when generation stopped at the
         // token ceiling, which is how a cut-off SRS section used to reach the JSON
@@ -50,7 +50,7 @@ export class GeminiAdapter {
     }
 
     /** Token stream: plain text for chat replies, JSON for the live SRS drafting view. */
-    async *generateContentStream({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName }) {
+    async *generateContentStream({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal }) {
         const model = this.client.getGenerativeModel({
             model: modelName || DEFAULT_MODEL(),
             ...(systemInstruction && { systemInstruction }),
@@ -61,7 +61,10 @@ export class GeminiAdapter {
                 ...(responseSchema && { responseSchema })
             }
         });
-        const { stream, response } = await model.generateContentStream(prompt);
+        const { stream, response } = await model.generateContentStream(prompt, { signal });
+        // The SDK aggregates a second branch in parallel. If the stream throws
+        // or is cancelled, that branch still needs a rejection handler.
+        void response.catch(() => {});
         for await (const chunk of stream) {
             const text = chunk.text();
             if (text) yield text;
@@ -79,14 +82,14 @@ export class GeminiAdapter {
         }
     }
 
-    async countTokens(text, modelName) {
+    async countTokens(text, modelName, signal) {
         const model = this.client.getGenerativeModel({ model: modelName || DEFAULT_MODEL() });
-        const { totalTokens } = await model.countTokens(text);
+        const { totalTokens } = await model.countTokens(text, { signal });
         return totalTokens;
     }
 
     classifyError(error) {
-        const status = error.status || error.errorCode || (error.message?.match(/\[(\d+)\]/) || [])[1];
+        const status = error.status || error.errorCode || (error.message?.match(/\[(\d{3})(?:\s|\])/) || [])[1];
         return {
             isRateLimit: status == 429 || error.message?.includes('429') || error.message?.includes('Quota exceeded'),
             isServerError: status >= 500 && status < 600,

@@ -65,6 +65,7 @@ export async function validateAndAutoRepairDiagrams(srs, settings) {
                     const repaired = await repairDiagram(code, heuristicError, settings);
                     if (repaired) diagram.code = repaired;
                 } catch (err) {
+                    if (err.invocationDeadline) throw err;
                     logger.warn(`[Diagram Repair] Repair failed for ${name}: ${err.message}`);
                 }
             }
@@ -88,6 +89,7 @@ export async function validateAndAutoRepairDiagrams(srs, settings) {
                     const repaired = await repairDiagram(code, "Legacy 'graph' prefix detected. Converted to 'flowchart'.", settings);
                     diagram.code = repaired || code;
                 } catch (err) {
+                    if (err.invocationDeadline) throw err;
                     diagram.code = code;
                     logger.warn(`[Diagram Repair] Repair failed for additional diagram ${label}: ${err.message}`);
                 }

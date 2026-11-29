@@ -20,7 +20,7 @@ export class GrokAdapter {
         this.lastRateLimit = null;
     }
 
-    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName }) {
+    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName, signal }) {
         const { data: completion, response } = await this.client.chat.completions.create({
             model: modelName || DEFAULT_MODEL(),
             messages: [
@@ -30,7 +30,7 @@ export class GrokAdapter {
             temperature,
             max_tokens: maxOutputTokens,
             response_format: jsonMode ? { type: 'json_object' } : undefined
-        }).withResponse();
+        }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
 
@@ -44,7 +44,7 @@ export class GrokAdapter {
     }
 
     /** Token stream: plain text for chat replies, JSON for the live SRS drafting view. */
-    async *generateContentStream({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName }) {
+    async *generateContentStream({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName, signal }) {
         // See the note in OpenAIAdapter.generateContentStream.
         this.lastRateLimit = null;
         const { data: stream, response } = await this.client.chat.completions.create({
@@ -57,7 +57,7 @@ export class GrokAdapter {
             max_tokens: maxOutputTokens,
             response_format: jsonMode ? { type: 'json_object' } : undefined,
             stream: true
-        }).withResponse();
+        }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
 

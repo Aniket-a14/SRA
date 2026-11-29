@@ -1,5 +1,6 @@
 import { getAnalysisById } from '../services/analysisService.js';
 import { getRedisClient } from '../config/redis.js';
+import { failureDetails } from '../services/analysisJobState.js';
 import { progressChannel } from '../services/progressService.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import logger from '../config/logger.js';
@@ -25,12 +26,15 @@ export const streamAnalysisProgress = async (req, res, next) => {
     // Late-joining client (e.g. page refresh after the job already finished) — nothing
     // will ever publish to this channel again, so answer from the DB and close.
     if (analysis.status === 'COMPLETED' || analysis.status === 'FAILED') {
+        const failed = analysis.status === 'FAILED';
+        const details = failed ? failureDetails(analysis.metadata) : {};
         await sse.writeEvent({
-            stage: 'completed',
+            stage: failed ? 'failed' : 'completed',
             terminal: true,
             status: analysis.status,
             resultQuality: analysis.resultQuality,
-            message: 'Already finished.'
+            ...details,
+            message: failed ? details.failureReason || 'Analysis failed.' : 'Already finished.'
         });
         return sse.close();
     }

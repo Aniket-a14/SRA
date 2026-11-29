@@ -1,3 +1,4 @@
+import { withProviderDeadline, waitForProviderRetry } from '../utils/providerDeadline.js';
 import { getLatestVersion } from "../utils/promptRegistry.js";
 import { constructMasterPrompt, DIAGRAM_REPAIR_PROMPT } from "../utils/prompts.js";
 import { getAdapter, normalizeProvider, DEFAULT_MODELS } from "./providers/index.js";
@@ -111,14 +112,7 @@ ${text}
   // Only resolved on a real call (see the MOCK_AI early return inside the loop).
   let modelName = requestedModelName;
   const maxAttempts = 3;
-  const timeoutMs = 360000; // Increased to 6 mins for large enterprise SRS generation
-
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  const callWithTimeout = (promise, ms) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("AI Request Timeout")), ms))
-  ]);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -160,7 +154,8 @@ ${text}
       // "API key is required" error rather than silently mis-routing to Gemini.
       const isGemini = normalizedProvider === "GEMINI";
       const adapter = getAdapter(normalizedProvider, settings.apiKey);
-      output = await callWithTimeout(adapter.generateContent({
+      output = await withProviderDeadline(signal => adapter.generateContent({
+        signal,
         prompt: systemPrompt ? text : finalPrompt,
         systemInstruction: masterPrompt || (isGemini ? undefined : "Return valid JSON that satisfies the requested task."),
         temperature: settings.temperature ?? TEMPERATURES.developer,
@@ -171,7 +166,7 @@ ${text}
         jsonMode: isGemini ? true : !!targetSchema,
         responseSchema: settings.responseSchema,
         modelName
-      }), timeoutMs);
+      }));
 
       // Observation of the call, never part of it — see modelQuotaService.
       void recordUsage({
@@ -182,7 +177,7 @@ ${text}
       });
       break;
     } catch (error) {
-      // ... retry logic remains ...
+      if (error.invocationDeadline) throw error;
       const isRetryable = error.message.includes("429") || error.message.includes("503") || error.message.includes("Timeout");
 
       if (error.message.includes("403") || error.message.includes("Forbidden") || error.message.includes("API key")) {
@@ -219,7 +214,7 @@ ${text}
         throw error; // Let outer try/catch handle it or return error object
       }
       console.warn(`[AI Service] Attempt ${attempt} failed: ${error.message}. Retrying...`);
-      await sleep(attempt * 2000);
+      await waitForProviderRetry(attempt * 2000);
     }
   }
 
@@ -337,13 +332,14 @@ Return ONLY the corrected code.
 
   while (attempt < MAX_RETRIES) {
     try {
-      output = await adapter.generateContent({
+      output = await withProviderDeadline(signal => adapter.generateContent({
+        signal,
         prompt: finalPrompt,
         modelName,
         temperature: TEMPERATURES.logic,
         maxOutputTokens: OUTPUT_TOKEN_LIMITS.smallJson,
         jsonMode: false
-      }) || "";
+      }), 30000) || "";
       break;
     } catch (error) {
       if (error.message.includes("429") || error.status === 429) {

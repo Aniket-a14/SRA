@@ -13,6 +13,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
  */
 
 const analysisRow = { metadata: {} };
+const mockCompletionUpdate = jest.fn(async ({ data }) => data);
 const mockAnalysisUpdate = jest.fn(async ({ data }) => {
     if (data.metadata) analysisRow.metadata = data.metadata;
     return data;
@@ -24,7 +25,7 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
             analysis: {
                 findUnique: jest.fn(async () => ({ id: 'a1', title: null, metadata: analysisRow.metadata })),
                 findFirst: jest.fn(),
-                update: jest.fn(async () => ({})),
+                update: mockCompletionUpdate,
                 updateMany: jest.fn().mockResolvedValue({ count: 1 }),
                 delete: jest.fn(),
                 deleteMany: jest.fn().mockResolvedValue({ count: 0 })
@@ -112,6 +113,7 @@ const run = (budget, settings = {}) => performAnalysis(
 beforeEach(() => {
     analysisRow.metadata = {};
     mockAnalysisUpdate.mockClear();
+    mockCompletionUpdate.mockClear();
     mockGenerateSrsSections.mockClear();
     mockRepairDiagrams.mockClear();
     mockReflectionLoop.mockClear();
@@ -125,7 +127,7 @@ describe('performAnalysis — yielding in the tail', () => {
     it('hands the run on rather than starting a reflection pass it cannot finish', async () => {
         // The shape of the run that timed out: the draft lands with a little budget left —
         // enough to pass a past-the-deadline check, nowhere near enough for the reflection loop.
-        const budget = createStageBudget(STAGE_COST_MS.diagram_repair + 5000);
+        const budget = createStageBudget(STAGE_COST_MS.model_section + 5000);
 
         await expect(run(budget)).rejects.toMatchObject({ paused: true });
 
@@ -135,7 +137,7 @@ describe('performAnalysis — yielding in the tail', () => {
     });
 
     it('checkpoints the draft before yielding, so nothing paid for is lost', async () => {
-        const budget = createStageBudget(STAGE_COST_MS.diagram_repair + 5000);
+        const budget = createStageBudget(STAGE_COST_MS.model_section + 5000);
 
         await run(budget).catch(() => {});
 
@@ -150,7 +152,7 @@ describe('performAnalysis — yielding in the tail', () => {
 
         await run(budget).catch(() => {});
 
-        // The failsafe writes status COMPLETED with a PARTIAL result; a pause must escape it.
+        // A normal handoff leaves the record active.
         const statuses = mockAnalysisUpdate.mock.calls.map(([{ data }]) => data.status).filter(Boolean);
         expect(statuses).not.toContain('FAILED');
         expect(statuses).not.toContain('COMPLETED');
@@ -158,7 +160,7 @@ describe('performAnalysis — yielding in the tail', () => {
 
     it('resumes into the tail without redrafting or re-repairing', async () => {
         // First invocation stops after the draft.
-        await run(createStageBudget(STAGE_COST_MS.diagram_repair + 5000)).catch(() => {});
+        await run(createStageBudget(STAGE_COST_MS.model_section + 5000)).catch(() => {});
         expect(analysisRow.metadata.checkpoint.srsDraft).toBeDefined();
         mockGenerateSrsSections.mockClear();
 
@@ -171,7 +173,7 @@ describe('performAnalysis — yielding in the tail', () => {
 
     it('skips diagram repair that a previous invocation already paid for', async () => {
         // Stop with just enough budget to repair diagrams but not to audit.
-        await run(createStageBudget(STAGE_COST_MS.diagram_repair + 5000)).catch(() => {});
+        await run(createStageBudget(STAGE_COST_MS.model_section + 5000)).catch(() => {});
         await run(createStageBudget(STAGE_COST_MS.reflection_pass + 5000)).catch(() => {});
         const repairsSoFar = mockRepairDiagrams.mock.calls.length;
 
@@ -196,6 +198,39 @@ describe('performAnalysis — yielding in the tail', () => {
         // well would write it three times over on every pass.
         expect(analysisRow.metadata.checkpoint.reflection).toEqual({
             loopCount: 1, finalIndustryAudit: { overallScore: 70 }, done: false
+        });
+    });
+
+    it('persists Developer progress before handoff and completes the same failed row as FULL', async () => {
+        const developerSections = { srsShell: {}, allFeatures: ['first chunk'], nextFeatureIndex: 2 };
+        mockGenerateSrsSections.mockImplementationOnce(async ({ onCheckpoint }) => {
+            await onCheckpoint(developerSections, 'developer_features');
+            throw Object.assign(new Error('AI Request Timeout'), { invocationDeadline: true });
+        });
+        await expect(run(createStageBudget(240000))).rejects.toMatchObject({
+            paused: true, stage: 'developer_features'
+        });
+        expect(analysisRow.metadata.checkpoint.developerSections).toEqual(developerSections);
+
+        analysisRow.metadata = { ...analysisRow.metadata, failureReason: 'old failure', resumable: true };
+        await run(createStageBudget(240000));
+        expect(mockGenerateSrsSections.mock.calls.at(-1)[0].resumeFrom).toEqual(developerSections);
+        const [{ where, data }] = mockCompletionUpdate.mock.calls.at(-1);
+        expect(where).toEqual({ id: 'a1' });
+        expect(data).toMatchObject({ status: 'COMPLETED', resultQuality: 'FULL' });
+        expect(data.metadata).not.toHaveProperty('checkpoint');
+        expect(data.metadata).not.toHaveProperty('failureReason');
+        expect(data.metadata).not.toHaveProperty('resumable');
+    });
+
+    it('ends an invocation with no new progress without re-enqueuing it forever', async () => {
+        analysisRow.metadata = { checkpoint: { poOutput: {}, archDone: true, ragContext: '' } };
+        mockGenerateSrsSections.mockRejectedValueOnce(Object.assign(new Error('AI Request Timeout'), {
+            invocationDeadline: true
+        }));
+        await expect(run(createStageBudget(240000))).rejects.toThrow(/took too long/i);
+        expect(mockAnalysisUpdate.mock.calls.at(-1)[0].data).toMatchObject({
+            status: 'FAILED', metadata: { resumable: true, retryable: true, failureCode: 'SYS_003' }
         });
     });
 
@@ -229,7 +264,7 @@ describe('performAnalysis — yielding in the tail', () => {
     });
 
     it('records no metric for a run that paused', async () => {
-        await run(createStageBudget(STAGE_COST_MS.diagram_repair + 5000)).catch(() => {});
+        await run(createStageBudget(STAGE_COST_MS.model_section + 5000)).catch(() => {});
         expect(mockRecordQualityMetric).not.toHaveBeenCalled();
     });
 
@@ -314,4 +349,15 @@ describe('performAnalysis — yielding in the tail', () => {
         expect(lastCall.data.metadata.checkpoint.srsDraft).toBeDefined();
         expect(lastCall.data.metadata.userFriendlyError).toMatch(/add another approved model and resume/i);
     });
+});
+
+it('does not write a second failure after the queue recorded a failed fallback handoff', async () => {
+    mockReflectionLoop.mockRejectedValueOnce(Object.assign(new Error('daily quota exhausted'), {
+        quotaExhausted: true
+    }));
+    mockSelectNextFallbackModel.mockResolvedValueOnce({ provider: 'OPENAI', modelName: 'gpt-backup' });
+    mockEnqueueContinuation.mockResolvedValueOnce({ continued: false, failed: true });
+
+    await run(createStageBudget(240000), { allowModelFallback: true });
+    expect(mockAnalysisUpdate.mock.calls.map(([{ data }]) => data.status)).not.toContain('FAILED');
 });

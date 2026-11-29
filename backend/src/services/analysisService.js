@@ -19,12 +19,13 @@ import { resolveProviderKey, asAiSettings } from './providers/providerKeyService
 import { selectNextFallbackModel } from './providers/modelFallbackService.js';
 import { DEFAULT_MODELS } from './providers/index.js';
 import { publishProgress } from './progressService.js';
-import { STAGE_COST_MS } from './pipelineBudget.js';
+import { STAGE_COST_MS, PipelinePausedError } from './pipelineBudget.js';
 import { triggerReconcileInBackground } from './opportunisticReconcile.js';
 import { EvalService } from './knowledge/evalService.js';
 import { retrieveContext, formatRagContext } from './knowledge/ragService.js';
 import { createReviewSnapshot } from '../utils/promptCompaction.js';
 import { createCooldown } from '../utils/throttle.js';
+import { withWorkerBudget } from '../utils/providerDeadline.js';
 import { sanitizeError } from '../utils/errorSanitizer.js';
 const CACHE_TTL = 3600; // 1 hour in seconds
 
@@ -89,8 +90,10 @@ const invalidateUserAnalysesCache = async (userId) => {
  *   its deadline so the worker can continue it in a fresh invocation. Omitted for
  *   in-process runs (MOCK_QSTASH, tests), which have no platform time limit.
  */
-export const performAnalysis = async (userId, text, projectId = null, parentId = null, rootId = null, settings = {}, analysisId = null, options = {}) => {
-    const { budget = null } = options;
+export const performAnalysis = (userId, text, projectId = null, parentId = null, rootId = null, settings = {}, analysisId = null, options = {}) =>
+    withWorkerBudget(options.budget, () => runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, options.budget));
+
+async function runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, budget) {
     let resultJson;
     let analysisMeta = {};
     let finalIndustryAudit = null;
@@ -117,28 +120,29 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
     // preserved across checkpoint writes so we never clobber promptSettings/draftData/etc.
     let persistedMeta = {};
     let checkpoint = {};
+    let lastSavedStage;
     if (analysisId) {
         try {
             const existingRow = await prisma.analysis.findUnique({ where: { id: analysisId }, select: { metadata: true } });
             persistedMeta = existingRow?.metadata || {};
             checkpoint = persistedMeta.checkpoint || {};
         } catch (e) {
+            if (budget) throw e;
             logger.warn({ msg: 'Could not load checkpoint (starting fresh)', error: e.message, analysisId });
         }
     }
     const isResume = Object.keys(checkpoint).length > 0;
     if (isResume) logger.info({ msg: '[Resume] Continuing analysis from checkpoint', analysisId, stages: Object.keys(checkpoint) });
-    srsDraft = checkpoint.srsDraft || null;
+    srsDraft = structuredClone(checkpoint.srsDraft ?? null);
 
-    /** Persist a checkpoint patch into metadata.checkpoint (best-effort; never breaks the run). */
-    const saveCheckpoint = async (patch) => {
+    const saveCheckpoint = async (patch, stage) => {
         if (!analysisId) return;
-        checkpoint = { ...checkpoint, ...patch };
-        try {
-            await prisma.analysis.update({ where: { id: analysisId }, data: { metadata: { ...persistedMeta, checkpoint } } });
-        } catch (e) {
-            logger.warn({ msg: 'Checkpoint save failed (non-fatal)', error: e.message, analysisId });
-        }
+        const next = { ...checkpoint, ...patch };
+        const durable = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
+        await prisma.analysis.update({ where: { id: analysisId }, data: { metadata: { ...persistedMeta, checkpoint: durable } } });
+        checkpoint = structuredClone(durable);
+        lastSavedStage = stage || lastSavedStage;
+        logger.debug({ msg: 'Analysis checkpoint saved', analysisId, stage });
     };
 
     /**
@@ -148,7 +152,7 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
      * checkpoint write — hence the pairing in a single helper, so the two can't drift apart.
      */
     const checkpointAndYield = async (patch, stage) => {
-        await saveCheckpoint(patch);
+        await saveCheckpoint(patch, stage);
         if (budget && analysisId) budget.assertBudget(stage);
     };
 
@@ -163,8 +167,14 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
      * the reconciliation sweep eventually failed it. That is the dead state.
      */
     const checkpointAndYieldBefore = async (patch, stage, nextStageMs) => {
-        await saveCheckpoint(patch);
+        await saveCheckpoint(patch, stage);
         if (budget && analysisId) budget.assertBudgetFor(stage, nextStageMs);
+    };
+
+    const beforeModelSection = () => {
+        // A fresh invocation must attempt work even if setup consumed most of its budget.
+        // The provider deadline will stop it if it cannot make any new progress.
+        if (budget && lastSavedStage) budget.assertBudgetFor(lastSavedStage, STAGE_COST_MS.model_section);
     };
 
     try {
@@ -255,56 +265,38 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
         // skip it to stay lightweight, leaving archOutput null. Reused on resume once checkpointed.
         let archOutput = checkpoint.archOutput ?? null;
         if (spec.tier === 'detailed' && !checkpoint.archDone) {
-        logger.info("--> Agent: Architect");
-        emitProgress('architect', 'Designing system architecture...');
-
-        // Generate focused search queries for components/entities/principles
-        let ragContexts = {};
-        try {
-            const featureListShort = featureList.slice(0, 8);
-            const queries = await archAgent.generateQueries(featureListShort.length ? featureListShort : [{ name: projectName }]);
-            // queries.queries expected as array of 3; fall back to feature names
-            const rawQueries = (queries && queries.queries) || (featureListShort.map(f => f.name || f).slice(0,3));
-            const qArr = rawQueries
-                .map(q => (typeof q === 'string' ? q : (q?.name || JSON.stringify(q))).trim())
-                .filter(q => q.length > 0)
-                .slice(0, 3);
-
-            const fetchPromises = qArr.map((q) => retrieveContext(q, { userId, projectId, limit: 5 }));
-            const fetched = await Promise.all(fetchPromises);
-
-            ragContexts = {
-                components: await formatRagContext(fetched[0] || []),
-                entities: await formatRagContext(fetched[1] || []),
-                principles: await formatRagContext(fetched[2] || [])
-            };
-        } catch (e) {
-            logger.warn({
-                msg: "Failed to generate domain-specific RAG queries, falling back to generic context",
-                error: e,
-                errorMessage: e instanceof Error ? e.message : String(e),
-                errorStack: e instanceof Error ? e.stack : undefined
+            emitProgress('architect', 'Designing system architecture...');
+            let ragContexts = checkpoint.archRagContexts;
+            if (!ragContexts) {
+                beforeModelSection('architect_retrieval');
+                try {
+                    const features = featureList.slice(0, 8);
+                    const queries = await archAgent.generateQueries(features.length ? features : [{ name: projectName }]);
+                    const fetched = await Promise.all(queries
+                        .filter(query => typeof query === 'string' && query.trim())
+                        .slice(0, 3)
+                        .map(query => retrieveContext(query, { userId, projectId, limit: 5 })));
+                    ragContexts = {
+                        components: await formatRagContext(fetched[0] || []),
+                        entities: await formatRagContext(fetched[1] || []),
+                        principles: await formatRagContext(fetched[2] || [])
+                    };
+                } catch (error) {
+                    if (error.invocationDeadline) throw error;
+                    logger.warn({ msg: 'Architecture retrieval fell back to general context', error: error.message });
+                    ragContexts = { components: ragContext, entities: ragContext, principles: ragContext };
+                }
+                await checkpointAndYield({ archRagContexts: ragContexts }, 'architect_retrieval');
+            }
+            archOutput = await archAgent.designSystem(poOutput, {
+                projectName, projectId, version: promptVersion, ragContexts,
+                resumeFrom: checkpoint.archSections,
+                beforeSection: beforeModelSection,
+                onCheckpoint: (state, stage) => checkpointAndYield({ archSections: state }, stage)
             });
-            ragContexts = { components: ragContext, entities: ragContext, principles: ragContext };
-        }
-
-        archOutput = await archAgent.designSystem(poOutput, {
-                projectName,
-                projectId,
-                version: promptVersion,
-                ragContexts // Pass domain-specific RAG contexts
-            });
-        await checkpointAndYield({ archOutput, archDone: true }, 'architect');
-        }
-
-        // --- CONTEXT MONITORING ---
-        // Safeguard for Free Tier (250k TPM limit)
-        const totalEstimatedTokens = await devAgent.countTokens(`PO: ${JSON.stringify(poOutput)} ARCH: ${JSON.stringify(archOutput)} RAG: ${ragContext}`);
-        logger.debug(`[Analysis Service] Current orchestration state: ~${totalEstimatedTokens} tokens`);
-
-        if (totalEstimatedTokens > 180000) {
-            logger.warn("[Analysis Service] State approaching TPM ceiling (180k+). Applying aggressive pruning to RAG context.");
-            // Non-essential pruning if we are hitting limits
+            await checkpointAndYield({
+                archOutput, archDone: true, archSections: undefined, archRagContexts: undefined
+            }, 'architect');
         }
 
         // 3. Developer: Write initial draft.
@@ -320,11 +312,14 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
             if (!srsDraft || !legacySections) {
                 const { srsShell, allFeatures, srsRequirements, srsAppendices, srsDraft: assembledDraft } = await generateSrsSections({
                     text, poOutput, archOutput, featureList, devAgent,
-                    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS
+                    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    resumeFrom: checkpoint.developerSections,
+                    beforeSection: beforeModelSection,
+                    onCheckpoint: (state, stage) => checkpointAndYield({ developerSections: state }, stage)
                 });
                 srsDraft = assembledDraft;
                 legacySections = { srsShell, allFeatures, srsRequirements, srsAppendices };
-                await checkpointAndYieldBefore({ srsDraft, legacySections }, 'developer_draft', STAGE_COST_MS.diagram_repair);
+                await checkpointAndYieldBefore({ srsDraft, legacySections, developerSections: undefined }, 'developer_draft', STAGE_COST_MS.diagram_repair);
             } else {
                 logger.info("[Resume] Reusing checkpointed Developer draft (legacy)");
             }
@@ -351,19 +346,23 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
                 // expensive thing left, and previously the only part of the run with no way
                 // to stop. Resuming re-enters the loop where it paused rather than re-auditing.
                 resumeFrom: checkpoint.reflection,
-                onPassComplete: ({ srsDraft: passDraft, allFeatures, loopCount: passes, finalIndustryAudit: audit, done }) => {
+                resumeStep: checkpoint.reflectionStep,
+                beforeStep: beforeModelSection,
+                onStepComplete: (state, stage) => checkpointAndYield({ reflectionStep: state }, stage),
+                onPassComplete: ({ srsDraft: passDraft, allFeatures, loopCount: passes, finalIndustryAudit: audit, done, best }) => {
                     // The draft is written once, under the key the resume path already reads.
                     // Storing it inside `reflection` as well would put a 40KB+ document in the
                     // metadata bag three times over, on every pass.
                     const patch = {
                         srsDraft: passDraft,
                         legacySections: { ...legacySections, allFeatures },
-                        reflection: { loopCount: passes, finalIndustryAudit: audit, done }
+                        reflection: { loopCount: passes, finalIndustryAudit: audit, done, ...(best && { best }) },
+                        reflectionStep: undefined
                     };
                     // The loop finishing is recorded but never yields on the cost of a pass
                     // that will not run — the tail has its own check before the evaluation.
                     return done
-                        ? saveCheckpoint(patch)
+                        ? saveCheckpoint(patch, 'reflection_complete')
                         : checkpointAndYieldBefore(patch, `reflection_pass_${passes}`, STAGE_COST_MS.reflection_pass);
                 }
             });
@@ -375,9 +374,12 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
             if (!srsDraft) {
                 srsDraft = await generateFormatDoc({
                     spec, text, poOutput, archOutput, devAgent,
-                    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS
+                    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    resumeFrom: checkpoint.formatSections,
+                    beforeSection: beforeModelSection,
+                    onCheckpoint: (state, stage) => checkpointAndYield({ formatSections: state }, stage)
                 });
-                await checkpointAndYieldBefore({ srsDraft }, 'format_draft', STAGE_COST_MS.diagram_repair);
+                await checkpointAndYieldBefore({ srsDraft, formatSections: undefined }, 'format_draft', STAGE_COST_MS.diagram_repair);
             } else {
                 logger.info("[Resume] Reusing checkpointed Developer draft (format)");
             }
@@ -427,13 +429,19 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
         logger.info('--> Service: RAG Evaluation');
         // Last yield of the run. The evaluation plus the persist transaction is the tail that
         // has to complete inside one invocation, so it starts only if it fits.
-        await checkpointAndYieldBefore(
-            { srsDraft, auditDone: finalIndustryAudit }, 'audit_complete', STAGE_COST_MS.final_evaluation
-        );
+        if (!checkpoint.auditDone) {
+            await checkpointAndYieldBefore(
+                { srsDraft, auditDone: finalIndustryAudit }, 'audit_complete', STAGE_COST_MS.final_evaluation
+            );
+        }
         emitProgress('final_evaluation', 'Running final RAG faithfulness evaluation...');
         const contextString = typeof archOutput === 'string' ? archOutput : JSON.stringify(archOutput);
         const evalSnapshot = createReviewSnapshot(poOutput, finalSRS);
-        const ragEval = await new EvalService(providerConfig).evaluateRAG(text, contextString, evalSnapshot);
+        const ragEval = checkpoint.ragEvaluation ?? await new EvalService(providerConfig)
+            .evaluateRAG(text, contextString, evalSnapshot, { required: Boolean(budget) });
+        if (!checkpoint.ragEvaluation && persistedMeta.draftData) {
+            await checkpointAndYieldBefore({ ragEvaluation: ragEval }, 'evaluation_complete', STAGE_COST_MS.final_evaluation);
+        }
 
         const response = {
             success: true,
@@ -463,7 +471,8 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
         } else {
             throw new Error(response.error || "AI Analysis execution failed to return valid SRS");
         }
-    } catch (error) {
+    } catch (caught) {
+        const error = caught?.invocationDeadline && lastSavedStage ? new PipelinePausedError(lastSavedStage) : caught;
         // A budget yield is not a failure — the checkpoint is durable and the worker is
         // about to continue the run in a fresh invocation. It must escape before the
         // handling below, which would otherwise mark a half-finished run FAILED or, worse,
@@ -476,7 +485,8 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
 
         logger.error({ msg: "AI Analysis execution failed", error: error.message, stack: error.stack });
 
-        const failureReason = sanitizeError(error, { providerHint: providerConfig?.provider }).message;
+        const failure = sanitizeError(error, { providerHint: providerConfig?.provider, analysis: true });
+        const failureReason = failure.message;
 
         // A daily/provider quota failure is recoverable when the user explicitly approved
         // an ordered fallback chain. Reuse the durable checkpoint and hand the same analysis
@@ -571,7 +581,7 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
                         }
                     );
                     const { enqueueContinuation } = await import('./queueService.js');
-                    await enqueueContinuation({
+                    const handoff = await enqueueContinuation({
                         analysisId,
                         userId,
                         text,
@@ -580,6 +590,7 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
                         parentId,
                         rootId
                     }, 'quota_fallback');
+                    if (handoff.failed) return; // The queue already recorded the terminal state.
                     logger.info({
                         msg: '[Pipeline] Quota fallback continuation queued',
                         analysisId,
@@ -602,89 +613,46 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
             }
         }
 
-        // FAILSAFE: If we have an srsDraft (even if reflection failed),
-        // we save it so the user doesn't lose the generation.
-        if (analysisId && srsDraft) {
-            const diagramSummary = summarizeGeneratedDiagrams(srsDraft);
-            const quotaFailure = error?.quotaExhausted || /quota|429|rate limit/i.test(error.message || '');
-            const userFriendlyError = fallbackChainExhausted
-                ? "Analysis finalized early because every approved fallback model was unavailable or out of quota. Add another approved model and resume."
-                : diagramSummary.fixed.length === 3
-                    ? quotaFailure
-                        ? "Analysis finalized early due to model quota. Diagrams were generated; the global audit was skipped."
-                        : "Analysis finalized early after an AI error. Diagrams were generated; the global audit was skipped."
-                    : "Analysis finalized early before the required diagram set was complete. Resume with a model that has available quota.";
-            logger.info({
-                msg: "[Analysis Service] Failsafe: Saving last-known draft despite error.",
-                diagramSummary
-            });
-            const { checkpoint: _dropped, ...restMeta } = persistedMeta || {};
-            const resumable = fallbackChainExhausted && Object.keys(checkpoint).length > 0;
-            await prisma.analysis.update({
-                where: { id: analysisId },
-                data: {
-                    status: fallbackChainExhausted ? 'FAILED' : 'COMPLETED',
-                    resultQuality: 'PARTIAL',
-                    resultJson: srsDraft,
-                    // An exhausted fallback chain remains resumable so the user can add a
-                    // model and continue from the saved draft instead of losing the checkpoint.
-                    title: fallbackChainExhausted
-                        ? 'Analysis paused — model quota'
-                        : srsDraft.projectTitle || 'Partial Analysis',
-                    metadata: {
-                        ...restMeta,
-                        ...(analysisMeta || {}),
-                        ...(resumable ? { checkpoint, resumable: true } : {}),
-                        isPartial: true,
-                        failureReason,
-                        diagramSummary,
-                        userFriendlyError
-                    }
-                }
-            });
-            await invalidateUserAnalysesCache(userId);
-            emitProgress(
-                fallbackChainExhausted ? 'failed' : 'completed',
-                fallbackChainExhausted
-                    ? 'Analysis paused after the approved fallback models were exhausted. Add another model and resume.'
-                    : 'Analysis finalized early (partial result — audit skipped).',
-                {
-                    terminal: true,
-                    status: fallbackChainExhausted ? 'FAILED' : 'COMPLETED',
-                    resultQuality: 'PARTIAL',
-                    resumable
-                }
-            );
-            return; // Exit early as we've handled the record
-        }
-
-        // Standard Failure — preserve the checkpoint so the user can RESUME from the last
-        // completed stage instead of restarting, and fix the title so the row no longer
-        // reads "Analysis in Progress" forever in the list.
+        // Keep the same analysis and its last durable checkpoint. A draft remains
+        // viewable, but a failed audit or evaluation still needs a resume.
         if (analysisId) {
-            const { checkpoint: _old, ...restMeta } = persistedMeta || {};
-            const resumable = Object.keys(checkpoint).length > 0;
+            const resumable = true;
+            const resultQuality = srsDraft ? 'PARTIAL' : 'NONE';
+            const userFriendlyError = fallbackChainExhausted
+                ? 'Every approved fallback model was unavailable or out of quota. Add another approved model and resume.'
+                : failureReason;
             await prisma.analysis.update({
                 where: { id: analysisId },
                 data: {
                     status: 'FAILED',
-                    resultQuality: 'NONE',
-                    title: 'Analysis failed',
+                    resultQuality,
+                    title: srsDraft?.projectTitle || 'Analysis failed',
+                    ...(srsDraft && {
+                        resultJson: { ...srsDraft, formatId: spec.id, formatName: spec.name }
+                    }),
                     metadata: {
-                        ...restMeta,
-                        ...(analysisMeta || {}),
-                        checkpoint, // keep the latest checkpoint for resume
+                        ...persistedMeta,
+                        ...analysisMeta,
+                        checkpoint,
                         resumable,
-                        failedStage: Object.keys(checkpoint).slice(-1)[0] || 'product_owner',
+                        ...(lastSavedStage && { failedStage: lastSavedStage }),
                         failureReason,
-                        userFriendlyError: failureReason
+                        userFriendlyError,
+                        failureCode: failure.code,
+                        retryable: failure.retryable,
+                        isPartial: Boolean(srsDraft),
+                        ...(srsDraft && { diagramSummary: summarizeGeneratedDiagrams(srsDraft) })
                     }
                 }
             });
             await invalidateUserAnalysesCache(userId);
-            emitProgress('failed', failureReason, { terminal: true, status: 'FAILED', resumable });
+            emitProgress('failed', userFriendlyError, {
+                terminal: true, status: 'FAILED', resultQuality, resumable,
+                failureCode: failure.code, retryable: failure.retryable
+            });
+            if (srsDraft) return;
         }
-        throw new Error(failureReason, { cause: error });
+        throw new Error(failureReason, { cause: caught });
     }
 
     // Run Quality Check (Linting). The IEEE linter is shape-specific (systemFeatures/NFRs);
@@ -772,7 +740,12 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
 
         // Drop the resume checkpoint now that the run succeeded — it's dead weight on a
         // COMPLETED row (and could confuse a later re-run into thinking it can resume).
-        const { checkpoint: _doneCheckpoint, ...existingMeta } = existing.metadata || {};
+        const {
+            checkpoint: _checkpoint, failureReason: _failureReason, userFriendlyError: _userFriendlyError,
+            failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage, resumable: _resumable,
+            isPartial: _partial, diagramSummary: _diagramSummary,
+            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...existingMeta
+        } = existing.metadata || {};
 
         const result = await tx.analysis.update({
             where: { id: analysisId },
@@ -780,6 +753,7 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
                 resultJson,
                 title,
                 status: 'COMPLETED',
+                resultQuality: 'FULL',
                 isFinalized: false, // default
                 projectId: finalProjectId, // Link to the (potentially new) project
                 metadata: {
@@ -813,12 +787,12 @@ export const performAnalysis = async (userId, text, projectId = null, parentId =
         // Synchronize Knowledge Graph (Async)
         if (transactionResult.finalProjectId) {
             logger.info(`[Analysis Service] Triggering Graph Extraction for Project: ${transactionResult.finalProjectId}`);
-            extractGraph(transactionResult.text, transactionResult.finalProjectId, undefined, providerConfig).catch(e => logger.error({ msg: "Async Graph Extraction failed", error: e }));
+            withWorkerBudget(null, () => extractGraph(transactionResult.text, transactionResult.finalProjectId, undefined, providerConfig)).catch(e => logger.error({ msg: "Async Graph Extraction failed", error: e }));
         }
 
         return transactionResult.result;
     }
-};
+}
 
 /**
  * Synchronous Layer-1 DRAFT creation (no AI). The wizard stores structured input in
@@ -1000,7 +974,7 @@ export const getUserAnalyses = async (userId) => {
             // Strip the (potentially large) resume checkpoint from the list payload — the
             // dashboard only needs a lightweight `resumable` flag + failure reason, not the
             // full checkpointed draft. The checkpoint stays in the DB row for the resume run.
-            const { checkpoint: _omit, ...slimMeta } = a.metadata || {};
+            const { checkpoint: _omit, workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...slimMeta } = a.metadata || {};
 
             return {
                 ...a,
@@ -1077,7 +1051,7 @@ export const getAnalysisById = async (userId, analysisId) => {
 
     // The resume checkpoint holds a full draft SRS and has no client consumer — `resumable`
     // and `failedStage` next to it are what the UI reads. Same strip as getUserAnalyses.
-    const { checkpoint: _omit, ...slimMeta } = analysis.metadata || {};
+    const { checkpoint: _omit, workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...slimMeta } = analysis.metadata || {};
     return { ...analysis, metadata: slimMeta };
 };
 

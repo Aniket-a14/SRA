@@ -21,6 +21,7 @@ import dynamic from "next/dynamic"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AnalysisConversation } from "@/components/analysis/analysis-conversation"
 import { DocumentCanvas } from "@/components/analysis/document-canvas"
+import { getFailedAnalysisDraft, isActiveAnalysisStatus } from "@/lib/analysis-run-state"
 import { ResumeWithModel } from "@/components/analysis/resume-with-model"
 
 const ImprovementDialog = dynamic(() => import("@/components/improvement-dialog").then(mod => mod.ImprovementDialog))
@@ -70,6 +71,8 @@ function AnalysisDetailContent() {
                 const status = (latestData?.status || '').toUpperCase();
                 const metaStatus = (latestData?.metadata?.status || '').toUpperCase();
 
+                if (isActiveAnalysisStatus(status)) return 3000;
+
                 if (status === 'COMPLETED' || status === 'FAILED' || latestData?.isFinalized) {
                     return 0;
                 }
@@ -86,7 +89,7 @@ function AnalysisDetailContent() {
     );
 
     const streamStatus = (analysis?.status || '').toUpperCase();
-    const isStreamActive = streamStatus === 'PENDING' || streamStatus === 'IN_PROGRESS' || streamStatus === 'QUEUED';
+    const isStreamActive = isActiveAnalysisStatus(streamStatus);
     const liveProgress = useAnalysisProgress(id || null, isStreamActive, () => { mutate(); });
 
     // Browser back restores this page from the bfcache with its SWR cache frozen, so the
@@ -360,13 +363,9 @@ function AnalysisDetailContent() {
 
     const hasRealResults = analysis?.resultJson && Object.keys(analysis.resultJson).length > 5;
 
-    const isActuallyInProgress =
-        !hasRealResults && (
-            currentStatus === 'PENDING' ||
-            currentStatus === 'IN_PROGRESS' ||
-            currentStatus === 'QUEUED' ||
-            (analysis?.title?.includes('Analysis in Progress') && currentStatus !== 'FAILED' && currentStatus !== 'COMPLETED')
-        );
+    const isActuallyInProgress = isActiveAnalysisStatus(currentStatus) ||
+        (!hasRealResults && analysis?.title?.includes('Analysis in Progress') &&
+            currentStatus !== 'FAILED' && currentStatus !== 'COMPLETED');
 
     if (isActuallyInProgress) {
         return (
@@ -415,10 +414,21 @@ function AnalysisDetailContent() {
 
     if (error) {
         const parentDraftId = analysis?.parentId;
-        // Only offer resume when a checkpoint actually survived. A run that died before the
-        // first stage completed has nothing to pick up from, and offering it there would just
-        // replay the same failure while implying progress was saved.
         const canResume = analysis?.metadata?.resumable === true;
+        const partialDraft = getFailedAnalysisDraft(analysis);
+        const downloadPartialDraft = async () => {
+            if (!partialDraft) return;
+            try {
+                const [{ exportSrsToMarkdown }, { saveAs }] = await Promise.all([
+                    import("@/lib/srs-export/markdown-export"), import("file-saver"),
+                ]);
+                const title = partialDraft.projectTitle || analysis?.title || "SRS";
+                const { text, filename } = exportSrsToMarkdown(partialDraft, `${title} (Partial draft)`);
+                saveAs(new Blob([text], { type: "text/markdown;charset=utf-8" }), filename);
+            } catch {
+                toast.error("Could not download the partial draft.");
+            }
+        };
         const stoppedAt = analysis?.metadata?.failedStage;
 
         return (
@@ -452,6 +462,11 @@ function AnalysisDetailContent() {
                                     isResuming={isResuming}
                                     onResume={handleResume}
                                 />
+                            )}
+                            {partialDraft && (
+                                <Button onClick={downloadPartialDraft} variant="outline" className="w-full rounded-full">
+                                    <FileText className="h-4 w-4 mr-2" /> Download partial draft
+                                </Button>
                             )}
                             {parentDraftId && (
                                 <Button

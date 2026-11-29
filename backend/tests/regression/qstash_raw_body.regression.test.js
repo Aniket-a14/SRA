@@ -66,6 +66,21 @@ describe('QStash signature is verified against the raw request body', () => {
         expect(res.status).toBe(200);
     });
 
+    it('accepts a scheduled reconcile delivery with no body or content type', async () => {
+        const path = '/api/worker/reconcile';
+        const res = await request(app).post(path).set('Upstash-Signature', sign('', path));
+        expect(res.status).toBe(200);
+    });
+
+    it('distinguishes an empty delivery from a signed JSON object', async () => {
+        const path = '/api/worker/reconcile';
+        expect((await post(path, '{}', sign('{}', path))).status).toBe(200);
+        expect((await post(path, '{}', sign('', path))).status).toBe(401);
+        const res = await request(app).post(path).type('text/plain')
+            .set('Upstash-Signature', sign('', path)).send('unexpected');
+        expect(res.status).toBe(401);
+    });
+
     it('still rejects a body that was not the one signed', async () => {
         processJob.mockClear();
         const tampered = rawBody.replace('u1', 'u2');

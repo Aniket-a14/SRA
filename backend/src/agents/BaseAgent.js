@@ -1,3 +1,4 @@
+import { withProviderDeadline, waitForProviderRetry } from '../utils/providerDeadline.js';
 import logger from '../config/logger.js';
 import { repairAndParseJSON } from '../utils/jsonRepair.js';
 import { geminiSchemaToZod, summarizeZodIssues } from '../utils/geminiSchemaToZod.js';
@@ -143,13 +144,6 @@ export class BaseAgent {
 
         let attempt = 0;
         let delay = initialDelay;
-        const TIMEOUT_MS = 360000; // 6 minutes
-
-        const callWithTimeout = (promise, ms) => Promise.race([
-            promise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("AI Request Timeout")), ms))
-        ]);
-
         // Seeded with the starting provider/model so a fallback never re-offers the one
         // that just failed — refetched fresh each loop iteration below, since a fallback
         // mid-call swaps this.provider/this.modelName/this._apiKey in place.
@@ -197,10 +191,10 @@ export class BaseAgent {
                     return full;
                 };
 
-                const text = await callWithTimeout(
-                    options.onStream ? consumeStream() : adapter.generateContent(request),
-                    TIMEOUT_MS
-                );
+                const text = await withProviderDeadline(signal => {
+                    request.signal = signal;
+                    return options.onStream ? consumeStream() : adapter.generateContent(request);
+                });
 
                 // Observation of the call, never part of it — see modelQuotaService.
                 void recordUsage({
@@ -239,6 +233,7 @@ export class BaseAgent {
 
             } catch (error) {
                 streamAbandoned = true;
+                if (error.invocationDeadline) throw error;
                 // Already final — thrown by the validation block above after its own
                 // correction retry. Not a network/provider failure, so none of the
                 // classify/retry/fallback logic below applies; rethrow as-is rather than
@@ -294,7 +289,7 @@ export class BaseAgent {
                     // Drop what the abandoned attempt drew; the retry's tokens must not append to it.
                     options.onStream?.({ type: 'reset' });
 
-                    await new Promise(resolve => setTimeout(resolve, finalDelay));
+                    await waitForProviderRetry(finalDelay);
                     delay *= 2;
                     attempt++;
                     continue;
@@ -354,7 +349,7 @@ export class BaseAgent {
 
                     options.onStream?.({ type: 'reset' });
 
-                    await new Promise(resolve => setTimeout(resolve, finalDelay));
+                    await waitForProviderRetry(finalDelay);
                     delay *= 2;
                     attempt++;
                     continue;
@@ -436,8 +431,9 @@ export class BaseAgent {
             return Math.ceil((text?.length || 0) / 4);
         }
         try {
-            return await this.getAdapter().countTokens(text, this.modelName);
+            return await withProviderDeadline(signal => this.getAdapter().countTokens(text, this.modelName, signal), 15000);
         } catch (error) {
+            if (error.invocationDeadline) throw error;
             logger.error({ msg: `[${this.name}] countTokens failed`, error: error.message });
             return 0; // Fallback
         }

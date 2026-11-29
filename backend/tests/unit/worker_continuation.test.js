@@ -20,7 +20,7 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: { analysis: { updateMany: mockUpdateMany, findUnique: mockFindUnique } }
 }));
 
-const { processJob } = await import('../../src/controllers/workerController.js');
+const { processJob, handleDeadLetterJob } = await import('../../src/controllers/workerController.js');
 const { PipelinePausedError } = await import('../../src/services/pipelineBudget.js');
 
 function mockRes() {
@@ -42,7 +42,9 @@ describe('processJob — pipeline continuation', () => {
         mockPerformAnalysis.mockReset();
         mockEnqueueContinuation.mockClear();
         mockUpdateMany.mockReset();
-        mockFindUnique.mockReset();
+        mockFindUnique.mockReset().mockResolvedValue({
+            id: 'a1', userId: 'u1', status: 'PENDING', updatedAt: new Date(), metadata: {}
+        });
     });
 
     it('queues a continuation instead of failing when the pipeline yields', async () => {
@@ -82,12 +84,40 @@ describe('processJob — pipeline continuation', () => {
         // silently stops halfway.
         mockUpdateMany.mockResolvedValue({ count: 1 });
         mockPerformAnalysis.mockResolvedValue({ ok: true });
+        mockFindUnique.mockResolvedValue({
+            id: 'a1', userId: 'u1', status: 'IN_PROGRESS', updatedAt: new Date(),
+            metadata: { workerDispatchId: 'step-2', workerDispatchClaimed: false }
+        });
         const res = mockRes();
 
-        await processJob({ body: { ...basePayload, continuation: true } }, res, jest.fn());
+        await processJob({ body: { ...basePayload, continuation: true, dispatchId: 'step-2' } }, res, jest.fn());
 
         expect(mockUpdateMany.mock.calls[0][0].where.status).toBe('IN_PROGRESS');
         expect(res.body.success).toBe(true);
+    });
+
+    it('admits one of two concurrent deliveries of the same continuation', async () => {
+        const metadata = { workerDispatchId: 'step-2', workerDispatchClaimed: false };
+        mockFindUnique.mockResolvedValue({ id: 'a1', userId: 'u1', status: 'IN_PROGRESS', updatedAt: new Date(), metadata });
+        mockUpdateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+        mockPerformAnalysis.mockResolvedValue({ ok: true });
+        const body = { ...basePayload, continuation: true, dispatchId: 'step-2' };
+        const responses = [mockRes(), mockRes()];
+        await Promise.all(responses.map(res => processJob({ body }, res, jest.fn())));
+        expect(mockPerformAnalysis).toHaveBeenCalledTimes(1);
+        expect(mockUpdateMany.mock.calls[0][0].where.metadata).toEqual({ equals: metadata });
+        expect(responses.filter(res => res.body.skipped)).toHaveLength(1);
+    });
+
+    it('ignores old failure callbacks after a new dispatch', async () => {
+        mockFindUnique.mockResolvedValue({
+            id: 'a1', userId: 'u1', status: 'PENDING', metadata: { workerDispatchId: 'new' }
+        });
+        const sourceBody = Buffer.from(JSON.stringify({ ...basePayload, dispatchId: 'old' })).toString('base64');
+        const res = mockRes();
+        await handleDeadLetterJob({ body: { sourceBody } }, res, jest.fn());
+        expect(res.body.skipped).toBe(true);
+        expect(mockUpdateMany).not.toHaveBeenCalled();
     });
 
     it('uses the PENDING guard for a first delivery', async () => {

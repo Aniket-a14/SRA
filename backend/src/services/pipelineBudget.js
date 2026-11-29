@@ -21,7 +21,10 @@
  */
 const DEFAULT_BUDGET_MS = 240000; // 240s of a 300s ceiling, leaving 60s of headroom
 
-export const STAGE_BUDGET_MS = Number(process.env.PIPELINE_STAGE_BUDGET_MS) || DEFAULT_BUDGET_MS;
+const configuredBudget = Number(process.env.PIPELINE_STAGE_BUDGET_MS);
+export const STAGE_BUDGET_MS = Number.isFinite(configuredBudget) && configuredBudget >= 120000
+    ? Math.min(configuredBudget, DEFAULT_BUDGET_MS)
+    : DEFAULT_BUDGET_MS;
 
 /**
  * What the stage *about to start* typically costs, so the deadline can be checked against the
@@ -35,6 +38,7 @@ export const STAGE_BUDGET_MS = Number(process.env.PIPELINE_STAGE_BUDGET_MS) || D
  * yielding a stage early costs one extra invocation and yielding late costs the whole run.
  */
 export const STAGE_COST_MS = {
+    model_section: 45000,
     diagram_repair: 20000,
     reflection_pass: 90000,
     final_evaluation: 30000
