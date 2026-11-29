@@ -42,6 +42,14 @@ log.info({
 
 const BACKEND_URL = process.env.BACKEND_URL;
 
+// Stable JSON keeps equivalent settings identical even when object keys arrive in a
+// different order. Reuse search results are transient and do not define the request.
+const stableSettings = value => {
+    if (Array.isArray(value)) return value.map(stableSettings);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableSettings(value[key])]));
+};
+
 export const addAnalysisJob = async (userId, text, projectId, settings, parentId = null, rootId = null) => {
     if (!BACKEND_URL) {
         throw new Error("BACKEND_URL is not defined");
@@ -61,24 +69,20 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // mismatch stops mattering — so no dual-read migration for what is, at worst, one
     // duplicate queued analysis per in-flight submission across a single deploy.
     const inputHash = crypto.createHash('sha256').update(text).digest('hex');
+    const { reuseMetadata: _reuseMetadata, ...generationSettings } = settings || {};
+    const settingsHash = crypto.createHash('sha256').update(JSON.stringify(stableSettings({ generationSettings, rootId }))).digest('hex');
+    const lookup = {
+        userId, projectId, parentId, ...(rootId && { rootId }),
+        status: { in: ['PENDING', 'IN_PROGRESS'] },
+        AND: [
+            { metadata: { path: ['inputHash'], equals: inputHash } },
+            { metadata: { path: ['settingsHash'], equals: settingsHash } }
+        ]
+    };
     const existingJob = await prisma.analysis.findFirst({
-        where: {
-            userId: userId,
-            projectId: projectId,
-            parentId: parentId, // Strict lineage check
-            status: 'PENDING',
-            metadata: {
-                path: ['inputHash'],
-                equals: inputHash
-            }
-        },
-        select: { id: true }
+        where: lookup, select: { id: true, status: true }
     });
-
-    if (existingJob) {
-        log.info({ msg: "Returning existing PENDING job (Idempotency Hit)", analysisId: existingJob.id });
-        return { id: existingJob.id, status: 'PENDING' };
-    }
+    if (existingJob) return existingJob;
 
     // ABUSE / COST GUARD — throws a 429 (with Retry-After) if the user is over their
     // concurrency or daily quota. Runs AFTER the idempotency check so a retried identical
@@ -104,7 +108,15 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     const newId = crypto.randomUUID();
     const initialDispatchId = crypto.randomUUID();
 
-    await prisma.$transaction(async (tx) => {
+    const created = await prisma.$transaction(async (tx) => {
+        // Serialize identical submissions across tabs before rechecking the row.
+        // The lock is transaction scoped and released before the queue publish.
+        const dedupKey = JSON.stringify([userId, projectId, parentId, rootId, inputHash, settingsHash]);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))`;
+        const duplicate = await tx.analysis.findFirst({
+            where: lookup, select: { id: true, status: true }
+        });
+        if (duplicate) return duplicate;
         if (!finalRootId) {
             finalRootId = newId;
             return await tx.analysis.create({
@@ -124,7 +136,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                         trigger: 'initial',
                         source: 'ai',
                         promptSettings: settings,
-                        inputHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
+                        inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
                     }
                 }
             });
@@ -146,10 +158,12 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 trigger: 'initial',
                 source: 'ai',
                 promptSettings: settings,
-                inputHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
+                inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
             }
         }));
     });
+
+    if (created.id !== newId) return { id: created.id, status: created.status };
 
     // The dashboard list is cached for an hour and every other mutation drops that key —
     // creation was the one that did not. A new analysis therefore did not appear in the
@@ -206,11 +220,10 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         // A late publish error cannot fail work that QStash already delivered.
         if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === initialDispatchId && !queued.metadata?.workerDispatchClaimed) {
             const failed = await failInterruptedJob(queued, 'Could not queue this analysis. Resume to try again.');
-            if (!failed) {
-                const current = await prisma.analysis.findUnique({ where: { id: newId } });
-                if (current && current.status !== 'FAILED') return { id: newId, status: current.status };
-            }
-        } else if (queued && queued.status !== 'FAILED') {
+            if (failed) return { id: newId, status: 'FAILED' };
+            const current = await prisma.analysis.findUnique({ where: { id: newId } });
+            if (current) return { id: newId, status: current.status };
+        } else if (queued) {
             return { id: newId, status: queued.status };
         }
         throw error;

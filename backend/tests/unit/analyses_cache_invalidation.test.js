@@ -9,6 +9,8 @@ const CACHE_KEY = (userId) => `user:analyses:v2:${userId}`;
 const redisDel = jest.fn();
 const analysisUpdate = jest.fn().mockResolvedValue({ count: 1 });
 const findUnique = jest.fn();
+const txFindFirst = jest.fn().mockResolvedValue(null);
+const txLock = jest.fn().mockResolvedValue(1);
 
 jest.unstable_mockModule('../../src/config/redis.js', () => ({
     getRedisClient: () => ({ del: redisDel })
@@ -22,8 +24,9 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
             updateMany: analysisUpdate
         },
         $transaction: jest.fn(async (fn) => fn({
+            $executeRaw: txLock,
             analysis: {
-                findFirst: jest.fn().mockResolvedValue(null),
+                findFirst: txFindFirst,
                 create: jest.fn(async ({ data }) => data)
             }
         }))
@@ -61,6 +64,7 @@ describe('analyses list cache invalidation on create', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        txFindFirst.mockResolvedValue(null);
         publishJSON.mockResolvedValue({ messageId: 'msg-1' });
         findUnique.mockResolvedValue({ id: 'a1', userId: USER, status: 'PENDING', updatedAt: new Date() });
         // Force the real dispatch path rather than the in-process mock queue.
@@ -96,7 +100,7 @@ describe('analyses list cache invalidation on create', () => {
             throw new Error('QStash unreachable');
         });
 
-        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {})).rejects.toThrow('QStash unreachable');
+        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {})).resolves.toMatchObject({ status: 'FAILED', id: expect.any(String) });
 
         expect(analysisUpdate).toHaveBeenCalled();
         expect(redisDel).toHaveBeenCalledWith(CACHE_KEY(USER));
@@ -108,6 +112,28 @@ describe('analyses list cache invalidation on create', () => {
         await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {}))
             .resolves.toMatchObject({ status: 'IN_PROGRESS' });
         expect(analysisUpdate).not.toHaveBeenCalled();
+    });
+
+    it('reuses a matching active job created by a concurrent tab after acquiring the lock', async () => {
+        txFindFirst.mockResolvedValue({ id: 'existing', status: 'IN_PROGRESS' });
+        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {}))
+            .resolves.toEqual({ id: 'existing', status: 'IN_PROGRESS' });
+        expect(txLock).toHaveBeenCalledTimes(1);
+        expect(txFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ status: { in: ['PENDING', 'IN_PROGRESS'] } })
+        }));
+        expect(publishJSON).not.toHaveBeenCalled();
+    });
+
+    it('uses different identities for different document formats but ignores transient reuse data', async () => {
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { format: 'ieee830', reuseMetadata: { found: true } });
+        const first = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { format: 'agile-prd' });
+        const different = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+        await addAnalysisJob(USER, 'build a file transfer portal', null, { reuseMetadata: { found: false }, format: 'ieee830' });
+        const same = txFindFirst.mock.calls.at(-1)[0].where.AND[1].metadata.equals;
+        expect(different).not.toBe(first);
+        expect(same).toBe(first);
     });
 
 });

@@ -77,7 +77,7 @@ export class BaseAgent {
      */
     constructor(name, providerConfig = {}) {
         this.name = name;
-        const { provider, modelName, apiKey, inputTokenLimit, outputTokenLimit, userId, allowModelFallback, fallbackModels } = providerConfig;
+        const { provider, modelName, apiKey, inputTokenLimit, outputTokenLimit, userId, allowModelFallback, fallbackModels, onModelFallback } = providerConfig;
         // Whose key is being spent. Quota is tracked per user per model, so a run that
         // cannot say who it is for is simply not counted rather than counted against someone.
         this.userId = userId || null;
@@ -94,6 +94,7 @@ export class BaseAgent {
         // its retry budget against a provider that predictably won't recover in time.
         this.allowModelFallback = allowModelFallback === true;
         this.fallbackModels = fallbackModels;
+        this.onModelFallback = onModelFallback;
         this._adapter = null; // lazily constructed — see getAdapter() below, so a missing
         // non-Gemini key only throws when a real (non-mocked) LLM call is actually made
     }
@@ -233,7 +234,10 @@ export class BaseAgent {
 
             } catch (error) {
                 streamAbandoned = true;
-                if (error.invocationDeadline) throw error;
+                if (error.invocationDeadline) {
+                    options.onStream?.({ type: 'reset' });
+                    throw error;
+                }
                 // Already final — thrown by the validation block above after its own
                 // correction retry. Not a network/provider failure, so none of the
                 // classify/retry/fallback logic below applies; rethrow as-is rather than
@@ -325,6 +329,11 @@ export class BaseAgent {
                         this.outputTokenLimit = candidate.outputTokenLimit;
                         this.tokenLimits = resolveOutputTokenLimits(candidate.outputTokenLimit);
                         this._adapter = null; // rebuilt by getAdapter() at the top of the next iteration
+                        try {
+                            this.onModelFallback?.({ provider: candidate.provider, modelName: candidate.modelName, agent: this.name });
+                        } catch (notificationError) {
+                            logger.warn({ msg: 'Could not report model fallback', error: notificationError.message });
+                        }
                         options.onStream?.({ type: 'reset' });
                         attempt = 0;
                         delay = initialDelay;

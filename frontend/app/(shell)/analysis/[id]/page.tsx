@@ -10,7 +10,7 @@ import { useAnalysisProgress, useAuthFetch, useRevalidateOnRestore } from "@/lib
 import { Button } from "@/components/ui/button"
 import { ArrowLeft, Sparkles, Save, MessageSquare, FileText } from "lucide-react"
 import { updateAnalysis, runValidation, autoFixIssue, startAnalysis, finalizeAnalysis, resumeAnalysis } from "@/lib/analysis-api"
-import type { Analysis, ValidationIssue, StartAnalysisInput } from "@/types/analysis"
+import type { Analysis, StartAnalysisInput } from "@/types/analysis"
 import { SRSIntakeModel } from "@/types/srs-intake"
 import { cn } from "@/lib/utils"
 
@@ -67,6 +67,8 @@ function AnalysisDetailContent() {
         swrFetcher,
         {
             ...swrOptions,
+            shouldRetryOnError: (err) => ![401, 403, 404].includes(err.status),
+            errorRetryInterval: 3000,
             refreshInterval: (latestData) => {
                 const status = (latestData?.status || '').toUpperCase();
                 const metaStatus = (latestData?.metadata?.status || '').toUpperCase();
@@ -108,7 +110,13 @@ function AnalysisDetailContent() {
     const [isFixing, setIsFixing] = useState<string | null>(null);
     const [fixSuggestions, setFixSuggestions] = useState<Record<string, string>>({});
     const [isResuming, setIsResuming] = useState(false);
-    const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
+    const [briefChanged, setBriefChanged] = useState(false);
+    const [clockMs, setClockMs] = useState(() => Date.now());
+    useEffect(() => {
+        if (!isStreamActive) return;
+        const timer = setInterval(() => setClockMs(Date.now()), 30000);
+        return () => clearInterval(timer);
+    }, [isStreamActive]);
 
     const [draftData, setDraftData] = useState<SRSIntakeModel | null>(null)
 
@@ -154,10 +162,7 @@ function AnalysisDetailContent() {
                 // Don't clobber in-progress edits with the polled copy — SWR revalidates on
                 // focus, and overwriting here would discard whatever is being typed.
                 setDraftData(prev => prev ?? ((analysis.metadata?.draftData as unknown as SRSIntakeModel) || null));
-                setValidationIssues(prev => {
-                    const next = analysis.metadata?.validationResult?.issues || [];
-                    return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
-                });
+
             } else {
                 if (analysis.isFinalized) {
                     setIsFinalized(true);
@@ -196,7 +201,7 @@ function AnalysisDetailContent() {
         setIsResuming(true);
         const t = toast.loading("Resuming analysis…");
         try {
-            await resumeAnalysis(id, token!, model);
+            await resumeAnalysis(id, token!, model, authFetch);
             toast.success("Picking up where it stopped…", { id: t });
             setError("");
             setIsLoading(true);
@@ -206,7 +211,7 @@ function AnalysisDetailContent() {
         } finally {
             setIsResuming(false);
         }
-    }, [token, id, mutate])
+    }, [token, id, mutate, authFetch])
 
     useEffect(() => {
         if (authLoading) return
@@ -247,6 +252,7 @@ function AnalysisDetailContent() {
 
     /** The brief is only ever name + description — the two fields the composer collects. */
     const handleBriefChange = useCallback((field: 'projectName' | 'description', value: string) => {
+        setBriefChanged(true);
         handleDraftUpdate('details', field === 'projectName' ? 'projectName' : 'fullDescription', value);
     }, [handleDraftUpdate]);
 
@@ -255,8 +261,13 @@ function AnalysisDetailContent() {
         const loadingToast = toast.loading("Saving draft to cloud...");
         try {
             await updateAnalysis(id, token!, {
-                metadata: { ...analysis?.metadata, draftData, status: 'DRAFT' }
-            });
+                metadata: { ...analysis?.metadata, draftData, status: 'DRAFT',
+                    ...(briefChanged ? { validationResult: null } : {}) }
+            }, authFetch);
+            if (briefChanged) {
+                await mutate();
+                setBriefChanged(false);
+            }
             toast.success("Draft saved", { id: loadingToast });
         } catch (error: unknown) {
             const errorMessage = error instanceof Error ? error.message : "Failed to save draft";
@@ -268,10 +279,12 @@ function AnalysisDetailContent() {
         setIsValidating(true);
         try {
             await updateAnalysis(id, token!, {
-                metadata: { ...analysis?.metadata, draftData, status: 'DRAFT' }
-            });
+                metadata: { ...analysis?.metadata, draftData, status: 'DRAFT',
+                    ...(briefChanged ? { validationResult: null } : {}) }
+            }, authFetch);
 
-            const response = await runValidation(id, token!);
+            const response = await runValidation(id, token!, authFetch);
+            setBriefChanged(false);
             const result = response.data;
 
             if (result.metadata?.validationResult?.validation_status === 'SERVICE_ERROR') {
@@ -288,7 +301,6 @@ function AnalysisDetailContent() {
             mutate(response.data, false);
             const found = result.metadata?.validationResult?.issues || [];
             const questionCount = result.metadata?.validationResult?.clarification_questions?.length || 0;
-            setValidationIssues(found);
             toast.success(found.length > 0 || questionCount > 0 ? "Check complete." : "Checked. Nothing to flag.");
         } catch (err: unknown) {
             console.error("Validation failed:", err);
@@ -307,7 +319,7 @@ function AnalysisDetailContent() {
         setIsFixing(issueId);
 
         try {
-            const { fixedText } = await autoFixIssue(id, token, issueId);
+            const { fixedText } = await autoFixIssue(id, token, issueId, authFetch);
             setFixSuggestions(prev => ({ ...prev, [issueId]: fixedText }));
         } catch (e: unknown) {
             const errorMessage = e instanceof Error ? e.message : "Failed to get a suggestion.";
@@ -318,23 +330,58 @@ function AnalysisDetailContent() {
     }
 
     const handleProceedToAnalysis = async () => {
+        const verdict = analysis?.metadata?.validationResult;
+        if ((briefChanged && verdict && verdict.validation_status !== 'SERVICE_ERROR') || verdict?.validation_status === 'FAIL' ||
+            verdict?.validation_status === 'CLARIFICATION_REQUIRED' ||
+            (verdict?.clarification_questions?.length ?? 0) > 0) {
+            toast.error("Update your brief and re-run the check before generating.");
+            return;
+        }
         setIsProceeding(true);
         try {
             const result = await startAnalysis(token!, {
                 projectId: analysis?.projectId,
                 text: "Generated from Draft",
                 srsData: draftData as unknown as StartAnalysisInput['srsData'],
-                validationResult: { validation_status: 'PASS', issues: validationIssues },
+                ...(verdict?.validation_status === 'PASS' ? { validationResult: { ...verdict, validation_status: 'PASS' } } : {}),
                 parentId: id,
                 // Carry the model/provider/format the user picked in the composer — it is
                 // stored on the draft, and generation is BYOK-gated, so dropping it here
                 // would silently fall back to defaults the user may have no key for.
                 settings: (analysis?.metadata?.promptSettings || undefined) as StartAnalysisInput['settings'],
                 draft: false
-            });
+            }, authFetch);
 
-            toast.success("Generating your specification…");
-            router.push(`/analysis/${result.data.id}`);
+            if (result.status === 'CLARIFICATION_REQUIRED') {
+                if (analysis) {
+                    await mutate({
+                        ...analysis,
+                        metadata: {
+                            ...analysis.metadata,
+                            status: 'VALIDATING',
+                            validationResult: {
+                                validation_status: 'CLARIFICATION_REQUIRED',
+                                issues: Array.isArray(result.issues) ? result.issues : [],
+                                clarification_questions: Array.isArray(result.clarification_questions)
+                                    ? result.clarification_questions : []
+                            }
+                        }
+                    }, false);
+                }
+                toast.error("The backend requires clarification. Answer the questions and re-run the check.");
+                setIsProceeding(false);
+                return;
+            }
+            const queued = result.data;
+            if (!queued?.id || !['queued', 'pending', 'in_progress', 'failed'].includes(String(queued.status).toLowerCase())) {
+                throw new Error("The backend did not return an analysis record.");
+            }
+            if (String(queued.status).toLowerCase() === 'failed') {
+                toast.warning("The analysis was saved, but it could not be queued.");
+            } else {
+                toast.success("Generating your specification…");
+            }
+            router.push(`/analysis/${queued.id}`);
 
         } catch (e) {
             console.error("Failed to proceed to analysis", e);
@@ -347,7 +394,7 @@ function AnalysisDetailContent() {
         if (!id) return;
         setIsFinalizing(true);
         try {
-            await finalizeAnalysis(id, token!);
+            await finalizeAnalysis(id, token!, authFetch);
             toast.success("SRS Finalized & Added to Knowledge Base");
             setIsFinalized(true);
             mutate();
@@ -367,15 +414,31 @@ function AnalysisDetailContent() {
         (!hasRealResults && analysis?.title?.includes('Analysis in Progress') &&
             currentStatus !== 'FAILED' && currentStatus !== 'COMPLETED');
 
-    if (isActuallyInProgress) {
+    const terminalFetchError = swrError && [401, 403, 404].includes(swrError.status);
+    if (isActuallyInProgress && !terminalFetchError) {
+        const updatedAt = (analysis as (Analysis & { updatedAt?: string }) | undefined)?.updatedAt;
+        const stale = currentStatus === 'IN_PROGRESS' && !!updatedAt &&
+            clockMs - Date.parse(updatedAt) >= 30 * 60 * 1000;
         return (
-            <AnalysisLoading
-                // Remount per analysis, so the "draft has started" latch belongs to this run only.
-                key={id}
-                liveMessage={liveProgress.event?.message}
-                liveText={liveProgress.text}
-                liveStage={liveProgress.event?.stage}
-            />
+            <div className="relative">
+                <AnalysisLoading
+                    key={id}
+                    liveMessage={swrError ? 'Connection interrupted. Retrying analysis status…' : liveProgress.event?.message}
+                    liveText={liveProgress.text}
+                    liveStage={liveProgress.event?.stage || (analysis?.metadata as { checkpointStage?: string } | undefined)?.checkpointStage}
+                />
+                {stale && (
+                    <div className="absolute bottom-4 left-1/2 w-[min(26rem,90%)] -translate-x-1/2 rounded border bg-background p-4 shadow-lg">
+                        <p className="mb-3 text-sm">This analysis has not saved progress for 30 minutes. You can resume it.</p>
+                        <ResumeWithModel
+                            currentModel={(analysis?.metadata?.promptSettings as { modelName?: string } | undefined)?.modelName}
+                            currentProvider={(analysis?.metadata?.promptSettings as { modelProvider?: string } | undefined)?.modelProvider}
+                            isResuming={isResuming}
+                            onResume={handleResume}
+                        />
+                    </div>
+                )}
+            </div>
         )
     }
 
@@ -459,6 +522,7 @@ function AnalysisDetailContent() {
                             {canResume && (
                                 <ResumeWithModel
                                     currentModel={(analysis?.metadata?.promptSettings as { modelName?: string } | undefined)?.modelName}
+                                    currentProvider={(analysis?.metadata?.promptSettings as { modelProvider?: string } | undefined)?.modelProvider}
                                     isResuming={isResuming}
                                     onResume={handleResume}
                                 />
@@ -535,6 +599,8 @@ function AnalysisDetailContent() {
                         isValidating={isValidating}
                         validationError={serviceError}
                         hasValidated={hasValidated}
+                        validationStatus={validationResult?.validation_status}
+                        briefChanged={briefChanged && hasValidated}
                     />
                 </div>
             </div>

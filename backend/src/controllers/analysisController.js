@@ -133,10 +133,10 @@ export const analyze = async (req, res, next) => {
         return successResponse(res, {
             jobId: job.id,
             id: job.id, // Fix: Frontend expects 'id'
-            status: "queued",
+            status: job.status === 'FAILED' ? 'failed' : "queued",
             reuseFound: reuseMetadata.found,
             reuseType: reuseMetadata.type
-        }, "Analysis queued", 202);
+        }, job.status === 'FAILED' ? "Analysis could not be queued" : "Analysis queued", 202);
     } catch (error) {
         next(error);
     }

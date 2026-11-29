@@ -194,7 +194,7 @@ export async function validateRequirements(srsData, providerConfig) {
     result.issues = await filterFalsePositives(result.issues, providerConfig);
 
     // If all issues were filtered out, upgrade to PASS
-    if (result.issues.length === 0 && result.validation_status === 'CLARIFICATION_REQUIRED') {
+    if (result.issues.length === 0 && result.validation_status === 'CLARIFICATION_REQUIRED' && !result.clarification_questions?.length) {
       result.validation_status = 'PASS';
     }
   }

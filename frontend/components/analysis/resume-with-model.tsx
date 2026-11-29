@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Loader2, RotateCcw, Sparkles } from "lucide-react"
@@ -18,6 +19,7 @@ interface ProviderKeyLite {
 interface ResumeWithModelProps {
     /** The model the run was using when it stopped. */
     currentModel?: string
+    currentProvider?: string
     isResuming?: boolean
     onResume: (model?: { modelProvider?: string; modelName?: string }) => void
 }
@@ -30,32 +32,46 @@ interface ResumeWithModelProps {
  * point, having spent more of the allowance getting there. Models already known to be out of
  * quota are disabled here too, so the replacement cannot be another dead end.
  */
-export function ResumeWithModel({ currentModel, isResuming, onResume }: ResumeWithModelProps) {
+export function ResumeWithModel({ currentModel, currentProvider, isResuming, onResume }: ResumeWithModelProps) {
     const { token } = useAuth()
     const { quota } = useModelQuota()
+    const authFetch = useAuthFetch()
+    const [keysLoaded, setKeysLoaded] = useState(false)
     const [options, setOptions] = useState<ModelOption[]>([])
     const [selected, setSelected] = useState<string>("")
 
     useEffect(() => {
         if (!token) return
-        fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`, {
-            headers: { Authorization: `Bearer ${token}` },
-        })
-            .then((res) => (res.ok ? res.json() : { data: [] }))
+        let cancelled = false
+        authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`)
+            .then((res) => {
+                if (!res.ok) throw new Error("Could not load models")
+                return res.json()
+            })
             .then((json) => {
                 const keys = (json.data || json) as ProviderKeyLite[]
                 const active = Array.isArray(keys) ? keys.filter((k) => k.isActive) : []
-                setOptions(buildModelOptions(active))
+                if (!cancelled) {
+                    setOptions(buildModelOptions(active))
+                    setKeysLoaded(true)
+                }
             })
-            .catch(() => { /* leaves the plain resume button, which is still correct */ })
-    }, [token])
+            .catch(() => { /* Quota and resume remain available when discovery fails. */ })
+        return () => { cancelled = true }
+    }, [token, authFetch])
 
-    const currentQuota = currentModel ? quota[
-        Object.keys(quota).find((k) => k.endsWith(`:${currentModel}`)) || ""
-    ] : undefined
+    const provider = currentProvider?.toUpperCase() === "GOOGLE" ? "GEMINI" : currentProvider?.toUpperCase()
+    // Older records may not contain a provider. Only infer quota when the model is unique.
+    const matchingQuota = currentModel
+        ? Object.values(quota).filter(q => q.modelName === currentModel && (!provider || q.provider === provider))
+        : []
+    const currentQuota = matchingQuota.length === 1 ? matchingQuota[0] : undefined
     const currentIsSpent = !!currentQuota?.isExhausted
 
-    const chosen = options.find((o) => o.value === selected)
+    const chosen = options.find((o) => quotaKey(o.provider, o.value) === selected)
+    const currentAvailable = options.some(o => o.value === currentModel && (!provider || o.provider === provider))
+    const currentMissing = Boolean(currentModel && keysLoaded && !currentAvailable)
+    const requiresChoice = currentIsSpent || currentMissing
 
     return (
         <div className="space-y-2">
@@ -66,11 +82,11 @@ export function ResumeWithModel({ currentModel, isResuming, onResume }: ResumeWi
                 </p>
             )}
 
-            {options.length > 1 && (
+            {options.length > 1 || (options.length === 1 && requiresChoice) ? (
                 <Select value={selected} onValueChange={setSelected}>
                     <SelectTrigger className="w-full" aria-label="Resume with a different model">
                         <Sparkles className="h-3.5 w-3.5 text-muted-foreground mr-1.5" />
-                        <SelectValue placeholder={currentIsSpent ? "Pick another model" : "Same model"} />
+                        <SelectValue placeholder={requiresChoice ? "Pick another model" : "Same model"} />
                     </SelectTrigger>
                     <SelectContent>
                         {options.map((m) => {
@@ -79,7 +95,7 @@ export function ResumeWithModel({ currentModel, isResuming, onResume }: ResumeWi
                             return (
                                 <SelectItem
                                     key={`${m.provider}:${m.value}`}
-                                    value={m.value}
+                                    value={quotaKey(m.provider, m.value)}
                                     disabled={q?.isExhausted}
                                 >
                                     <span className="flex flex-col items-start gap-0.5">
@@ -98,13 +114,13 @@ export function ResumeWithModel({ currentModel, isResuming, onResume }: ResumeWi
                         })}
                     </SelectContent>
                 </Select>
-            )}
+            ) : null}
 
             <Button
                 onClick={() => onResume(
                     chosen ? { modelProvider: chosen.provider, modelName: chosen.value } : undefined
                 )}
-                disabled={isResuming || (currentIsSpent && !chosen)}
+                disabled={isResuming || (requiresChoice && !chosen)}
                 className="w-full bg-foreground hover:bg-foreground/90 text-background rounded-full"
             >
                 {isResuming ? (
@@ -119,10 +135,9 @@ export function ResumeWithModel({ currentModel, isResuming, onResume }: ResumeWi
                 )}
             </Button>
 
-            {currentIsSpent && !chosen && (
+            {requiresChoice && !chosen && (
                 <p className="text-[11px] text-muted-foreground text-left">
-                    Pick a model with quota left — resuming on the same one would stop at the
-                    same point.
+                    {currentMissing ? "The previous model is unavailable. Choose an available model." : "Choose a model with quota left."}
                 </p>
             )}
         </div>

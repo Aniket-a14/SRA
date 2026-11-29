@@ -95,15 +95,17 @@ test.describe("starting an analysis", () => {
         await mockRecentAnalyses(page)
         await mockProjectsList(page)
         await mockProviderKeys(page)
-        await page.route("**/settings/provider-keys", route =>
-            route.fulfill(json({ success: false, message: "Service unavailable" }, 503)),
-            { times: 1 }
+        let keyServiceAvailable = false
+        await page.route("**/settings/provider-keys", route => keyServiceAvailable
+            ? route.fallback()
+            : route.fulfill(json({ success: false, message: "Service unavailable" }, 503))
         )
         await signIn(page)
         await goToNewAnalysis(page)
         await page.getByPlaceholder("Describe what the system should do…").fill("Inventory workers scan stock.")
         await expect(page.getByRole("alert").filter({ hasText: "Provider keys could not be loaded." })).toBeVisible()
         await expect(page.getByText("You need your own API key to generate.", { exact: false })).toHaveCount(0)
+        keyServiceAvailable = true
         await page.getByRole("button", { name: "Retry", exact: true }).click()
         await expect(page.getByRole("button", { name: "Start analysis" })).toBeEnabled()
     })
@@ -198,6 +200,7 @@ test.describe("starting an analysis", () => {
 
         await expect(page).toHaveURL(new RegExp(`/analysis/${analysisId}$`))
         await expect(page.getByText(validationResult.clarification_questions[0])).toBeVisible()
+        await expect(page.getByRole("button", { name: "Generate specification" })).toBeDisabled()
         await expect(page.getByText("1.1", { exact: true })).toBeVisible()
         const brief = page.getByRole("textbox", { name: "What the system should do" })
         const originalBrief = draftData.details.fullDescription.content

@@ -54,10 +54,11 @@ describe('BaseAgent.callLLM — provider fallback', () => {
             provider: 'CLAUDE', modelName: 'claude-backup', apiKey: 'claude-key',
             inputTokenLimit: 2000, outputTokenLimit: 1000
         });
+        const onModelFallback = jest.fn();
         const { agent, state } = agentWithFailure(
             SERVER_ERROR,
             { isRateLimit: false, isServerError: true, isAuthError: false },
-            { failures: 1 } // the (single) call against the fallback provider succeeds
+            { failures: 1, providerConfig: { onModelFallback } }
         );
 
         const result = await agent.callLLM('prompt', 0.2, false, null, 3);
@@ -69,6 +70,10 @@ describe('BaseAgent.callLLM — provider fallback', () => {
         expect(state.adapters).toEqual(['GEMINI:gemini-3.5-flash', 'CLAUDE:claude-backup']);
         expect(agent.provider).toBe('CLAUDE');
         expect(agent.modelName).toBe('claude-backup');
+        expect(onModelFallback).toHaveBeenCalledWith({
+            provider: 'CLAUDE', modelName: 'claude-backup', agent: 'Test Agent'
+        });
+        expect(JSON.stringify(onModelFallback.mock.calls)).not.toContain('claude-key');
     });
 
     it('preserves today\'s same-provider retry behavior when no fallback is configured', async () => {

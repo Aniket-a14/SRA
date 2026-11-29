@@ -3,6 +3,7 @@ import { StartAnalysisInput, UpdateAnalysisInput } from "@/types/analysis";
 import { handleResponse } from "@/lib/api-response";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
+type AuthFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export async function generateDFD(token: string, data: { projectName: string; description: string; srsContent?: string }): Promise<DFDInput> {
     const res = await fetch(`${BACKEND_URL}/analyze/generate-dfd`, {
@@ -21,8 +22,8 @@ export async function generateDFD(token: string, data: { projectName: string; de
 
 // -- New centralized methods --
 
-export async function updateAnalysis(id: string, token: string, data: UpdateAnalysisInput) {
-    const res = await fetch(`${BACKEND_URL}/analyze/${id}`, {
+export async function updateAnalysis(id: string, token: string, data: UpdateAnalysisInput, authFetch: AuthFetch = fetch) {
+    const res = await authFetch(`${BACKEND_URL}/analyze/${id}`, {
         method: "PUT",
         headers: {
             "Content-Type": "application/json",
@@ -34,8 +35,8 @@ export async function updateAnalysis(id: string, token: string, data: UpdateAnal
     return await res.json();
 }
 
-export async function runValidation(id: string, token: string) {
-    const res = await fetch(`${BACKEND_URL}/analyze/${id}/validate`, {
+export async function runValidation(id: string, token: string, authFetch: AuthFetch = fetch) {
+    const res = await authFetch(`${BACKEND_URL}/analyze/${id}/validate`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` }
     });
@@ -43,8 +44,8 @@ export async function runValidation(id: string, token: string) {
     return await res.json();
 }
 
-export async function autoFixIssue(id: string, token: string, issueId: string) {
-    const res = await fetch(`${BACKEND_URL}/analyze/${id}/auto-fix`, {
+export async function autoFixIssue(id: string, token: string, issueId: string, authFetch: AuthFetch = fetch) {
+    const res = await authFetch(`${BACKEND_URL}/analyze/${id}/auto-fix`, {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
@@ -56,8 +57,8 @@ export async function autoFixIssue(id: string, token: string, issueId: string) {
     return await res.json();
 }
 
-export async function startAnalysis(token: string, data: StartAnalysisInput) {
-    const res = await fetch(`${BACKEND_URL}/analyze`, {
+export async function startAnalysis(token: string, data: StartAnalysisInput, authFetch: AuthFetch = fetch) {
+    const res = await authFetch(`${BACKEND_URL}/analyze`, {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
@@ -69,8 +70,8 @@ export async function startAnalysis(token: string, data: StartAnalysisInput) {
     return await res.json();
 }
 
-export async function finalizeAnalysis(id: string, token: string) {
-    const res = await fetch(`${BACKEND_URL}/analyze/${id}/finalize`, {
+export async function finalizeAnalysis(id: string, token: string, authFetch: AuthFetch = fetch) {
+    const res = await authFetch(`${BACKEND_URL}/analyze/${id}/finalize`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` }
     });

@@ -25,7 +25,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Progress } from "@/components/ui/progress"
 import {
     Activity,
     Clock,
@@ -108,6 +107,9 @@ export function ActivityCenter({ open, onOpenChange }: ActivityCenterProps) {
 
     const [activeTab, setActiveTab] = React.useState<string>("all")
     const [resumeTargetId, setResumeTargetId] = React.useState<string | null>(null)
+    const [isResuming, setIsResuming] = React.useState(false)
+    const resumeTarget = tasks.find(task => task.id === resumeTargetId)
+    const resumeSettings = resumeTarget?.metadata?.promptSettings as { modelName?: string; modelProvider?: string } | undefined
 
     const handleNavigate = (taskId: string) => {
         onOpenChange(false)
@@ -234,9 +236,13 @@ export function ActivityCenter({ open, onOpenChange }: ActivityCenterProps) {
                         </DialogHeader>
                         <div className="py-2">
                             <ResumeWithModel
+                                currentModel={resumeSettings?.modelName}
+                                currentProvider={resumeSettings?.modelProvider}
+                                isResuming={isResuming}
                                 onResume={async (model) => {
                                     try {
-                                        if (!token) return
+                                        if (!token || isResuming) return
+                                        setIsResuming(true)
                                         toast.loading("Resuming analysis...", { id: "resume-task" })
                                         await resumeAnalysis(resumeTargetId, token, model, authFetch)
                                         toast.success("Analysis resumed successfully!", { id: "resume-task" })
@@ -245,6 +251,8 @@ export function ActivityCenter({ open, onOpenChange }: ActivityCenterProps) {
                                     } catch (err: unknown) {
                                         const msg = err instanceof Error ? err.message : "Failed to resume analysis"
                                         toast.error(msg, { id: "resume-task" })
+                                    } finally {
+                                        setIsResuming(false)
                                     }
                                 }}
                             />
@@ -324,7 +332,7 @@ function TaskCard({
                         {isCompleted && (
                             <Badge className="h-5 px-1.5 text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border-transparent flex items-center gap-1">
                                 <CheckCircle2 className="h-3 w-3" />
-                                Completed
+                                {(task.resultQuality || "").toUpperCase() === "PARTIAL" ? "Partial" : "Completed"}
                             </Badge>
                         )}
                         {isFailed && (
@@ -339,17 +347,6 @@ function TaskCard({
                     </p>
                 </div>
             </div>
-
-            {/* If running, show an active indeterminate progress indicator */}
-            {isRunning && (
-                <div className="space-y-1">
-                    <div className="flex justify-between text-[10px] font-mono text-muted-foreground">
-                        <span>5-Layer Multi-Agent Pipeline</span>
-                        <span className="animate-pulse">Active</span>
-                    </div>
-                    <Progress value={60} className="h-1.5" />
-                </div>
-            )}
 
             {/* If failed, show failure reason */}
             {isFailed && task.failureReason && (
@@ -369,7 +366,7 @@ function TaskCard({
                 </span>
 
                 <div className="flex items-center gap-2">
-                    {isFailed ? (
+                    {isFailed && task.resumable === true ? (
                         <Button
                             size="sm"
                             variant="outline"
