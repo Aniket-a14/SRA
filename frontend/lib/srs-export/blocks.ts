@@ -12,22 +12,46 @@ import {
 } from "docx";
 import type { AnalysisResult, Requirement, GlossaryItem, RevisionHistoryItem, UserCharacteristic } from "@/types/analysis";
 import type { DocBlock, RequirementCounter } from "./types";
+import { toStr } from "./section-walker";
 
 // ---------------------------------------------------------------------------
 // Text helpers
 // ---------------------------------------------------------------------------
 
-const clean = (text?: string): string => (text || "").replace(/\s+/g, " ").trim();
+export const coerceText = (value: unknown): string => {
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    if (Array.isArray(value)) {
+        return value.map((item) => coerceText(item)).filter(Boolean).join("\n");
+    }
+    const viaWalker = toStr(value);
+    if (viaWalker) return viaWalker;
+    if (value && typeof value === "object") {
+        const obj = value as Record<string, unknown>;
+        for (const key of ["description", "text", "summary", "title", "name", "value"]) {
+            if (typeof obj[key] === "string" && obj[key]) return obj[key] as string;
+        }
+        try {
+            return JSON.stringify(value);
+        } catch {
+            return "";
+        }
+    }
+    return "";
+};
+
+const clean = (text?: unknown): string => coerceText(text).replace(/\s+/g, " ").trim();
 
 /** Strip leading bullets/numbering and any pre-existing requirement ID prefix. */
-export const normalizeItem = (text: string): string => {
-    let out = text.replace(/^\s*(?:[-•\d.)]+\s*|\*(?!\*)\s*)/, "");
+export const normalizeItem = (text: unknown): string => {
+    let out = clean(text);
+    out = out.replace(/^\s*(?:[-•\d.)]+\s*|\*(?!\*)\s*)/, "");
     out = out.replace(/^[A-Z]+-[A-Z]+-\d+\s*:?\s*/, "");
     return out.trim();
 };
 
 /** Parse a lightweight **bold** markdown span sequence into docx TextRuns. */
-export const richRuns = (text: string, opts: { size?: number } = {}): TextRun[] => {
+export const richRuns = (text: unknown, opts: { size?: number } = {}): TextRun[] => {
     const size = opts.size;
     const parts = clean(text).split(/(\*\*.*?\*\*)/g).filter(Boolean);
     if (parts.length === 0) return [new TextRun({ text: "", size })];
@@ -60,28 +84,34 @@ export const heading = (numberOrTitle: string, title?: string, level = 1): Parag
     });
 };
 
-export const paragraph = (text?: string): Paragraph =>
-    new Paragraph({ spacing: { after: 160, line: 276 }, alignment: AlignmentType.JUSTIFIED, children: richRuns(text || "") });
+export const paragraph = (text?: unknown): Paragraph =>
+    new Paragraph({ spacing: { after: 160, line: 276 }, alignment: AlignmentType.JUSTIFIED, children: richRuns(text) });
 
 /** Simple prose paragraph, or a graceful placeholder when the field is empty. */
-export const prose = (text?: string): Paragraph[] => {
+export const prose = (text?: unknown): Paragraph[] => {
     const c = clean(text);
     if (!c) return [new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: "Not specified.", italics: true, color: "808080" })] })];
     return [paragraph(c)];
 };
 
-export const bulletList = (items?: (string | Requirement)[]): Paragraph[] => {
-    if (!items || items.length === 0) {
+export const bulletList = (items?: unknown[]): Paragraph[] => {
+    const list = Array.isArray(items) ? items : [];
+    const normalized = list
+        .map((item) => {
+            const raw = item && typeof item === "object" && "description" in item
+                ? (item as Requirement).description
+                : item;
+            return normalizeItem(clean(raw));
+        })
+        .filter(Boolean);
+    if (normalized.length === 0) {
         return [new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: "None specified.", italics: true, color: "808080" })] })];
     }
-    return items.map((item) => {
-        const text = typeof item === "string" ? item : item.description;
-        return new Paragraph({
-            bullet: { level: 0 },
-            spacing: { after: 80 },
-            children: richRuns(normalizeItem(clean(text))),
-        });
-    });
+    return normalized.map((text) => new Paragraph({
+        bullet: { level: 0 },
+        spacing: { after: 80 },
+        children: richRuns(text),
+    }));
 };
 
 const CATEGORY_PREFIX: Record<string, string> = {
@@ -101,12 +131,14 @@ export const requirementList = (
     acronym: string,
     counters: RequirementCounter,
 ): Paragraph[] => {
-    if (!items || items.length === 0) {
+    const list = Array.isArray(items) ? items : [];
+    if (list.length === 0) {
         return [new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: "None specified.", italics: true, color: "808080" })] })];
     }
     const prefix = CATEGORY_PREFIX[category];
-    return items.map((item) => {
-        const text = normalizeItem(clean(typeof item === "string" ? item : item.description));
+    return list.map((item) => {
+        const raw = item && typeof item === "object" && "description" in item ? item.description : item;
+        const text = normalizeItem(clean(raw));
         const n = counters.next(category);
         const id = `${acronym}-${prefix}-${n}`;
         return new Paragraph({
@@ -118,11 +150,13 @@ export const requirementList = (
 };
 
 /** Stimulus/Response sequences with the two keywords bolded. */
-export const stimulusResponseList = (items?: string[]): Paragraph[] => {
-    if (!items || items.length === 0) return [];
+export const stimulusResponseList = (items?: unknown[]): Paragraph[] => {
+    const list = Array.isArray(items) ? items : [];
+    if (list.length === 0) return [];
     const out: Paragraph[] = [];
-    for (const raw of items) {
+    for (const raw of list) {
         const text = clean(raw);
+        if (!text) continue;
         const m = text.match(/Stimulus:(.*?)Response:(.*)/i);
         if (m) {
             out.push(new Paragraph({
@@ -141,11 +175,15 @@ export const stimulusResponseList = (items?: string[]): Paragraph[] => {
 };
 
 export const userClasses = (list?: UserCharacteristic[]): Paragraph[] => {
-    if (!list || list.length === 0) return prose("");
+    const items = Array.isArray(list) ? list : [];
+    if (items.length === 0) return prose("");
     const out: Paragraph[] = [];
-    for (const uc of list) {
-        out.push(new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: uc.userClass, bold: true })] }));
-        out.push(new Paragraph({ spacing: { after: 120 }, indent: { left: 360 }, children: richRuns(clean(uc.characteristics)) }));
+    for (const uc of items) {
+        const record = (uc && typeof uc === "object" ? uc : {}) as unknown as Record<string, unknown>;
+        const title = clean(record.userClass ?? record.name ?? "User Class");
+        const desc = clean(record.characteristics ?? record.description ?? record);
+        out.push(new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: title, bold: true })] }));
+        out.push(new Paragraph({ spacing: { after: 120 }, indent: { left: 360 }, children: richRuns(desc) }));
     }
     return out;
 };
@@ -187,16 +225,21 @@ export const genericTable = (head: string[], rows: string[][], widths?: number[]
     });
 
 export const glossaryTable = (glossary?: GlossaryItem[]): DocBlock => {
-    if (!glossary || glossary.length === 0) {
+    const items = Array.isArray(glossary) ? glossary : [];
+    if (items.length === 0) {
         return new Paragraph({ children: [new TextRun({ text: "No glossary terms defined.", italics: true, color: "808080" })] });
     }
-    const sorted = [...glossary].sort((a, b) => a.term.localeCompare(b.term));
-    return genericTable(["Term", "Definition"], sorted.map((g) => [g.term, clean(g.definition)]), [30, 70]);
+    const sorted = [...items].sort((a, b) => clean(a?.term).localeCompare(clean(b?.term)));
+    return genericTable(["Term", "Definition"], sorted.map((g) => {
+        const rec = (g && typeof g === "object" ? g : {}) as unknown as Record<string, unknown>;
+        return [clean(rec.term ?? rec.name), clean(rec.definition ?? rec.description)];
+    }), [30, 70]);
 };
 
 export const revisionTable = (history?: RevisionHistoryItem[]): Table => {
-    const rows = history && history.length > 0
-        ? history.map((r) => [r.version, r.date, r.description, r.author])
+    const items = Array.isArray(history) ? history : [];
+    const rows = items.length > 0
+        ? items.map((r) => [clean(r?.version), clean(r?.date), clean(r?.description), clean(r?.author)])
         : [["1.0", new Date().toLocaleDateString("en-GB"), "Initial version", "Smart Requirements Analyzer"]];
     return genericTable(["Version", "Date", "Description", "Author"], rows, [15, 20, 45, 20]);
 };

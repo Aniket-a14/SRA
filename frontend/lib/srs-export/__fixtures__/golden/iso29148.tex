@@ -10,6 +10,8 @@
 \usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{float}
 \usepackage{tcolorbox}
 \usepackage{fancyhdr}
 \usepackage{xcolor}
@@ -18,7 +20,7 @@
 \usepackage{listings}
 \usepackage{parskip}
 \usepackage{lastpage}
-\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent]{hyperref}
+\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent,plainpages=false,pdfpagelabels]{hyperref}
 
 % Brand and Accent Palette
 \definecolor{sraprimary}{HTML}{0F172A}
@@ -118,6 +120,7 @@
 \begin{document}
 
 % --- FORMAL COVER PAGE ---
+\hypersetup{pageanchor=false}
 \begin{titlepage}
     \centering
     \vspace*{1.5cm}
@@ -143,9 +146,12 @@
     \end{tabularx}
     \vspace{1cm}
 \end{titlepage}
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
 
 \tableofcontents
 \newpage
+\pagenumbering{arabic}
 
 \section*{Document Revision History}
 \addcontentsline{toc}{section}{Document Revision History}

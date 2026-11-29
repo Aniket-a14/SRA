@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyze, getHistory, getAnalysis, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis } from '../controllers/analysisController.js';
+import { analyze, getHistory, getAnalysis, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf } from '../controllers/analysisController.js';
 import { streamAnalysisProgress } from '../controllers/streamController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 
@@ -17,7 +17,7 @@ import {
     expandFeatureSchema,
     repairDiagramSchema,
     generateDFDSchema,
-    deleteAnalysisSchema, resumeAnalysisSchema } from '../utils/validationSchemas.js';
+    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -44,6 +44,7 @@ router.get('/:id/chat', requireScope('read'), validate(idParamSchema), getChatHi
 router.post('/expand-feature', requireScope('write'), validate(expandFeatureSchema), expandFeature);
 router.post('/repair-diagram', requireScope('write'), validate(repairDiagramSchema), repairDiagram);
 router.post('/generate-dfd', requireScope('write'), validate(generateDFDSchema), generateDFD);
+router.post('/export-pdf', requireScope('read'), validate(exportPdfSchema), exportPdf);
 
 
 export default router;

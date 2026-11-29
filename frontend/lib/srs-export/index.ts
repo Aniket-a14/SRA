@@ -5,6 +5,7 @@ import { getFormatSpec, listFormatSpecs, resolveFormatId, DEFAULT_FORMAT_ID } fr
 
 import { exportSrsToMarkdown } from "./markdown-export";
 import { exportSrsToLatex } from "./latex-export";
+import { exportSrsToPdf } from "./pdf-export";
 import { openInOverleaf } from "./overleaf";
 import { exportSrsToTypst } from "./typst-export";
 
@@ -15,6 +16,7 @@ export {
     DEFAULT_FORMAT_ID,
     exportSrsToMarkdown,
     exportSrsToLatex,
+    exportSrsToPdf,
     openInOverleaf,
     exportSrsToTypst,
 };

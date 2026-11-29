@@ -172,7 +172,7 @@ describe('modelDiscovery', () => {
         // or JSON response types on this endpoint.
         it('drops non-text-generation model families', async () => {
             const listed = [
-                'gemini-3.5-flash', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-image',
+                'gemini-3.5-flash', 'gemini-3.5-transcribe', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-image',
                 'nano-banana-pro-preview', 'lyria-3-pro-preview', 'gemini-robotics-er-1.6-preview',
                 'gemini-2.5-computer-use-preview-10-2025', 'deep-research-pro-preview-12-2025',
                 'antigravity-preview-05-2026', 'gemma-4-31b-it', 'gemini-embedding-2'
@@ -234,6 +234,30 @@ describe('modelDiscovery', () => {
 
             const { models } = await discoverModels('GEMINI', 'AIza-throttled');
             expect(models.map(m => m.id)).toEqual(['gemini-3.5-flash']);
+        });
+
+        it('drops models whose probe throws/aborts on timeout when another model succeeds', async () => {
+            global.fetch = jest.fn().mockImplementation((url) => {
+                const u = String(url);
+                if (u.includes(':generateContent')) {
+                    if (u.includes('gemini-3.5-flash')) {
+                        return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+                    }
+                    return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+                }
+                return Promise.resolve({
+                    ok: true,
+                    json: async () => ({
+                        models: [
+                            { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+                            { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] }
+                        ]
+                    })
+                });
+            });
+
+            const { models } = await discoverModels('GEMINI', 'AIza-timeout');
+            expect(models.map(m => m.id)).toEqual(['gemini-2.5-flash']);
         });
     });
 });

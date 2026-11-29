@@ -11,6 +11,7 @@ import {
     glossaryTable,
     normalizeItem,
     richRuns,
+    coerceText,
 } from "./blocks";
 import { analysisModelsSection } from "./sections";
 
@@ -18,6 +19,7 @@ type AnyData = Record<string, unknown>;
 
 const asArray = (v: unknown): AnyData[] => (Array.isArray(v) ? v as AnyData[] : []);
 const isShell = (r: unknown): r is RequirementShell => !!r && typeof r === "object" && "description" in (r as object);
+const safeStr = coerceText;
 
 /** Render a requirement list whose items are plain strings (IEEE) or Volere shells. */
 function requirementBlocks(items: unknown, prefix: string): DocBlock[] {
@@ -31,14 +33,20 @@ function requirementBlocks(items: unknown, prefix: string): DocBlock[] {
                 children: [new TextRun({ text: `${prefix}-${i + 1}: `, bold: true }), ...richRuns(normalizeItem(r))],
             }));
         } else if (isShell(r)) {
+            const rid = safeStr(r.id) || `${prefix}-${i + 1}`;
+            const desc = safeStr(r.description);
+            const rationale = safeStr(r.rationale);
+            const fitCriterion = safeStr(r.fitCriterion);
+            const verificationMethod = safeStr(r.verificationMethod);
+            const source = safeStr(r.source);
             out.push(new Paragraph({
                 spacing: { after: 40 }, indent: { left: 360 },
-                children: [new TextRun({ text: `${r.id || `${prefix}-${i + 1}`}: `, bold: true }), ...richRuns(normalizeItem(r.description))],
+                children: [new TextRun({ text: `${rid}: `, bold: true }), ...richRuns(normalizeItem(desc))],
             }));
-            if (r.rationale) out.push(new Paragraph({ spacing: { after: 20 }, indent: { left: 540 }, children: [new TextRun({ text: "Rationale: ", bold: true, size: 20 }), new TextRun({ text: r.rationale, size: 20 })] }));
-            if (r.fitCriterion) out.push(new Paragraph({ spacing: { after: 20 }, indent: { left: 540 }, children: [new TextRun({ text: "Fit Criterion: ", bold: true, size: 20 }), new TextRun({ text: r.fitCriterion, size: 20 })] }));
-            if (r.verificationMethod) out.push(new Paragraph({ spacing: { after: 20 }, indent: { left: 540 }, children: [new TextRun({ text: "Verification: ", bold: true, size: 20 }), new TextRun({ text: r.verificationMethod, size: 20 })] }));
-            if (r.source) out.push(new Paragraph({ spacing: { after: 100 }, indent: { left: 540 }, children: [new TextRun({ text: "Source: ", bold: true, size: 20 }), new TextRun({ text: r.source, size: 20 })] }));
+            if (rationale) out.push(new Paragraph({ spacing: { after: 20 }, indent: { left: 540 }, children: [new TextRun({ text: "Rationale: ", bold: true, size: 20 }), new TextRun({ text: rationale, size: 20 })] }));
+            if (fitCriterion) out.push(new Paragraph({ spacing: { after: 20 }, indent: { left: 540 }, children: [new TextRun({ text: "Fit Criterion: ", bold: true, size: 20 }), new TextRun({ text: fitCriterion, size: 20 })] }));
+            if (verificationMethod) out.push(new Paragraph({ spacing: { after: 20 }, indent: { left: 540 }, children: [new TextRun({ text: "Verification: ", bold: true, size: 20 }), new TextRun({ text: verificationMethod, size: 20 })] }));
+            if (source) out.push(new Paragraph({ spacing: { after: 100 }, indent: { left: 540 }, children: [new TextRun({ text: "Source: ", bold: true, size: 20 }), new TextRun({ text: source, size: 20 })] }));
         }
     });
     return out;
@@ -49,11 +57,14 @@ function featureBlocks(section: FormatSection, items: unknown): DocBlock[] {
     if (feats.length === 0) return prose("");
     const out: DocBlock[] = [];
     feats.forEach((f, i) => {
-        out.push(heading(`${section.number}.${i + 1}`, String(f.name || ""), 2));
-        out.push(paragraph(String(f.description || "")));
+        out.push(heading(`${section.number}.${i + 1}`, safeStr(f.name), 2));
+        out.push(paragraph(safeStr(f.description)));
         const srs = f.stimulusResponseSequences;
         if (Array.isArray(srs) && srs.length > 0) {
-            srs.forEach((s) => out.push(new Paragraph({ spacing: { after: 40 }, indent: { left: 360 }, children: richRuns(String(s)) })));
+            srs.forEach((s) => {
+                const text = safeStr(s);
+                if (text) out.push(new Paragraph({ spacing: { after: 40 }, indent: { left: 360 }, children: richRuns(text) }));
+            });
         }
         out.push(...requirementBlocks(f.functionalRequirements, "FR"));
     });
@@ -93,26 +104,26 @@ function sectionBlocks(section: FormatSection, ctx: BuildContext): DocBlock[] {
         case "glossary": body.push(glossaryTable(value as never)); break;
         case "diagrams": body.push(...analysisModelsSection(ctx, section.number)); break;
         case "stakeholders":
-            asArray(value).forEach((s) => body.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: `${s.role || ""}: `, bold: true }), new TextRun({ text: String(s.interest || "") })] })));
+            asArray(value).forEach((s) => body.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: `${safeStr(s.role)}: `, bold: true }), new TextRun({ text: safeStr(s.interest) })] })));
             break;
         case "personas":
             asArray(value).forEach((p) => {
-                body.push(new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: String(p.name || ""), bold: true })] }));
-                if (p.description) body.push(paragraph(String(p.description)));
-                if (Array.isArray(p.goals)) body.push(...bulletList(p.goals as string[]));
+                body.push(new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: safeStr(p.name), bold: true })] }));
+                if (p.description) body.push(paragraph(safeStr(p.description)));
+                if (Array.isArray(p.goals)) body.push(...bulletList(p.goals));
             });
             break;
         case "user-stories":
             asArray(value).forEach((s, i) => {
                 body.push(new Paragraph({
                     spacing: { after: 40 }, indent: { left: 360 },
-                    children: [new TextRun({ text: `US-${i + 1}: `, bold: true }), new TextRun({ text: `As a ${s.role || ""}, I want ${s.action || ""}, so that ${s.benefit || ""}.` })],
+                    children: [new TextRun({ text: `US-${i + 1}: `, bold: true }), new TextRun({ text: `As a ${safeStr(s.role)}, I want ${safeStr(s.action || s.feature)}, so that ${safeStr(s.benefit)}.` })],
                 }));
-                if (Array.isArray(s.acceptanceCriteria)) body.push(...bulletList(s.acceptanceCriteria as string[]));
+                if (Array.isArray(s.acceptanceCriteria)) body.push(...bulletList(s.acceptanceCriteria));
             });
             break;
         case "issues":
-            asArray(value).forEach((it) => body.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: String(it.issue || ""), bold: true }), ...(it.impact ? [new TextRun({ text: ` — ${it.impact}`, size: 20 })] : [])] })));
+            asArray(value).forEach((it) => body.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: safeStr(it.issue), bold: true }), ...(it.impact ? [new TextRun({ text: ` — ${safeStr(it.impact)}`, size: 20 })] : [])] })));
             break;
     }
     return body;

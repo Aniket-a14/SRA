@@ -335,3 +335,11 @@ export const verifyProviderKeySchema = z.object({
         apiKey: z.string().min(1, "API key is required").max(500)
     })
 });
+
+export const exportPdfSchema = z.object({
+    body: z.object({
+        tex: z.string().min(1, "LaTeX source is required").max(2_000_000, "LaTeX source exceeds 2MB limit"),
+        filename: z.string().max(180).optional(),
+        assets: z.record(z.string(), z.string().max(4_000_000)).optional()
+    })
+});

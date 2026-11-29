@@ -23,10 +23,12 @@ import {
     exportSrsToDocx,
     exportSrsToMarkdown,
     exportSrsToLatex,
+    exportSrsToPdf,
     openInOverleaf,
     exportSrsToTypst,
     listFormats
 } from "@/lib/srs-export"
+import { useAuthFetch } from "@/lib/hooks"
 import { PrintCoverPage } from "@/components/analysis/print-cover-page"
 import { updateAnalysis } from "@/lib/analysis-api"
 import type { Analysis, SystemFeature } from "@/types/analysis"
@@ -75,8 +77,11 @@ export function DocumentCanvas({
     onImproveClick,
     className,
 }: DocumentCanvasProps) {
+    const authFetch = useAuthFetch()
     const [isInspectorOpen, setIsInspectorOpen] = React.useState(false)
     const [isDfdOpen, setIsDfdOpen] = React.useState(false)
+    const [isPdfExporting, setIsPdfExporting] = React.useState(false)
+    const isPdfExportingRef = React.useRef(false)
 
     return (
         <div className={cn("flex flex-col h-full bg-background", className)}>
@@ -177,6 +182,46 @@ export function DocumentCanvas({
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                             <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>Export SRS (PDF via LaTeX)</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
+                                    {listFormats().map((fmt) => (
+                                        <DropdownMenuItem
+                                            key={fmt.id}
+                                            disabled={isPdfExporting}
+                                            onClick={async () => {
+                                                if (isPdfExportingRef.current) return;
+                                                isPdfExportingRef.current = true;
+                                                setIsPdfExporting(true);
+                                                const loading = toast.loading(`Compiling ${fmt.name} LaTeX to PDF...`);
+                                                try {
+                                                    const { saveAs } = await import("file-saver");
+                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
+                                                    const { blob, filename } = await exportSrsToPdf(analysis, projectTitle, fmt.id, {
+                                                        token,
+                                                        authFetch,
+                                                    });
+                                                    saveAs(blob, filename);
+                                                    toast.success(`${fmt.name} PDF downloaded`, { id: loading });
+                                                } catch (err) {
+                                                    console.error("SRS PDF Export Failed", err);
+                                                    const msg = err instanceof Error ? err.message : "Failed to compile PDF from LaTeX";
+                                                    toast.error(msg, { id: loading });
+                                                } finally {
+                                                    isPdfExportingRef.current = false;
+                                                    setIsPdfExporting(false);
+                                                }
+                                            }}
+                                        >
+                                            <div className="flex flex-col">
+                                                <span>{fmt.name}</span>
+                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
+                                            </div>
+                                        </DropdownMenuItem>
+                                    ))}
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                            <DropdownMenuSub>
                                 <DropdownMenuSubTrigger>Export SRS (Word .docx)</DropdownMenuSubTrigger>
                                 <DropdownMenuSubContent>
                                     <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a template</DropdownMenuLabel>
@@ -263,21 +308,33 @@ export function DocumentCanvas({
                                     ))}
                                 </DropdownMenuSubContent>
                             </DropdownMenuSub>
-                            <DropdownMenuItem
-                                onClick={() => {
-                                    try {
-                                        const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                        const { tex, filename } = exportSrsToLatex(analysis, projectTitle);
-                                        openInOverleaf(tex, filename);
-                                        toast.success("Opening project in Overleaf...");
-                                    } catch (err) {
-                                        console.error("Overleaf launch failed", err);
-                                        toast.error("Failed to open project in Overleaf");
-                                    }
-                                }}
-                            >
-                                Open in Overleaf ↗
-                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>Open in Overleaf ↗</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
+                                    {listFormats().map((fmt) => (
+                                        <DropdownMenuItem
+                                            key={fmt.id}
+                                            onClick={() => {
+                                                try {
+                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
+                                                    const { tex, filename } = exportSrsToLatex(analysis, projectTitle, fmt.id);
+                                                    openInOverleaf(tex, filename);
+                                                    toast.success(`Opening ${fmt.name} in Overleaf...`);
+                                                } catch (err) {
+                                                    console.error("Overleaf launch failed", err);
+                                                    toast.error("Failed to open project in Overleaf");
+                                                }
+                                            }}
+                                        >
+                                            <div className="flex flex-col">
+                                                <span>{fmt.name}</span>
+                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
+                                            </div>
+                                        </DropdownMenuItem>
+                                    ))}
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
                             <DropdownMenuSub>
                                 <DropdownMenuSubTrigger>Export Typst (.typ)</DropdownMenuSubTrigger>
                                 <DropdownMenuSubContent>
@@ -311,18 +368,28 @@ export function DocumentCanvas({
                             <DropdownMenuItem onClick={() => {
                                 window.print();
                             }}>
-                                Print / Executive PDF
+                                Print Page
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={async () => {
-                                try {
-                                    toast.info("Generating bundle...");
-                                    await downloadBundle(analysis, "Project_Analysis");
-                                    toast.success("Bundle downloaded successfully");
-                                } catch (err) {
-                                    console.error("Bundle Export Failed", err);
-                                    toast.error("Failed to generate Download Bundle");
-                                }
-                            }}>
+                            <DropdownMenuItem
+                                disabled={isPdfExporting}
+                                onClick={async () => {
+                                    if (isPdfExportingRef.current) return;
+                                    isPdfExportingRef.current = true;
+                                    setIsPdfExporting(true);
+                                    try {
+                                        toast.info("Generating bundle...");
+                                        const projectTitle = analysis.projectTitle || analysis.title || "Project_Analysis";
+                                        await downloadBundle(analysis, projectTitle, token, authFetch);
+                                        toast.success("Bundle downloaded successfully");
+                                    } catch (err) {
+                                        console.error("Bundle Export Failed", err);
+                                        toast.error("Failed to generate Download Bundle");
+                                    } finally {
+                                        isPdfExportingRef.current = false;
+                                        setIsPdfExporting(false);
+                                    }
+                                }}
+                            >
                                 Download Complete Bundle (.zip)
                             </DropdownMenuItem>
                         </DropdownMenuContent>

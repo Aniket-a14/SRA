@@ -23,10 +23,75 @@ const LATEX_SPECIAL_MAP: Record<string, string> = {
     "^": "\\textasciicircum{}",
 };
 
+const UNICODE_ASCII_REPLACEMENTS: Array<[RegExp, string]> = [
+    [/\r\n?/g, "\n"],
+    [/\u00A0/g, " "],
+    [/[\u2018\u2019\u201A\u2032]/g, "'"],
+    [/[\u201C\u201D\u201E\u2033]/g, '"'],
+    [/\u2014/g, "---"],
+    [/\u2013/g, "--"],
+    [/\u2212/g, "-"],
+];
+
+const UNICODE_LATEX_MAP: Record<string, string> = {
+    "\u2026": "\\ldots{}",
+    "\u2022": "\\textbullet{}",
+    "\u2192": "\\ensuremath{\\rightarrow}",
+    "\u2190": "\\ensuremath{\\leftarrow}",
+    "\u2194": "\\ensuremath{\\leftrightarrow}",
+    "\u2264": "\\ensuremath{\\le}",
+    "\u2265": "\\ensuremath{\\ge}",
+    "\u2260": "\\ensuremath{\\neq}",
+    "\u00D7": "\\ensuremath{\\times}",
+    "\u00B1": "\\ensuremath{\\pm}",
+    "\u00B0": "\\ensuremath{^\\circ}",
+};
+
+const UNICODE_LISTING_REPLACEMENTS: Array<[RegExp, string]> = [
+    [/\r\n?/g, "\n"],
+    [/\u00A0/g, " "],
+    [/[\u2018\u2019\u201A\u2032]/g, "'"],
+    [/[\u201C\u201D\u201E\u2033]/g, '"'],
+    [/\u2014/g, "--"],
+    [/[\u2013\u2212]/g, "-"],
+    [/\u2026/g, "..."],
+    [/\u2022/g, "*"],
+    [/\u2192/g, "->"],
+    [/\u2190/g, "<-"],
+    [/\u2194/g, "<->"],
+    [/\u2264/g, "<="],
+    [/\u2265/g, ">="],
+    [/\u2260/g, "!="],
+    [/\u00D7/g, "x"],
+    [/\u00B1/g, "+/-"],
+    [/\u00B0/g, "deg"],
+];
+
 export function escapeLatex(text: string): string {
     if (!text) return "";
-    return text.replace(/[\\&%$#_{}~^]/g, (match) => LATEX_SPECIAL_MAP[match] || match);
+    let out = String(text);
+    for (const [pattern, replacement] of UNICODE_ASCII_REPLACEMENTS) {
+        out = out.replace(pattern, replacement);
+    }
+    out = out.replace(/[\\&%$#_{}~^]/g, (match) => LATEX_SPECIAL_MAP[match] || match);
+    out = out.replace(/[\u2026\u2022\u2192\u2190\u2194\u2264\u2265\u2260\u00D7\u00B1\u00B0]/g, (match) => UNICODE_LATEX_MAP[match] || match);
+    return out;
 }
+
+function sanitizeListingCode(code: string): string {
+    let out = code;
+    for (const [pattern, replacement] of UNICODE_LISTING_REPLACEMENTS) {
+        out = out.replace(pattern, replacement);
+    }
+    // Strip remaining non-ASCII chars inside listings so pdflatex/Overleaf never aborts on UTF-8 symbols.
+    return out.replace(/[^\x09\x0A\x20-\x7E]/g, " ");
+}
+
+const safeField = (v: unknown): string => {
+    if (typeof v === "string") return v;
+    if (typeof v === "number" || typeof v === "boolean") return String(v);
+    return toStr(v);
+};
 
 export function formatLatexText(text: string): string {
     if (!text) return "";
@@ -48,7 +113,10 @@ export function formatLatexText(text: string): string {
 const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{6pt}";
 
 class LatexRenderer implements SectionRenderer {
-    constructor(private readonly acronym: string) {}
+    constructor(
+        private readonly acronym: string,
+        private readonly diagramFiles: Record<string, string> = {},
+    ) {}
 
     sectionHeading(section: FormatSection): string[] {
         const heading = section.appendix
@@ -99,7 +167,7 @@ class LatexRenderer implements SectionRenderer {
             "\\toprule",
             `\\textbf{${headerLabel}} & \\textbf{Characteristics \\& Responsibilities} \\\\`,
             "\\midrule",
-            ...items.map((u) => `\\textbf{${escapeLatex(String(u.userClass || u.name || "User"))}} & ${formatLatexText(String(u.characteristics || u.description || ""))} \\\\`),
+            ...items.map((u) => `\\textbf{${escapeLatex(safeField(u.userClass || u.name) || "User")}} & ${formatLatexText(safeField(u.characteristics || u.description))} \\\\`),
             "\\bottomrule",
             "\\end{tabularx}",
             "\\end{table}",
@@ -178,7 +246,7 @@ class LatexRenderer implements SectionRenderer {
             "\\toprule",
             "\\textbf{Stakeholder Role} & \\textbf{Core Interest \\& Success Measure} \\\\",
             "\\midrule",
-            ...items.map((s) => `\\textbf{${escapeLatex(String(s.role || ""))}} & ${formatLatexText(String(s.interest || ""))} \\\\`),
+            ...items.map((s) => `\\textbf{${escapeLatex(safeField(s.role))}} & ${formatLatexText(safeField(s.interest))} \\\\`),
             "\\bottomrule",
             "\\end{tabularx}",
             "\\end{table}",
@@ -187,12 +255,16 @@ class LatexRenderer implements SectionRenderer {
     }
 
     personaBlock(persona: AnyData): string[] {
-        const lines: string[] = [`\\begin{infobox}{Persona: ${escapeLatex(String(persona.name || ""))}}`];
-        if (persona.description) lines.push(`\\textbf{Profile:} ${formatLatexText(String(persona.description))}\\\\`);
-        if (Array.isArray(persona.goals) && persona.goals.length > 0) {
+        const lines: string[] = [`\\begin{infobox}{Persona: ${escapeLatex(safeField(persona.name))}}`];
+        const profile = safeField(persona.description);
+        const hasGoals = Array.isArray(persona.goals) && persona.goals.length > 0;
+        if (profile) {
+            lines.push(`\\textbf{Profile:} ${formatLatexText(profile)}${hasGoals ? "\\par" : ""}`);
+        }
+        if (hasGoals) {
             lines.push("\\vspace{3pt}\\textbf{Primary Goals:}");
             lines.push("\\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]");
-            persona.goals.forEach((g) => lines.push(`    \\item ${formatLatexText(String(g))}`));
+            (persona.goals as unknown[]).forEach((g) => lines.push(`    \\item ${formatLatexText(safeField(g))}`));
             lines.push("\\end{itemize}");
         }
         lines.push("\\end{infobox}", "");
@@ -201,14 +273,14 @@ class LatexRenderer implements SectionRenderer {
 
     userStoryBlock(story: AnyData, index: number): string[] {
         const lines: string[] = [
-            `\\begin{requirementbox}{US-${index + 1}}{User Story: ${escapeLatex(String(story.role || "User"))}}{APPROVED}`,
-            `\\textbf{As a} ${escapeLatex(String(story.role || ""))}, \\textbf{I want} ${formatLatexText(String(story.action || story.feature || ""))}, \\textbf{so that} ${formatLatexText(String(story.benefit || ""))}.`,
+            `\\begin{requirementbox}{US-${index + 1}}{User Story: ${escapeLatex(safeField(story.role) || "User")}}{APPROVED}`,
+            `\\textbf{As a} ${escapeLatex(safeField(story.role))}, \\textbf{I want} ${formatLatexText(safeField(story.action || story.feature))}, \\textbf{so that} ${formatLatexText(safeField(story.benefit))}.`,
         ];
         if (Array.isArray(story.acceptanceCriteria) && story.acceptanceCriteria.length > 0) {
-            lines.push("\\vspace{4pt}\\\\");
+            lines.push("\\par\\vspace{4pt}");
             lines.push("\\textbf{Acceptance Criteria:}");
             lines.push("\\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]");
-            story.acceptanceCriteria.forEach((ac) => lines.push(`    \\item ${formatLatexText(String(ac))}`));
+            story.acceptanceCriteria.forEach((ac) => lines.push(`    \\item ${formatLatexText(safeField(ac))}`));
             lines.push("\\end{itemize}");
         }
         lines.push("\\end{requirementbox}", "");
@@ -218,9 +290,11 @@ class LatexRenderer implements SectionRenderer {
     issuesList(items: AnyData[]): string[] {
         const lines: string[] = [];
         items.forEach((it) => {
-            lines.push(`\\begin{warningbox}{Issue: ${escapeLatex(String(it.issue || ""))}}`);
-            if (it.impact) lines.push(`\\textbf{Impact:} ${formatLatexText(String(it.impact))}\\\\`);
-            if (it.mitigation) lines.push(`\\textbf{Mitigation:} ${formatLatexText(String(it.mitigation))}\\\\`);
+            lines.push(`\\begin{warningbox}{Issue: ${escapeLatex(safeField(it.issue))}}`);
+            const impact = safeField(it.impact);
+            const mitigation = safeField(it.mitigation);
+            if (impact) lines.push(`\\textbf{Impact:} ${formatLatexText(impact)}${mitigation ? "\\par\\vspace{2pt}" : ""}`);
+            if (mitigation) lines.push(`\\textbf{Mitigation:} ${formatLatexText(mitigation)}`);
             lines.push("\\end{warningbox}", "");
         });
         return lines;
@@ -235,7 +309,7 @@ class LatexRenderer implements SectionRenderer {
             "\\toprule",
             "\\textbf{Term / Acronym} & \\textbf{Formal Definition} \\\\",
             "\\midrule",
-            ...items.map((item) => `\\textbf{${escapeLatex(String(item.term || item.name || ""))}} & ${formatLatexText(String(item.definition || item.description || ""))} \\\\`),
+            ...items.map((item) => `\\textbf{${escapeLatex(safeField(item.term || item.name))}} & ${formatLatexText(safeField(item.definition || item.description))} \\\\`),
             "\\bottomrule",
             "\\end{tabularx}",
             "\\end{table}",
@@ -246,21 +320,53 @@ class LatexRenderer implements SectionRenderer {
     diagramsBlock(models: AnyData | undefined): string[] {
         if (!models) return [];
         const lines: string[] = [];
-        const push = (title: string, caption: string, code: string) => {
+        const pushDiagram = (key: string, title: string, caption: string, code: string) => {
+            const imgPath = this.diagramFiles[key];
+            if (imgPath) {
+                lines.push(
+                    `\\subsection{${escapeLatex(title)}}`,
+                    "\\begin{figure}[H]",
+                    "\\centering",
+                    `\\includegraphics[width=\\linewidth,height=0.45\\textheight,keepaspectratio]{${imgPath}}`,
+                    `\\caption{${escapeLatex(caption)}}`,
+                    "\\end{figure}",
+                    ""
+                );
+                return;
+            }
             if (!code) return;
             lines.push(
-                `\\subsection{${title}}`,
-                `\\begin{lstlisting}[language={},caption={${caption}}]`,
-                code.trim(),
+                `\\subsection{${escapeLatex(title)}}`,
+                `\\begin{lstlisting}[language={},caption={${escapeLatex(caption)}}]`,
+                sanitizeListingCode(code.trim()),
                 "\\end{lstlisting}",
                 ""
             );
         };
-        push("System Architecture Flowchart", "Flowchart Model (Mermaid Source)", getDiagramCode(models.flowchartDiagram));
-        push("Transaction Sequence Diagram", "Sequence Model (Mermaid Source)", getDiagramCode(models.sequenceDiagram));
-        push("Entity Relationship Diagram", "Entity Relationship Model (Mermaid Source)", getDiagramCode(models.entityRelationshipDiagram));
+        pushDiagram("flowchart", "System Architecture Flowchart", "Flowchart Model (Mermaid Source)", getDiagramCode(models.flowchartDiagram));
+        pushDiagram("sequence", "Transaction Sequence Diagram", "Sequence Model (Mermaid Source)", getDiagramCode(models.sequenceDiagram));
+        if (this.diagramFiles["dataFlowLevel0"]) {
+            pushDiagram("dataFlowLevel0", "Data Flow Diagram --- Level 0 (Context)", "Context Data Flow Diagram", "");
+        }
+        if (this.diagramFiles["dataFlowLevel1"]) {
+            pushDiagram("dataFlowLevel1", "Data Flow Diagram --- Level 1", "Level 1 Data Flow Diagram", "");
+        }
+        pushDiagram("entityRelationship", "Entity Relationship Diagram", "Entity Relationship Model (Mermaid Source)", getDiagramCode(models.entityRelationshipDiagram));
+
+        const additional = (Array.isArray(models.additionalDiagrams) ? (models.additionalDiagrams as AnyData[]) : [])
+            .filter((d) => d && typeof d === "object" && getDiagramCode(d).trim().length > 0);
+        additional.forEach((d, idx) => {
+            const title = safeField(d.title) || `Additional Model ${idx + 1}`;
+            const caption = safeField(d.caption) || title;
+            const code = getDiagramCode(d);
+            pushDiagram(`additional-${idx}`, title, caption, code);
+        });
         return lines;
     }
+}
+
+export interface LatexExportOptions {
+    diagramFiles?: Record<string, string>;
 }
 
 /**
@@ -270,14 +376,15 @@ export function exportSrsToLatex(
     data: AnalysisResult,
     title: string,
     formatId?: string,
-    generatedAt: Date = new Date()
+    generatedAt: Date = new Date(),
+    options: LatexExportOptions = {},
 ): { tex: string; filename: string } {
     const resolvedId = formatId || resolveFormatId(data);
     const spec = getFormatSpec(resolvedId);
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
     const anyData = data as unknown as AnyData;
-    const renderer = new LatexRenderer(acronym);
+    const renderer = new LatexRenderer(acronym, options.diagramFiles);
 
     const lines: string[] = [];
 
@@ -294,6 +401,8 @@ export function exportSrsToLatex(
     lines.push("\\usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}");
     lines.push("\\usepackage{booktabs}");
     lines.push("\\usepackage{tabularx}");
+    lines.push("\\usepackage{graphicx}");
+    lines.push("\\usepackage{float}");
     lines.push("\\usepackage{tcolorbox}");
     lines.push("\\usepackage{fancyhdr}");
     lines.push("\\usepackage{xcolor}");
@@ -302,7 +411,7 @@ export function exportSrsToLatex(
     lines.push("\\usepackage{listings}");
     lines.push("\\usepackage{parskip}");
     lines.push("\\usepackage{lastpage}");
-    lines.push("\\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent]{hyperref}");
+    lines.push("\\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent,plainpages=false,pdfpagelabels]{hyperref}");
     lines.push("");
 
     // Colors
@@ -411,8 +520,9 @@ export function exportSrsToLatex(
     lines.push("\\begin{document}");
     lines.push("");
 
-    // Title / Cover Page
+    // Title / Cover Page (disable page anchors to avoid duplicate page.1 hyperref warning)
     lines.push("% --- FORMAL COVER PAGE ---");
+    lines.push("\\hypersetup{pageanchor=false}");
     lines.push("\\begin{titlepage}");
     lines.push("    \\centering");
     lines.push("    \\vspace*{1.5cm}");
@@ -439,11 +549,14 @@ export function exportSrsToLatex(
     lines.push("    \\end{tabularx}");
     lines.push("    \\vspace{1cm}");
     lines.push("\\end{titlepage}");
+    lines.push("\\hypersetup{pageanchor=true}");
+    lines.push("\\pagenumbering{roman}");
     lines.push("");
 
     // Table of Contents & Revision Table
     lines.push("\\tableofcontents");
     lines.push("\\newpage");
+    lines.push("\\pagenumbering{arabic}");
     lines.push("");
 
     lines.push("\\section*{Document Revision History}");
@@ -456,7 +569,7 @@ export function exportSrsToLatex(
     lines.push("\\midrule");
     if (Array.isArray(data.revisionHistory) && data.revisionHistory.length > 0) {
         data.revisionHistory.forEach(rev => {
-            lines.push(`${escapeLatex(rev.version)} & ${escapeLatex(rev.date)} & ${formatLatexText(rev.description)} & ${escapeLatex(rev.author)} \\\\`);
+            lines.push(`${escapeLatex(safeField(rev?.version))} & ${escapeLatex(safeField(rev?.date))} & ${formatLatexText(safeField(rev?.description))} & ${escapeLatex(safeField(rev?.author))} \\\\`);
         });
     } else {
         lines.push(`1.0.0 & ${generatedAt.toISOString().slice(0, 10)} & Baseline specification generated from architectural analysis & SRA Engine \\\\`);
@@ -479,9 +592,9 @@ export function exportSrsToLatex(
 
         if (data.qualityAudit) {
             lines.push("\\begin{infobox}{Engineering Quality Score}");
-            lines.push(`    \\textbf{Automated Compliance Score:} \\textcolor{sraaccent}{\\textbf{${data.qualityAudit.score}/100}}\\\\`);
+            lines.push(`    \\textbf{Automated Compliance Score:} \\textcolor{sraaccent}{\\textbf{${data.qualityAudit.score}/100}}\\par`);
             if (data.qualityAudit.ieeeCompliance?.status) {
-                lines.push(`    \\textbf{Standard Adherence Status:} ${escapeLatex(data.qualityAudit.ieeeCompliance.status)}\\\\`);
+                lines.push(`    \\textbf{Standard Adherence Status:} ${escapeLatex(safeField(data.qualityAudit.ieeeCompliance.status))}\\par`);
             }
             lines.push("    \\vspace{4pt}");
             lines.push("    This score reflects automated verification of unambiguous phrasing, testability, non-contradiction, and section completeness.");

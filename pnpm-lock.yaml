@@ -129,6 +129,9 @@ importers:
       jsonwebtoken:
         specifier: ^9.0.3
         version: 9.0.3
+      node-tectonic:
+        specifier: ^1.1.0
+        version: 1.1.0
       openai:
         specifier: ^7.43.0
         version: 7.43.0(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
@@ -6448,6 +6451,36 @@ packages:
   node-releases@2.0.60:
     resolution: {integrity: sha512-OmO8+GM1JUZqXET720VrJCwkjUCXmCMQm0Z3UDDRbfNLHS4NEAvY60j5jiFv0tkKw2PNNlqOLhahVmwJIOLDIQ==}
     engines: {node: '>=18'}
+
+  node-tectonic-darwin-arm64@1.1.0:
+    resolution: {integrity: sha512-Cbu9qeWzI5QGQOihJUkI2Zt00UtgaS/6p35Q/hGyGRSlkmWlm675FmB8Ua4NJgXPVkWfEDAtK1t7o2N72t1Exw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  node-tectonic-darwin-x64@1.1.0:
+    resolution: {integrity: sha512-0xZ+KHdBt21pvErqXpHXHd7iuT9vIcMfYPEahZaS3jGtuSpq7CJs9zw/S3lNgY8D/BtrHrm9fHgENy6IF4Waig==}
+    cpu: [x64]
+    os: [darwin]
+
+  node-tectonic-linux-arm64@1.1.0:
+    resolution: {integrity: sha512-dDxeq58CfZ4ujc7KJc5/xthSzskIMMdE6P+9DKKuVtEbGjwRFyWGSuj4SxPVJE9raGUjKgQ+T37rPrRkC1awcA==}
+    cpu: [arm64]
+    os: [linux]
+
+  node-tectonic-linux-x64@1.1.0:
+    resolution: {integrity: sha512-p4IM6KZ+GTra4uf/ecQuoqPNnSTQzbKW0OjsaMq/d8Xl2RaHyG7HLIxqA5KZ4Eo5RUVfIl+dQbDmKDkri++AaQ==}
+    cpu: [x64]
+    os: [linux]
+
+  node-tectonic-windows-x64@1.1.0:
+    resolution: {integrity: sha512-qG2/EQvIL6NAh9FYSU3n6EDW+zWbf4BUOcYDR5O3GbzZC7f/JXxBTYd8d1LuqrJd1Wb3mF+ZSlFKfqZE0BGT6g==}
+    cpu: [x64]
+    os: [win32]
+
+  node-tectonic@1.1.0:
+    resolution: {integrity: sha512-sjumGSj4+6YH+u+KLccbXiRtjgeEK5Ql2/kvA6ZeChrGd3/A69elNMzDspeP6lnAOgF76w+6gd4ORNWeyp4JLw==}
+    engines: {node: '>=16'}
+    hasBin: true
 
   nodemon@3.1.14:
     resolution: {integrity: sha512-jakjZi93UtB3jHMWsXL68FXSAosbLfY0In5gtKq3niLSkrWznrVBzXFNOEMJUfc9+Ke7SHWoAZsiMkNP3vq6Jw==}
@@ -14821,6 +14854,29 @@ snapshots:
   node-int64@0.4.0: {}
 
   node-releases@2.0.60: {}
+
+  node-tectonic-darwin-arm64@1.1.0:
+    optional: true
+
+  node-tectonic-darwin-x64@1.1.0:
+    optional: true
+
+  node-tectonic-linux-arm64@1.1.0:
+    optional: true
+
+  node-tectonic-linux-x64@1.1.0:
+    optional: true
+
+  node-tectonic-windows-x64@1.1.0:
+    optional: true
+
+  node-tectonic@1.1.0:
+    optionalDependencies:
+      node-tectonic-darwin-arm64: 1.1.0
+      node-tectonic-darwin-x64: 1.1.0
+      node-tectonic-linux-arm64: 1.1.0
+      node-tectonic-linux-x64: 1.1.0
+      node-tectonic-windows-x64: 1.1.0
 
   nodemon@3.1.14:
     dependencies:

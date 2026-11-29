@@ -12,6 +12,7 @@ describe("Next.js proxy CSP", () => {
 
         expect(firstPolicy).toContain("script-src 'self' 'nonce-")
         expect(firstPolicy).toContain("'strict-dynamic'")
+        expect(firstPolicy).toContain("form-action 'self' https://www.overleaf.com")
         expect(first.headers.get("x-middleware-next")).toBe("1")
         expect(first.headers.get("Content-Security-Policy")).toBe(firstPolicy)
         expect(secondPolicy).not.toBe(firstPolicy)

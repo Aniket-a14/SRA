@@ -88,7 +88,7 @@ const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 // live 2026-07-25: deep-research/antigravity return 400 "only supports Interactions API".
 // Gemma is excluded too: open models on this endpoint don't reliably honour system
 // instructions or JSON response mime types, which the whole pipeline depends on.
-const GEMINI_EXCLUDE = /(embedding|aqa|-tts|tts-|image|nano-banana|lyria|robotics|computer-use|deep-research|antigravity|^gemma|veo|imagen|audio|-live)/i;
+const GEMINI_EXCLUDE = /(embedding|aqa|-tts|tts-|transcribe|image|nano-banana|lyria|robotics|computer-use|deep-research|antigravity|^gemma|veo|imagen|audio|-live)/i;
 
 /**
  * Ask the model to emit one token. This is the only reliable availability signal: the
@@ -96,9 +96,9 @@ const GEMINI_EXCLUDE = /(embedding|aqa|-tts|tts-|image|nano-banana|lyria|robotic
  * every *-pro model returns 429 "exceeded your current quota" and gemini-2.5-flash-lite
  * returns 404 "no longer available to new users", yet all of them appear in the list.
  *
- * @returns {Promise<boolean>} true when the model is genuinely callable with this key
+ * @returns {Promise<boolean>} true when the model responds cleanly within timeoutMs
  */
-async function isGeminiModelCallable(apiKey, id, timeoutMs = 12000) {
+async function isGeminiModelCallable(apiKey, id, timeoutMs = 4500) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -113,9 +113,9 @@ async function isGeminiModelCallable(apiKey, id, timeoutMs = 12000) {
         });
         return res.ok;
     } catch {
-        // Network failure/abort is not evidence the model is unusable — keep it and let the
-        // pipeline surface a real error rather than silently hiding a working model.
-        return true;
+        // Timeout/abort or network drop: do not falsely mark a slow/hanging model as callable.
+        // If every probe fails, discoverGemini still fails open to `candidates` below.
+        return false;
     } finally {
         clearTimeout(timer);
     }
@@ -148,7 +148,7 @@ async function discoverGemini(apiKey) {
     // one-time key-verification latency reasonable; per-model quota means parallel probes
     // of *different* models don't contend with each other.
     const usable = [];
-    const CONCURRENCY = 5;
+    const CONCURRENCY = 10;
     for (let i = 0; i < candidates.length; i += CONCURRENCY) {
         const batch = candidates.slice(i, i + CONCURRENCY);
         const results = await Promise.all(batch.map((m) => isGeminiModelCallable(apiKey, m.id)));
