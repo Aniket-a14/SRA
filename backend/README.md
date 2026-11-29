@@ -183,6 +183,8 @@ We use `helmet` to enforce a strict CSP.
 
 We maintain high coverage of the analysis layers via specialized integration scripts:
 
+-   `pnpm --filter backend run verify:docker-image`: Builds the production backend image with local placeholder secrets, starts it without production services, and checks liveness, formats, and the root API response. Requires Docker.
+
 -   `test-layer1-integration.js`: Verifies intake structured mapping.
 -   `test-validation-integration.js`: Benchmarks the AI gatekeeper accuracy.
 -   `test-layer5-integration.js`: Confirms Knowledge Base shredding and hash-reuse consistency.
