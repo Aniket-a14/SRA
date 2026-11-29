@@ -7,7 +7,8 @@ import { jest } from '@jest/globals';
 const CACHE_KEY = (userId) => `user:analyses:v2:${userId}`;
 
 const redisDel = jest.fn();
-const analysisUpdate = jest.fn();
+const analysisUpdate = jest.fn().mockResolvedValue({ count: 1 });
+const findUnique = jest.fn();
 
 jest.unstable_mockModule('../../src/config/redis.js', () => ({
     getRedisClient: () => ({ del: redisDel })
@@ -17,7 +18,8 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
         analysis: {
             findFirst: jest.fn().mockResolvedValue(null),
-            update: analysisUpdate
+            findUnique,
+            updateMany: analysisUpdate
         },
         $transaction: jest.fn(async (fn) => fn({
             analysis: {
@@ -60,6 +62,7 @@ describe('analyses list cache invalidation on create', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         publishJSON.mockResolvedValue({ messageId: 'msg-1' });
+        findUnique.mockResolvedValue({ id: 'a1', userId: USER, status: 'PENDING', updatedAt: new Date() });
         // Force the real dispatch path rather than the in-process mock queue.
         process.env.MOCK_QSTASH = 'false';
         process.env.NODE_ENV = 'production';
@@ -85,11 +88,26 @@ describe('analyses list cache invalidation on create', () => {
 
     it('also drops the cache when dispatch fails and the row is marked FAILED', async () => {
         // The row flips to FAILED here; if the list stays cached the user sees no change at all.
-        publishJSON.mockRejectedValue(new Error('QStash unreachable'));
+        publishJSON.mockImplementation(async ({ body }) => {
+            findUnique.mockResolvedValue({
+                id: body.analysisId, userId: USER, status: 'PENDING', updatedAt: new Date(),
+                metadata: { workerDispatchId: body.dispatchId, workerDispatchClaimed: false }
+            });
+            throw new Error('QStash unreachable');
+        });
 
         await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {})).rejects.toThrow('QStash unreachable');
 
         expect(analysisUpdate).toHaveBeenCalled();
         expect(redisDel).toHaveBeenCalledWith(CACHE_KEY(USER));
     });
+    it('leaves a claimed job alone when the publish response is lost', async () => {
+        publishJSON.mockRejectedValue(new Error('QStash response lost'));
+        findUnique.mockResolvedValue({ status: 'IN_PROGRESS' });
+
+        await expect(addAnalysisJob(USER, 'build a file transfer portal', null, {}))
+            .resolves.toMatchObject({ status: 'IN_PROGRESS' });
+        expect(analysisUpdate).not.toHaveBeenCalled();
+    });
+
 });

@@ -22,7 +22,7 @@ export class OpenAIAdapter {
         this.lastRateLimit = null;
     }
 
-    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName }) {
+    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName, signal }) {
         const { data: completion, response } = await this.client.chat.completions.create({
             model: modelName || DEFAULT_MODEL(),
             messages: [
@@ -32,7 +32,7 @@ export class OpenAIAdapter {
             temperature,
             max_tokens: maxOutputTokens,
             response_format: jsonMode ? { type: 'json_object' } : undefined
-        }).withResponse();
+        }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
 

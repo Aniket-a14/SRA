@@ -1,8 +1,10 @@
 import { getAnalysisById } from '../services/analysisService.js';
 import { getRedisClient } from '../config/redis.js';
+import { failureDetails } from '../services/analysisJobState.js';
 import { progressChannel } from '../services/progressService.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import logger from '../config/logger.js';
+import prisma from '../config/prisma.js';
 
 export const streamAnalysisProgress = async (req, res, next) => {
     const { id } = req.params;
@@ -25,12 +27,15 @@ export const streamAnalysisProgress = async (req, res, next) => {
     // Late-joining client (e.g. page refresh after the job already finished) — nothing
     // will ever publish to this channel again, so answer from the DB and close.
     if (analysis.status === 'COMPLETED' || analysis.status === 'FAILED') {
+        const failed = analysis.status === 'FAILED';
+        const details = failed ? failureDetails(analysis.metadata) : {};
         await sse.writeEvent({
-            stage: 'completed',
+            stage: failed ? 'failed' : 'completed',
             terminal: true,
             status: analysis.status,
             resultQuality: analysis.resultQuality,
-            message: 'Already finished.'
+            ...details,
+            message: failed ? details.failureReason || 'Analysis failed.' : 'Already finished.'
         });
         return sse.close();
     }
@@ -55,11 +60,25 @@ export const streamAnalysisProgress = async (req, res, next) => {
     };
 
     subscriber.on('message', async (_channel, message) => {
-        await sse.writeEvent(message);
         try {
-            if (JSON.parse(message).terminal) cleanup();
-        } catch {
-            // malformed payload — ignore, connection stays open for the next event
+            const event = JSON.parse(message);
+            if (event.terminal && event.status) {
+                const current = await prisma.analysis.findFirst({
+                    where: { id, userId: req.user.userId },
+                    select: { status: true, metadata: true }
+                });
+                if (!current || current.status !== event.status) return;
+                if (event.status === 'FAILED' &&
+                    (current.metadata?.workerDispatchId ?? null) !== (event.dispatchId ?? null)) return;
+                delete event.dispatchId;
+                await sse.writeEvent(event);
+                cleanup();
+                return;
+            }
+            await sse.writeEvent(event);
+            if (event.terminal) cleanup();
+        } catch (error) {
+            logger.warn({ msg: 'Could not verify progress event', error: error.message, analysisId: id });
         }
     });
 

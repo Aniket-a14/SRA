@@ -17,7 +17,7 @@ export class EvalService extends BaseAgent {
         super("QA Judge", providerConfig);
     }
 
-    async evaluateRAG(query, context, response) {
+    async evaluateRAG(query, context, response, { required = false } = {}) {
         const isGreenfield = !context || (Array.isArray(context) && context.length === 0);
         const effectiveContext = isGreenfield
             ? `[USER_ORIGINAL_SPECIFICATION_BRIEF]\n${typeof query === 'string' ? query : stringifyForPrompt(query)}`
@@ -66,6 +66,7 @@ ${typeof response === 'string' ? response : stringifyForPrompt(response)}
             });
             return result;
         } catch (error) {
+            if (required || error.invocationDeadline) throw error;
             console.error("Evaluation Error:", error);
             return {
                 faithfulness: 0.0,

@@ -3,14 +3,19 @@ import { runReconciliation } from '../services/reconciliationService.js';
 import { enqueueContinuation } from '../services/queueService.js';
 import { createStageBudget } from '../services/pipelineBudget.js';
 import { log } from '../middleware/logger.js';
+import {
+    ACTIVE_ANALYSIS_STATES, JOB_INTERRUPTED, STALE_IN_PROGRESS_THRESHOLD_MS, failInterruptedJob
+} from '../services/analysisJobState.js';
 
 
 import prisma from '../config/prisma.js';
 
 export const processJob = async (req, res, next) => {
+    const budget = createStageBudget();
+    let claimed;
     try {
         // QStash payload is in req.body
-        const { userId, text, projectId, settings, parentId, rootId, analysisId, continuation } = req.body;
+        const { userId, text, projectId, settings, parentId, rootId, analysisId, continuation, dispatchId } = req.body || {};
 
         log.info({ msg: "Worker received job", projectId, userId, analysisId, continuation: !!continuation });
 
@@ -18,47 +23,33 @@ export const processJob = async (req, res, next) => {
             return res.status(400).json({ error: "Missing required fields" });
         }
 
-        // Security + Idempotency: Atomically verify ownership and transition PENDING → IN_PROGRESS.
-        // If count === 0, either the record doesn't exist, userId doesn't match, or it's already past PENDING (QStash retry).
-        //
-        // A continuation is the pipeline handing itself to a new invocation after running
-        // out of function time, so the row is legitimately already IN_PROGRESS. It must be
-        // matched on IN_PROGRESS instead — the PENDING-only guard would otherwise classify
-        // the run's own continuation as a duplicate delivery and silently abandon it.
-        if (analysisId) {
-            const { count } = continuation
-                ? await prisma.analysis.updateMany({
-                    where: { id: analysisId, userId, status: 'IN_PROGRESS' },
-                    data: { status: 'IN_PROGRESS' }
-                })
-                : await prisma.analysis.updateMany({
-                    where: { id: analysisId, userId, status: 'PENDING' },
-                    data: { status: 'IN_PROGRESS' }
-                });
+        if (!analysisId) return res.status(400).json({ error: "Missing analysis ID" });
+        const existing = await prisma.analysis.findUnique({ where: { id: analysisId } });
+        if (!existing) return res.status(404).json({ error: "Analysis record not found" });
+        if (existing.userId !== userId) return res.status(403).json({ error: "userId mismatch with analysis record" });
 
-            if (count === 0) {
-                // Check if it's a duplicate delivery (already processing/completed) vs a real error
-                const existing = await prisma.analysis.findUnique({
-                    where: { id: analysisId },
-                    select: { status: true, userId: true }
-                });
+        const expectedStatus = continuation ? 'IN_PROGRESS' : 'PENDING';
+        const metadata = existing.metadata || {};
+        const matchingDelivery = dispatchId
+            ? metadata.workerDispatchId === dispatchId && metadata.workerDispatchClaimed === false
+            : !metadata.workerDispatchId && !metadata.workerDispatchClaimed;
+        const skip = () => {
+            log.info({ msg: "Duplicate or superseded delivery skipped", analysisId, currentStatus: existing.status });
+            return res.status(200).json({ success: true, skipped: true, reason: `Already ${existing.status}` });
+        };
+        if (existing.status !== expectedStatus || !matchingDelivery) return skip();
 
-                if (!existing) {
-                    return res.status(404).json({ error: "Analysis record not found" });
-                }
-                if (existing.userId !== userId) {
-                    log.warn({ msg: "Worker payload userId mismatch", payloadUserId: userId, recordUserId: existing.userId, analysisId });
-                    return res.status(403).json({ error: "userId mismatch with analysis record" });
-                }
-                // Already IN_PROGRESS or COMPLETED — idempotent skip for QStash retries
-                log.info({ msg: "Duplicate delivery skipped", analysisId, currentStatus: existing.status });
-                return res.status(200).json({ success: true, skipped: true, reason: `Already ${existing.status}` });
-            }
-        }
-
-        // Execute Logic. The budget makes the pipeline yield at a stage boundary rather
-        // than be killed mid-stage by the platform's function timeout.
-        const budget = createStageBudget();
+        // Claim this delivery exactly once, including when two continuations are
+        // received at the same time. The metadata comparison also fences old payloads.
+        const { count } = await prisma.analysis.updateMany({
+            where: {
+                id: analysisId, userId, status: expectedStatus, updatedAt: existing.updatedAt,
+                ...(existing.metadata && { metadata: { equals: existing.metadata } })
+            },
+            data: { status: 'IN_PROGRESS', metadata: { ...metadata, workerDispatchClaimed: true } }
+        });
+        if (!count) return skip();
+        claimed = { analysisId, userId, dispatchId };
 
         try {
             const result = await performAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, { budget });
@@ -70,13 +61,28 @@ export const processJob = async (req, res, next) => {
             // Out of time with work left. The checkpoint is already durable, so hand the
             // rest to a new invocation and report success — QStash must not treat this as
             // a failed delivery and retry the whole payload on its own terms.
-            await enqueueContinuation({ analysisId, userId, text, projectId, settings, parentId, rootId }, error.stage);
+            const handoff = await enqueueContinuation({ analysisId, userId, text, projectId, settings, parentId, rootId }, error.stage);
+            if (handoff.failed) return res.status(200).json({ success: true, continued: false });
 
             log.info({ msg: "Worker yielded to continuation", analysisId, stage: error.stage });
             return res.status(200).json({ success: true, continued: true, stage: error.stage });
         }
     } catch (error) {
         log.error({ msg: "Worker failed", error: error.message });
+        if (claimed) {
+            try {
+                const row = await prisma.analysis.findUnique({ where: { id: claimed.analysisId } });
+                const prepared = error.preparedDispatchId;
+                const ownsDispatch = prepared
+                    ? row?.metadata?.workerDispatchId === prepared && !row?.metadata?.workerDispatchClaimed
+                    : row?.metadata?.workerDispatchId === claimed.dispatchId && row?.metadata?.workerDispatchClaimed;
+                if (row?.status === 'IN_PROGRESS' && row.userId === claimed.userId && ownsDispatch) {
+                    await failInterruptedJob(row, JOB_INTERRUPTED);
+                }
+            } catch (persistError) {
+                log.error({ msg: "Could not record interrupted worker", error: persistError.message });
+            }
+        }
         next(error);
     }
 };
@@ -92,27 +98,33 @@ export const reconcileJobs = async (req, res, next) => {
     }
 };
 
-export const handleDeadLetterJob = async (req, res) => {
+export const handleDeadLetterJob = async (req, res, next) => {
     try {
-        const { analysisId, userId } = req.body || {};
-        log.error({ msg: "[QStash DLQ] Job retries permanently exhausted", analysisId, userId, payload: req.body });
-
-        if (analysisId) {
-            await prisma.analysis.updateMany({
-                where: { id: analysisId, status: { in: ['PENDING', 'IN_PROGRESS'] } },
-                data: {
-                    status: 'FAILED',
-                    metadata: {
-                        failureReason: 'Background analysis job exceeded maximum retry attempts. Please retry your request.',
-                        dlqTimestamp: new Date().toISOString()
-                    }
-                }
-            });
+        const source = req.body?.sourceBody;
+        if (typeof source !== 'string') return res.status(200).json({ success: true, skipped: true });
+        let payload;
+        try {
+            payload = JSON.parse(Buffer.from(source, 'base64').toString('utf8'));
+        } catch {
+            return res.status(400).json({ error: 'Invalid failure callback source body' });
         }
+        const { analysisId, userId, dispatchId } = payload || {};
+        if (!analysisId || !userId) return res.status(400).json({ error: 'Invalid failure callback payload' });
 
-        return res.status(200).json({ success: true, dlqRecorded: true });
-    } catch (err) {
-        log.error({ msg: "[QStash DLQ] Error processing dead letter webhook", error: err.message });
-        return res.status(200).json({ success: false, error: err.message });
+        const row = await prisma.analysis.findUnique({ where: { id: analysisId } });
+        if (!row || row.userId !== userId || !ACTIVE_ANALYSIS_STATES.includes(row.status) ||
+            row.metadata?.workerDispatchId !== dispatchId) {
+            return res.status(200).json({ success: true, skipped: true });
+        }
+        // A late or duplicate callback must never kill a worker that is still running.
+        if (row.metadata?.workerDispatchClaimed &&
+            Date.now() - row.updatedAt.getTime() < STALE_IN_PROGRESS_THRESHOLD_MS) {
+            return res.status(200).json({ success: true, skipped: true });
+        }
+        const count = await failInterruptedJob(row, JOB_INTERRUPTED);
+        return res.status(200).json({ success: true, dlqRecorded: Boolean(count) });
+    } catch (error) {
+        log.error({ msg: "[QStash DLQ] Error processing dead letter webhook", error: error.message });
+        next(error);
     }
 };

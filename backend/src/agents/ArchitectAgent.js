@@ -53,7 +53,8 @@ export class ArchitectAgent extends BaseAgent {
         maxOutputTokens: this.tokenLimits.smallJson
       });
       return result.queries || [featureList.substring(0, 100)];
-    } catch {
+    } catch (error) {
+      if (error.invocationDeadline) throw error;
       return [featureList.substring(0, 100)];
     }
   }
@@ -70,16 +71,29 @@ export class ArchitectAgent extends BaseAgent {
     }, version);
     const agentSettings = { ...settings, systemInstruction };
 
-      // settings may include a ragContexts object with domain-specific RAG strings
-      // e.g. settings.ragContexts = { components: '...', entities: '...', principles: '...' }
-      // 1. System Components
-      const components = await this.analyzeSystemComponents(poOutput, { ...agentSettings, ragContext: settings.ragContexts?.components || settings.ragContext });
-
-    // 2. Logical Data Model
-      const model = await this.modelEntities(poOutput, components, { ...agentSettings, ragContext: settings.ragContexts?.entities || settings.ragContext });
-
-    // 3. Technical Principles
-      const principles = await this.identifyPrinciples(poOutput, components, model, { ...agentSettings, ragContext: settings.ragContexts?.principles || settings.ragContext });
+    const { resumeFrom = {}, beforeSection, onCheckpoint } = settings;
+    let { components, model, principles } = resumeFrom;
+    if (!components) {
+      beforeSection?.('architect_components');
+      components = await this.analyzeSystemComponents(poOutput, {
+        ...agentSettings, ragContext: settings.ragContexts?.components || settings.ragContext
+      });
+      await onCheckpoint?.({ components }, 'architect_components');
+    }
+    if (!model) {
+      beforeSection?.('architect_data');
+      model = await this.modelEntities(poOutput, components, {
+        ...agentSettings, ragContext: settings.ragContexts?.entities || settings.ragContext
+      });
+      await onCheckpoint?.({ components, model }, 'architect_data');
+    }
+    if (!principles) {
+      beforeSection?.('architect_principles');
+      principles = await this.identifyPrinciples(poOutput, components, model, {
+        ...agentSettings, ragContext: settings.ragContexts?.principles || settings.ragContext
+      });
+      await onCheckpoint?.({ components, model, principles }, 'architect_principles');
+    }
 
     return {
       ...components,

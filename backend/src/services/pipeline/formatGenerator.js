@@ -28,14 +28,17 @@ import { normalizeScore } from './reflectionStage.js';
  */
 export async function generateFormatDoc({
     spec, text, poOutput, archOutput, devAgent,
-    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs
+    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs,
+    resumeFrom = {}, onCheckpoint, beforeSection
 }) {
     const chunks = getGenerationChunks(spec);
     const tokens = createTokenBroadcaster(emitProgress);
-    let doc = {};
+    let { doc = {}, nextChunk = 0 } = resumeFrom;
 
     try {
-        for (let i = 0; i < chunks.length; i++) {
+        for (let i = nextChunk; i < chunks.length; i++) {
+            beforeSection?.('developer_format');
+            if (i > 0) await sleep(cooldownMs);
             const sectionIds = chunks[i];
             logger.info(`--> Agent: Developer (${spec.name} chunk ${i + 1}/${chunks.length}: ${sectionIds.join(', ')})`);
             emitProgress('developer_format', `Drafting ${spec.name} document (section group ${i + 1}/${chunks.length})...`);
@@ -53,7 +56,7 @@ export async function generateFormatDoc({
             // Merge chunk sections into the growing document (top-level keyed by section id).
             doc = { ...doc, ...chunkResult };
 
-            if (i + 1 < chunks.length) await sleep(cooldownMs);
+            await onCheckpoint?.({ doc, nextChunk: i + 1 }, 'developer_format');
         }
     } finally {
         tokens.clear();
@@ -78,6 +81,10 @@ export async function generateFormatDoc({
  */
 export async function auditFormatDoc({ spec, poOutput, doc, agents, sleep, emitProgress, reflectionCooldownMs }) {
     const { qaAgent, criticAgent } = agents;
+    const optionalAudit = error => {
+        if (error.invocationDeadline) throw error;
+        return null;
+    };
     try {
         await sleep(reflectionCooldownMs);
         emitProgress('reflection', `Auditing ${spec.name} quality...`);
@@ -85,8 +92,8 @@ export async function auditFormatDoc({ spec, poOutput, doc, agents, sleep, emitP
             // The spec is passed so the reviewers judge the document against its own method —
             // without it they default to IEEE 830 and mark a Volere shell or a PRD down for
             // not carrying section numbering that method never defined.
-            qaAgent.reviewSRS(poOutput, doc, spec).catch(() => null),
-            criticAgent.auditSRS(poOutput, doc, spec).catch(() => null)
+            qaAgent.reviewSRS(poOutput, doc, spec).catch(optionalAudit),
+            criticAgent.auditSRS(poOutput, doc, spec).catch(optionalAudit)
         ]);
         if (review) logger.info(`    [${spec.name}] Reviewer status: ${review.status}`);
         // Same rescale as the IEEE loop. Nothing gates on the score here, but it is published
@@ -98,6 +105,7 @@ export async function auditFormatDoc({ spec, poOutput, doc, agents, sleep, emitP
         }
         return audit;
     } catch (err) {
+        if (err.invocationDeadline) throw err;
         logger.warn(`[Format Audit] Non-fatal audit failure for ${spec.name}: ${err.message}`);
         return null;
     }

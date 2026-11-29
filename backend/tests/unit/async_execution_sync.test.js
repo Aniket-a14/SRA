@@ -261,20 +261,14 @@ describe('Asynchronous Persistent Task Execution & Cross-Device Sync Suite', () 
     });
 
     it('Criterion 5: Stale Task Detection & Recovery - reconcileStaleInProgress cleans up stuck PENDING and IN_PROGRESS tasks', async () => {
-        mockUpdateMany.mockResolvedValue({ count: 3 });
+        const updatedAt = new Date('2026-11-29T00:00:00Z');
+        mockFindMany.mockResolvedValue([{ id: 'a1', userId: 'u1', status: 'PENDING', updatedAt }]);
+        mockUpdateMany.mockResolvedValue({ count: 1 });
 
-        const count = await reconcileStaleInProgress();
-
+        expect(await reconcileStaleInProgress()).toBe(1);
         expect(mockUpdateMany).toHaveBeenCalledWith({
-            where: {
-                status: { in: ['PENDING', 'IN_PROGRESS'] },
-                updatedAt: { lt: expect.any(Date) }
-            },
-            data: {
-                status: 'FAILED',
-                resultQuality: 'NONE'
-            }
+            where: { id: 'a1', userId: 'u1', status: 'PENDING', updatedAt },
+            data: expect.objectContaining({ status: 'FAILED', resultQuality: 'NONE' })
         });
-        expect(count).toBe(3);
     });
 });

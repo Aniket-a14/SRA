@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 
+const mockFindMany = jest.fn();
 const mockUpdateMany = jest.fn();
 const mockDeleteMany = jest.fn();
 const mockAuditDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
@@ -7,6 +8,7 @@ const mockAuditDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
         analysis: {
+            findMany: mockFindMany,
             updateMany: mockUpdateMany,
             deleteMany: mockDeleteMany
         },
@@ -30,8 +32,14 @@ const {
     DRAFT_TTL_MS
 } = await import('../../src/services/reconciliationService.js');
 
+const staleRow = {
+    id: 'a1', userId: 'u1', status: 'IN_PROGRESS', updatedAt: new Date('2026-11-29T00:00:00Z'),
+    metadata: { checkpoint: { poOutput: { features: [] } }, promptSettings: { format: 'ieee830' } }
+};
+
 describe('reconciliationService', () => {
     beforeEach(() => {
+        mockFindMany.mockReset().mockResolvedValue([]);
         mockUpdateMany.mockReset();
         mockDeleteMany.mockReset();
         mockAuditDeleteMany.mockReset();
@@ -40,20 +48,32 @@ describe('reconciliationService', () => {
     });
 
     describe('reconcileStaleInProgress', () => {
-        it('force-fails IN_PROGRESS rows older than the stale threshold', async () => {
-            mockUpdateMany.mockResolvedValue({ count: 2 });
+        it('fails stale rows and preserves their saved work for resume', async () => {
+            mockFindMany.mockResolvedValue([staleRow]);
+            mockUpdateMany.mockResolvedValue({ count: 1 });
 
-            const count = await reconcileStaleInProgress();
-
-            expect(count).toBe(2);
-            const call = mockUpdateMany.mock.calls[0][0];
-            expect(call.where.status).toEqual({ in: ['PENDING', 'IN_PROGRESS'] });
-            expect(call.where.updatedAt.lt).toBeInstanceOf(Date);
-            // Threshold should be roughly "now - 30min", not some arbitrary cutoff
-            const deltaMs = Date.now() - call.where.updatedAt.lt.getTime();
+            expect(await reconcileStaleInProgress()).toBe(1);
+            const query = mockFindMany.mock.calls[0][0];
+            expect(query.where.status).toEqual({ in: ['PENDING', 'IN_PROGRESS'] });
+            const deltaMs = Date.now() - query.where.updatedAt.lt.getTime();
             expect(deltaMs).toBeGreaterThanOrEqual(STALE_IN_PROGRESS_THRESHOLD_MS - 1000);
             expect(deltaMs).toBeLessThan(STALE_IN_PROGRESS_THRESHOLD_MS + 5000);
-            expect(call.data).toEqual({ status: 'FAILED', resultQuality: 'NONE' });
+            expect(mockUpdateMany).toHaveBeenCalledWith({
+                where: {
+                    id: staleRow.id, userId: staleRow.userId, status: staleRow.status,
+                    updatedAt: staleRow.updatedAt, metadata: { equals: staleRow.metadata }
+                },
+                data: expect.objectContaining({
+                    status: 'FAILED', resultQuality: 'NONE',
+                    metadata: expect.objectContaining({ ...staleRow.metadata, resumable: true, failureReason: expect.stringMatching(/resume/i) })
+                })
+            });
+        });
+
+        it('skips a worker that updated the row after the stale scan', async () => {
+            mockFindMany.mockResolvedValue([staleRow]);
+            mockUpdateMany.mockResolvedValue({ count: 0 });
+            expect(await reconcileStaleInProgress()).toBe(0);
         });
 
         it('is a no-op when nothing is stale', async () => {
@@ -79,6 +99,7 @@ describe('reconciliationService', () => {
 
     describe('runReconciliation', () => {
         it('runs both sweeps and reports a combined summary', async () => {
+            mockFindMany.mockResolvedValue([staleRow]);
             mockUpdateMany.mockResolvedValue({ count: 1 });
             mockDeleteMany.mockResolvedValue({ count: 4 });
 

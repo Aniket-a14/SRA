@@ -1,6 +1,10 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { EventEmitter } from 'events';
 
+const mockFindFirst = jest.fn();
+jest.unstable_mockModule('../../src/config/prisma.js', () => ({
+    default: { analysis: { findFirst: mockFindFirst } }
+}));
 const mockGetAnalysisById = jest.fn();
 jest.unstable_mockModule('../../src/services/analysisService.js', () => ({
     getAnalysisById: mockGetAnalysisById
@@ -107,6 +111,26 @@ describe('streamAnalysisProgress', () => {
         expect(subscriber.unsubscribe).toHaveBeenCalledTimes(1);
         expect(subscriber.quit).toHaveBeenCalledTimes(1);
         expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a terminal event from a previous dispatch', async () => {
+        mockGetAnalysisById.mockResolvedValue({ status: 'IN_PROGRESS' });
+        mockFindFirst.mockResolvedValue({ status: 'FAILED', metadata: { workerDispatchId: 'new' } });
+        const subscriber = new EventEmitter();
+        subscriber.subscribe = jest.fn().mockResolvedValue(1);
+        subscriber.unsubscribe = jest.fn().mockResolvedValue(1);
+        subscriber.quit = jest.fn().mockResolvedValue('OK');
+        mockGetRedisClient.mockReturnValue({ duplicate: () => subscriber });
+        const res = makeRes();
+        await streamAnalysisProgress(makeReq(), res, next);
+        subscriber.emit('message', '', JSON.stringify({ terminal: true, status: 'FAILED', dispatchId: 'old' }));
+        await new Promise(resolve => setImmediate(resolve));
+        expect(res.end).not.toHaveBeenCalled();
+        expect(res.write).not.toHaveBeenCalled();
+        subscriber.emit('message', '', JSON.stringify({ terminal: true, status: 'FAILED', dispatchId: 'new' }));
+        await new Promise(resolve => setImmediate(resolve));
+        expect(res.end).toHaveBeenCalledTimes(1);
+        expect(res.write.mock.calls[0][0]).not.toContain('dispatchId');
     });
 
     it('cleans up the subscriber when the client disconnects', async () => {

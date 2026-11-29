@@ -2,12 +2,11 @@ import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
 import { purgeExpiredDeletions } from './auth/accountDeletionService.js';
 
-// BaseAgent's per-call timeout is 6 minutes, retried up to 3x with backoff, and a full
-// pipeline run chains several such calls (ProductOwner -> Architect -> sectional
-// Developer calls -> up to 2 reflection passes). 30 minutes is comfortably above any
-// legitimate worst-case run — an IN_PROGRESS row older than that means the worker
-// crashed or the process was killed mid-job, not that it's still working.
-export const STALE_IN_PROGRESS_THRESHOLD_MS = 30 * 60 * 1000;
+import {
+    ACTIVE_ANALYSIS_STATES, STALE_IN_PROGRESS_THRESHOLD_MS, JOB_INTERRUPTED, failInterruptedJob
+} from './analysisJobState.js';
+
+export { STALE_IN_PROGRESS_THRESHOLD_MS };
 
 // A DRAFT row is only ever deleted by performAnalysis's success path when it's
 // successfully converted into a real analysis (analysisService.js). One that's still
@@ -19,16 +18,18 @@ export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 export const reconcileStaleInProgress = async () => {
     const staleBefore = new Date(Date.now() - STALE_IN_PROGRESS_THRESHOLD_MS);
 
-    const { count } = await prisma.analysis.updateMany({
-        where: {
-            status: { in: ['PENDING', 'IN_PROGRESS'] },
-            updatedAt: { lt: staleBefore }
-        },
-        data: {
-            status: 'FAILED',
-            resultQuality: 'NONE'
-        }
+    // Update a bounded batch. Each write compares its snapshot so a worker that
+    // made progress or was resumed after the read keeps ownership of its row.
+    const stale = await prisma.analysis.findMany({
+        where: { status: { in: ACTIVE_ANALYSIS_STATES }, updatedAt: { lt: staleBefore } },
+        select: { id: true, userId: true, status: true, updatedAt: true, resultQuality: true, metadata: true },
+        orderBy: { updatedAt: 'asc' },
+        take: 100
     });
+    let count = 0;
+    for (const analysis of stale) {
+        count += await failInterruptedJob(analysis, JOB_INTERRUPTED);
+    }
 
     if (count > 0) {
         logger.warn({ msg: '[Reconciliation] Force-failed stale active analyses', count, staleBefore });
@@ -71,16 +72,13 @@ export const pruneAuditLog = async () => {
 };
 
 export const runReconciliation = async () => {
-    // Sequential rather than parallel for the deletion purge: it runs multi-statement
-    // transactions across most tables in the schema, and racing it against the other sweeps
-    // buys nothing on a job that runs every 15 minutes.
+    // Run retention work first. A slow batch of stale workers must not postpone it.
+    const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
+    const auditPruned = await pruneAuditLog();
     const [failedCount, prunedCount] = await Promise.all([
         reconcileStaleInProgress(),
         pruneOrphanedDrafts()
     ]);
-
-    const auditPruned = await pruneAuditLog();
-    const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
 
     return { failedCount, prunedCount, auditPruned, deletionsDue, accountsPurged };
 };

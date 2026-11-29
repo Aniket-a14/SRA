@@ -8,6 +8,11 @@ import { resolveProviderKey } from './providers/providerKeyService.js';
 import { isModelExhausted } from './providers/modelQuotaService.js';
 import { assertOwned } from '../utils/ownership.js';
 
+import { withProviderDeadline, withWorkerBudget } from '../utils/providerDeadline.js';
+import {
+    failInterruptedJob, failureDetails, HANDOFF_FAILED, STALE_IN_PROGRESS_THRESHOLD_MS
+} from './analysisJobState.js';
+
 const qstashClient = new Client({
     token: process.env.QSTASH_TOKEN,
 });
@@ -97,8 +102,9 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // 1. Create the Analysis record immediately with PENDING status
     let finalRootId = rootId;
     const newId = crypto.randomUUID();
+    const initialDispatchId = crypto.randomUUID();
 
-    const analysis = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
         if (!finalRootId) {
             finalRootId = newId;
             return await tx.analysis.create({
@@ -113,11 +119,12 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                     parentId,
                     projectId,
                     status: 'PENDING',
+                    resultQuality: 'NONE',
                     metadata: {
                         trigger: 'initial',
                         source: 'ai',
                         promptSettings: settings,
-                        inputHash
+                        inputHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
                     }
                 }
             });
@@ -134,11 +141,12 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
             parentId,
             projectId,
             status: 'PENDING',
+            resultQuality: 'NONE',
             metadata: {
                 trigger: 'initial',
                 source: 'ai',
                 promptSettings: settings,
-                inputHash // Store hash for idempotency lookup
+                inputHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
             }
         }));
     });
@@ -151,6 +159,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     await invalidateUserAnalysesCache(userId);
 
     const payload = {
+        dispatchId: initialDispatchId,
         analysisId: newId, // Pass the ID we just created
         userId,
         text,
@@ -172,22 +181,8 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 log.info({ msg: "MOCK_QSTASH: Local job completed", analysisId: newId });
             } catch (error) {
                 log.error({ msg: "MOCK_QSTASH: Local job failed", error: error.message, stack: error.stack });
-                try {
-                    await prisma.analysis.update({
-                        where: { id: newId },
-                        data: {
-                            status: 'FAILED',
-                            metadata: {
-                                trigger: 'initial',
-                                source: 'ai',
-                                failureReason: error.message
-                            }
-                        }
-                    });
-                    await invalidateUserAnalysesCache(userId);
-                } catch (updateErr) {
-                    log.error({ msg: "MOCK_QSTASH: Failed to update analysis status to FAILED", error: updateErr.message });
-                }
+                const row = await prisma.analysis.findUnique({ where: { id: newId } }).catch(() => null);
+                if (row && row.metadata?.workerDispatchId === initialDispatchId && ['PENDING', 'IN_PROGRESS'].includes(row.status)) await failInterruptedJob(row, row.status === 'PENDING' ? HANDOFF_FAILED : 'The local analysis worker stopped. Resume the analysis to continue.').catch(() => {});
             }
         })();
 
@@ -198,7 +193,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         const baseUrl = BACKEND_URL.replace(/\/$/, "");
         const result = await qstashClient.publishJSON({
             url: `${baseUrl}/api/worker/process`,
-            failureUrl: `${baseUrl}/api/worker/dlq`,
+            failureCallback: `${baseUrl}/api/worker/dlq`,
             body: payload,
             retries: 3,
         });
@@ -207,24 +202,17 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         return { id: newId, status: 'PENDING' };
     } catch (error) {
         log.error({ msg: "Failed to send job to QStash", error: error.message, analysisId: newId });
-        // Record *why*, not just that it failed. This path used to write a bare `FAILED` with
-        // no reason, so a dispatch outage (an expired QSTASH_TOKEN, QStash unreachable) was
-        // indistinguishable in the UI from a model that ran and gave up — the actual cause was
-        // only recoverable from the platform logs. The in-process path already stored a reason;
-        // this one did not. The provider's raw message stays in the log because it carries
-        // infrastructure identifiers that have no business being rendered to the person who
-        // submitted the analysis.
-        await prisma.analysis.update({
-            where: { id: newId },
-            data: {
-                status: 'FAILED',
-                metadata: {
-                    ...(analysis.metadata || {}),
-                    failureReason: 'Could not queue this analysis for processing. Nothing was wrong with your input — the job queue rejected the request. Retry, and if it keeps happening the queue credentials need attention.'
-                }
+        const queued = await prisma.analysis.findUnique({ where: { id: newId } });
+        // A late publish error cannot fail work that QStash already delivered.
+        if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === initialDispatchId && !queued.metadata?.workerDispatchClaimed) {
+            const failed = await failInterruptedJob(queued, 'Could not queue this analysis. Resume to try again.');
+            if (!failed) {
+                const current = await prisma.analysis.findUnique({ where: { id: newId } });
+                if (current && current.status !== 'FAILED') return { id: newId, status: current.status };
             }
-        });
-        await invalidateUserAnalysesCache(userId);
+        } else if (queued && queued.status !== 'FAILED') {
+            return { id: newId, status: queued.status };
+        }
         throw error;
     }
 };
@@ -243,8 +231,6 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
 export const enqueueContinuation = async (payload, stage) => {
     if (!BACKEND_URL) throw new Error("BACKEND_URL is not defined");
 
-    const continuationPayload = { ...payload, continuation: true, resumedAfter: stage };
-
     // In-process mode has no function time limit, so a continuation should never be
     // requested there; recursing through HTTP would be wrong. Run it inline instead.
     const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
@@ -258,12 +244,50 @@ export const enqueueContinuation = async (payload, stage) => {
         return { continued: true, inProcess: true };
     }
 
-    const baseUrl = BACKEND_URL.replace(/\/$/, "");
-    const result = await qstashClient.publishJSON({
-        url: `${baseUrl}/api/worker/process`,
-        body: continuationPayload,
-        retries: 3
+    const dispatchId = crypto.randomUUID();
+    const row = await prisma.analysis.findUnique({ where: { id: payload.analysisId } });
+    if (!row || row.userId !== payload.userId || row.status !== 'IN_PROGRESS') {
+        throw new Error('Analysis is no longer active.');
+    }
+    const { count } = await prisma.analysis.updateMany({
+        where: { id: row.id, userId: row.userId, status: row.status, updatedAt: row.updatedAt },
+        data: { metadata: { ...row.metadata, workerDispatchId: dispatchId, workerDispatchClaimed: false } }
     });
+    if (!count) throw new Error('Analysis changed while preparing a continuation.');
+
+    const baseUrl = BACKEND_URL.replace(/\/$/, "");
+    let result;
+    try {
+        // Reserve time for QStash dispatch and recording a failed handoff after a pipeline yield.
+        result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
+            url: `${baseUrl}/api/worker/process`,
+            failureCallback: `${baseUrl}/api/worker/dlq`,
+            body: { ...payload, continuation: true, resumedAfter: stage, dispatchId },
+            retries: 3
+        }), 15000));
+    } catch (error) {
+        try {
+            const queued = await prisma.analysis.findUnique({ where: { id: row.id } });
+            if (queued?.status === 'FAILED') return { continued: false, failed: true };
+            if (queued && (queued.metadata?.workerDispatchId !== dispatchId || queued.metadata.workerDispatchClaimed)) {
+                return { continued: true };
+            }
+            if (queued?.status === 'IN_PROGRESS') {
+                const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
+                if (failed) return { continued: false, failed: true };
+                const current = await prisma.analysis.findUnique({ where: { id: row.id } });
+                if (current?.status === 'FAILED') return { continued: false, failed: true };
+                if (current && (current.metadata?.workerDispatchId !== dispatchId || current.metadata.workerDispatchClaimed)) {
+                    return { continued: true };
+                }
+            }
+            throw error;
+        } catch (recoveryError) {
+            const tagged = new Error('Could not resolve continuation handoff', { cause: recoveryError });
+            tagged.preparedDispatchId = dispatchId;
+            throw tagged;
+        }
+    }
 
     log.info({ msg: "Analysis continuation queued", analysisId: payload.analysisId, stage, jobId: result.messageId });
     return { continued: true, messageId: result.messageId };
@@ -280,7 +304,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
 
     const analysis = await prisma.analysis.findUnique({
         where: { id: analysisId },
-        select: { id: true, userId: true, status: true, inputText: true, projectId: true, parentId: true, rootId: true, metadata: true }
+        select: { id: true, userId: true, status: true, inputText: true, projectId: true, parentId: true, rootId: true, updatedAt: true, resultQuality: true, metadata: true }
     });
 
     // Same 404 for "doesn't exist" and "not yours" — see utils/ownership.js.
@@ -288,8 +312,12 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     // throw has a statusCode) was inconsistent with the 404 used one line above
     // for the exact same "can't resume this" outcome.
     assertOwned(analysis, userId, 'Analysis');
-    if (!(analysis.status === 'FAILED' || analysis.status === 'IN_PROGRESS')) {
-        const err = new Error(`Only a failed analysis can be resumed (current status: ${analysis.status}).`); err.statusCode = 409; throw err;
+    const stale = analysis.status === 'IN_PROGRESS' &&
+        Date.now() - analysis.updatedAt?.getTime() >= STALE_IN_PROGRESS_THRESHOLD_MS;
+    if (analysis.status !== 'FAILED' && !stale) {
+        const err = new Error(`This analysis cannot be resumed while its status is ${analysis.status}.`);
+        err.statusCode = 409;
+        throw err;
     }
 
     const stored = analysis.metadata?.promptSettings || {};
@@ -326,18 +354,26 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     // Reset to PENDING so the worker's atomic PENDING → IN_PROGRESS transition fires. The
     // checkpoint lives in metadata and is intentionally preserved here. The chosen model is
     // persisted so the worker (and any later resume) uses it rather than the original.
-    await prisma.analysis.update({
-        where: { id: analysisId },
+    const dispatchId = crypto.randomUUID();
+    const {
+        failureReason: _failureReason, userFriendlyError: _userFriendlyError,
+        failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage,
+        ...resumeMeta
+    } = analysis.metadata || {};
+    const { count } = await prisma.analysis.updateMany({
+        where: { id: analysisId, userId, status: analysis.status, updatedAt: analysis.updatedAt },
         data: {
             status: 'PENDING',
             title: 'Resuming analysis…',
-            metadata: { ...(analysis.metadata || {}), promptSettings: settings }
+            metadata: { ...resumeMeta, checkpointRetryUsed: false, promptSettings: settings, workerDispatchId: dispatchId, workerDispatchClaimed: false }
         }
     });
+    if (!count) throw Object.assign(new Error('Analysis state changed. Refresh and try again.'), { statusCode: 409 });
     await invalidateUserAnalysesCache(userId);
 
     const payload = {
         analysisId,
+        dispatchId,
         userId,
         text: analysis.inputText,
         projectId: analysis.projectId,
@@ -364,28 +400,22 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
 
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
     try {
-        const result = await qstashClient.publishJSON({ url: `${baseUrl}/api/worker/process`, body: payload, retries: 3 });
+        const result = await qstashClient.publishJSON({
+            url: `${baseUrl}/api/worker/process`, failureCallback: `${baseUrl}/api/worker/dlq`, body: payload, retries: 3
+        });
         log.info({ msg: "Resume job sent to QStash", jobId: result.messageId, analysisId });
     } catch (error) {
-        // The row was flipped FAILED → PENDING above so the worker's atomic PENDING →
-        // IN_PROGRESS guard would fire. If the dispatch itself fails there is no worker
-        // coming, and leaving it PENDING is worse than where it started: the analysis sits
-        // there looking queued until the reconciliation sweep, and the resume control is gone
-        // because that only offers itself for FAILED or IN_PROGRESS. Put it back to FAILED so
-        // the row stays honest and the user keeps the one action that can recover it.
         log.error({ msg: "Failed to send resume job to QStash", error: error.message, analysisId });
-        await prisma.analysis.update({
-            where: { id: analysisId },
-            data: {
-                status: 'FAILED',
-                metadata: {
-                    ...(analysis.metadata || {}),
-                    promptSettings: settings,
-                    failureReason: 'Could not queue this analysis for processing. Nothing was wrong with your input — the job queue rejected the request. Retry, and if it keeps happening the queue credentials need attention.'
-                }
+        const queued = await prisma.analysis.findUnique({ where: { id: analysisId } });
+        if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === dispatchId) {
+            const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
+            if (!failed) {
+                const current = await prisma.analysis.findUnique({ where: { id: analysisId } });
+                if (current && current.status !== 'FAILED') return { id: analysisId, status: current.status };
             }
-        });
-        await invalidateUserAnalysesCache(userId);
+        } else if (queued && queued.status !== 'FAILED') {
+            return { id: analysisId, status: queued.status };
+        }
         throw error;
     }
     return { id: analysisId, status: 'PENDING' };
@@ -422,8 +452,14 @@ export const getJobStatus = async (jobId, userId) => {
             status: true,
             resultQuality: true,
             resultJson: true,
+            metadata: true,
             id: true
         }
     });
-    return analysis ? { ...analysis, result: analysis.resultJson } : { status: 'unknown' };
+    if (!analysis) return { status: 'unknown' };
+    const { metadata, ...result } = analysis;
+    return {
+        ...result, result: result.resultJson,
+        ...(result.status === 'FAILED' && failureDetails(metadata))
+    };
 };

@@ -118,6 +118,7 @@ export const retrieveContext = async (queryText, options = {}) => {
         return vectorResults;
 
     } catch (error) {
+        if (error.invocationDeadline) throw error;
         logger.error({ msg: "[RAG Service] Hybrid retrieval failed", error: error.message });
         return [];
     }

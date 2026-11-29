@@ -83,3 +83,23 @@ describe('runReflectionLoop', () => {
         expect(devAgent.refineSRS).toHaveBeenCalledTimes(2);
     });
 });
+
+it('resumes the audit without running the saved Reviewer call again', async () => {
+    const qaAgent = { reviewSRS: jest.fn().mockResolvedValue({ status: 'APPROVED', feedback: [] }) };
+    const criticAgent = { auditSRS: jest.fn().mockResolvedValue({ overallScore: 91 }) };
+    const args = makeArgs({ devAgent: {}, qaAgent, criticAgent });
+    let checkpoint;
+    await expect(runReflectionLoop({
+        ...args,
+        onStepComplete: (state, stage) => {
+            checkpoint = JSON.parse(JSON.stringify(state));
+            throw new Error('yield after ' + stage);
+        }
+    })).rejects.toThrow('yield after reflection_review');
+    expect(criticAgent.auditSRS).not.toHaveBeenCalled();
+
+    const result = await runReflectionLoop({ ...args, resumeStep: checkpoint });
+    expect(result.finalIndustryAudit.overallScore).toBe(91);
+    expect(qaAgent.reviewSRS).toHaveBeenCalledTimes(1);
+    expect(criticAgent.auditSRS).toHaveBeenCalledTimes(1);
+});

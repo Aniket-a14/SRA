@@ -10,7 +10,7 @@ export const FEATURE_CHUNK_SIZE = 2;
  * keeps each call under the model's output-token ceiling and lets later sections reference the
  * earlier ones.
  *
- * Extracted verbatim from analysisService.performAnalysis (behavior unchanged).
+ * Checkpoint each completed section before starting another provider call.
  *
  * @param {object} p
  * @param {string} p.text
@@ -28,7 +28,8 @@ export const FEATURE_CHUNK_SIZE = 2;
  */
 export async function generateSrsSections({
     text, poOutput, archOutput, featureList, devAgent,
-    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs
+    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs,
+    resumeFrom = {}, onCheckpoint, beforeSection
 }) {
     // Warms devAgent's per-run system-instruction cache for both variants before the
     // sequential sectional calls below — each miss triggers an async getDiagramAuthorityPrompt()
@@ -54,46 +55,53 @@ export async function generateSrsSections({
     };
 
     try {
-        logger.info("--> Agent: Developer (Sectional Generation: Shell)");
-        emitProgress('developer_shell', 'Drafting the SRS shell (introduction, scope, overview)...');
-        tokens.newDocument();
-        const srsShell = await devAgent.generateShell(text, poOutput, archOutput, developerPromptSettings);
-
-        await sleep(cooldownMs); // Cooling period
-
-        logger.info("--> Agent: Developer (Sectional Generation: Features)");
-        emitProgress('developer_features', `Writing system features (0/${featureList.length})...`);
-        let allFeatures = [];
-
-        for (let i = 0; i < featureList.length; i += FEATURE_CHUNK_SIZE) {
-            const chunk = featureList.slice(i, i + FEATURE_CHUNK_SIZE);
-            logger.info(`    [Features] Processing chunk ${Math.floor(i / FEATURE_CHUNK_SIZE) + 1}/${Math.ceil(featureList.length / FEATURE_CHUNK_SIZE)}`);
+        let { srsShell, nextFeatureIndex = 0, allFeatures = [], srsRequirements, srsAppendices } = resumeFrom;
+        const save = stage => onCheckpoint?.({
+            srsShell, nextFeatureIndex, allFeatures,
+            ...(srsRequirements && { srsRequirements }),
+            ...(srsAppendices && { srsAppendices })
+        }, stage);
+        const start = async (stage, message, cooldown = false) => {
+            beforeSection?.(stage);
+            if (cooldown) await sleep(cooldownMs);
+            emitProgress(stage, message);
             tokens.newDocument();
-            const featuresOutput = await devAgent.generateFeatures(text, srsShell, poOutput, archOutput, chunk, developerPromptSettings);
-            if (featuresOutput.systemFeatures) {
-                allFeatures = [...allFeatures, ...featuresOutput.systemFeatures];
-            }
-            emitProgress('developer_features', `Writing system features (${Math.min(i + FEATURE_CHUNK_SIZE, featureList.length)}/${featureList.length})...`);
-            if (i + FEATURE_CHUNK_SIZE < featureList.length) {
-                await sleep(cooldownMs); // Delay between feature chunks
-            }
+        };
+
+        if (!srsShell) {
+            await start('developer_shell', 'Drafting the SRS shell (introduction, scope, overview)...');
+            srsShell = await devAgent.generateShell(text, poOutput, archOutput, developerPromptSettings);
+            await save('developer_shell');
         }
 
-        await sleep(cooldownMs); // Cooling period
+        while (nextFeatureIndex < featureList.length) {
+            const chunk = featureList.slice(nextFeatureIndex, nextFeatureIndex + FEATURE_CHUNK_SIZE);
+            const chunkNumber = Math.floor(nextFeatureIndex / FEATURE_CHUNK_SIZE) + 1;
+            const chunkCount = Math.ceil(featureList.length / FEATURE_CHUNK_SIZE);
+            await start('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`, true);
+            logger.info({ msg: 'Developer feature chunk started', chunkNumber, chunkCount });
+            const { systemFeatures } = await devAgent.generateFeatures(
+                text, srsShell, poOutput, archOutput, chunk, developerPromptSettings
+            );
+            allFeatures = [...allFeatures, ...(systemFeatures || [])];
+            nextFeatureIndex += chunk.length;
+            await save('developer_features');
+            emitProgress('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`);
+        }
 
-        logger.info("--> Agent: Developer (Sectional Generation: Requirements & Glossary)");
-        emitProgress('developer_requirements', 'Writing functional/non-functional requirements and glossary...');
-        tokens.newDocument();
         const sections1And2 = { ...srsShell, systemFeatures: allFeatures };
-        const srsRequirements = await devAgent.generateRequirements(text, sections1And2, poOutput, archOutput, developerPromptSettings);
+        if (!srsRequirements) {
+            await start('developer_requirements', 'Writing functional/non-functional requirements and glossary...', true);
+            srsRequirements = await devAgent.generateRequirements(text, sections1And2, poOutput, archOutput, developerPromptSettings);
+            await save('developer_requirements');
+        }
 
-        await sleep(cooldownMs); // Cooling period
-
-        logger.info("--> Agent: Developer (Sectional Generation: Appendices & Diagrams)");
-        emitProgress('developer_appendices', 'Generating appendices and diagrams...');
-        tokens.newDocument();
-        const sections123 = { ...sections1And2, ...srsRequirements };
-        const srsAppendices = await devAgent.generateAppendices(text, sections123, poOutput, archOutput, developerPromptSettings);
+        if (!srsAppendices) {
+            await start('developer_appendices', 'Generating appendices and diagrams...', true);
+            const sections123 = { ...sections1And2, ...srsRequirements };
+            srsAppendices = await devAgent.generateAppendices(text, sections123, poOutput, archOutput, developerPromptSettings);
+            await save('developer_appendices');
+        }
 
         // STITCHING: Assemble the final draft
         const srsDraft = {

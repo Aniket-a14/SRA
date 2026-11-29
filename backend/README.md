@@ -163,9 +163,12 @@ We use `helmet` to enforce a strict CSP.
 -   **Cause**: You have hit the rate limit for the Google Gemini API.
 -   **Fix**: Wait a minute and retry. The system has built-in backoff, but frequent retries may still be blocked.
 
-**Analysis Stuck in `PENDING`**
--   **Cause**: The QStash webhook is not reaching your local machine.
--   **Fix**: Ensure your local server is exposed to the internet (e.g., using ngrok) or you are testing in a cloud environment where QStash can reach the `ANALYZER_URL`.
+**Interrupted analysis**
+
+- The worker saves each completed architecture section, feature chunk and review step. The production worker uses a 240-second budget inside the 300-second Vercel limit, then dispatches another invocation with the same analysis ID.
+- If a model runs out of quota, wait for the quota to reset or select another model using **Resume**. SRA keeps the last completed checkpoint. A saved partial document can be downloaded from the failure screen.
+- QStash sends a signed POST to `/api/worker/reconcile` on the existing schedule. Empty scheduled requests must be verified as empty. The sweep marks active records with no update for 30 minutes as failed and eligible to resume. When diagnosing an interruption, look for `Worker yielded to continuation`, `Developer feature chunk started`, and `Reconciliation sweep complete` in the backend logs.
+- Exercise checkpoint recovery locally with `pnpm --dir backend test --runInBand analysis_recovery_eval`. The eval simulates multiple invocation lengths and checks that every requested feature appears exactly once.
 
 **Prisma Connection Error**
 -   **Cause**: Incorrect `DATABASE_URL`.

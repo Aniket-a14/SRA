@@ -32,7 +32,9 @@
  * @returns {{ family: string, major: number, minor: number } | null}
  */
 export function parseClaudeModel(id) {
-    const s = String(id || '').toLowerCase().replace(/@.*$/, '');
+    const modelId = String(id || '').toLowerCase();
+    const suffix = modelId.indexOf('@');
+    const s = suffix < 0 ? modelId : modelId.slice(0, suffix);
     let m = s.match(/claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:$|[^\d])/);
     if (m) return { family: m[1], major: Number(m[2]), minor: m[3] !== undefined ? Number(m[3]) : 0 };
     m = s.match(/claude-(\d+)(?:-(\d{1,2}))?-(opus|sonnet|haiku)/);

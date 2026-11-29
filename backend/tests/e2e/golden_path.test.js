@@ -126,6 +126,8 @@ describe('E2E Golden Path: Request -> Queue(Mock) -> Worker(Local) -> DB', () =>
             id: 'generated-id',
             userId: 'e2e-user',
             version: 1,
+            status: 'PENDING',
+            updatedAt: new Date(),
             metadata: { draftData: {} },
             inputText: "Test Input"
         });
@@ -159,6 +161,7 @@ describe('E2E Golden Path: Request -> Queue(Mock) -> Worker(Local) -> DB', () =>
         // Check content implies it came from MOCK_AI (Project Title: Mocked Project)
         const resultJson = completionCall[0].data.resultJson;
         expect(resultJson).toBeDefined();
+        expect(completionCall[0].data.resultQuality).toBe('FULL');
 
         console.log("DEBUG: Actual resultJson projectTitle:", resultJson?.projectTitle);
         console.log("DEBUG: Full resultJson:", JSON.stringify(resultJson, null, 2));

@@ -123,7 +123,7 @@ export const isApprovedStatus = (status) => {
 export async function runReflectionLoop({
     text, poOutput, archOutput, projectName,
     sections, agents, sleep, emitProgress, reflectionCooldownMs, userId,
-    resumeFrom = null, onPassComplete = null
+    resumeFrom = null, onPassComplete = null, resumeStep = {}, beforeStep, onStepComplete
 }) {
     let { srsShell, allFeatures, srsRequirements, srsAppendices, srsDraft } = sections;
     const { devAgent, qaAgent, criticAgent } = agents;
@@ -133,10 +133,10 @@ export async function runReflectionLoop({
     let reflectionFeedback = [];
 
     // Monotonic Quality Tracking to prevent regression commits
-    let bestDraft = structuredClone(srsDraft);
-    let bestFeatures = structuredClone(allFeatures);
-    let bestScore = -1;
-    let bestAudit = null;
+    let bestDraft = resumeFrom?.best?.draft ?? structuredClone(srsDraft);
+    let bestFeatures = resumeFrom?.best?.features ?? structuredClone(allFeatures);
+    let bestScore = resumeFrom?.best?.score ?? -1;
+    let bestAudit = resumeFrom?.best?.audit ?? null;
 
     // A pass that already ran in an earlier invocation is not re-run: it costs three AI calls
     // and would score a draft this loop has already acted on.
@@ -156,15 +156,24 @@ export async function runReflectionLoop({
     logger.info("    [Pause] Cooling down before Reflection Loop (GCP Quota Safety)...");
     await sleep(reflectionCooldownMs);
 
+    let { review, audit } = resumeStep;
     while (loopCount < MAX_LOOPS) {
         logger.info(`--> Pillar 1: Global Reflection Pass ${loopCount + 1}`);
         emitProgress('reflection', `Reviewing quality (pass ${loopCount + 1}/${MAX_LOOPS})...`);
 
         // A. Reviewer Audit (Security/Consistency)
-        const review = await qaAgent.reviewSRS(poOutput, srsDraft);
+        if (!review) {
+            beforeStep?.('reflection_review');
+            review = await qaAgent.reviewSRS(poOutput, srsDraft);
+            await onStepComplete?.({ review }, 'reflection_review');
+        }
 
         // B. Critic Audit (6Cs Quality)
-        const audit = await criticAgent.auditSRS(poOutput, srsDraft);
+        if (!audit) {
+            beforeStep?.('reflection_audit');
+            audit = await criticAgent.auditSRS(poOutput, srsDraft);
+            await onStepComplete?.({ review, audit }, 'reflection_audit');
+        }
 
         // Normalised in place so the benchmark stored on the analysis, and shown in the UI,
         // is the same number this gate judged. Two different scales for one audit is how a
@@ -213,6 +222,11 @@ export async function runReflectionLoop({
 
         if ((isApproved || isExceptional) && isHighQuality) {
             logger.info(`    [OK] Quality threshold met${isExceptional && !isApproved ? " (Exceptional Score Override)" : ""}. Exiting reflection loop.`);
+            if (bestScore > 0) {
+                srsDraft = bestDraft;
+                allFeatures = bestFeatures;
+                finalIndustryAudit = bestAudit;
+            }
             await onPassComplete?.({ loopCount, finalIndustryAudit, srsDraft, allFeatures, done: true });
             break;
         }
@@ -254,6 +268,7 @@ export async function runReflectionLoop({
         // SURGICAL REFINEMENT: Developer only touches what's broken. Checked against the
         // semantic cache first — a near-duplicate (section, draft, feedback) triple has
         // already paid for this exact refinement once.
+        beforeStep?.('reflection_refine');
         const cached = await lookupRefinement({
             userId, sectionName: targetSectionName, targetDraft, feedback: reflectionFeedback
         });
@@ -286,9 +301,14 @@ export async function runReflectionLoop({
             srsAppendices = { appendices: srsDraft.appendices };
         }
 
-        // The refinement is durable from here. Yielding at this boundary and nowhere else is
-        // deliberate: it is the only point in the pass where the draft is whole.
-        await onPassComplete?.({ loopCount, finalIndustryAudit, srsDraft, allFeatures, done: false });
+        // Once refinement is complete, atomically save the new draft and advance
+        // the pass so the previous review and audit cannot be reused for it.
+        await onPassComplete?.({
+            loopCount, finalIndustryAudit, srsDraft, allFeatures, done: false,
+            best: bestScore > 0 ? { draft: bestDraft, features: bestFeatures, score: bestScore, audit: bestAudit } : null
+        });
+        review = undefined;
+        audit = undefined;
     }
 
     // Ensure we return the highest scoring draft across all reflection attempts
