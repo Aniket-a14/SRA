@@ -812,7 +812,8 @@ export const validateAnalysis = async (req, res, next) => {
         const updatedMetadata = {
             ...analysis.metadata,
             status: newStatus,
-            validationResult: validationResult
+            validationResult: validationResult,
+            ...(validationResult.validation_status !== 'SERVICE_ERROR' ? { recheckRequired: false } : {})
         };
 
         const updatedAnalysis = await prisma.analysis.update({

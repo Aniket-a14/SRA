@@ -187,6 +187,7 @@ export interface Analysis extends AnalysisResult {
             service_error?: { title?: string; message?: string }
             clarification_questions?: string[]
         }
+        recheckRequired?: boolean
         trigger?: string
         source?: string
         optimized?: boolean

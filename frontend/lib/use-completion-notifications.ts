@@ -149,7 +149,11 @@ export function useCompletionNotifications(
         // browser paints — and this is a notification, not something the current frame
         // depends on. Announcing and badging belong together, so both move.
         queueMicrotask(() => {
-            setUnreadIds((prev) => [...prev, ...justFinished.map((a) => a.id)]);
+            setUnreadIds((prev) => {
+                const next = new Set(prev);
+                for (const analysis of justFinished) next.add(analysis.id);
+                return [...next];
+            });
             announceRef.current(justFinished);
         });
         // statusSignature is the real dependency; `analyses` is read through it.

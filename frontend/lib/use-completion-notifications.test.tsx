@@ -36,4 +36,17 @@ describe("useCompletionNotifications", () => {
         await act(async () => {})
         expect(mocks.success).toHaveBeenCalledTimes(1)
     })
+
+    it("counts a resumed analysis only once in unreadCount when it finishes again", async () => {
+        const row = (status: string): NotifiableAnalysis[] => [{ id: "same-id", title: "Test", status }]
+        const { result, rerender } = renderHook(({ analyses }) => useCompletionNotifications(analyses), {
+            initialProps: { analyses: row("IN_PROGRESS") }
+        })
+        rerender({ analyses: row("FAILED") })
+        await waitFor(() => expect(result.current.unreadCount).toBe(1))
+        rerender({ analyses: row("PENDING") })
+        rerender({ analyses: row("COMPLETED") })
+        await waitFor(() => expect(mocks.success).toHaveBeenCalledTimes(1))
+        expect(result.current.unreadCount).toBe(1)
+    })
 })

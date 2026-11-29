@@ -42,7 +42,7 @@ export default function ProjectDetailPage() {
         createAuthFetcher(authFetch),
         {
             refreshInterval: data => data?.analyses?.some(a => ["PENDING", "IN_PROGRESS", "QUEUED"].includes(a.status || "")) ? 3000 : 0,
-            shouldRetryOnError: true,
+            shouldRetryOnError: (err) => ![401, 403, 404].includes(err?.status),
             errorRetryInterval: 3000,
             revalidateOnFocus: true,
         }

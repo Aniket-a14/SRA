@@ -37,6 +37,14 @@ const ValidationReport = dynamic(() => import("@/components/analysis/validation-
  */
 const PRE_GENERATION_STATUSES = new Set(['DRAFT', 'VALIDATING', 'VALIDATED', 'NEEDS_FIX'])
 
+function isBlockingValidationVerdict(verdict?: NonNullable<Analysis['metadata']>['validationResult'] | null): boolean {
+    if (!verdict || verdict.validation_status === 'SERVICE_ERROR') return false;
+    return verdict.validation_status === 'FAIL'
+        || verdict.validation_status === 'CLARIFICATION_REQUIRED'
+        || (verdict.clarification_questions?.length ?? 0) > 0
+        || !!verdict.issues?.some((issue) => issue.severity === 'critical');
+}
+
 export default function AnalysisDetailPage() {
     const params = useParams()
     const id = params?.id as string
@@ -111,6 +119,7 @@ function AnalysisDetailContent() {
     const [fixSuggestions, setFixSuggestions] = useState<Record<string, string>>({});
     const [isResuming, setIsResuming] = useState(false);
     const [briefChanged, setBriefChanged] = useState(false);
+    const [recheckRequired, setRecheckRequired] = useState(false);
     const [clockMs, setClockMs] = useState(() => Date.now());
     useEffect(() => {
         if (!isStreamActive) return;
@@ -256,15 +265,21 @@ function AnalysisDetailContent() {
         handleDraftUpdate('details', field === 'projectName' ? 'projectName' : 'fullDescription', value);
     }, [handleDraftUpdate]);
 
+    const needsRecheck = recheckRequired || !!analysis?.metadata?.recheckRequired;
+
     const handleSaveDraft = async () => {
         if (!id || !draftData) return;
         const loadingToast = toast.loading("Saving draft to cloud...");
+        const preserveRecheck = briefChanged
+            ? (needsRecheck || isBlockingValidationVerdict(analysis?.metadata?.validationResult))
+            : needsRecheck;
         try {
             await updateAnalysis(id, token!, {
                 metadata: { ...analysis?.metadata, draftData, status: 'DRAFT',
-                    ...(briefChanged ? { validationResult: null } : {}) }
+                    ...(briefChanged ? { validationResult: null, recheckRequired: preserveRecheck } : {}) }
             }, authFetch);
             if (briefChanged) {
+                setRecheckRequired(preserveRecheck);
                 await mutate();
                 setBriefChanged(false);
             }
@@ -277,10 +292,13 @@ function AnalysisDetailContent() {
 
     const handleRunValidation = async () => {
         setIsValidating(true);
+        const preserveRecheck = briefChanged
+            ? (needsRecheck || isBlockingValidationVerdict(analysis?.metadata?.validationResult))
+            : needsRecheck;
         try {
             await updateAnalysis(id, token!, {
                 metadata: { ...analysis?.metadata, draftData, status: 'DRAFT',
-                    ...(briefChanged ? { validationResult: null } : {}) }
+                    ...(briefChanged ? { validationResult: null, recheckRequired: preserveRecheck } : {}) }
             }, authFetch);
 
             const response = await runValidation(id, token!, authFetch);
@@ -288,6 +306,7 @@ function AnalysisDetailContent() {
             const result = response.data;
 
             if (result.metadata?.validationResult?.validation_status === 'SERVICE_ERROR') {
+                setRecheckRequired(preserveRecheck);
                 const errInfo = result.metadata.validationResult.service_error || {};
                 toast.error(errInfo.title || 'AI Service Busy', {
                     description: errInfo.message || 'The AI is currently overloaded. Please try again shortly.',
@@ -297,6 +316,7 @@ function AnalysisDetailContent() {
                 return;
             }
 
+            setRecheckRequired(false);
             setFixSuggestions({});
             mutate(response.data, false);
             const found = result.metadata?.validationResult?.issues || [];
@@ -331,9 +351,11 @@ function AnalysisDetailContent() {
 
     const handleProceedToAnalysis = async () => {
         const verdict = analysis?.metadata?.validationResult;
-        if ((briefChanged && verdict && verdict.validation_status !== 'SERVICE_ERROR') || verdict?.validation_status === 'FAIL' ||
-            verdict?.validation_status === 'CLARIFICATION_REQUIRED' ||
-            (verdict?.clarification_questions?.length ?? 0) > 0) {
+        if (
+            needsRecheck ||
+            (briefChanged && verdict && verdict.validation_status !== 'SERVICE_ERROR') ||
+            isBlockingValidationVerdict(verdict)
+        ) {
             toast.error("Update your brief and re-run the check before generating.");
             return;
         }
@@ -601,6 +623,7 @@ function AnalysisDetailContent() {
                         hasValidated={hasValidated}
                         validationStatus={validationResult?.validation_status}
                         briefChanged={briefChanged && hasValidated}
+                        recheckRequired={needsRecheck}
                     />
                 </div>
             </div>

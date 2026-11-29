@@ -35,4 +35,10 @@ describe("validation gate", () => {
         fireEvent.click(screen.getByRole("button", { name: "Generate without check" }))
         expect(proceed).toHaveBeenCalledOnce()
     })
+
+    it("blocks generation after saving an edited brief that previously failed until rechecked", () => {
+        render(<ValidationReport {...props} recheckRequired />)
+        expect(screen.getByRole("button", { name: "Generate without check" })).toBeDisabled()
+        expect(screen.getByText("Update your brief and re-run the check before generating.")).toBeInTheDocument()
+    })
 })

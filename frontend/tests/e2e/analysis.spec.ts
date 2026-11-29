@@ -143,6 +143,7 @@ test.describe("starting an analysis", () => {
             clarification_questions: ["How many reset emails can one account request per hour?"],
         }
         let savedDraft = draftData
+        let savedMetadata: Record<string, unknown> = { status: "VALIDATING", draftData, validationResult }
 
         await page.route("**/analyze", (route) => {
             if (route.request().method() === "POST") {
@@ -155,16 +156,18 @@ test.describe("starting an analysis", () => {
         })
         await page.route(`**/analyze/${analysisId}/validate`, (route) => {
             const answered = savedDraft.details.fullDescription.content.endsWith("Limit requests to three emails per account per hour.")
+            savedMetadata = {
+                status: answered ? "VALIDATED" : "VALIDATING",
+                draftData: savedDraft,
+                validationResult: answered ? { validation_status: "PASS", issues: [] } : validationResult,
+                recheckRequired: false,
+            }
             return route.fulfill(json({
                 success: true,
                 data: {
                     id: analysisId,
                     status: "DRAFT",
-                    metadata: {
-                        status: answered ? "VALIDATED" : "VALIDATING",
-                        draftData: savedDraft,
-                        validationResult: answered ? { validation_status: "PASS", issues: [] } : validationResult,
-                    },
+                    metadata: savedMetadata,
                 },
             }))
         })
@@ -179,12 +182,13 @@ test.describe("starting an analysis", () => {
                         id: analysisId,
                         status: "DRAFT",
                         isFinalized: false,
-                        metadata: { status: "VALIDATING", draftData: savedDraft, validationResult },
+                        metadata: savedMetadata,
                     },
                 }))
             }
             if (route.request().method() === "PUT") {
-                savedDraft = route.request().postDataJSON().metadata.draftData
+                savedMetadata = route.request().postDataJSON().metadata
+                savedDraft = savedMetadata.draftData as typeof draftData
                 return route.fulfill(json({ success: true }))
             }
             return route.fallback()
@@ -211,9 +215,13 @@ test.describe("starting an analysis", () => {
         const editedBrief = `${originalBrief} Limit requests to three emails per account per hour.`
         await brief.fill(editedBrief)
         const saved = page.waitForRequest(r => r.method() === "PUT" && r.url().endsWith(`/analyze/${analysisId}`))
-        await page.getByRole("button", { name: "Re-run check" }).click()
-        expect((await saved).postDataJSON().metadata.draftData.details.fullDescription.content).toBe(editedBrief)
+        await page.getByRole("button", { name: "Save", exact: true }).click()
+        expect((await saved).postDataJSON().metadata.recheckRequired).toBe(true)
+        await expect(page.getByRole("button", { name: "Generate without check" })).toBeDisabled()
+
+        await page.getByRole("button", { name: "Run check" }).click()
         await expect(page.getByText("Ready to generate", { exact: true })).toBeVisible()
         await expect(page.getByText(validationResult.clarification_questions[0])).toHaveCount(0)
+        await expect(page.getByRole("button", { name: "Generate specification" })).toBeEnabled()
     })
 })

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ResumeWithModel } from "./resume-with-model"
 
 const fixture = vi.hoisted(() => ({
-    keys: [] as { provider: string, isActive: boolean, availableModels: { id: string, label: string }[] }[],
+    keys: [] as { provider: string, isActive: boolean, availableModels?: { id: string, label: string }[] | null }[],
     quota: {} as Record<string, { provider: string, modelName: string, isExhausted: boolean }>,
     fetch: vi.fn(),
 }))
@@ -61,5 +61,31 @@ describe("ResumeWithModel", () => {
         render(<ResumeWithModel currentProvider="GEMINI" currentModel="old" onResume={vi.fn()} />)
         await waitFor(() => expect(fixture.fetch).toHaveBeenCalled())
         expect(screen.getByRole("button", { name: "Resume from where it stopped" })).toBeEnabled()
+    })
+
+    it("retains same-model retry when the active provider key has no cached discovery list", async () => {
+        fixture.keys = [{ provider: "OPENAI", isActive: true, availableModels: null }]
+        const onResume = vi.fn()
+        render(<ResumeWithModel currentProvider="OPENAI" currentModel="gpt-5" onResume={onResume} />)
+        await waitFor(() => expect(fixture.fetch).toHaveBeenCalled())
+        const resumeButton = screen.getByRole("button", { name: "Resume from where it stopped" })
+        await waitFor(() => expect(resumeButton).toBeEnabled())
+        fireEvent.click(resumeButton)
+        expect(onResume).toHaveBeenCalledWith(undefined)
+    })
+
+    it("guides the user to settings and disables resume when no active provider keys exist", async () => {
+        fixture.keys = []
+        render(<ResumeWithModel currentProvider="OPENAI" currentModel="gpt-5" onResume={vi.fn()} />)
+        await waitFor(() => expect(screen.getByText(/Add an active provider key in Settings/i)).toBeInTheDocument())
+        expect(screen.getByRole("button", { name: "Resume from where it stopped" })).toBeDisabled()
+        expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+    })
+
+    it("prompts to choose an available model when discovery excludes the previous model", async () => {
+        fixture.keys = [{ provider: "OPENAI", isActive: true, availableModels: [{ id: "gpt-5-mini", label: "GPT-5 Mini" }] }]
+        render(<ResumeWithModel currentProvider="OPENAI" currentModel="gpt-5" onResume={vi.fn()} />)
+        await waitFor(() => expect(screen.getByText("The previous model is unavailable. Choose an available model.")).toBeInTheDocument())
+        expect(screen.getByRole("button", { name: "Resume from where it stopped" })).toBeDisabled()
     })
 })

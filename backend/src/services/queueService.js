@@ -50,38 +50,67 @@ const stableSettings = value => {
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableSettings(value[key])]));
 };
 
+const computeSettingsHash = (settings, rootId = null) => {
+    const { reuseMetadata: _reuseMetadata, ...generationSettings } = settings || {};
+    return crypto.createHash('sha256')
+        .update(JSON.stringify(stableSettings({ generationSettings, rootId: rootId ?? null })))
+        .digest('hex');
+};
+
+const findMatchingActiveJob = async (client, baseLookup, inputHash, settingsHash) => {
+    const exactMatch = await client.analysis.findFirst({
+        where: {
+            ...baseLookup,
+            AND: [
+                { metadata: { path: ['inputHash'], equals: inputHash } },
+                { metadata: { path: ['settingsHash'], equals: settingsHash } }
+            ]
+        },
+        select: { id: true, status: true }
+    });
+    if (exactMatch) return exactMatch;
+
+    if (typeof client.analysis.findMany !== 'function') return null;
+
+    // Compatibility during rollout: match active jobs created before settingsHash existed
+    // only when their stored promptSettings resolve to the same hash.
+    const legacyCandidates = await client.analysis.findMany({
+        where: {
+            ...baseLookup,
+            metadata: { path: ['inputHash'], equals: inputHash }
+        },
+        select: { id: true, status: true, rootId: true, metadata: true }
+    });
+    const legacyMatch = legacyCandidates.find((row) => {
+        if (row.metadata?.settingsHash) return false;
+        const createRootId = row.rootId === row.id ? null : (row.rootId ?? null);
+        return computeSettingsHash(row.metadata?.promptSettings, createRootId) === settingsHash;
+    });
+    return legacyMatch ? { id: legacyMatch.id, status: legacyMatch.status } : null;
+};
+
 export const addAnalysisJob = async (userId, text, projectId, settings, parentId = null, rootId = null) => {
     if (!BACKEND_URL) {
         throw new Error("BACKEND_URL is not defined");
     }
 
+    const normalizedProjectId = projectId ?? null;
+    const normalizedParentId = parentId ?? null;
+    const normalizedRootId = rootId ?? null;
+
     // 0. IDEMPOTENCY CHECK
-    // Prevent duplicate submissions while an identical job is PENDING
-    // Use a hash of the input text for efficient comparison
-    //
-    // Bumped from MD5 to SHA-256 for the same content-addressable-ID reason as the other
-    // hash sites in this codebase — not because MD5 was crackable here, but to stop
-    // normalizing weak cryptography as the default. This one is the exception that reads
-    // its own stored value back (`equals: inputHash` below) rather than writing a fresh
-    // label: a PENDING row created before this change carries an MD5 digest, so a resubmit
-    // of the same text during the deploy window won't match and gets queued as a second
-    // job. Bounded and self-healing — the stale PENDING row completes or expires and the
-    // mismatch stops mattering — so no dual-read migration for what is, at worst, one
-    // duplicate queued analysis per in-flight submission across a single deploy.
+    // Prevent duplicate submissions while an identical job is PENDING or IN_PROGRESS.
+    // Use a hash of the input text + generation settings for efficient comparison.
     const inputHash = crypto.createHash('sha256').update(text).digest('hex');
-    const { reuseMetadata: _reuseMetadata, ...generationSettings } = settings || {};
-    const settingsHash = crypto.createHash('sha256').update(JSON.stringify(stableSettings({ generationSettings, rootId }))).digest('hex');
+    const settingsHash = computeSettingsHash(settings, normalizedRootId);
     const lookup = {
-        userId, projectId, parentId, ...(rootId && { rootId }),
-        status: { in: ['PENDING', 'IN_PROGRESS'] },
-        AND: [
-            { metadata: { path: ['inputHash'], equals: inputHash } },
-            { metadata: { path: ['settingsHash'], equals: settingsHash } }
-        ]
+        userId,
+        projectId: normalizedProjectId,
+        parentId: normalizedParentId,
+        ...(normalizedRootId && { rootId: normalizedRootId }),
+        status: { in: ['PENDING', 'IN_PROGRESS'] }
     };
-    const existingJob = await prisma.analysis.findFirst({
-        where: lookup, select: { id: true, status: true }
-    });
+    const existingJob = await findMatchingActiveJob(prisma, lookup, inputHash, settingsHash);
     if (existingJob) return existingJob;
 
     // ABUSE / COST GUARD — throws a 429 (with Retry-After) if the user is over their
@@ -104,18 +133,16 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     }
 
     // 1. Create the Analysis record immediately with PENDING status
-    let finalRootId = rootId;
+    let finalRootId = normalizedRootId;
     const newId = crypto.randomUUID();
     const initialDispatchId = crypto.randomUUID();
 
     const created = await prisma.$transaction(async (tx) => {
         // Serialize identical submissions across tabs before rechecking the row.
         // The lock is transaction scoped and released before the queue publish.
-        const dedupKey = JSON.stringify([userId, projectId, parentId, rootId, inputHash, settingsHash]);
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))`;
-        const duplicate = await tx.analysis.findFirst({
-            where: lookup, select: { id: true, status: true }
-        });
+        const dedupKey = JSON.stringify([userId, normalizedProjectId, normalizedParentId, normalizedRootId, inputHash, settingsHash]);
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))`;
+        const duplicate = await findMatchingActiveJob(tx, lookup, inputHash, settingsHash);
         if (duplicate) return duplicate;
         if (!finalRootId) {
             finalRootId = newId;
@@ -128,8 +155,8 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                     version: 1,
                     title: `Analysis in Progress (v1)`,
                     rootId: finalRootId,
-                    parentId,
-                    projectId,
+                    parentId: normalizedParentId,
+                    projectId: normalizedProjectId,
                     status: 'PENDING',
                     resultQuality: 'NONE',
                     metadata: {
@@ -150,8 +177,8 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
             version,
             title: `Analysis in Progress (v${version})`,
             rootId: finalRootId,
-            parentId,
-            projectId,
+            parentId: normalizedParentId,
+            projectId: normalizedProjectId,
             status: 'PENDING',
             resultQuality: 'NONE',
             metadata: {
@@ -373,12 +400,23 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage,
         ...resumeMeta
     } = analysis.metadata || {};
+    const createRootId = analysis.rootId === analysis.id ? null : (analysis.rootId ?? null);
+    const inputHash = analysis.metadata?.inputHash || crypto.createHash('sha256').update(analysis.inputText || '').digest('hex');
+    const settingsHash = computeSettingsHash(settings, createRootId);
     const { count } = await prisma.analysis.updateMany({
         where: { id: analysisId, userId, status: analysis.status, updatedAt: analysis.updatedAt },
         data: {
             status: 'PENDING',
             title: 'Resuming analysis…',
-            metadata: { ...resumeMeta, checkpointRetryUsed: false, promptSettings: settings, workerDispatchId: dispatchId, workerDispatchClaimed: false }
+            metadata: {
+                ...resumeMeta,
+                checkpointRetryUsed: false,
+                promptSettings: settings,
+                inputHash,
+                settingsHash,
+                workerDispatchId: dispatchId,
+                workerDispatchClaimed: false
+            }
         }
     });
     if (!count) throw Object.assign(new Error('Analysis state changed. Refresh and try again.'), { statusCode: 409 });

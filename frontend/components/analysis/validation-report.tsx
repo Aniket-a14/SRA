@@ -29,6 +29,7 @@ interface ValidationReportProps {
     hasValidated?: boolean;
     validationStatus?: string;
     briefChanged?: boolean;
+    recheckRequired?: boolean;
 }
 
 /**
@@ -55,6 +56,7 @@ export function ValidationReport({
     hasValidated,
     validationStatus,
     briefChanged,
+    recheckRequired,
 }: ValidationReportProps) {
     const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
     const visibleIssues = issues.filter(i => !dismissedIds.has(i.id));
@@ -65,7 +67,7 @@ export function ValidationReport({
     // Only genuine blockers in a verdict we actually received may gate generation. A check
     // that never ran must not: otherwise an unavailable AI service silently becomes a hard
     // stop on the whole product, with nothing the user can do to clear it.
-    const isBlocked = !!briefChanged || validationStatus === "FAIL" ||
+    const isBlocked = !!briefChanged || !!recheckRequired || validationStatus === "FAIL" ||
         validationStatus === "CLARIFICATION_REQUIRED" || needsClarification || criticalCount > 0;
 
     const handleDismiss = (id: string) => {
@@ -197,7 +199,9 @@ export function ValidationReport({
             {!hasValidated && !validationError && (
                 <Card>
                     <CardContent className="py-6 text-center text-muted-foreground text-sm">
-                        Your brief has not been checked yet. Run the check, or generate straight away.
+                        {recheckRequired
+                            ? "Your brief was updated after a failed or incomplete check. Re-run the check before generating."
+                            : "Your brief has not been checked yet. Run the check, or generate straight away."}
                     </CardContent>
                 </Card>
             )}
