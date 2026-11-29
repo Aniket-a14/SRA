@@ -73,4 +73,26 @@ describe("buildModelOptions", () => {
         ])
         expect(options.find((o) => o.value === "gpt-5.6")?.label).toBe("GPT 5.6")
     })
+
+    it("prioritizes discovered models best-first per provider", () => {
+        const options = buildModelOptions([
+            {
+                provider: "GEMINI",
+                availableModels: [
+                    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+                    { id: "gemini-flash-lite-latest", label: "Gemini Flash-Lite Latest" },
+                    { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
+                    { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash" },
+                    { id: "gemini-3.5-pro", label: "Gemini 3.5 Pro" },
+                ],
+            },
+        ])
+        expect(options.map((o) => o.value)).toEqual([
+            "gemini-3.5-pro",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-2.5-flash",
+            "gemini-flash-lite-latest",
+        ])
+    })
 })

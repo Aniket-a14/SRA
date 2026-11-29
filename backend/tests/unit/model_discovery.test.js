@@ -259,5 +259,39 @@ describe('modelDiscovery', () => {
             const { models } = await discoverModels('GEMINI', 'AIza-timeout');
             expect(models.map(m => m.id)).toEqual(['gemini-2.5-flash']);
         });
+
+        it('ranks discovered models best-first across tiers, versions, and stability', async () => {
+            global.fetch = jest.fn().mockImplementation((url) =>
+                String(url).includes(':generateContent')
+                    ? Promise.resolve({ ok: true, json: async () => ({}) })
+                    : Promise.resolve({
+                        ok: true,
+                        json: async () => ({
+                            models: [
+                                { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-flash-lite-latest', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+                                { name: 'models/gemini-3.5-pro', supportedGenerationMethods: ['generateContent'] }
+                            ]
+                        })
+                    })
+            );
+
+            const { models } = await discoverModels('GEMINI', 'AIza-valid');
+            expect(models.map(m => m.id)).toEqual([
+                'gemini-3.5-pro',
+                'gemini-3.6-flash',
+                'gemini-3.5-flash',
+                'gemini-3-flash-preview',
+                'gemini-2.5-flash',
+                'gemini-3.5-flash-lite',
+                'gemini-3.1-flash-lite',
+                'gemini-flash-lite-latest'
+            ]);
+        });
     });
 });

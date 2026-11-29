@@ -33,13 +33,19 @@ function extractBraceArgsAfterCommand(tex, commandName) {
         while (pos < tex.length && (tex[pos] === ' ' || tex[pos] === '\t' || tex[pos] === '\n' || tex[pos] === '\r')) pos++;
         if (tex[pos] === '[') {
             const closeBracket = tex.indexOf(']', pos + 1);
-            if (closeBracket === -1) break;
+            if (closeBracket === -1) {
+                idx = pos + 1;
+                continue;
+            }
             pos = closeBracket + 1;
             while (pos < tex.length && (tex[pos] === ' ' || tex[pos] === '\t' || tex[pos] === '\n' || tex[pos] === '\r')) pos++;
         }
         if (tex[pos] === '{') {
             const closeBrace = tex.indexOf('}', pos + 1);
-            if (closeBrace === -1) break;
+            if (closeBrace === -1) {
+                idx = pos + 1;
+                continue;
+            }
             args.push(tex.slice(pos + 1, closeBrace));
             idx = closeBrace + 1;
         } else {
