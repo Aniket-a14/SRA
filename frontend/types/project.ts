@@ -4,7 +4,7 @@ export interface PromptSettings {
     profile: string;
     depth: number;
     strictness: number;
-    modelProvider?: 'google' | 'openai' | 'claude' | 'grok';
+    modelProvider?: 'google' | 'openai' | 'claude' | 'grok' | 'groq';
     modelName?: string;
     format?: string;
     allowModelFallback?: boolean;

@@ -79,6 +79,7 @@ const envSchema = z.object({
     OPENAI_MODEL_NAME: z.string().optional(),
     CLAUDE_MODEL_NAME: z.string().optional(),
     GROK_MODEL_NAME: z.string().optional(),
+    GROQ_MODEL_NAME: z.string().optional(),
     MOCK_AI: z.string().optional(),
     MOCK_QSTASH: z.string().optional(),
 });

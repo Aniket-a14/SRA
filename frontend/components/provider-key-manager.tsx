@@ -21,16 +21,17 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Sparkles, Trash2, Plus, CheckCircle2, Loader2, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
-import type { DiscoveredModel } from "@/lib/models"
+import type { DiscoveredModel, AiProviderEnum } from "@/lib/models"
 import { extractErrorMessage } from "@/lib/api-response"
 
-export type AiProvider = "GEMINI" | "OPENAI" | "CLAUDE" | "GROK"
+export type AiProvider = AiProviderEnum
 
 export const PROVIDER_LABELS: Record<AiProvider, string> = {
     GEMINI: "Gemini",
     OPENAI: "OpenAI",
     CLAUDE: "Claude",
     GROK: "Grok",
+    GROQ: "Groq",
 }
 
 interface ProviderKey {
@@ -44,7 +45,7 @@ interface ProviderKey {
     updatedAt: string
 }
 
-const ALL_PROVIDERS: AiProvider[] = ["GEMINI", "OPENAI", "CLAUDE", "GROK"]
+const ALL_PROVIDERS: AiProvider[] = ["GEMINI", "OPENAI", "CLAUDE", "GROK", "GROQ"]
 
 export function ProviderKeyManager() {
     const { token } = useAuth()

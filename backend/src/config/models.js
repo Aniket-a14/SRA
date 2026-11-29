@@ -35,7 +35,7 @@ const requireModelEnv = (varName, purpose) => {
  * them must always name its model, or it is rejected before it ever reaches this function
  * (see `clientAiSettingsSchema` in `utils/validationSchemas.js`). Reaching this function for
  * a non-Gemini provider means that guard was bypassed, so it fails loud rather than guessing.
- * @param {'GEMINI'|'OPENAI'|'CLAUDE'|'GROK'} provider
+ * @param {'GEMINI'|'OPENAI'|'CLAUDE'|'GROK'|'GROQ'} provider
  */
 export const getDefaultModel = (provider) => {
     if (provider !== 'GEMINI') {

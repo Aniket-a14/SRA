@@ -7,6 +7,7 @@ const integrations = [
   { name: "OpenAI", category: "LLM Provider" },
   { name: "Claude", category: "LLM Provider" },
   { name: "Grok", category: "LLM Provider" },
+  { name: "Groq", category: "LLM Provider" },
   { name: "Google", category: "OAuth" },
   { name: "GitHub", category: "OAuth" },
   { name: "PostgreSQL", category: "Database + pgvector" },

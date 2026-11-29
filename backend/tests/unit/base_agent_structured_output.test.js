@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from '@jest/globals';
 import { SchemaType } from '@google/generative-ai';
-import { BaseAgent } from '../../src/agents/BaseAgent.js';
+import { BaseAgent, _clearTokenWindowCache } from '../../src/agents/BaseAgent.js';
 
 /**
  * Gemini's `responseSchema` only constrains Gemini itself — OpenAI/Claude/Grok output was
@@ -39,6 +39,7 @@ describe('BaseAgent.callLLM — structured output validation', () => {
 
     afterEach(() => {
         process.env.MOCK_AI = originalMockAi;
+        _clearTokenWindowCache();
     });
 
     it('returns validated data on the first response when it matches the schema', async () => {
@@ -119,5 +120,52 @@ describe('BaseAgent.callLLM — structured output validation', () => {
         const result = await agent.callLLM('prompt', 0.2, true, TEST_SCHEMA, 3, 10);
 
         expect(result.extraFieldNoOneAskedFor).toBe('ok');
+    });
+
+    it('injects compact schema guidance for non-Gemini providers when <output_format> is absent', async () => {
+        process.env.MOCK_AI = 'false';
+        const agent = new BaseAgent('Test Agent', { provider: 'groq', modelName: 'openai/gpt-oss-120b' });
+        const captured = [];
+        agent.getAdapter = () => ({
+            generateContent: async (request) => {
+                captured.push(request.prompt);
+                return JSON.stringify({ title: 'Spec', count: 2 });
+            },
+            classifyError: () => ({ isRateLimit: false, isServerError: false, isAuthError: false }),
+        });
+
+        await agent.callLLM('Draft section', 0.2, true, TEST_SCHEMA, 3, 10);
+
+        expect(captured[0]).toContain('<output_format>');
+        expect(captured[0]).toContain('"title": string');
+        expect(captured[0]).toContain('"count": number');
+        expect(captured[0]).toContain('"tags?": [string]');
+    });
+
+    it('paces subsequent call when previous rateLimit reported insufficient remaining tokens', async () => {
+        process.env.MOCK_AI = 'false';
+        const agent = new BaseAgent('Test Agent', { provider: 'groq', modelName: 'openai/gpt-oss-120b' });
+        let calls = 0;
+        const timestamps = [];
+        agent.getAdapter = () => ({
+            get lastRateLimit() {
+                return calls === 1
+                    ? { tokensRemaining: 10, tokenResetsAt: new Date(Date.now() + 600) }
+                    : { tokensRemaining: 50000, tokenResetsAt: new Date(Date.now() + 60000) };
+            },
+            generateContent: async () => {
+                calls++;
+                timestamps.push(Date.now());
+                return JSON.stringify({ title: 'Spec', count: calls });
+            },
+            classifyError: () => ({ isRateLimit: false, isServerError: false, isAuthError: false }),
+        });
+
+        await agent.callLLM('Call one', 0.2, true, TEST_SCHEMA, 3, 10);
+        await agent.callLLM('Call two', 0.2, true, TEST_SCHEMA, 3, 10);
+
+        expect(calls).toBe(2);
+        // Second call waited for the ~1000ms clamped token window reset instead of firing immediately.
+        expect(timestamps[1] - timestamps[0]).toBeGreaterThanOrEqual(800);
     });
 });

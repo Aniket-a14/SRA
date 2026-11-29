@@ -1,9 +1,9 @@
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { normalizeProvider } from './index.js';
+import { XAI_BASE_URL } from './GrokAdapter.js';
+import { GROQ_BASE_URL } from './GroqAdapter.js';
 import logger from '../../config/logger.js';
-
-const XAI_BASE_URL = 'https://api.x.ai/v1';
 
 /**
  * A verification error the caller can map to an HTTP status. `kind: 'auth'` means the
@@ -90,6 +90,9 @@ export function formatModelLabel(id) {
 // (or 400s "not a chat model") when the analysis pipeline actually calls it.
 const OPENAI_INCLUDE = /^(gpt-|o[1-9]|chatgpt-)/i;
 const OPENAI_EXCLUDE = /(embedding|whisper|tts|audio|realtime|dall-e|image|moderation|transcribe|search|codex|instruct|davinci|babbage|-o1-mini-2)/i;
+// Groq's /models includes Whisper audio, Orpheus TTS, and Llama Guard / Safeguard classifiers
+// alongside text generation models (gpt-oss, qwen, llama). Drop non-chat / safety classifiers.
+const GROQ_EXCLUDE = /(whisper|tts|orpheus|guard|safeguard|embed|moderation|audio|transcribe)/i;
 
 function isAuthError(error) {
     const status = error?.status ?? error?.statusCode;
@@ -99,22 +102,35 @@ function isAuthError(error) {
 async function listOpenAICompatible(apiKey, { baseURL, includeRe, excludeRe }) {
     const client = new OpenAI(baseURL ? { apiKey, baseURL } : { apiKey });
     const res = await client.models.list();
-    const ids = (res?.data || [])
-        .map((m) => m.id)
-        .filter((id) => (includeRe ? includeRe.test(id) : true) && !(excludeRe && excludeRe.test(id)));
+    const byId = new Map();
+    for (const m of (res?.data || [])) {
+        const id = m?.id;
+        if (!id || byId.has(id)) continue;
+        if ((includeRe && !includeRe.test(id)) || (excludeRe && excludeRe.test(id))) continue;
+        const inputTokenLimit = Number.isInteger(m.context_window) && m.context_window > 0 ? m.context_window : undefined;
+        const outputTokenLimit = Number.isInteger(m.max_completion_tokens) && m.max_completion_tokens > 0 ? m.max_completion_tokens : undefined;
+        byId.set(id, {
+            id,
+            label: formatModelLabel(id),
+            ...(inputTokenLimit && { inputTokenLimit }),
+            ...(outputTokenLimit && { outputTokenLimit })
+        });
+    }
     // Sort newest/most-capable first, de-duped.
-    return [...new Set(ids)].sort(compareModelsBestFirst);
+    return [...byId.values()].sort(compareModelsBestFirst);
 }
 
 async function discoverOpenAI(apiKey) {
-    const ids = await listOpenAICompatible(apiKey, { includeRe: OPENAI_INCLUDE, excludeRe: OPENAI_EXCLUDE });
-    return ids.map((id) => ({ id, label: formatModelLabel(id) }));
+    return listOpenAICompatible(apiKey, { includeRe: OPENAI_INCLUDE, excludeRe: OPENAI_EXCLUDE });
 }
 
 async function discoverGrok(apiKey) {
     // xAI is OpenAI-compatible; its /models only returns grok* models already.
-    const ids = await listOpenAICompatible(apiKey, { baseURL: XAI_BASE_URL, excludeRe: /(embedding|image|vision-beta)/i });
-    return ids.map((id) => ({ id, label: formatModelLabel(id) }));
+    return listOpenAICompatible(apiKey, { baseURL: XAI_BASE_URL, excludeRe: /(embedding|image|vision-beta)/i });
+}
+
+async function discoverGroq(apiKey) {
+    return listOpenAICompatible(apiKey, { baseURL: GROQ_BASE_URL, excludeRe: GROQ_EXCLUDE });
 }
 
 async function discoverClaude(apiKey) {
@@ -225,6 +241,7 @@ async function discoverGemini(apiKey) {
 const DISCOVERERS = {
     OPENAI: discoverOpenAI,
     GROK: discoverGrok,
+    GROQ: discoverGroq,
     CLAUDE: discoverClaude,
     GEMINI: discoverGemini
 };

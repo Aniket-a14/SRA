@@ -98,4 +98,20 @@ describe('settingsController — provider key verify/save (regression)', () => {
         expect(mockUpsert).toHaveBeenCalledWith('u1', 'GROK', 'xai-key', undefined, null);
         expect(res.body.data.id).toBe('k2');
     });
+
+    it('verifyProviderKey accepts GROQ provider and returns discovered models', async () => {
+        const { verifyProviderKey } = await import('../../src/controllers/settingsController.js');
+        mockDiscover.mockResolvedValue({
+            provider: 'GROQ',
+            models: [{ id: 'openai/gpt-oss-120b', label: 'Openai/gpt Oss 120b' }]
+        });
+        const req = { user: { userId: 'u1' }, body: { provider: 'GROQ', apiKey: 'gsk-valid' } };
+        const res = mockRes();
+
+        await verifyProviderKey(req, res, () => {});
+
+        expect(mockDiscover).toHaveBeenCalledWith('GROQ', 'gsk-valid');
+        expect(res.body.data.valid).toBe(true);
+        expect(res.body.data.models[0].id).toBe('openai/gpt-oss-120b');
+    });
 });

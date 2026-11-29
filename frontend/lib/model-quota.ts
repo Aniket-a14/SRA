@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useAuth } from "@/lib/auth-context"
+import type { AiProviderEnum } from "@/lib/models"
 
 /**
  * Per-model quota, as reported by `GET /settings/model-quota`.
@@ -16,7 +17,7 @@ import { useAuth } from "@/lib/auth-context"
  *   made. A key used elsewhere makes that a lower bound, and the UI has to say "estimated".
  */
 export interface ModelQuota {
-    provider: "GEMINI" | "OPENAI" | "CLAUDE" | "GROK"
+    provider: AiProviderEnum
     modelName: string
     source: "PROVIDER" | "COUNTED"
     requestLimit: number | null

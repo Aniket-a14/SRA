@@ -1,9 +1,9 @@
 import { withProviderDeadline, waitForProviderRetry } from '../utils/providerDeadline.js';
 import logger from '../config/logger.js';
 import { repairAndParseJSON } from '../utils/jsonRepair.js';
-import { geminiSchemaToZod, summarizeZodIssues } from '../utils/geminiSchemaToZod.js';
+import { geminiSchemaToZod, summarizeZodIssues, formatCompactSchema } from '../utils/geminiSchemaToZod.js';
 import { isExhaustedQuota, buildExhaustedQuotaError } from '../utils/quotaErrors.js';
-import { parseQuotaFailure, isPerDayQuota } from '../utils/rateLimitHeaders.js';
+import { parseQuotaFailure, isPerDayQuota, parseRetryAfterMs } from '../utils/rateLimitHeaders.js';
 import { recordUsage, recordExhausted } from '../services/providers/modelQuotaService.js';
 import { resolveOutputTokenLimits, clampOutputTokens } from '../utils/llmGenerationConfig.js';
 import { getAdapter, DEFAULT_MODELS, normalizeProvider } from '../services/providers/index.js';
@@ -66,6 +66,11 @@ const MOCK_JSON_RESPONSE = {
 };
 
 const MOCK_TEXT_RESPONSE = "This is a mocked text response.";
+
+// Tracks live provider TPM windows in-process so sequential stages on low-TPM keys
+// (e.g. Groq free tier 8,000 TPM) wait for the bucket reset instead of colliding with 413/429.
+const recentTokenWindows = new Map();
+export const _clearTokenWindowCache = () => recentTokenWindows.clear();
 
 export class BaseAgent {
     /**
@@ -158,10 +163,43 @@ export class BaseAgent {
         const zodSchema = jsonMode && responseSchema ? geminiSchemaToZod(responseSchema) : null;
         let zodRetried = false;
 
+        // Only Gemini enforces `responseSchema` natively. Inject a compact structural outline
+        // for all other providers when the prompt doesn't already declare an <output_format>
+        // block so OpenAI, Claude, Grok, and Groq match exact keys on the first attempt.
+        if (jsonMode && responseSchema && this.provider !== 'GEMINI' && !/<output_format>/i.test(prompt)) {
+            prompt = `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>`;
+        }
+
+        // Only Gemini enforces `responseSchema` natively. Inject a compact structural outline
+        // for all other providers when the prompt doesn't already declare an <output_format>
+        // block so OpenAI, Claude, Grok, and Groq match exact keys on the first attempt.
+        if (jsonMode && responseSchema && this.provider !== 'GEMINI' && !/<output_format>/i.test(prompt)) {
+            prompt = `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>`;
+        }
+
         while (true) {
             // Set when the timeout wins the race below, so an abandoned stream stops consuming.
             let streamAbandoned = false;
             const adapter = this.getAdapter();
+
+            const windowKey = `${this.provider}:${this.modelName}`;
+            const tokenWindow = recentTokenWindows.get(windowKey);
+            if (tokenWindow && tokenWindow.tokenResetsAt > Date.now() && tokenWindow.tokensRemaining !== null) {
+                // JSON-heavy prompts tokenize ~3.2 chars/token; pad +800 for minor variance + output headroom.
+                const estimatedInputTokens = Math.ceil(((options.systemInstruction?.length || 0) + (prompt?.length || 0)) / 3.2);
+                if (estimatedInputTokens + 800 > tokenWindow.tokensRemaining) {
+                    const waitMs = Math.min(65000, Math.max(1000, tokenWindow.tokenResetsAt - Date.now() + 500));
+                    logger.info({
+                        msg: `[${this.name}] Pacing request for provider token window`,
+                        provider: this.provider,
+                        model: this.modelName,
+                        estimatedInputTokens,
+                        tokensRemaining: tokenWindow.tokensRemaining,
+                        waitMs
+                    });
+                    await waitForProviderRetry(waitMs);
+                }
+            }
 
             try {
                 const request = {
@@ -205,6 +243,24 @@ export class BaseAgent {
                     rateLimit: adapter.lastRateLimit
                 });
 
+                if (adapter.lastRateLimit?.tokensRemaining !== null && adapter.lastRateLimit?.tokensRemaining !== undefined) {
+                    // Streaming HTTP headers arrive at stream start before completion/reasoning tokens accrue,
+                    // so shift resetAt outward in proportion to streamed completion size.
+                    const streamOutputTokens = options.onStream && typeof text === 'string' ? Math.ceil(text.length / 3.2) : 0;
+                    const adjustedRemaining = Math.max(0, adapter.lastRateLimit.tokensRemaining - streamOutputTokens);
+                    const baseResetAt = adapter.lastRateLimit.tokenResetsAt?.getTime?.()
+                        || adapter.lastRateLimit.resetsAt?.getTime?.()
+                        || (Date.now() + 60000);
+                    const tokensPerMs = (adapter.lastRateLimit.tokensLimit || 8000) / 60000;
+                    const extraResetMs = streamOutputTokens > 0 ? Math.ceil((streamOutputTokens * 1.4) / tokensPerMs) : 0;
+                    const resetAt = Math.min(Date.now() + 65000, baseResetAt + extraResetMs);
+                    // Wait slightly past nominal sliding-window expiry (+2s margin on low-TPM buckets) so tail tokens decay cleanly.
+                    recentTokenWindows.set(windowKey, {
+                        tokensRemaining: adjustedRemaining,
+                        tokenResetsAt: adjustedRemaining < 2000 ? resetAt + 2000 : resetAt
+                    });
+                }
+
                 if (jsonMode) {
                     const parsed = this.parseJSON(text);
                     if (!zodSchema) return parsed;
@@ -246,7 +302,7 @@ export class BaseAgent {
                 if (error.code === 'AI_STRUCTURED_OUTPUT_INVALID') throw error;
 
                 const isTimeout = error.message === "AI Request Timeout";
-                const { isRateLimit, isServerError, isAuthError } = isTimeout ? {} : adapter.classifyError(error);
+                const { isRateLimit, isServerError, isAuthError, isPayloadTooLarge } = isTimeout ? {} : adapter.classifyError(error);
 
                 // A per-day cap reads as a rate limit but never clears inside one run, so
                 // retrying only spends the time budget the pipeline still needs. Fail now
@@ -278,8 +334,11 @@ export class BaseAgent {
                 // first — a per-minute window clears in seconds, and a slow call may
                 // already be mid-generation, so switching provider mid-flight buys nothing.
                 if ((isRateLimit || isTimeout) && attempt < retries) {
+                    const retryAfterMs = isRateLimit ? parseRetryAfterMs(error) : null;
                     const jitter = delay * 0.2 * (Math.random() * 2 - 1);
-                    const finalDelay = Math.max(1000, delay + jitter);
+                    const finalDelay = retryAfterMs !== null
+                        ? retryAfterMs
+                        : Math.max(1000, delay + jitter);
 
                     logger.warn({
                         msg: `[${this.name}] LLM Retry`,
@@ -304,7 +363,7 @@ export class BaseAgent {
                 // (or, for auth, uselessly repeating a call against) the same provider —
                 // an overloaded provider is unlikely to recover in the next few seconds,
                 // and a rejected key never will.
-                if ((isServerError || isAuthError || isRateLimit) && this.allowModelFallback) {
+                if ((isServerError || isAuthError || isRateLimit || isPayloadTooLarge) && this.allowModelFallback) {
                     const candidate = await selectNextFallbackModel(
                         this.userId,
                         { allowModelFallback: true, fallbackModels: this.fallbackModels, modelProvider: this.provider, modelName: this.modelName },
@@ -319,7 +378,7 @@ export class BaseAgent {
                             msg: `[${this.name}] Falling back to next approved provider`,
                             from: `${this.provider}:${this.modelName}`,
                             to: `${candidate.provider}:${candidate.modelName}`,
-                            reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : 'rate_limit'
+                            reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : isPayloadTooLarge ? 'payload_too_large' : 'rate_limit'
                         });
                         attempted.push({ provider: candidate.provider, modelName: candidate.modelName });
                         this.provider = candidate.provider;

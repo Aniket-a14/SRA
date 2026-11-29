@@ -43,7 +43,7 @@ const PROFILES = [
 ]
 
 interface ProviderKeyLite {
-    provider: "GEMINI" | "OPENAI" | "CLAUDE" | "GROK"
+    provider: AiProviderEnum
     isActive: boolean
     availableModels?: { id: string; label: string }[] | null
 }
@@ -61,6 +61,7 @@ const settingsProviders: Record<AiProviderEnum, NonNullable<PromptSettings["mode
     OPENAI: "openai",
     CLAUDE: "claude",
     GROK: "grok",
+    GROQ: "groq",
 }
 
 const modelId = (model: ModelOption) => `${model.provider}:${model.value}`

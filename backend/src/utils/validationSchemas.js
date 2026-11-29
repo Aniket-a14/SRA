@@ -21,7 +21,14 @@ import { listAllSectionIds } from '../formats/index.js';
 // platform default (see getDefaultModel in config/models.js), so a request naming one of
 // them without a modelName would otherwise reach the provider adapter and throw there —
 // this rejects it earlier, at the boundary, with a message that says what to fix.
-const NON_GEMINI_PROVIDERS = new Set(['openai', 'claude', 'anthropic', 'grok', 'xai', 'OPENAI', 'CLAUDE', 'GROK']);
+const CANONICAL_PROVIDERS = ['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'];
+const PROVIDER_INPUT_VALUES = [
+    'google', 'gemini', 'openai', 'claude', 'anthropic', 'grok', 'xai', 'groq',
+    ...CANONICAL_PROVIDERS
+];
+const NON_GEMINI_PROVIDERS = new Set(
+    PROVIDER_INPUT_VALUES.filter((p) => p !== 'google' && p !== 'gemini' && p !== 'GEMINI')
+);
 const requireModelNameForByokProvider = (settings, ctx) => {
     if (settings.modelProvider && NON_GEMINI_PROVIDERS.has(settings.modelProvider) && !settings.modelName) {
         ctx.addIssue({
@@ -45,10 +52,7 @@ export const clientAiSettingsSchema = z.object({
     // billing source, or quality/cost preference.
     allowModelFallback: z.boolean().optional(),
     fallbackModels: z.array(z.object({
-        modelProvider: z.enum([
-            'google', 'gemini', 'openai', 'claude', 'anthropic', 'grok', 'xai',
-            'GEMINI', 'OPENAI', 'CLAUDE', 'GROK'
-        ]),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES),
         modelName: z.string().min(1).max(200)
     })).max(8).optional()
 }).superRefine((settings, ctx) => {
@@ -153,8 +157,7 @@ export const idParamSchema = z.object({
 export const resumeAnalysisSchema = z.object({
     params: z.object({ id: z.guid("Invalid analysis ID") }),
     body: z.object({
-        modelProvider: z.enum(['google', 'gemini', 'openai', 'claude', 'anthropic', 'grok', 'xai',
-                               'GEMINI', 'OPENAI', 'CLAUDE', 'GROK']).optional(),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).optional(),
         modelName: z.string().min(1).max(200).optional()
     }).superRefine(requireModelNameForByokProvider).optional()
 });
@@ -317,7 +320,7 @@ export const reuseSuggestSchema = z.object({
 
 export const providerKeyBodySchema = z.object({
     body: z.object({
-        provider: z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK']),
+        provider: z.enum(CANONICAL_PROVIDERS),
         apiKey: z.string().min(1, "API key is required").max(500),
         label: z.string().max(100).optional()
     })
@@ -325,13 +328,13 @@ export const providerKeyBodySchema = z.object({
 
 export const providerParamSchema = z.object({
     params: z.object({
-        provider: z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK'])
+        provider: z.enum(CANONICAL_PROVIDERS)
     })
 });
 
 export const verifyProviderKeySchema = z.object({
     body: z.object({
-        provider: z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK']),
+        provider: z.enum(CANONICAL_PROVIDERS),
         apiKey: z.string().min(1, "API key is required").max(500)
     })
 });

@@ -7,7 +7,7 @@
 // so Gemini models are only offered once the user has configured their own Gemini
 // key; the curated list below is the fallback label set for a saved (unverified) key.
 
-export type AiProviderEnum = "GEMINI" | "OPENAI" | "CLAUDE" | "GROK"
+export type AiProviderEnum = "GEMINI" | "OPENAI" | "CLAUDE" | "GROK" | "GROQ"
 
 export interface ModelOption {
     provider: AiProviderEnum

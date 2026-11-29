@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Loader2, RotateCcw, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { buildModelOptions, formatModelLabel, type ModelOption } from "@/lib/models"
+import { buildModelOptions, formatModelLabel, type AiProviderEnum, type ModelOption } from "@/lib/models"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 
 interface ProviderKeyLite {
-    provider: "GEMINI" | "OPENAI" | "CLAUDE" | "GROK"
+    provider: AiProviderEnum
     isActive: boolean
     availableModels?: { id: string; label: string }[] | null
 }

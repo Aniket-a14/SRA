@@ -104,6 +104,26 @@ describe('modelDiscovery', () => {
         });
     });
 
+    describe('discoverModels — Groq', () => {
+        it('keeps chat models, drops audio/TTS/guard models, and captures token limits', async () => {
+            mockOpenAIList.mockResolvedValue({
+                data: [
+                    { id: 'openai/gpt-oss-120b', context_window: 131072, max_completion_tokens: 65536 },
+                    { id: 'qwen/qwen3.8-27b', context_window: 131072, max_completion_tokens: 16384 },
+                    { id: 'whisper-large-v3' },
+                    { id: 'canopylabs/orpheus-v1-english' },
+                    { id: 'meta-llama/llama-guard-4-12b' }
+                ]
+            });
+
+            const { provider, models } = await discoverModels('GROQ', 'gsk-valid');
+            expect(provider).toBe('GROQ');
+            const ids = models.map((m) => m.id);
+            expect(ids).toEqual(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+            expect(models[0]).toMatchObject({ inputTokenLimit: 131072, outputTokenLimit: 65536 });
+        });
+    });
+
     describe('discoverModels — Claude', () => {
         it('returns claude models with their display names', async () => {
             mockAnthropicList.mockReturnValue(anthropicPages([

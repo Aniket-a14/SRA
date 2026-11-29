@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { parseRateLimitHeaders, parseQuotaFailure, isPerDayQuota } from '../../src/utils/rateLimitHeaders.js';
+import { parseRateLimitHeaders, parseQuotaFailure, isPerDayQuota, parseRetryAfterMs } from '../../src/utils/rateLimitHeaders.js';
 
 /**
  * The header names and payload shapes below are copied from the providers' own documentation
@@ -22,6 +22,21 @@ describe('parseRateLimitHeaders', () => {
         const deltaMs = parsed.resetsAt.getTime() - Date.now();
         expect(deltaMs).toBeGreaterThan(5 * 60 * 1000);
         expect(deltaMs).toBeLessThan(7 * 60 * 1000);
+        expect(parsed.tokenResetsAt).toBeNull();
+    });
+
+    it('captures x-ratelimit-limit-tokens and x-ratelimit-reset-tokens when present (Groq/OpenAI)', () => {
+        const parsed = parseRateLimitHeaders({
+            'x-ratelimit-limit-tokens': '8000',
+            'x-ratelimit-remaining-tokens': '3200',
+            'x-ratelimit-reset-tokens': '25s'
+        });
+
+        expect(parsed.tokensLimit).toBe(8000);
+        expect(parsed.tokensRemaining).toBe(3200);
+        const deltaMs = parsed.tokenResetsAt.getTime() - Date.now();
+        expect(deltaMs).toBeGreaterThan(20 * 1000);
+        expect(deltaMs).toBeLessThan(30 * 1000);
     });
 
     it('reads Anthropic-style headers with RFC 3339 resets', () => {
@@ -87,5 +102,17 @@ describe('parseQuotaFailure', () => {
         // tell the user their allowance is back in a minute when it returns at midnight.
         expect(isPerDayQuota(geminiError)).toBe(true);
         expect(isPerDayQuota(new Error('rate limit exceeded, retry in 2s'))).toBe(false);
+    });
+});
+
+describe('parseRetryAfterMs', () => {
+    it('extracts and clamps Retry-After or x-ratelimit-reset-tokens headers', () => {
+        expect(parseRetryAfterMs({ headers: new Headers({ 'retry-after': '12' }) })).toBe(12500);
+        expect(parseRetryAfterMs({ headers: { 'x-ratelimit-reset-tokens': '2m0s' } })).toBe(65000);
+    });
+
+    it('falls back to "Please try again in X.Xs" message prose', () => {
+        expect(parseRetryAfterMs(new Error('Rate limit reached. Please try again in 8.5s.'))).toBe(9000);
+        expect(parseRetryAfterMs(new Error('Generic error without wait hint'))).toBeNull();
     });
 });

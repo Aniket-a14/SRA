@@ -3,7 +3,7 @@ import { listProviderKeys, resolveProviderKey } from './providerKeyService.js';
 import { isModelExhausted } from './modelQuotaService.js';
 import logger from '../../config/logger.js';
 
-const PROVIDER_VALUES = new Set(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK']);
+const PROVIDER_VALUES = new Set(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ']);
 
 const candidateKey = (provider, modelName) => `${provider}:${modelName}`;
 

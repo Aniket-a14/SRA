@@ -33,4 +33,36 @@ describe('constructMasterPrompt sanitizes the raw requirements text', () => {
         await expect(constructMasterPrompt(null, { profile: 'default' })).resolves.toBeDefined();
         await expect(constructMasterPrompt(undefined, { profile: 'default' })).resolves.toBeDefined();
     });
+
+    it('keeps system_architect and non-diagram prompts lean while preserving safety constraints', async () => {
+        const architectPrompt = await constructMasterPrompt(null, {
+            profile: 'system_architect',
+            projectName: 'TelemetryHub',
+            noSchema: true
+        });
+        expect(architectPrompt.length).toBeLessThan(4000);
+        expect(architectPrompt).not.toContain('MERMAID DIAGRAMMING AUTHORITY');
+        expect(architectPrompt).toContain('<name_governance>');
+        expect(architectPrompt).toContain('<input_integrity>');
+
+        const noDiagramPrompt = await constructMasterPrompt(null, {
+            profile: 'default',
+            projectName: 'TelemetryHub',
+            includeDiagrams: false
+        });
+        expect(noDiagramPrompt).not.toContain('MERMAID DIAGRAMMING AUTHORITY');
+        expect(noDiagramPrompt).toContain('<ieee_830_section_guidelines>');
+
+        const appendicesPrompt = await constructMasterPrompt(null, {
+            profile: 'developer',
+            projectName: 'TelemetryHub',
+            noSchema: true,
+            includeDiagrams: true,
+            conciseDiagrams: true,
+            sectionScope: 'appendices'
+        });
+        expect(appendicesPrompt.length).toBeLessThan(3500);
+        expect(appendicesPrompt).toContain('<diagram_rendering_rules>');
+        expect(appendicesPrompt).not.toContain('<specification_quality_rubric>');
+    });
 });

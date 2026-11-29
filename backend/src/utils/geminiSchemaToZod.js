@@ -66,3 +66,43 @@ export function summarizeZodIssues(zodError, maxIssues = 12) {
     const more = zodError.issues.length > maxIssues ? `\n- ...and ${zodError.issues.length - maxIssues} more` : '';
     return issues.join('\n') + more;
 }
+
+/**
+ * Formats a Gemini `SchemaType` descriptor into a compact JSON shape outline for
+ * providers whose APIs have no native `responseSchema` enforcement (OpenAI, Claude,
+ * Grok, Groq). Much smaller than raw JSON Schema while preserving exact key names,
+ * required vs optional (`?`) markers, nesting, array elements, and enum literals.
+ */
+export function formatCompactSchema(schema, depth = 0) {
+    if (!schema || typeof schema !== 'object') return 'any';
+    if (depth > 6) return 'object';
+
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+        return schema.enum.map((v) => JSON.stringify(v)).join(' | ');
+    }
+
+    const type = typeof schema.type === 'string' ? schema.type.toLowerCase() : '';
+    switch (type) {
+        case 'string':
+        case 'number':
+        case 'integer':
+        case 'boolean':
+            return type;
+        case 'array':
+            return `[${formatCompactSchema(schema.items, depth + 1)}]`;
+        case 'object': {
+            const entries = Object.entries(schema.properties || {});
+            if (entries.length === 0) return 'object';
+            const required = new Set(schema.required || []);
+            const indent = '  '.repeat(depth + 1);
+            const closingIndent = '  '.repeat(depth);
+            const fields = entries.map(([key, prop]) => {
+                const opt = required.has(key) ? '' : '?';
+                return `${indent}"${key}${opt}": ${formatCompactSchema(prop, depth + 1)}`;
+            });
+            return `{\n${fields.join(',\n')}\n${closingIndent}}`;
+        }
+        default:
+            return 'any';
+    }
+}

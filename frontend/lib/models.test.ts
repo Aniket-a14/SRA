@@ -59,8 +59,9 @@ describe("buildModelOptions", () => {
         const options = buildModelOptions([
             { provider: "OPENAI", availableModels: [{ id: "gpt-5.6", label: "GPT-5.6" }] },
             { provider: "CLAUDE", availableModels: [{ id: "claude-opus-4-8", label: "Claude Opus 4.8" }] },
+            { provider: "GROQ", availableModels: [{ id: "openai/gpt-oss-120b", label: "OpenAI GPT-OSS 120B" }] },
         ])
-        expect(options.map((o) => o.value)).toEqual(["gpt-5.6", "claude-opus-4-8"])
+        expect(options.map((o) => o.value)).toEqual(["gpt-5.6", "claude-opus-4-8", "openai/gpt-oss-120b"])
     })
 
     it("never surfaces a model the provider didn't return (no hardcoded 404 risk)", () => {

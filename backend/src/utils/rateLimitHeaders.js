@@ -79,13 +79,15 @@ export function parseRateLimitHeaders(headers) {
 
     const requestLimit = toInt(get('x-ratelimit-limit-requests') ?? get('anthropic-ratelimit-requests-limit'));
     const requestsRemaining = toInt(get('x-ratelimit-remaining-requests') ?? get('anthropic-ratelimit-requests-remaining'));
+    const tokensLimit = toInt(get('x-ratelimit-limit-tokens') ?? get('anthropic-ratelimit-tokens-limit'));
     const tokensRemaining = toInt(get('x-ratelimit-remaining-tokens') ?? get('anthropic-ratelimit-tokens-remaining'));
     const resetsAt = parseReset(get('x-ratelimit-reset-requests') ?? get('anthropic-ratelimit-requests-reset'));
+    const tokenResetsAt = parseReset(get('x-ratelimit-reset-tokens') ?? get('anthropic-ratelimit-tokens-reset'));
 
     if (requestLimit === null && requestsRemaining === null && tokensRemaining === null && resetsAt === null) {
         return null;
     }
-    return { requestLimit, requestsRemaining, tokensRemaining, resetsAt };
+    return { requestLimit, requestsRemaining, tokensLimit, tokensRemaining, resetsAt, tokenResetsAt };
 }
 
 /**
@@ -129,4 +131,42 @@ export function parseQuotaFailure(error) {
 export function isPerDayQuota(error) {
     const haystack = `${error?.message || ''} ${error?.errorDetails ? JSON.stringify(error.errorDetails) : ''}`;
     return /PerDay|per day|requests_per_day|RequestsPerDay/i.test(haystack);
+}
+
+/**
+ * Extracts a retry wait duration (ms) from a rate-limit error's headers
+ * (`retry-after`, `x-ratelimit-reset-tokens`, `x-ratelimit-reset-requests`) or
+ * provider message (`Please try again in 42.5s`), clamped so one retry stays finite.
+ * Returns null when the error discloses no usable wait time.
+ */
+export function parseRetryAfterMs(error, maxWaitMs = 65000) {
+    if (!error) return null;
+    const get = reader(error.headers || error.response?.headers);
+    const headerCandidates = [
+        get('retry-after'),
+        get('x-ratelimit-reset-tokens'),
+        get('x-ratelimit-reset-requests'),
+        get('anthropic-ratelimit-requests-reset')
+    ];
+
+    for (const raw of headerCandidates) {
+        if (!raw) continue;
+        const asDate = new Date(String(raw).trim());
+        if (!Number.isNaN(asDate.getTime()) && /[-:T]/.test(String(raw))) {
+            const delta = asDate.getTime() - Date.now();
+            if (delta > 0) return Math.min(maxWaitMs, Math.max(1000, Math.round(delta) + 500));
+        }
+        const ms = parseDuration(raw);
+        if (ms !== null && ms > 0) return Math.min(maxWaitMs, Math.max(1000, ms + 500));
+    }
+
+    const msgMatch = (error.message || '').match(/(?:try again|retry)\s+in\s+(\d+(?:\.\d+)?\s*(?:ms|s|m|h)?)/i);
+    if (msgMatch) {
+        const raw = msgMatch[1].replace(/\s+/g, '');
+        const normalized = /^\d+(?:\.\d+)?$/.test(raw) ? `${raw}s` : raw;
+        const ms = parseDuration(normalized);
+        if (ms !== null && ms > 0) return Math.min(maxWaitMs, Math.max(1000, ms + 500));
+    }
+
+    return null;
 }

@@ -4,7 +4,12 @@ import { constructMasterPrompt } from '../utils/prompts.js';
 import { SRSShellSchema, SRSFeaturesSchema, SRSRequirementsSchema, SRSAppendicesSchema } from '../utils/aiSchemas.js';
 import { buildFormatSchema, buildFormatGuidelines } from '../formats/index.js';
 import { TEMPERATURES } from '../utils/llmGenerationConfig.js';
-import { stringifyForPrompt } from '../utils/promptCompaction.js';
+import {
+  stringifyForPrompt,
+  compactShellForFeatures,
+  compactSectionsForRequirements,
+  compactSectionsForAppendices
+} from '../utils/promptCompaction.js';
 import {
   NORMATIVE_LANGUAGE_RULES,
   REQUIREMENT_FORM,
@@ -62,7 +67,10 @@ export class DeveloperAgent extends BaseAgent {
     const { projectName = "Project", version = "latest" } = settings;
     const profile = overrides.profile || "default";
     const noSchema = !!overrides.noSchema;
-    const cacheKey = JSON.stringify({ projectName, version, profile, noSchema });
+    const includeDiagrams = overrides.includeDiagrams !== false;
+    const conciseDiagrams = !!overrides.conciseDiagrams;
+    const sectionScope = overrides.sectionScope || null;
+    const cacheKey = JSON.stringify({ projectName, version, profile, noSchema, includeDiagrams, conciseDiagrams, sectionScope });
 
     if (this._systemInstructionCache.has(cacheKey)) {
       return this._systemInstructionCache.get(cacheKey);
@@ -71,6 +79,9 @@ export class DeveloperAgent extends BaseAgent {
     const instruction = await constructMasterPrompt(null, {
       profile,
       projectName,
+      includeDiagrams,
+      ...(conciseDiagrams && { conciseDiagrams: true }),
+      ...(sectionScope && { sectionScope }),
       ...(noSchema && { noSchema: true })
     }, version);
     this._systemInstructionCache.set(cacheKey, instruction);
@@ -83,7 +94,7 @@ export class DeveloperAgent extends BaseAgent {
    */
   async generateShell(rawInput, requirements, architecture, settings = {}) {
     const { projectName = "Project", version = "latest", ragContext = "" } = settings;
-    const systemInstruction = await this.getSystemInstruction({ projectName, version });
+    const systemInstruction = await this.getSystemInstruction({ projectName, version }, { includeDiagrams: false, sectionScope: 'shell' });
 
     const prompt = `
 <role>
@@ -130,7 +141,7 @@ ${rawInput}
    */
   async generateFeatures(rawInput, section1, requirements, architecture, featuresChunk, settings = {}) {
     const { projectName = "Project", version = "latest", ragContext = "" } = settings;
-    const systemInstruction = await this.getSystemInstruction({ projectName, version });
+    const systemInstruction = await this.getSystemInstruction({ projectName, version }, { includeDiagrams: false, sectionScope: 'features' });
 
     const prompt = `
 <role>
@@ -154,7 +165,7 @@ ${REQUIREMENT_FORM}
 ${identifierRules(projectName)}
 
 <context>
-<foundation>${stringifyForPrompt(section1)}</foundation>
+<foundation>${stringifyForPrompt(compactShellForFeatures(section1))}</foundation>
 <architecture>${stringifyForPrompt(architecture)}</architecture>
 <historical_patterns>${ragContext || "None"}</historical_patterns>
 </context>
@@ -181,7 +192,7 @@ ${rawInput}
    */
   async generateRequirements(rawInput, sections1And2, requirements, architecture, settings = {}) {
     const { projectName = "Project", version = "latest", ragContext = "" } = settings;
-    const systemInstruction = await this.getSystemInstruction({ projectName, version });
+    const systemInstruction = await this.getSystemInstruction({ projectName, version }, { includeDiagrams: false, sectionScope: 'requirements' });
 
     const prompt = `
 <role>
@@ -204,11 +215,13 @@ ${NORMATIVE_LANGUAGE_RULES}
 ${NFR_QUANTIFICATION_RULES}
 ${identifierRules(projectName)}
 
-${MERMAID_RULES}
-
 <context>
-<previous_sections>${stringifyForPrompt(sections1And2)}</previous_sections>
-<requirements>${stringifyForPrompt(requirements)}</requirements>
+<previous_sections>${stringifyForPrompt(compactSectionsForRequirements(sections1And2))}</previous_sections>
+<requirements>${stringifyForPrompt({
+      projectTitle: requirements?.projectTitle,
+      scopeSummary: requirements?.scopeSummary,
+      features: Array.isArray(requirements?.features) ? requirements.features.map((f) => f?.name || f) : []
+    })}</requirements>
 <architecture>${stringifyForPrompt(architecture)}</architecture>
 <historical_nfrs>${ragContext || "None"}</historical_nfrs>
 </context>
@@ -236,7 +249,7 @@ ${rawInput}
 
     const systemInstruction = await this.getSystemInstruction(
       { projectName, version },
-      { profile: "developer", noSchema: true }
+      { profile: "developer", noSchema: true, includeDiagrams: true, conciseDiagrams: true, sectionScope: 'appendices' }
     );
 
     const prompt = `
@@ -264,8 +277,11 @@ Each diagram must include "syntaxExplanation", "code", and "caption".
 ${MERMAID_RULES}
 
 <context>
-<previous_srs_sections>${stringifyForPrompt(previousSections)}</previous_srs_sections>
-<architecture>${stringifyForPrompt(architecture)}</architecture>
+<previous_srs_sections>${stringifyForPrompt(compactSectionsForAppendices(previousSections))}</previous_srs_sections>
+<architecture>${stringifyForPrompt({
+      logicalComponents: architecture?.logicalComponents || [],
+      entityModel: architecture?.entityModel || []
+    })}</architecture>
 </context>
 
 <input>
@@ -330,12 +346,14 @@ field and do not return Mermaid outside the JSON object's code fields.
 
     const guidelines = buildFormatGuidelines(spec, sectionIds);
     const schema = buildFormatSchema(spec, sectionIds);
+    const includeDiagrams = sectionIds.some((id) => /appendix|appendices|diagram|analysisModels/i.test(id));
 
     const systemInstruction = await constructMasterPrompt(null, {
       projectName,
       ragContext,
       formatGuidelines: guidelines,
-      formatName: spec.name
+      formatName: spec.name,
+      includeDiagrams
     }, version);
 
     const sectionTitles = spec.sections
@@ -408,12 +426,16 @@ Apply all feedback items to the '${targetSectionName}' section. Produce a FULLY 
 5. Identifiers are stable configuration items. Preserve the numbering of every requirement you keep; if a requirement is split, the original keeps its identifier and the new obligation takes the next unused one. Never renumber to close a gap.
 </constraints>
 
-${NORMATIVE_LANGUAGE_RULES}
-
-${MERMAID_RULES}
+${targetSectionName === 'Features' ? NORMATIVE_LANGUAGE_RULES : ''}
+${targetSectionName === 'Appendices' ? MERMAID_RULES : ''}
 
 <context>
-<overall_architecture>${stringifyForPrompt(originalArchitecture)}</overall_architecture>
+<overall_architecture>${stringifyForPrompt({
+      logicalComponents: originalArchitecture?.logicalComponents || [],
+      ...(targetSectionName === 'Appendices' || targetSectionName === 'Features'
+        ? { entityModel: originalArchitecture?.entityModel || [] }
+        : {})
+    })}</overall_architecture>
 </context>
 
 <input>

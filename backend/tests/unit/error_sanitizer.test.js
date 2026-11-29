@@ -79,7 +79,8 @@ describe('wrapped generation failures', () => {
         [Object.assign(new Error('private diagnostic'), { status: 404 }), 404, /different model/i],
         [Object.assign(new Error('private diagnostic'), { status: 400, code: 'API_KEY_INVALID' }), 401, /settings/i],
         [Object.assign(new Error('private diagnostic'), { code: 'AI_STRUCTURED_OUTPUT_INVALID' }), 502, /different model/i],
-        [Object.assign(new Error('private diagnostic'), { truncated: true }), 502, /output limit/i]
+        [Object.assign(new Error('private diagnostic'), { truncated: true }), 502, /output limit/i],
+        [Object.assign(new Error('Request too large for model'), { status: 413 }), 413, /token-per-minute limit/i]
     ])('maps a wrapped SDK failure to actionable text', (cause, statusCode, action) => {
         const failure = sanitizeError(new Error('Generation failed', { cause }), { providerHint: 'GEMINI', analysis: true });
         expect(failure.statusCode).toBe(statusCode);

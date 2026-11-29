@@ -16,7 +16,7 @@ import { ErrorCodes } from './errorCodes.js';
  * @returns {{ message: string, code: string, statusCode: number, retryable: boolean }}
  */
 export function sanitizeError(error, context = {}) {
-    const labels = { GEMINI: 'Gemini', GOOGLE: 'Gemini', OPENAI: 'OpenAI', CLAUDE: 'Claude', GROK: 'Grok' };
+    const labels = { GEMINI: 'Gemini', GOOGLE: 'Gemini', OPENAI: 'OpenAI', CLAUDE: 'Claude', GROK: 'Grok', GROQ: 'Groq' };
     const providerHint = labels[context.providerHint?.toUpperCase()] || context.providerHint || 'The AI provider';
 
     const nextAction = context.analysis ? 'resume the analysis' : 'try again';
@@ -53,7 +53,7 @@ export function sanitizeError(error, context = {}) {
             ...(Array.isArray(cause.errorDetails) ? cause.errorDetails.map(detail => detail?.reason) : [])].join(' ')
     ).join(' ');
     // SDK status/code is authoritative. Only look for textual clues without one.
-    const recognized = new Set([401, 403, 404, 408, 429, 500, 502, 503, 504, 529]);
+    const recognized = new Set([401, 403, 404, 408, 413, 429, 500, 502, 503, 504, 529]);
     const codes = new Map([
         ['API_KEY_INVALID', 401], ['authentication_error', 401], ['invalid_api_key', 401],
         ['model_not_found', 404], ['RESOURCE_EXHAUSTED', 429], ['DEADLINE_EXCEEDED', 504],
@@ -88,6 +88,9 @@ export function sanitizeError(error, context = {}) {
     if (is([404], /model_not_found/i.test(haystack) ||
         (/\bmodel\b/i.test(haystack) && /not found|not supported for generateContent/i.test(haystack)))) {
         return issue(`The selected ${providerHint} model is unavailable for generation. Pick a different model and ${nextAction}.`, ErrorCodes.AI_PROCESSING_ERROR, 404);
+    }
+    if (is([413], /request too large|payload too large|tokens per minute|tpm/i.test(haystack) && /\b413\b|request too large|limit \d+/i.test(haystack))) {
+        return issue(`The request exceeds ${providerHint}'s token-per-minute limit for this model. Choose a model with a higher limit or shorten the input, then ${nextAction}.`, ErrorCodes.AI_VALIDATION_ERROR, 413);
     }
     if (is([429], /\b429\b|quota|rate limit|RESOURCE_EXHAUSTED/i.test(haystack))) {
         return issue(`${providerHint} is rate-limiting requests. Wait briefly and ${nextAction}, or choose another model.`, ErrorCodes.RATE_LIMIT_EXCEEDED, 429, true);
