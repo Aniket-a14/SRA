@@ -310,10 +310,15 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
 };
 
 // -----------------------------------------------------------------------------
-// BUNDLE EXPORT — editable Word SRS + diagram assets + raw JSON, zipped.
-// PDF export has been retired in favour of the editable .docx (see lib/srs-export).
+// BUNDLE EXPORT — compiled PDF (via LaTeX), editable Word SRS, Markdown,
+// LaTeX, Typst, diagram assets & raw JSON, zipped.
 // -----------------------------------------------------------------------------
-export const downloadBundle = async (data: AnalysisResult, title: string) => {
+export const downloadBundle = async (
+    data: AnalysisResult,
+    title: string,
+    token?: string,
+    authFetch?: (url: string, init?: RequestInit) => Promise<Response>
+) => {
     const { default: JSZip } = await import('jszip');
     const { saveAs } = await import('file-saver');
     const zip = new JSZip();
@@ -324,6 +329,7 @@ export const downloadBundle = async (data: AnalysisResult, title: string) => {
         const { generateSrsDocx } = await import('@/lib/srs-export/generator');
         const { exportSrsToMarkdown } = await import('@/lib/srs-export/markdown-export');
         const { exportSrsToLatex } = await import('@/lib/srs-export/latex-export');
+        const { exportSrsToPdf } = await import('@/lib/srs-export/pdf-export');
         const { exportSrsToTypst } = await import('@/lib/srs-export/typst-export');
 
         const { resolveFormatId } = await import('@/lib/formats');
@@ -341,6 +347,20 @@ export const downloadBundle = async (data: AnalysisResult, title: string) => {
         // LaTeX (.tex)
         const { tex: texSource } = exportSrsToLatex(data, title, resolvedFormat);
         zip.file("SRS_Specification.tex", texSource);
+
+        // Compiled LaTeX PDF (when authenticated)
+        if (token) {
+            try {
+                const { blob: pdfBlob } = await exportSrsToPdf(data, title, resolvedFormat, {
+                    token,
+                    authFetch,
+                    images,
+                });
+                zip.file("SRS_Specification.pdf", pdfBlob);
+            } catch (pdfErr) {
+                console.warn("PDF compilation skipped in bundle export", pdfErr);
+            }
+        }
 
         // Typst (.typ)
         const { typ: typSource } = exportSrsToTypst(data, title, resolvedFormat);

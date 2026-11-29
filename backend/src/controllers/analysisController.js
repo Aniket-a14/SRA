@@ -10,6 +10,7 @@ import { repairDiagram as aiRepairDiagram } from '../services/aiService.js';
 import { embedText } from '../services/knowledge/embeddingService.js';
 import { findReuseCandidate } from '../services/knowledge/reuseService.js';
 import { expandFeatureContent, generateDfdStructure } from '../services/featureService.js';
+import { compileLatexToPdf } from '../services/pdfExportService.js';
 import prisma from '../config/prisma.js';
 import crypto from 'crypto';
 import { successResponse } from '../utils/response.js';
@@ -935,6 +936,23 @@ export const autoFixValidationIssue = async (req, res, next) => {
             await resolveProviderForUser(req.user.userId, analysis.metadata?.promptSettings)
         );
         res.json({ fixedText });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const exportPdf = async (req, res, next) => {
+    try {
+        const { tex, filename, assets } = req.body;
+        const pdfBuffer = await compileLatexToPdf({ tex, assets });
+        const rawBase = (typeof filename === 'string' && filename.trim() ? filename.trim() : 'SRS_Specification')
+            .replace(/\.tex$/i, '')
+            .replace(/\.pdf$/i, '')
+            .replace(/[^a-zA-Z0-9._-]/g, '_') || 'SRS_Specification';
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${rawBase}.pdf"`);
+        res.setHeader('Content-Length', String(pdfBuffer.length));
+        return res.status(200).send(pdfBuffer);
     } catch (error) {
         next(error);
     }

@@ -510,8 +510,17 @@ export const getJobStatus = async (jobId, userId) => {
     });
     if (!analysis) return { status: 'unknown' };
     const { metadata, ...result } = analysis;
+    const stage = metadata?.checkpointStage || (
+        result.status === 'PENDING' ? 'queued'
+        : result.status === 'IN_PROGRESS' ? 'running'
+        : result.status === 'COMPLETED' ? 'completed'
+        : result.status === 'FAILED' ? 'failed'
+        : null
+    );
     return {
-        ...result, result: result.resultJson,
+        ...result,
+        result: result.resultJson,
+        stage,
         ...(result.status === 'FAILED' && failureDetails(metadata))
     };
 };

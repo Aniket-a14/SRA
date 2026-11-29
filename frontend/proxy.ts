@@ -46,7 +46,7 @@ export function proxy(request: NextRequest) {
         `frame-src 'self' https://vercel.live https://*.vercel.live`,
         `frame-ancestors 'none'`,
         `base-uri 'self'`,
-        `form-action 'self'`,
+        `form-action 'self' https://www.overleaf.com`,
         `object-src 'none'`,
         `upgrade-insecure-requests`,
     ].join("; ");

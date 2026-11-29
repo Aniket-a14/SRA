@@ -1,0 +1,118 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { exportSrsToPdf } from "./pdf-export";
+import { exportSrsToLatex, escapeLatex } from "./latex-export";
+import { generateSrsDocx } from "./generator";
+import { ieee830Fixture, iso29148Fixture, volereFixture, agilePrdFixture } from "./__fixtures__/comprehensive-fixture";
+import type { AnalysisResult } from "@/types/analysis";
+
+const ONE_PIXEL_PNG =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+describe("LaTeX Unicode escaping & diagram figures", () => {
+    it("converts Unicode punctuation and math symbols into pdflatex/tectonic-safe macros", () => {
+        const escaped = escapeLatex("Latency — under ≤ 50ms → “fast” & reliable… 10× ± 2°");
+        expect(escaped).toContain("---");
+        expect(escaped).toContain("\\ensuremath{\\le}");
+        expect(escaped).toContain("\\ensuremath{\\rightarrow}");
+        expect(escaped).toContain("\\ldots{}");
+        expect(escaped).toContain("\\&");
+        expect(escaped).not.toContain("—");
+        expect(escaped).not.toContain("→");
+    });
+
+    it("embeds figure graphics when diagramFiles are supplied", () => {
+        const { tex } = exportSrsToLatex(ieee830Fixture, "Payment Gateway", "ieee830", new Date("2026-09-14T00:00:00Z"), {
+            diagramFiles: { flowchart: "diagrams/flowchart.png" },
+        });
+        expect(tex).toContain("\\includegraphics");
+        expect(tex).toContain("diagrams/flowchart.png");
+    });
+});
+
+describe("exportSrsToPdf across all 4 SRS formats", () => {
+    const realFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+        vi.restoreAllMocks();
+    });
+
+    it.each([
+        ["ieee830", ieee830Fixture, "Payment_Gateway_IEEE830.pdf"],
+        ["iso29148", iso29148Fixture, "Fleet_Telemetry_ISO29148.pdf"],
+        ["volere", volereFixture, "Volere_Spec_VOLERE.pdf"],
+        ["agile-prd", agilePrdFixture, "Agile_Spec_AGILE-PRD.pdf"],
+    ] as const)("compiles %s LaTeX to PDF via /analyze/export-pdf", async (formatId, fixture, expectedName) => {
+        const title = expectedName.split(`_${formatId.toUpperCase()}`)[0].replace(/_/g, " ");
+        let sentBody: { tex?: string; filename?: string; assets?: Record<string, string> } = {};
+        const mockAuthFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+            sentBody = JSON.parse(String(init?.body || "{}"));
+            return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), {
+                status: 200,
+                headers: { "Content-Type": "application/pdf" },
+            });
+        });
+
+        const { blob, filename, tex } = await exportSrsToPdf(fixture, title, formatId, {
+            token: "jwt-token",
+            authFetch: mockAuthFetch,
+            images: { flowchart: ONE_PIXEL_PNG },
+            generatedAt: new Date("2026-09-14T00:00:00Z"),
+        });
+
+        expect(mockAuthFetch).toHaveBeenCalledTimes(1);
+        expect(filename).toBe(expectedName);
+        expect(blob.type).toBe("application/pdf");
+        if (formatId !== "agile-prd") {
+            expect(tex).toContain("\\includegraphics");
+        }
+        expect(sentBody.assets).toEqual({ "diagrams/flowchart.png": ONE_PIXEL_PNG });
+    });
+
+    it("surfaces backend compile errors clearly", async () => {
+        const mockAuthFetch = vi.fn(async () =>
+            new Response(JSON.stringify({ message: "LaTeX compilation failed" }), { status: 422 })
+        );
+        await expect(
+            exportSrsToPdf(ieee830Fixture, "Bad Doc", "ieee830", {
+                token: "jwt-token",
+                authFetch: mockAuthFetch,
+                images: {},
+            })
+        ).rejects.toThrow(/LaTeX compilation failed/);
+    });
+});
+
+describe("Word (.docx) resilient coercion on non-string LLM output", () => {
+    const malformedAnalysis = {
+        projectTitle: "Resilience Check",
+        introduction: {
+            purpose: { content: "Object-wrapped purpose prose" },
+            documentConventions: 42,
+            intendedAudience: ["Engineering", { content: "QA" }],
+            references: [{ description: "IEEE 830" }, { title: "RFC 9110" }],
+        },
+        overallDescription: {
+            productFunctions: [{ text: "Route dispatch" }],
+            userClassesAndCharacteristics: [{ name: "Dispatcher", description: { content: "Assigns routes" } }],
+        },
+        systemFeatures: [
+            {
+                name: { content: "Dispatch Engine" },
+                description: { content: "Matches drivers to routes" },
+                stimulusResponseSequences: [{ content: "Stimulus: Dispatch created Response: Driver notified" }],
+                functionalRequirements: [{ id: "FR-1", description: { content: "Shall dispatch within 2s" }, rationale: { content: "SLA" } }],
+            },
+        ],
+        glossary: [{ term: "SLA", definition: { content: "Service Level Agreement" } }],
+        revisionHistory: [{ version: 1, date: "2026-01-01", description: { content: "Init" }, author: "SRA" }],
+    } as unknown as AnalysisResult;
+
+    it.each(["ieee830", "iso29148", "volere", "agile-prd"])(
+        "generates a valid .docx Blob for format %s without throwing on object-shaped fields",
+        async (formatId) => {
+            const blob = await generateSrsDocx(malformedAnalysis, "Resilience Check", formatId, {});
+            expect(blob).toBeInstanceOf(Blob);
+            expect(blob.size).toBeGreaterThan(1000);
+        }
+    );
+});

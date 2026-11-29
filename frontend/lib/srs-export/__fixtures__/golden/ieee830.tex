@@ -10,6 +10,8 @@
 \usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{float}
 \usepackage{tcolorbox}
 \usepackage{fancyhdr}
 \usepackage{xcolor}
@@ -18,7 +20,7 @@
 \usepackage{listings}
 \usepackage{parskip}
 \usepackage{lastpage}
-\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent]{hyperref}
+\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent,plainpages=false,pdfpagelabels]{hyperref}
 
 % Brand and Accent Palette
 \definecolor{sraprimary}{HTML}{0F172A}
@@ -118,6 +120,7 @@
 \begin{document}
 
 % --- FORMAL COVER PAGE ---
+\hypersetup{pageanchor=false}
 \begin{titlepage}
     \centering
     \vspace*{1.5cm}
@@ -143,9 +146,12 @@
     \end{tabularx}
     \vspace{1cm}
 \end{titlepage}
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
 
 \tableofcontents
 \newpage
+\pagenumbering{arabic}
 
 \section*{Document Revision History}
 \addcontentsline{toc}{section}{Document Revision History}
@@ -221,7 +227,7 @@ A standalone payment microservice.
 
 \section{External Interface Requirements}
 \subsection{User Interfaces}
-None — this is a backend service.
+None --- this is a backend service.
 
 \subsection{Hardware Interfaces}
 \textit{None specified.}\par\vspace{6pt}
@@ -319,8 +325,8 @@ erDiagram
 \section{Quality Audit \& Specification Integrity}
 
 \begin{infobox}{Engineering Quality Score}
-    \textbf{Automated Compliance Score:} \textcolor{sraaccent}{\textbf{92/100}}\\
-    \textbf{Standard Adherence Status:} COMPLIANT\\
+    \textbf{Automated Compliance Score:} \textcolor{sraaccent}{\textbf{92/100}}\par
+    \textbf{Standard Adherence Status:} COMPLIANT\par
     \vspace{4pt}
     This score reflects automated verification of unambiguous phrasing, testability, non-contradiction, and section completeness.
 \end{infobox}
