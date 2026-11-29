@@ -230,9 +230,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         });
         const authorName = userProfile?.name || "User";
 
-        // 0. Extract Project Name for Governance
+        // 0. Extract Project Name and prompt tuning settings for Governance
         const projectName = settings.projectName || "Project";
         const promptVersion = settings.promptVersion || "latest";
+        const profile = settings.profile || "default";
+        const depth = settings.depth ?? 3;
+        const strictness = settings.strictness ?? 3;
 
         // 1. PO: Define Scope (reused on resume if already checkpointed)
         let poOutput = checkpoint.poOutput;
@@ -335,7 +338,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             if (!srsDraft || !legacySections) {
                 const { srsShell, allFeatures, srsRequirements, srsAppendices, srsDraft: assembledDraft } = await generateSrsSections({
                     text, poOutput, archOutput, featureList, devAgent,
-                    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    projectName, promptVersion, profile, depth, strictness, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
                     resumeFrom: checkpoint.developerSections,
                     beforeSection: beforeModelSection,
                     onCheckpoint: (state, stage) => checkpointAndYield({ developerSections: state }, stage)
@@ -397,7 +400,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             if (!srsDraft) {
                 srsDraft = await generateFormatDoc({
                     spec, text, poOutput, archOutput, devAgent,
-                    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    projectName, promptVersion, profile, depth, strictness, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
                     resumeFrom: checkpoint.formatSections,
                     beforeSection: beforeModelSection,
                     onCheckpoint: (state, stage) => checkpointAndYield({ formatSections: state }, stage)
@@ -653,6 +656,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             const userFriendlyError = fallbackChainExhausted
                 ? 'Every approved fallback model was unavailable or out of quota. Add another approved model and resume.'
                 : failureReason;
+            const { checkpointStage: _clearedStage, ...cleanPersistedMeta } = persistedMeta;
             await prisma.analysis.update({
                 where: { id: analysisId },
                 data: {
@@ -663,7 +667,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
                     }),
                     metadata: {
-                        ...persistedMeta,
+                        ...cleanPersistedMeta,
                         ...analysisMeta,
                         checkpoint,
                         resumable,
@@ -684,7 +688,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             });
             if (failedDraft) return;
         }
-        throw new Error(failureReason, { cause: caught });
+        const terminalError = new Error(failureReason, { cause: caught });
+        if (analysisId) terminalError.alreadyPersistedFailure = true;
+        throw terminalError;
     }
 
     // Run Quality Check (Linting). The IEEE linter is shape-specific (systemFeatures/NFRs);

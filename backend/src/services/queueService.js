@@ -90,7 +90,8 @@ const findMatchingActiveJob = async (client, baseLookup, inputHash, settingsHash
 };
 
 export const addAnalysisJob = async (userId, text, projectId, settings, parentId = null, rootId = null) => {
-    if (!BACKEND_URL) {
+    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
+    if (!useMockQueue && !BACKEND_URL) {
         throw new Error("BACKEND_URL is not defined");
     }
 
@@ -211,14 +212,16 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         rootId: finalRootId
     };
 
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
-
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH enabled: Skipping QStash publish and processing locally", analysisId: newId });
         // Asynchronously invoke the analysis logic to simulate a worker
         (async () => {
             try {
                 const { performAnalysis } = await import('./analysisService.js');
+                await prisma.analysis.updateMany({
+                    where: { id: newId, userId, status: 'PENDING' },
+                    data: { status: 'IN_PROGRESS', metadata: { ...(created.metadata || {}), workerDispatchClaimed: true } }
+                });
                 await performAnalysis(userId, text, projectId, parentId, finalRootId, settings, newId);
                 log.info({ msg: "MOCK_QSTASH: Local job completed", analysisId: newId });
             } catch (error) {
@@ -270,11 +273,10 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
  * @param {string} stage - the stage that had just completed when the budget ran out
  */
 export const enqueueContinuation = async (payload, stage) => {
-    if (!BACKEND_URL) throw new Error("BACKEND_URL is not defined");
-
     // In-process mode has no function time limit, so a continuation should never be
     // requested there; recursing through HTTP would be wrong. Run it inline instead.
     const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
+    if (!useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: continuing analysis in-process", analysisId: payload.analysisId, stage });
         const { performAnalysis } = await import('./analysisService.js');
@@ -341,7 +343,8 @@ export const enqueueContinuation = async (payload, stage) => {
  * already completed. Ownership + BYOK key are re-validated first.
  */
 export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) => {
-    if (!BACKEND_URL) throw new Error("BACKEND_URL is not defined");
+    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
+    if (!useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
 
     const analysis = await prisma.analysis.findUnique({
         where: { id: analysisId },
@@ -434,7 +437,6 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         rootId: analysis.rootId
     };
 
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: Resuming analysis locally", analysisId });
         (async () => {
@@ -445,6 +447,10 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
                 await performAnalysis(userId, analysis.inputText, analysis.projectId, analysis.parentId, analysis.rootId, settings, analysisId);
             } catch (error) {
                 log.error({ msg: "MOCK_QSTASH: Resume failed", error: error.message });
+                const row = await prisma.analysis.findUnique({ where: { id: analysisId } }).catch(() => null);
+                if (row && ['PENDING', 'IN_PROGRESS'].includes(row.status)) {
+                    await failInterruptedJob(row, row.status === 'PENDING' ? HANDOFF_FAILED : 'The local analysis worker stopped. Resume the analysis to continue.').catch(() => {});
+                }
             }
         })();
         return { id: analysisId, status: 'PENDING' };
@@ -510,13 +516,13 @@ export const getJobStatus = async (jobId, userId) => {
     });
     if (!analysis) return { status: 'unknown' };
     const { metadata, ...result } = analysis;
-    const stage = metadata?.checkpointStage || (
-        result.status === 'PENDING' ? 'queued'
-        : result.status === 'IN_PROGRESS' ? 'running'
-        : result.status === 'COMPLETED' ? 'completed'
+    const stage = result.status === 'COMPLETED' ? 'completed'
         : result.status === 'FAILED' ? 'failed'
-        : null
-    );
+        : metadata?.checkpointStage || (
+            result.status === 'PENDING' ? 'queued'
+            : result.status === 'IN_PROGRESS' ? 'running'
+            : null
+        );
     return {
         ...result,
         result: result.resultJson,

@@ -107,10 +107,11 @@ export const googleStart = (req, res) => {
     res.redirect(url);
 };
 
-export const googleCallback = async (req, res, next) => {
+const getFrontendUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3001').replace(/\/$/, '');
+
+export const googleCallback = async (req, res, _next) => {
     try {
         const { code, state } = req.query;
-        // A missing code is a malformed callback, not a server fault; bare it defaults to 500.
         if (!code) {
             const error = new Error('Authorization code missing');
             error.statusCode = 400;
@@ -118,7 +119,13 @@ export const googleCallback = async (req, res, next) => {
         }
 
         const expectedState = req.signedCookies?.[OAUTH_STATE_COOKIE];
-        res.clearCookie(OAUTH_STATE_COOKIE, { path: '/' });
+        res.clearCookie(OAUTH_STATE_COOKIE, {
+            httpOnly: true,
+            secure: true,
+            sameSite: 'lax',
+            path: '/',
+            signed: true,
+        });
         if (!state || !expectedState || state !== expectedState) {
             const error = new Error('Invalid or expired OAuth state');
             error.statusCode = 400;
@@ -135,11 +142,12 @@ export const googleCallback = async (req, res, next) => {
 
         // Redirect with a short-lived, single-use exchange code instead of live tokens —
         // tokens never touch the URL (browser history / Referer headers).
-        const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3001').replace(/\/$/, '');
+        const frontendUrl = getFrontendUrl();
         const exchangeCode = await createExchangeCode({ token: result.token, refreshToken: result.refreshToken });
         res.redirect(`${frontendUrl}/auth/complete?code=${exchangeCode}`);
     } catch (error) {
-        next(error);
+        const reason = encodeURIComponent(error?.message || 'Google authentication failed');
+        res.redirect(`${getFrontendUrl()}/auth/login?error=${reason}`);
     }
 };
 
@@ -157,10 +165,9 @@ export const githubStart = (req, res) => {
     res.redirect(url);
 };
 
-export const githubCallback = async (req, res, next) => {
+export const githubCallback = async (req, res, _next) => {
     try {
         const { code, state } = req.query;
-        // A missing code is a malformed callback, not a server fault; bare it defaults to 500.
         if (!code) {
             const error = new Error('Authorization code missing');
             error.statusCode = 400;
@@ -168,7 +175,13 @@ export const githubCallback = async (req, res, next) => {
         }
 
         const expectedState = req.signedCookies?.[OAUTH_STATE_COOKIE];
-        res.clearCookie(OAUTH_STATE_COOKIE, { path: '/' });
+        res.clearCookie(OAUTH_STATE_COOKIE, {
+            httpOnly: true,
+            secure: true,
+            sameSite: 'lax',
+            path: '/',
+            signed: true,
+        });
         if (!state || !expectedState || state !== expectedState) {
             const error = new Error('Invalid or expired OAuth state');
             error.statusCode = 400;
@@ -183,11 +196,12 @@ export const githubCallback = async (req, res, next) => {
 
         const result = await handleGithubAuth(githubUser, tokens, userAgent, ip);
 
-        const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3001').replace(/\/$/, '');
+        const frontendUrl = getFrontendUrl();
         const exchangeCode = await createExchangeCode({ token: result.token, refreshToken: result.refreshToken });
         res.redirect(`${frontendUrl}/auth/complete?code=${exchangeCode}`);
     } catch (error) {
-        next(error);
+        const reason = encodeURIComponent(error?.message || 'GitHub authentication failed');
+        res.redirect(`${getFrontendUrl()}/auth/login?error=${reason}`);
     }
 };
 

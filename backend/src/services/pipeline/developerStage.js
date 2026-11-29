@@ -28,7 +28,7 @@ export const FEATURE_CHUNK_SIZE = 2;
  */
 export async function generateSrsSections({
     text, poOutput, archOutput, featureList, devAgent,
-    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs,
+    projectName, promptVersion, profile = 'default', depth = 3, strictness = 3, ragContext, sleep, emitProgress, cooldownMs,
     resumeFrom = {}, onCheckpoint, beforeSection
 }) {
     // Warms devAgent's per-run system-instruction cache for both variants before the
@@ -39,10 +39,10 @@ export async function generateSrsSections({
     // (a cache hit after this) rather than accepting one as a settings override — that override
     // was a way to bypass constructMasterPrompt's sanitizePromptSettings choke point.
     await Promise.all([
-        devAgent.getSystemInstruction({ projectName, version: promptVersion }),
+        devAgent.getSystemInstruction({ projectName, version: promptVersion, profile, depth, strictness }),
         devAgent.getSystemInstruction(
-            { projectName, version: promptVersion },
-            { profile: 'developer', noSchema: true }
+            { projectName, version: promptVersion, profile, depth, strictness },
+            { profile: profile !== 'default' ? profile : 'developer', noSchema: true }
         )
     ]);
     // Relays the prose out of each section's JSON token stream to the live progress channel.
@@ -50,6 +50,9 @@ export async function generateSrsSections({
     const developerPromptSettings = {
         projectName,
         version: promptVersion,
+        profile,
+        depth,
+        strictness,
         ragContext,
         onStream: tokens.onStream
     };

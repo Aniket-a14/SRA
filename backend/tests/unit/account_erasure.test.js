@@ -17,6 +17,7 @@ const mockAnalysisFindMany = jest.fn();
 const mockAnalysisDeleteMany = jest.fn();
 const mockProjectDeleteMany = jest.fn();
 const mockChunkDeleteMany = jest.fn();
+const mockAccountDeleteMany = jest.fn();
 
 // Records the order operations were issued in, which is the property under test.
 const callOrder = [];
@@ -29,6 +30,7 @@ const tx = {
     },
     knowledgeChunk: { deleteMany: track('chunk.deleteMany', mockChunkDeleteMany) },
     project: { deleteMany: track('project.deleteMany', mockProjectDeleteMany) },
+    account: { deleteMany: track('account.deleteMany', mockAccountDeleteMany) },
     user: { delete: track('user.delete', mockUserDelete) }
 };
 
@@ -110,6 +112,13 @@ describe('hardDeleteUser respects the FK ordering that made deletion impossible'
         expect(mockChunkDeleteMany).toHaveBeenCalledWith({
             where: { sourceAnalysisId: { in: ['an-1', 'an-2'] } }
         });
+    });
+
+    it('deletes OAuth accounts before deleting the user row', async () => {
+        const { hardDeleteUser } = await import('../../src/services/auth/accountDeletionService.js');
+        await hardDeleteUser(USER_ID);
+        expect(mockAccountDeleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+        expect(callOrder.indexOf('account.deleteMany')).toBeLessThan(callOrder.indexOf('user.delete'));
     });
 
     it('skips the chunk delete entirely when there are no analyses', async () => {

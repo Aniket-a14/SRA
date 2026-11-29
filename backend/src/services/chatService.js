@@ -303,7 +303,7 @@ export async function processChatStream(userId, analysisId, userMessage, clientM
             }
         } catch (streamErr) {
             logger.error({ msg: '[Chat Service] Stream generation encountered error', error: streamErr.message });
-            if (!fullReply) fullReply = 'Sorry, an error occurred while generating the reply.';
+            throw streamErr;
         }
 
         const { updatedAnalysis } = await editPromise;

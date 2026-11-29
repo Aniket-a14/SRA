@@ -31,7 +31,7 @@ interface Session {
 }
 
 export function SecuritySettings() {
-    const { token, logout } = useAuth()
+    const { token, isLoading: authLoading, logout } = useAuth()
     const authFetch = useAuthFetch()
     const [sessions, setSessions] = useState<Session[]>([])
     const [isLoading, setIsLoading] = useState(true)
@@ -52,13 +52,17 @@ export function SecuritySettings() {
 
     useEffect(() => {
         let isMounted = true;
-        if (token && isMounted) {
+        if (!token) {
+            if (!authLoading) Promise.resolve().then(() => { if (isMounted) setIsLoading(false); });
+            return () => { isMounted = false; };
+        }
+        if (isMounted) {
             Promise.resolve().then(() => {
                 if (isMounted) fetchSessions();
             });
         }
         return () => { isMounted = false; };
-    }, [token, fetchSessions])
+    }, [token, authLoading, fetchSessions])
 
     const revokeSession = async (sessionId: string, isCurrent?: boolean) => {
         try {

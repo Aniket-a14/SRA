@@ -64,13 +64,19 @@ export class DeveloperAgent extends BaseAgent {
   }
 
   async getSystemInstruction(settings = {}, overrides = {}) {
-    const { projectName = "Project", version = "latest" } = settings;
-    const profile = overrides.profile || "default";
+    const {
+      projectName = "Project",
+      version = "latest",
+      profile: settingsProfile = "default",
+      depth = 3,
+      strictness = 3
+    } = settings;
+    const profile = overrides.profile || settingsProfile || "default";
     const noSchema = !!overrides.noSchema;
     const includeDiagrams = overrides.includeDiagrams !== false;
     const conciseDiagrams = !!overrides.conciseDiagrams;
     const sectionScope = overrides.sectionScope || null;
-    const cacheKey = JSON.stringify({ projectName, version, profile, noSchema, includeDiagrams, conciseDiagrams, sectionScope });
+    const cacheKey = JSON.stringify({ projectName, version, profile, depth, strictness, noSchema, includeDiagrams, conciseDiagrams, sectionScope });
 
     if (this._systemInstructionCache.has(cacheKey)) {
       return this._systemInstructionCache.get(cacheKey);
@@ -78,6 +84,8 @@ export class DeveloperAgent extends BaseAgent {
 
     const instruction = await constructMasterPrompt(null, {
       profile,
+      depth,
+      strictness,
       projectName,
       includeDiagrams,
       ...(conciseDiagrams && { conciseDiagrams: true }),
@@ -93,8 +101,11 @@ export class DeveloperAgent extends BaseAgent {
    * Focuses on Project Metadata, Introduction, and Overall Description.
    */
   async generateShell(rawInput, requirements, architecture, settings = {}) {
-    const { projectName = "Project", version = "latest", ragContext = "" } = settings;
-    const systemInstruction = await this.getSystemInstruction({ projectName, version }, { includeDiagrams: false, sectionScope: 'shell' });
+    const { projectName = "Project", version = "latest", profile, depth, strictness, ragContext = "" } = settings;
+    const systemInstruction = await this.getSystemInstruction(
+      { projectName, version, profile, depth, strictness },
+      { includeDiagrams: false, sectionScope: 'shell' }
+    );
 
     const prompt = `
 <role>
@@ -140,8 +151,11 @@ ${rawInput}
    * Focuses on a specific chunk of system features.
    */
   async generateFeatures(rawInput, section1, requirements, architecture, featuresChunk, settings = {}) {
-    const { projectName = "Project", version = "latest", ragContext = "" } = settings;
-    const systemInstruction = await this.getSystemInstruction({ projectName, version }, { includeDiagrams: false, sectionScope: 'features' });
+    const { projectName = "Project", version = "latest", profile, depth, strictness, ragContext = "" } = settings;
+    const systemInstruction = await this.getSystemInstruction(
+      { projectName, version, profile, depth, strictness },
+      { includeDiagrams: false, sectionScope: 'features' }
+    );
 
     const prompt = `
 <role>
@@ -191,8 +205,11 @@ ${rawInput}
    * Focuses on Interfaces, NFRs, Glossary, and high-fidelity Mermaid diagrams.
    */
   async generateRequirements(rawInput, sections1And2, requirements, architecture, settings = {}) {
-    const { projectName = "Project", version = "latest", ragContext = "" } = settings;
-    const systemInstruction = await this.getSystemInstruction({ projectName, version }, { includeDiagrams: false, sectionScope: 'requirements' });
+    const { projectName = "Project", version = "latest", profile, depth, strictness, ragContext = "" } = settings;
+    const systemInstruction = await this.getSystemInstruction(
+      { projectName, version, profile, depth, strictness },
+      { includeDiagrams: false, sectionScope: 'requirements' }
+    );
 
     const prompt = `
 <role>
@@ -245,11 +262,11 @@ ${rawInput}
    * Context: Requires Shell, Features, and Requirements.
    */
   async generateAppendices(rawInput, previousSections, poOutput, architecture, settings = {}) {
-    const { projectName = "Project", version = "latest" } = settings;
+    const { projectName = "Project", version = "latest", profile, depth, strictness } = settings;
 
     const systemInstruction = await this.getSystemInstruction(
-      { projectName, version },
-      { profile: "developer", noSchema: true, includeDiagrams: true, conciseDiagrams: true, sectionScope: 'appendices' }
+      { projectName, version, profile, depth, strictness },
+      { profile: profile && profile !== "default" ? profile : "developer", noSchema: true, includeDiagrams: true, conciseDiagrams: true, sectionScope: 'appendices' }
     );
 
     const prompt = `
@@ -342,7 +359,7 @@ field and do not return Mermaid outside the JSON object's code fields.
    * @param {object} [p.settings] - { projectName, version, ragContext }
    */
   async generateFormatChunk(rawInput, { spec, sectionIds, poOutput, architecture, priorSections = {}, settings = {} }) {
-    const { projectName = "Project", version = "latest", ragContext = "" } = settings;
+    const { projectName = "Project", version = "latest", profile = "default", depth = 3, strictness = 3, ragContext = "" } = settings;
 
     const guidelines = buildFormatGuidelines(spec, sectionIds);
     const schema = buildFormatSchema(spec, sectionIds);
@@ -350,6 +367,9 @@ field and do not return Mermaid outside the JSON object's code fields.
 
     const systemInstruction = await constructMasterPrompt(null, {
       projectName,
+      profile,
+      depth,
+      strictness,
       ragContext,
       formatGuidelines: guidelines,
       formatName: spec.name,

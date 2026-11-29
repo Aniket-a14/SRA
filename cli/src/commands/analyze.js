@@ -106,6 +106,12 @@ export async function analyze(source, options = {}) {
         process.exitCode = 1;
         return;
     }
+    if (job?.status === 'FAILED') {
+        logger.stopSpinner(false, 'Analysis could not be queued by the platform.');
+        logger.info(`Checkpoints are kept — run ${chalk.bold('sra resume')} to retry queueing (${analysisId}).`);
+        process.exitCode = 1;
+        return;
+    }
 
     logger.stopSpinner(true, `Analysis queued (${analysisId}).`);
     await configManager.save({ analysisId, projectId: options.project || null });

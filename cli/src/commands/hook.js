@@ -32,6 +32,13 @@ export async function findGitRoot(startDir = process.cwd()) {
             if (stat.isDirectory()) {
                 return gitPath;
             }
+            if (stat.isFile()) {
+                const content = await fs.readFile(gitPath, 'utf8');
+                const match = content.match(/^gitdir:\s*(.+)$/m);
+                if (match?.[1]) {
+                    return path.resolve(current, match[1].trim());
+                }
+            }
         } catch {
             // keep searching up
         }

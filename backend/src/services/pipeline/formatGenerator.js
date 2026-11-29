@@ -28,7 +28,7 @@ import { normalizeScore } from './reflectionStage.js';
  */
 export async function generateFormatDoc({
     spec, text, poOutput, archOutput, devAgent,
-    projectName, promptVersion, ragContext, sleep, emitProgress, cooldownMs,
+    projectName, promptVersion, profile = 'default', depth = 3, strictness = 3, ragContext, sleep, emitProgress, cooldownMs,
     resumeFrom = {}, onCheckpoint, beforeSection
 }) {
     const chunks = getGenerationChunks(spec);
@@ -50,7 +50,7 @@ export async function generateFormatDoc({
                 poOutput,
                 architecture: archOutput,
                 priorSections: doc,
-                settings: { projectName, version: promptVersion, ragContext, onStream: tokens.onStream }
+                settings: { projectName, version: promptVersion, profile, depth, strictness, ragContext, onStream: tokens.onStream }
             });
 
             // Merge chunk sections into the growing document (top-level keyed by section id).

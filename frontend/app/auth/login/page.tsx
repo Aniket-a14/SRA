@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
 import { authEndpoint, startOAuth, type OAuthProvider } from "@/lib/auth-endpoints"
+import { extractErrorMessage } from "@/lib/api-response"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -15,6 +16,15 @@ export default function LoginPage() {
     const [password, setPassword] = useState("")
     const [isLoading, setIsLoading] = useState(false)
     const { login } = useAuth()
+
+    useEffect(() => {
+        if (typeof window === "undefined") return
+        const params = new URLSearchParams(window.location.search)
+        const oauthError = params.get("error")
+        if (oauthError) {
+            toast.error(oauthError, { id: "oauth-error" })
+        }
+    }, [])
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -33,7 +43,7 @@ export default function LoginPage() {
             const data = await res.json()
 
             if (!res.ok) {
-                throw new Error(data.error || "Login failed")
+                throw new Error(extractErrorMessage(data, "Login failed"))
             }
 
             login(data.token, data.user)

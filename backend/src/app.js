@@ -98,9 +98,9 @@ app.use('/api/health', healthRoutes);
 app.use(requestIdMiddleware);
 app.use(logger);
 
-// Read version from package.json
+// Read version from backend package.json (keeps Vercel root_directory="backend" self-contained)
 const require = createRequire(import.meta.url);
-const pkg = require('../../package.json');
+const pkg = require('../package.json');
 
 app.get('/', (req, res) => {
     res.json({

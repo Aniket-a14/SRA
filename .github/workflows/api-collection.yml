@@ -23,7 +23,7 @@ jobs:
     # postgres has no such extension to create, so `prisma migrate deploy` would fail.
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: sra_bruno_ci

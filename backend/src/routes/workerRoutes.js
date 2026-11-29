@@ -59,8 +59,8 @@ const verifyQStash = async (req, res, next) => {
     }
 };
 
-router.post('/process', aiLimiter, verifyQStash, processJob);
-router.post('/reconcile', apiLimiter, verifyQStash, reconcileJobs);
-router.post('/dlq', apiLimiter, verifyQStash, handleDeadLetterJob);
+router.post('/process', verifyQStash, aiLimiter, processJob);
+router.post('/reconcile', verifyQStash, apiLimiter, reconcileJobs);
+router.post('/dlq', verifyQStash, apiLimiter, handleDeadLetterJob);
 
 export default router;

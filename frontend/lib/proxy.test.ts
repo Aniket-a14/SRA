@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { NextRequest } from "next/server"
-import { proxy, proxyConfig } from "@/proxy"
+import { proxy, config } from "@/proxy"
 
 describe("Next.js proxy CSP", () => {
     it("creates a per-request nonce and forwards the same policy", () => {
@@ -16,6 +16,19 @@ describe("Next.js proxy CSP", () => {
         expect(first.headers.get("x-middleware-next")).toBe("1")
         expect(first.headers.get("Content-Security-Policy")).toBe(firstPolicy)
         expect(secondPolicy).not.toBe(firstPolicy)
-        expect(proxyConfig.matcher).toHaveLength(1)
+        expect(config.matcher).toHaveLength(1)
+    })
+
+    it("derives connect-src from NEXT_PUBLIC_BACKEND_URL instead of a fixed host", () => {
+        const prev = process.env.NEXT_PUBLIC_BACKEND_URL
+        process.env.NEXT_PUBLIC_BACKEND_URL = "https://custom-api.example.com/api"
+        try {
+            const res = proxy(new NextRequest("https://app.example.com/analysis"))
+            const policy = res.headers.get("Content-Security-Policy") || ""
+            expect(policy).toContain("https://custom-api.example.com")
+        } finally {
+            if (prev === undefined) delete process.env.NEXT_PUBLIC_BACKEND_URL
+            else process.env.NEXT_PUBLIC_BACKEND_URL = prev
+        }
     })
 })

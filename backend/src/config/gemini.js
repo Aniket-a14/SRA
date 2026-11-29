@@ -3,8 +3,23 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-if (!process.env.GEMINI_API_KEY && process.env.MOCK_AI !== 'true') {
-  throw new Error("GEMINI_API_KEY is missing in .env");
+let cachedKey;
+let cachedClient;
+
+function getClient() {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey && process.env.MOCK_AI !== 'true') {
+        throw new Error("GEMINI_API_KEY is missing in .env");
+    }
+    if (!cachedClient || cachedKey !== apiKey) {
+        cachedKey = apiKey;
+        cachedClient = new GoogleGenerativeAI(apiKey || "");
+    }
+    return cachedClient;
 }
 
-export const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+export const genAI = {
+    getGenerativeModel(modelParams, requestOptions) {
+        return getClient().getGenerativeModel(modelParams, requestOptions);
+    }
+};

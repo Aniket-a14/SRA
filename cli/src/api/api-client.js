@@ -2,6 +2,9 @@ import axios from 'axios';
 import { configManager } from '../config/config-manager.js';
 import { logger } from '../utils/logger.js';
 import { CLI_VERSION } from '../lib/version.js';
+import { normalizeBackendUrl } from '../lib/url.js';
+
+export { normalizeBackendUrl };
 
 const DEFAULT_TRUSTED_HOSTS = [
     'sra-backend-six.vercel.app',
@@ -72,6 +75,15 @@ export function describeError(error) {
 
     if (typeof data === 'string' && data.trim()) return data.trim();
     if (data && typeof data === 'object') {
+        if (Array.isArray(data.details) && data.details.length > 0) {
+            const first = data.details[0];
+            if (first && typeof first.message === 'string' && first.message) {
+                const pathPrefix = Array.isArray(first.path) && first.path.length > 0
+                    ? `${first.path.join('.')}: `
+                    : '';
+                return `${pathPrefix}${first.message}`;
+            }
+        }
         const detail = data.message || data.error || data.details;
         if (typeof detail === 'string' && detail) return detail;
         if (detail) return JSON.stringify(detail);
@@ -127,10 +139,10 @@ class ApiClient {
         this.client.interceptors.request.use(async (config) => {
             const sraConfig = await configManager.load();
 
-            // Priority: Local Config > Env Var > Default
-            if (!config.baseURL) {
-                config.baseURL = sraConfig.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL;
-            }
+            // Priority: Explicit call baseURL > Local Config > Env Var > Default
+            config.baseURL = normalizeBackendUrl(
+                config.baseURL || sraConfig.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL
+            );
 
             // Authentication Fallback
             const token = sraConfig.token || process.env.SRA_API_KEY;

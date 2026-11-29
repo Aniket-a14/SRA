@@ -1,7 +1,7 @@
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 
-const TERMINAL_STATUSES = new Set(['COMPLETED', 'FAILED']);
+const TERMINAL_STATUSES = new Set(['COMPLETED', 'FAILED', 'unknown', 'DRAFT']);
 const POLL_INTERVAL_MS = 5000;
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));

@@ -62,7 +62,11 @@ export function ResumeWithModel({ currentModel, currentProvider, isResuming, onR
         return () => { cancelled = true }
     }, [token, authFetch])
 
-    const provider = currentProvider?.toUpperCase() === "GOOGLE" ? "GEMINI" : currentProvider?.toUpperCase()
+    const normalized = currentProvider?.toUpperCase()
+    const provider = normalized === "GOOGLE" ? "GEMINI"
+        : normalized === "ANTHROPIC" ? "CLAUDE"
+        : normalized === "XAI" ? "GROK"
+        : normalized
     // Older records may not contain a provider. Only infer quota when the model is unique.
     const matchingQuota = currentModel
         ? Object.values(quota).filter(q => q.modelName === currentModel && (!provider || q.provider === provider))

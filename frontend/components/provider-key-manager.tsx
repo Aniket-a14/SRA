@@ -48,7 +48,7 @@ interface ProviderKey {
 const ALL_PROVIDERS: AiProvider[] = ["GEMINI", "OPENAI", "CLAUDE", "GROK", "GROQ"]
 
 export function ProviderKeyManager() {
-    const { token } = useAuth()
+    const { token, isLoading: authLoading } = useAuth()
     const authFetch = useAuthFetch()
     const [keys, setKeys] = useState<ProviderKey[]>([])
     const [isLoading, setIsLoading] = useState(true)
@@ -78,11 +78,16 @@ export function ProviderKeyManager() {
     }, [authFetch])
 
     useEffect(() => {
-        if (!token) return
+        if (!token) {
+            if (!authLoading) {
+                Promise.resolve().then(() => setIsLoading(false))
+            }
+            return
+        }
         const controller = new AbortController()
         Promise.resolve().then(() => fetchKeys(controller.signal))
         return () => controller.abort()
-    }, [token, fetchKeys])
+    }, [token, authLoading, fetchKeys])
 
     const configuredProviders = new Set(keys.map(k => k.provider))
     const availableProviders = ALL_PROVIDERS.filter(p => !configuredProviders.has(p))

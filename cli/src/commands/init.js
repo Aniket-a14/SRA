@@ -1,6 +1,6 @@
 import inquirer from 'inquirer';
 import chalk from 'chalk';
-import { api, describeError, DEFAULT_BACKEND_URL } from '../api/api-client.js';
+import { api, describeError, DEFAULT_BACKEND_URL, normalizeBackendUrl } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
 import { sync } from './sync.js';
@@ -16,7 +16,10 @@ export async function init(options = {}) {
     logger.info('Initializing SRA connection...');
 
     const currentConfig = await configManager.load();
-    const backendUrl = options.backendUrl || currentConfig.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL;
+    const backendUrl = normalizeBackendUrl(
+        options.backendUrl || currentConfig.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL
+    );
+    const reqConfig = { baseURL: backendUrl };
 
     if (!currentConfig.token) {
         logger.error('No API key found.');
@@ -27,7 +30,7 @@ export async function init(options = {}) {
 
     logger.startSpinner('Verifying API key...');
     try {
-        const response = await api.get('/api/auth/me');
+        const response = await api.get('/api/auth/me', reqConfig);
         const user = response?.data || response;
         logger.stopSpinner(true, `Authenticated as ${user.email || user.id}`);
     } catch (error) {
@@ -49,7 +52,7 @@ export async function init(options = {}) {
     logger.startSpinner('Fetching your analyses...');
     let analyses;
     try {
-        analyses = unwrap(await api.get('/api/analyze'));
+        analyses = unwrap(await api.get('/api/analyze', reqConfig));
         logger.stopSpinner(true, `Found ${analyses.length} analysis/analyses`);
     } catch (error) {
         logger.stopSpinner(false, 'Could not fetch analyses');
@@ -74,7 +77,7 @@ export async function init(options = {}) {
     // history navigable and records the real project id, which the old config never did.
     let projectFilter = options.project || null;
     if (!projectFilter) {
-        const projects = await fetchProjects();
+        const projects = await fetchProjects(reqConfig);
         if (projects.length > 1) {
             const { chosen } = await inquirer.prompt([{
                 type: 'select',
@@ -89,12 +92,16 @@ export async function init(options = {}) {
         }
     }
 
-    // The list endpoint returns the latest version per lineage and omits projectId, so a
-    // chosen filter is applied by asking the platform which analyses that project holds.
+    // Use `projectId` directly when present on analyses, or query the filtered endpoint/project record.
     let candidates = analyses;
     if (projectFilter) {
-        const ids = await fetchProjectAnalysisIds(projectFilter);
-        if (ids) candidates = analyses.filter(a => ids.has(a.id));
+        const directMatches = analyses.filter(a => a.projectId === projectFilter);
+        if (directMatches.length > 0) {
+            candidates = directMatches;
+        } else {
+            const ids = await fetchProjectAnalysisIds(projectFilter, reqConfig);
+            if (ids) candidates = analyses.filter(a => ids.has(a.id));
+        }
         if (candidates.length === 0) {
             logger.warn('That project has no analyses yet — showing all instead.');
             candidates = analyses;
@@ -127,9 +134,9 @@ export async function init(options = {}) {
     await sync();
 }
 
-async function fetchProjects() {
+async function fetchProjects(reqConfig = {}) {
     try {
-        return unwrap(await api.get('/api/projects'));
+        return unwrap(await api.get('/api/projects', reqConfig));
     } catch (error) {
         logger.debug(`Projects unavailable: ${describeError(error)}`);
         return [];
@@ -137,9 +144,13 @@ async function fetchProjects() {
 }
 
 /** @returns {Promise<Set<string>|null>} analysis ids in the project, or null if unreadable */
-async function fetchProjectAnalysisIds(projectId) {
+async function fetchProjectAnalysisIds(projectId, reqConfig = {}) {
     try {
-        const response = await api.get(`/api/projects/${projectId}`);
+        const filtered = unwrap(await api.get(`/api/analyze?projectId=${encodeURIComponent(projectId)}`, reqConfig));
+        if (Array.isArray(filtered) && filtered.length > 0) {
+            return new Set(filtered.map(a => a.id));
+        }
+        const response = await api.get(`/api/projects/${projectId}`, reqConfig);
         const project = response?.data || response;
         const ids = (project?.analyses || []).map(a => a.id);
         return new Set(ids);

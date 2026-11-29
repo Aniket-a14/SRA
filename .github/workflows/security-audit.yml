@@ -93,11 +93,16 @@ jobs:
 
       - name: Check security headers configuration
         run: |
-          echo "Verifying security headers in next.config.ts..."
+          echo "Verifying security headers in frontend/proxy.ts and frontend/next.config.ts..."
 
-          # Check for required headers
+          if ! grep -q "Content-Security-Policy" frontend/proxy.ts; then
+            echo "❌ Content-Security-Policy missing in frontend/proxy.ts"
+            exit 1
+          fi
+          echo "✅ Content-Security-Policy configured in frontend/proxy.ts"
+
+          # Check for static security headers
           REQUIRED_HEADERS=(
-            "Content-Security-Policy"
             "X-Frame-Options"
             "X-Content-Type-Options"
             "Referrer-Policy"

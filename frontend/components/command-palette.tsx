@@ -396,7 +396,7 @@ export function CommandPalette({
                     </CommandItem>
                     <CommandItem
                         value="format-agileprd"
-                        onSelect={() => handleSelect(() => router.push("/analysis/new?format=agileprd"))}
+                        onSelect={() => handleSelect(() => router.push("/analysis/new?format=agile-prd"))}
                     >
                         <Sparkles className="mr-2 h-4 w-4 text-pink-500" />
                         <span>Agile PRD & User Stories</span>

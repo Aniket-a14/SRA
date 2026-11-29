@@ -10,10 +10,10 @@ output "backend_project_id" {
 
 output "frontend_url" {
   description = "Frontend production URL"
-  value       = "https://${vercel_project.sra_frontend.name}.vercel.app"
+  value       = var.frontend_url
 }
 
 output "backend_url" {
   description = "Backend production URL"
-  value       = "https://${vercel_project.sra_backend.name}.vercel.app"
+  value       = var.backend_url
 }

@@ -43,7 +43,7 @@ export const clientAiSettingsSchema = z.object({
     profile: z.string().optional(),
     depth: z.number().int().min(1).max(5).optional(),
     strictness: z.number().int().min(1).max(5).optional(),
-    modelProvider: z.string().optional(),
+    modelProvider: z.enum(PROVIDER_INPUT_VALUES).optional(),
     modelName: z.string().optional(),
     promptVersion: z.string().max(20).optional(),
     format: z.enum(['ieee830', 'iso29148', 'volere', 'agile-prd']).optional(),
@@ -89,7 +89,7 @@ export const analyzeSchema = z.object({
                 fullDescription: z.object({ content: z.string().optional() }).optional()
             }).passthrough().optional(),
             metadata: z.record(z.string(), z.any()).optional()
-        }).passthrough().optional(),
+        }).passthrough().nullish(),
         draft: z.boolean().optional(),
         validationResult: z.object({
             validation_status: z.string(),
@@ -126,14 +126,14 @@ export const restoreAccountSchema = z.object({
 export const projectCreateSchema = z.object({
     body: z.object({
         name: z.string().min(1, "Project name is required").max(100),
-        description: z.string().optional()
+        description: z.string().nullable().optional()
     })
 });
 
 export const projectUpdateSchema = z.object({
     body: z.object({
         name: z.string().min(1, "Project name is required").max(100).optional(),
-        description: z.string().optional(),
+        description: z.string().nullable().optional(),
         settings: z.record(z.string(), z.any()).optional()
     })
 });

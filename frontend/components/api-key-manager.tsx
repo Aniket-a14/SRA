@@ -31,7 +31,7 @@ interface ApiKey {
 }
 
 export function ApiKeyManager() {
-    const { token } = useAuth()
+    const { token, isLoading: authLoading } = useAuth()
     const authFetch = useAuthFetch()
     const [keys, setKeys] = useState<ApiKey[]>([])
     const [isLoading, setIsLoading] = useState(true)
@@ -57,11 +57,16 @@ export function ApiKeyManager() {
     }, [authFetch])
 
     useEffect(() => {
-        if (!token) return
+        if (!token) {
+            if (!authLoading) {
+                Promise.resolve().then(() => setIsLoading(false))
+            }
+            return
+        }
         const controller = new AbortController()
         Promise.resolve().then(() => fetchKeys(controller.signal))
         return () => controller.abort()
-    }, [token, fetchKeys])
+    }, [token, authLoading, fetchKeys])
 
     const createKey = async () => {
         if (!newKeyName.trim()) return

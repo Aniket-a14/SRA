@@ -53,6 +53,8 @@ export const generate = async (text = null, settings = {}) => {
     personaInstruction = `You are a Lead Security Analyst performing requirements-level threat modelling and compliance mapping. Every specification you write explicitly addresses authentication, authorization, data privacy (GDPR/CCPA), encryption in transit and at rest, auditability, and vulnerability prevention, expressed as verifiable IEEE 830-1998 requirements.`;
   } else if (profile === "developer") {
     personaInstruction = `You are a Lead Engineer producing implementation-ready IEEE 830-1998 SRS content and appendices. You write atomic "the system shall" requirements, structurally valid Mermaid diagrams, and disciplined TBD tracking that a delivery team can build and test against directly.`;
+  } else if (profile === "technical") {
+    personaInstruction = `You are a Principal Software & Systems Architect specifying reverse-engineered or deeply technical software systems. Emphasize API boundaries, data schemas, component contracts, failure modes, performance characteristics, and operational constraints traced directly to the source system.`;
   }
 
   // --- DYNAMIC SETTINGS ---

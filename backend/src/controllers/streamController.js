@@ -90,6 +90,7 @@ export const streamAnalysisProgress = async (req, res, next) => {
         await subscriber.subscribe(progressChannel(id));
     } catch (err) {
         logger.warn({ msg: 'Failed to subscribe to progress channel', analysisId: id, error: err.message });
+        subscriber.quit().catch(() => {});
         await sse.writeEvent({ stage: 'unavailable', terminal: true, message: 'Live progress unavailable; falling back to polling.' });
         return sse.close();
     }

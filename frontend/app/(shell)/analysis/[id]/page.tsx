@@ -364,7 +364,7 @@ function AnalysisDetailContent() {
             const result = await startAnalysis(token!, {
                 projectId: analysis?.projectId,
                 text: "Generated from Draft",
-                srsData: draftData as unknown as StartAnalysisInput['srsData'],
+                ...(draftData ? { srsData: draftData as unknown as StartAnalysisInput['srsData'] } : {}),
                 ...(verdict?.validation_status === 'PASS' ? { validationResult: { ...verdict, validation_status: 'PASS' } } : {}),
                 parentId: id,
                 // Carry the model/provider/format the user picked in the composer — it is

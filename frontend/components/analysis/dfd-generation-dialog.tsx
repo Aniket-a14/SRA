@@ -13,12 +13,15 @@ import { Loader2, Network } from "lucide-react"
 import { toast } from "sonner"
 import { generateDFD } from "@/lib/analysis-api"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
+import { resolveDefaultProviderSettings, type ProviderModelSettings } from "@/lib/default-provider"
 import DFDViewer, { DFDInput } from "@/components/DFDViewer"
 
 interface BaseDFDGenerationDialogProps {
     projectName: string
     description: string
     srsContent?: string
+    settings?: ProviderModelSettings
     trigger?: React.ReactElement | null
 }
 
@@ -38,11 +41,13 @@ export function DFDGenerationDialog({
     projectName,
     description,
     srsContent,
+    settings,
     open: controlledOpen,
     onOpenChange: setControlledOpen,
     trigger,
 }: DFDGenerationDialogProps) {
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
     const [internalOpen, setInternalOpen] = useState(false)
     const isControlled = controlledOpen !== undefined
     const isOpen = isControlled ? controlledOpen : internalOpen
@@ -61,11 +66,13 @@ export function DFDGenerationDialog({
         if (!token) return
         setIsLoading(true)
         try {
+            const resolvedSettings = await resolveDefaultProviderSettings(authFetch, settings)
             const result = await generateDFD(token, {
                 projectName,
                 description,
-                srsContent
-            })
+                srsContent,
+                ...(resolvedSettings ? { settings: resolvedSettings } : {}),
+            }, authFetch)
             setData(result)
             toast.success("DFD Generated Successfully")
         } catch (err: unknown) {

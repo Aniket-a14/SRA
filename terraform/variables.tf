@@ -5,10 +5,16 @@ variable "vercel_api_token" {
   default     = ""
 }
 
-variable "project_name" {
-  description = "Project name for SRA"
+variable "frontend_project_name" {
+  description = "Vercel project name for frontend"
   type        = string
-  default     = "sra"
+  default     = "sra-frontend"
+}
+
+variable "backend_project_name" {
+  description = "Vercel project name for backend"
+  type        = string
+  default     = "sra-backend"
 }
 
 variable "github_repo" {

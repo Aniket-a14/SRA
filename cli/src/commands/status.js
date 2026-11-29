@@ -87,8 +87,12 @@ export async function status(options = {}) {
         return;
     }
 
-    if (summary.status === 'COMPLETED' || summary.status === 'FAILED') {
-        logger.info('Nothing to watch — the run has already finished.');
+    if (summary.status === 'COMPLETED' || summary.status === 'FAILED' || summary.status === 'DRAFT') {
+        logger.info(
+            summary.status === 'DRAFT'
+                ? 'Nothing to watch — this draft has not been queued yet.'
+                : 'Nothing to watch — the run has already finished.'
+        );
         if (options.json) logger.json(summary);
         return;
     }

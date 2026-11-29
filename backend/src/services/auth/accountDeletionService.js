@@ -103,6 +103,7 @@ export async function hardDeleteUser(userId) {
 
         const { count: analysesDeleted } = await tx.analysis.deleteMany({ where: { userId } });
         const { count: projectsDeleted } = await tx.project.deleteMany({ where: { userId } });
+        await tx.account.deleteMany({ where: { userId } });
 
         await tx.user.delete({ where: { id: userId } });
 

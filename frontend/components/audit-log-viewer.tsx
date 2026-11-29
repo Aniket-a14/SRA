@@ -75,7 +75,7 @@ const ACTION_ICONS: Record<string, React.ElementType> = {
 }
 
 export function AuditLogViewer() {
-    const { token } = useAuth()
+    const { token, isLoading: authLoading } = useAuth()
     const authFetch = useAuthFetch()
     const [logs, setLogs] = useState<AuditLogEntry[]>([])
     const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 })
@@ -115,7 +115,11 @@ export function AuditLogViewer() {
 
     useEffect(() => {
         let isMounted = true
-        if (token && isMounted) {
+        if (!token) {
+            if (!authLoading) Promise.resolve().then(() => { if (isMounted) setIsLoading(false) })
+            return () => { isMounted = false }
+        }
+        if (isMounted) {
             Promise.resolve().then(() => {
                 if (isMounted) fetchLogs(1, selectedAction)
             })
@@ -123,7 +127,7 @@ export function AuditLogViewer() {
         return () => {
             isMounted = false
         }
-    }, [token, selectedAction, fetchLogs])
+    }, [token, authLoading, selectedAction, fetchLogs])
 
     const handleExportCSV = () => {
         if (logs.length === 0) {

@@ -17,7 +17,9 @@ import { NextRequest, NextResponse } from "next/server"
  * bearer header, which no cookie policy touches.
  */
 
-const BACKEND_URL = (process.env.NEXT_PUBLIC_BACKEND_URL || "").replace(/\/$/, "")
+// INTERNAL_BACKEND_URL lets Docker/compose route SSR traffic inside the compose network
+// (e.g. http://nginx:80/api) while browser bundles still use NEXT_PUBLIC_BACKEND_URL.
+const getBackendUrl = () => (process.env.INTERNAL_BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "").replace(/\/$/, "")
 
 /**
  * Only the endpoints that need it. Without this the route is an open relay to the backend
@@ -31,20 +33,26 @@ const FORWARDED = ["content-type", "authorization", "cookie", "origin", "referer
 
 /**
  * The cookie is same-site now, so None is both unnecessary and the attribute browsers treat
- * with most suspicion. Lax also means a cross-site POST cannot carry it at all, which is the
- * same protection the backend's origin check gives, applied one layer earlier.
+ * with most suspicion. On plain-HTTP local/Docker deployments, also strip `; Secure` so
+ * browsers persist the first-party refresh cookie cleanly without HTTPS.
  */
-const asSameSiteLax = (cookie: string) =>
-    /;\s*samesite=/i.test(cookie)
+const adaptCookieForProxy = (cookie: string, isPlainHttp: boolean) => {
+    let adjusted = /;\s*samesite=/i.test(cookie)
         ? cookie.replace(/;\s*samesite=\s*none/i, "; SameSite=Lax")
         : `${cookie}; SameSite=Lax`
+    if (isPlainHttp) {
+        adjusted = adjusted.replace(/;\s*secure\b/gi, "")
+    }
+    return adjusted
+}
 
 async function proxy(request: NextRequest, path: string[]) {
     const segment = path.join("/")
     if (!PROXIED.has(segment)) {
         return NextResponse.json({ message: "Not found" }, { status: 404 })
     }
-    if (!BACKEND_URL) {
+    const backendUrl = getBackendUrl()
+    if (!backendUrl) {
         return NextResponse.json({ message: "Backend URL is not configured" }, { status: 500 })
     }
 
@@ -60,7 +68,7 @@ async function proxy(request: NextRequest, path: string[]) {
 
     let upstream: Response
     try {
-        upstream = await fetch(`${BACKEND_URL}/auth/${segment}`, {
+        upstream = await fetch(`${backendUrl}/auth/${segment}`, {
             method: request.method,
             headers,
             body: request.method === "GET" ? undefined : await request.text(),
@@ -80,10 +88,13 @@ async function proxy(request: NextRequest, path: string[]) {
     const contentType = upstream.headers.get("content-type")
     if (contentType) response.headers.set("content-type", contentType)
 
+    const proto = request.headers.get("x-forwarded-proto") || request.nextUrl.protocol.replace(":", "")
+    const isPlainHttp = proto === "http"
+
     // getSetCookie, not get: rotation can emit more than one and get() would join them into a
     // single malformed header.
     for (const cookie of upstream.headers.getSetCookie()) {
-        response.headers.append("set-cookie", asSameSiteLax(cookie))
+        response.headers.append("set-cookie", adaptCookieForProxy(cookie, isPlainHttp))
     }
 
     return response

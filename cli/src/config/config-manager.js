@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { normalizeBackendUrl } from '../lib/url.js';
 
 class ConfigManager {
     constructor() {
@@ -20,6 +21,7 @@ class ConfigManager {
 
         this.memoryConfig = {
             ...localConfig,
+            ...(localConfig.backendUrl ? { backendUrl: normalizeBackendUrl(localConfig.backendUrl) } : {}),
             // `projectId` used to hold an *analysis* id — the platform had no Projects when
             // this key was named. It does now, and the two are different objects, so the
             // field is `analysisId`. Old config files keep working: their `projectId` is
@@ -32,7 +34,10 @@ class ConfigManager {
 
     async save(config) {
         await this.load();
-        this.memoryConfig = { ...this.memoryConfig, ...config };
+        const normalizedConfig = config.backendUrl
+            ? { ...config, backendUrl: normalizeBackendUrl(config.backendUrl) }
+            : config;
+        this.memoryConfig = { ...this.memoryConfig, ...normalizedConfig };
 
         // The token is resolved from the environment on every load and only persisted if
         // it was already in the file — writing an env-supplied token to disk would

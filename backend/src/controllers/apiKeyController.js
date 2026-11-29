@@ -1,10 +1,24 @@
-import { createApiKey, listApiKeys, revokeApiKey } from '../services/auth/apiKeyService.js';
+import { createApiKey, listApiKeys, revokeApiKey, API_KEY_SCOPES } from '../services/auth/apiKeyService.js';
 
 export const createKey = async (req, res, next) => {
     try {
-        const { name } = req.body;
-        if (!name) throw new Error("Key name required");
-        const key = await createApiKey(req.user.userId, name);
+        const { name, scopes, expiresInDays } = req.body;
+        if (!name || typeof name !== 'string' || !name.trim()) {
+            const error = new Error("Key name required");
+            error.statusCode = 400;
+            throw error;
+        }
+        if (scopes !== undefined) {
+            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => !API_KEY_SCOPES.includes(s))) {
+                const error = new Error(`Invalid scopes. Allowed scopes: ${API_KEY_SCOPES.join(', ')}`);
+                error.statusCode = 400;
+                throw error;
+            }
+        }
+        const ttlDays = typeof expiresInDays === 'number' && Number.isFinite(expiresInDays) && expiresInDays > 0
+            ? Math.min(Math.floor(expiresInDays), 3650)
+            : 365;
+        const key = await createApiKey(req.user.userId, name.trim(), ttlDays, scopes);
         res.status(201).json(key);
     } catch (error) {
         next(error);

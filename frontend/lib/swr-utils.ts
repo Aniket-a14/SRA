@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { extractErrorMessage } from "./api-response";
 
 /**
  * Build an SWR fetcher from the shared authenticated request function.
@@ -13,7 +14,7 @@ export const createAuthFetcher = (authFetch: (url: string, options?: RequestInit
         const res = await authFetch(url);
         if (!res.ok) {
             const errorData = await res.json().catch(() => ({}));
-            const error = new Error(errorData.message || 'An error occurred while fetching data.');
+            const error = new Error(extractErrorMessage(errorData, 'An error occurred while fetching data.'));
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (error as any).status = res.status;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any

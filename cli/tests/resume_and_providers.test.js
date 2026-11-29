@@ -1,4 +1,4 @@
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterAll } from '@jest/globals';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -52,6 +52,10 @@ describe('sra providers & sra resume commands', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         process.exitCode = undefined;
+    });
+
+    afterAll(() => {
+        process.exitCode = 0;
     });
 
     it('sra providers fetches keys + model quotas and emits structured JSON', async () => {

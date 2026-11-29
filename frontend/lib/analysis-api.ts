@@ -5,15 +5,31 @@ import { handleResponse } from "@/lib/api-response";
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
 type AuthFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-export async function generateDFD(token: string, data: { projectName: string; description: string; srsContent?: string }): Promise<DFDInput> {
-    const res = await fetch(`${BACKEND_URL}/analyze/generate-dfd`, {
+export async function generateDFD(
+    token: string,
+    data: {
+        projectName: string;
+        description: string;
+        srsContent?: string;
+        settings?: { modelProvider?: string; modelName?: string };
+    },
+    authFetch: AuthFetch = fetch
+): Promise<DFDInput> {
+    const safeProjectName = (data.projectName || "Specification").trim().slice(0, 200) || "Specification";
+    const rawDesc = (data.description || data.srsContent || safeProjectName).trim();
+    const safeDescription = (rawDesc || safeProjectName).slice(0, 10000);
+    const res = await authFetch(`${BACKEND_URL}/analyze/generate-dfd`, {
         method: "POST",
         credentials: "include",
         headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify(data)
+        body: JSON.stringify({
+            ...data,
+            projectName: safeProjectName,
+            description: safeDescription,
+        })
     });
     await handleResponse(res);
     const json = await res.json();

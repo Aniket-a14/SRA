@@ -25,7 +25,7 @@ export async function invalidateAnalysisList(userId) {
 
 /** Compare the snapshot with the live row so a late delivery cannot fail a newer run. */
 export async function failInterruptedJob(row, message) {
-    const metadata = row.metadata || {};
+    const { checkpointStage: _clearedStage, ...metadata } = row.metadata || {};
     const resultQuality = row.resultQuality === 'PARTIAL' ? 'PARTIAL' : 'NONE';
     // Even before the first checkpoint, a failed dispatch can retry the same record.
     const resumable = true;

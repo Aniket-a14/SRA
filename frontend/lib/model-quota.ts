@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
 import type { AiProviderEnum } from "@/lib/models"
 
 /**
@@ -75,13 +76,14 @@ export function describeQuota(q: ModelQuota | undefined): string | null {
 /** Fetch quota for the signed-in user. `refresh` re-reads after a run finishes or fails. */
 export function useModelQuota() {
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
     const [quota, setQuota] = useState<Record<string, ModelQuota>>({})
     const [isLoading, setIsLoading] = useState(true)
 
     const refresh = useCallback(async () => {
         if (!token) return
         try {
-            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/model-quota`, {
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/model-quota`, {
                 headers: { Authorization: `Bearer ${token}` },
             })
             if (!res.ok) return
@@ -93,7 +95,7 @@ export function useModelQuota() {
         } finally {
             setIsLoading(false)
         }
-    }, [token])
+    }, [token, authFetch])
 
     // Deferred to a microtask rather than called straight from the effect body: this file's
     // sibling screens use the same pattern, and it keeps the state update out of the render

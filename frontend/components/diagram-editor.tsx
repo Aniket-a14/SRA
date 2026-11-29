@@ -7,6 +7,9 @@ import { MermaidRenderer } from "@/components/mermaid-renderer"
 import { Edit2, Save, ExternalLink, Loader2, Sparkles, AlertTriangle } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
+import { resolveDefaultProviderSettings } from "@/lib/default-provider"
+import { extractErrorMessage } from "@/lib/api-response"
 import { throttle } from "@/lib/utils"
 import {
     Sheet,
@@ -33,6 +36,7 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
     const [isRepairing, setIsRepairing] = useState(false)
     const [failedCodes, setFailedCodes] = useState<Set<string>>(new Set())
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
 
     // Sync if prop changes externally
     useEffect(() => {
@@ -79,7 +83,8 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
 
         setIsRepairing(true)
         try {
-            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/repair-diagram`, {
+            const settings = await resolveDefaultProviderSettings(authFetch)
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/repair-diagram`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -88,11 +93,15 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
                 body: JSON.stringify({
                     code: code,
                     error: lastError,
-                    syntaxExplanation: syntaxExplanation
+                    syntaxExplanation: syntaxExplanation,
+                    ...(settings ? { settings } : {})
                 })
             })
 
-            if (!res.ok) throw new Error("Repair failed")
+            if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}))
+                throw new Error(extractErrorMessage(errBody, "Repair failed"))
+            }
 
             const json = await res.json()
             // repairDiagram responds with successResponse(res, { code }) → { data: { code } }.
@@ -127,7 +136,7 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
         } finally {
             setIsRepairing(false)
         }
-    }, 3000), [code, lastError, token, onSave, syntaxExplanation])
+    }, 3000), [code, lastError, token, authFetch, onSave, syntaxExplanation])
 
     const [repairAttempts, setRepairAttempts] = useState(0)
 

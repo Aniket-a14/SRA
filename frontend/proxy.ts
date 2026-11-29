@@ -29,12 +29,30 @@ import { NextRequest, NextResponse } from "next/server";
  */
 const isProd = process.env.NODE_ENV === "production";
 
+function resolveBackendOrigin(): string | null {
+    const raw = (process.env.NEXT_PUBLIC_BACKEND_URL || "").trim();
+    if (!raw) return isProd ? "https://sra-backend-six.vercel.app" : null;
+    try {
+        return new URL(raw).origin;
+    } catch {
+        return null;
+    }
+}
+
 export function proxy(request: NextRequest) {
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+    const backendOrigin = resolveBackendOrigin();
+    const isHttpsRequest = request.nextUrl.protocol === "https:"
+        || request.headers.get("x-forwarded-proto") === "https";
+    const backendIsHttp = Boolean(backendOrigin?.startsWith("http://"));
 
     // 'unsafe-eval' is required by Next's dev-mode Fast Refresh; production never needs it.
     const devOnlyScript = isProd ? "" : " 'unsafe-eval'";
-    const devOnlyConnect = isProd ? "" : " http://localhost:*";
+    const devOnlyConnect = isProd ? "" : " http://localhost:* http://127.0.0.1:*";
+    const connectBackend = backendOrigin ? ` ${backendOrigin}` : "";
+    const upgradeDirective = (isProd && !backendIsHttp && (isHttpsRequest || !backendOrigin))
+        ? ["upgrade-insecure-requests"]
+        : [];
 
     const csp = [
         `default-src 'self'`,
@@ -42,13 +60,13 @@ export function proxy(request: NextRequest) {
         `style-src 'self' 'unsafe-inline'`,
         `img-src 'self' data: https:`,
         `font-src 'self'`,
-        `connect-src 'self' https://generativelanguage.googleapis.com https://sra-backend-six.vercel.app https://vercel.live https://*.vercel.live${devOnlyConnect}`,
+        `connect-src 'self' https://generativelanguage.googleapis.com${connectBackend} https://vercel.live https://*.vercel.live${devOnlyConnect}`,
         `frame-src 'self' https://vercel.live https://*.vercel.live`,
         `frame-ancestors 'none'`,
         `base-uri 'self'`,
         `form-action 'self' https://www.overleaf.com`,
         `object-src 'none'`,
-        `upgrade-insecure-requests`,
+        ...upgradeDirective,
     ].join("; ");
 
     // The nonce goes back on the *request* headers so the App Router can read it during
@@ -62,7 +80,7 @@ export function proxy(request: NextRequest) {
     return response;
 }
 
-export const proxyConfig = {
+export const config = {
     matcher: [
         /*
          * Everything except static assets and prefetches. Static files are served straight

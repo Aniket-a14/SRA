@@ -98,6 +98,7 @@ export const sanitizePromptSettings = (settings = {}) => {
 
     if ('projectName' in sanitized) sanitized.projectName = sanitizePromptLabel(sanitized.projectName);
     if ('formatName' in sanitized) sanitized.formatName = sanitizePromptLabel(sanitized.formatName);
+    if ('profile' in sanitized) sanitized.profile = sanitizePromptLabel(sanitized.profile);
     if ('ragContext' in sanitized) sanitized.ragContext = sanitizePromptBlock(sanitized.ragContext);
     if ('systemPromptExtension' in sanitized) {
         sanitized.systemPromptExtension = sanitizePromptBlock(sanitized.systemPromptExtension);

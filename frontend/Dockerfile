@@ -18,6 +18,8 @@ RUN pnpm install --filter frontend... --filter .
 
 # Stage 2: Build
 FROM base AS build
+ARG NEXT_PUBLIC_BACKEND_URL=http://localhost:8080
+ENV NEXT_PUBLIC_BACKEND_URL=$NEXT_PUBLIC_BACKEND_URL
 COPY --from=deps /app ./
 COPY . .
 RUN mkdir -p frontend/public
@@ -37,7 +39,7 @@ RUN addgroup -g 1001 -S nodejs && \
 COPY --from=build /app/frontend/public ./public
 COPY --from=build --chown=nextjs:nodejs /app/frontend/.next/standalone/frontend ./
 COPY --from=build --chown=nextjs:nodejs /app/frontend/.next/standalone/node_modules ./node_modules
-COPY --from=build --chown=nextjs:nodejs /app/frontend/.next/static ./frontend/.next/static
+COPY --from=build --chown=nextjs:nodejs /app/frontend/.next/static ./.next/static
 
 USER nextjs
 

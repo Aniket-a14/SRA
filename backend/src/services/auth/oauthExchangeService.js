@@ -4,26 +4,64 @@ import logger from '../../config/logger.js';
 
 const EXCHANGE_TTL_SECONDS = 60;
 const KEY_PREFIX = 'oauth_exchange:';
+const SEALED_PREFIX = 'sealed.';
 
-// Fallback store used only when Redis isn't configured (e.g. local dev without REDIS_URL).
-// Not safe across multiple backend replicas: a code created on instance A would be
-// unconsumable on instance B, breaking every OAuth login. Production always has Redis
-// configured (already required for rate limiting) — if it's missing there, that's a
-// misconfiguration to fail loudly on, not a fallback to silently degrade into.
+// Fallback stores when Redis isn't configured:
+// - Non-production: single-process Map keyed by random nonce.
+// - Production without REDIS_URL: AES-256-GCM sealed short-TTL exchange token (valid 60s)
+//   paired with per-instance spent-jti tracking so OAuth works even in multi-instance
+//   serverless deployments that omit Redis.
 const memoryStore = new Map();
-const isProd = process.env.NODE_ENV === 'production';
+const spentJtis = new Map();
 
 const buildKey = (code) => `${KEY_PREFIX}${code}`;
 
-const requireRedisInProd = () => {
-    if (isProd) {
-        throw new Error('[OAuth Exchange] Redis is required in production — REDIS_URL is not configured');
+const deriveSealingKey = () => {
+    const secret = process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || process.env.COOKIE_SECRET;
+    if (!secret) {
+        throw new Error('[OAuth Exchange] ENCRYPTION_KEY or JWT_SECRET is required when REDIS_URL is not configured');
+    }
+    return crypto.createHash('sha256').update(`oauth-exchange:${secret}`).digest();
+};
+
+const sealPayload = (payload) => {
+    const key = deriveSealingKey();
+    const iv = crypto.randomBytes(12);
+    const jti = crypto.randomBytes(16).toString('hex');
+    const exp = Date.now() + EXCHANGE_TTL_SECONDS * 1000;
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const plaintext = Buffer.from(JSON.stringify({ jti, exp, payload }), 'utf8');
+    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    return `${SEALED_PREFIX}${Buffer.concat([iv, authTag, encrypted]).toString('base64url')}`;
+};
+
+const unsealPayload = (code) => {
+    try {
+        const raw = Buffer.from(code.slice(SEALED_PREFIX.length), 'base64url');
+        if (raw.length < 28) return null;
+        const iv = raw.subarray(0, 12);
+        const authTag = raw.subarray(12, 28);
+        const ciphertext = raw.subarray(28);
+        const key = deriveSealingKey();
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+        decipher.setAuthTag(authTag);
+        const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+        const parsed = JSON.parse(decrypted);
+        if (!parsed?.jti || !parsed?.exp || Date.now() > parsed.exp) return null;
+        if (spentJtis.has(parsed.jti)) return null;
+        spentJtis.set(parsed.jti, parsed.exp);
+        const timer = setTimeout(() => spentJtis.delete(parsed.jti), Math.max(0, parsed.exp - Date.now()));
+        timer.unref?.();
+        return parsed.payload ?? null;
+    } catch {
+        return null;
     }
 };
 
 /**
- * Stores a payload (JWT + refresh token) behind a short-lived, single-use random code,
- * so OAuth callbacks can redirect with an opaque nonce instead of live tokens in the URL.
+ * Stores a payload (JWT + refresh token) behind a short-lived, single-use code,
+ * so OAuth callbacks can redirect with an opaque token instead of live tokens in the URL.
  */
 export const createExchangeCode = async (payload) => {
     const code = crypto.randomBytes(32).toString('hex');
@@ -33,14 +71,18 @@ export const createExchangeCode = async (payload) => {
 
     if (redis) {
         await redis.set(key, serialized, 'EX', EXCHANGE_TTL_SECONDS);
-    } else {
-        requireRedisInProd();
-        logger.warn('[OAuth Exchange] Redis unavailable — using in-process fallback store (single-instance only)');
-        memoryStore.set(key, serialized);
-        const timer = setTimeout(() => memoryStore.delete(key), EXCHANGE_TTL_SECONDS * 1000);
-        timer.unref?.();
+        return code;
     }
 
+    if (process.env.NODE_ENV === 'production') {
+        logger.warn('[OAuth Exchange] REDIS_URL unavailable in production — issuing short-TTL sealed exchange code');
+        return sealPayload(payload);
+    }
+
+    logger.warn('[OAuth Exchange] Redis unavailable — using in-process fallback store (single-instance only)');
+    memoryStore.set(key, serialized);
+    const timer = setTimeout(() => memoryStore.delete(key), EXCHANGE_TTL_SECONDS * 1000);
+    timer.unref?.();
     return code;
 };
 
@@ -50,6 +92,10 @@ export const createExchangeCode = async (payload) => {
  */
 export const consumeExchangeCode = async (code) => {
     if (!code) return null;
+    if (code.startsWith(SEALED_PREFIX)) {
+        return unsealPayload(code);
+    }
+
     const key = buildKey(code);
     const redis = getRedisClient();
 
@@ -60,7 +106,6 @@ export const consumeExchangeCode = async (code) => {
         return JSON.parse(value);
     }
 
-    requireRedisInProd();
     const value = memoryStore.get(key);
     if (!value) return null;
     memoryStore.delete(key);

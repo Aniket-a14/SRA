@@ -1,5 +1,6 @@
 import type { AnalysisResult } from "@/types/analysis";
 import { getFormatSpec, resolveFormatId } from "@/lib/formats";
+import { extractErrorMessage } from "../api-response";
 import { captureDiagrams } from "./capture";
 import { exportSrsToLatex, type DiagramBoxDimensions } from "./latex-export";
 
@@ -137,7 +138,7 @@ export async function exportSrsToPdf(
         let message = `PDF compilation failed (HTTP ${res.status})`;
         try {
             const errJson = await res.json();
-            if (errJson?.message) message = errJson.message;
+            message = extractErrorMessage(errJson, message);
         } catch {
             // Non-JSON error body; keep status message.
         }

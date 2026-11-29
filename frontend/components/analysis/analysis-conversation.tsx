@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
+import { extractErrorMessage } from "@/lib/api-response"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -34,6 +36,7 @@ interface ChatMessage {
  */
 function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: string) => void) {
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
     const [messages, setMessages] = useState<ChatMessage[]>([])
     const [input, setInput] = useState("")
     const [isLoading, setIsLoading] = useState(false)
@@ -43,7 +46,7 @@ function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: s
     const loadHistory = useCallback(async () => {
         if (!token || !analysisId) return
         try {
-            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}/chat`, {
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}/chat`, {
                 headers: { Authorization: `Bearer ${token}` }
             })
             if (res.ok) {
@@ -56,7 +59,7 @@ function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: s
         } catch (e) {
             console.error("Failed to load chat history", e)
         }
-    }, [token, analysisId])
+    }, [token, analysisId, authFetch])
 
     useEffect(() => {
         if (!token || !analysisId) return
@@ -76,7 +79,7 @@ function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: s
             })
 
         return () => { cancelled = true }
-    }, [token, analysisId])
+    }, [token, analysisId, authFetch])
 
     // Reconcile conversation state when tab comes back into focus / visible
     useEffect(() => {
@@ -103,7 +106,7 @@ function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: s
         abortControllerRef.current = controller
 
         try {
-            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}/chat/stream`, {
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}/chat/stream`, {
                 method: "POST",
                 credentials: "include",
                 headers: {
@@ -116,7 +119,7 @@ function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: s
 
             if (!res.ok) {
                 const json = await res.json().catch(() => ({}))
-                throw new Error(json.error || "Failed to send message")
+                throw new Error(extractErrorMessage(json, "Failed to send message"))
             }
 
             let newAnalysisId: string | null = null
@@ -145,7 +148,10 @@ function useChatSession(analysisId: string, onAnalysisUpdate?: (newAnalysisId: s
                 // User clicked Stop — keep whatever streamed so far, no error toast.
             } else {
                 console.error(e)
-                toast.error("Network issue or stream disconnected. Re-syncing conversation...")
+                const msg = e instanceof Error && e.message
+                    ? e.message
+                    : "Network issue or stream disconnected. Re-syncing conversation..."
+                toast.error(msg)
                 // Instead of wiping the message, fetch the authoritative state from the server
                 await loadHistory()
             }

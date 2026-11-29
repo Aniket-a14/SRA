@@ -29,11 +29,14 @@ export async function readSSEStream(
             const dataLine = rawEvent.split("\n").find(line => line.startsWith("data: "));
             if (!dataLine) continue; // heartbeat comment lines, etc.
 
+            let parsed: unknown;
             try {
-                onEvent(JSON.parse(dataLine.slice("data: ".length)));
+                parsed = JSON.parse(dataLine.slice("data: ".length));
             } catch {
-                // malformed chunk — ignore, connection stays open for the next event
+                // malformed JSON chunk — ignore, connection stays open for the next event
+                continue;
             }
+            onEvent(parsed);
         }
     }
 }

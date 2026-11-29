@@ -145,8 +145,8 @@ export const AppendicesTab = memo(function AppendicesTab({
                   <ErrorBoundary name="Data Flow Diagram">
                     <DFDDiagramSection
                         data={appendices?.analysisModels?.dataFlowDiagram}
-                        projectTitle={projectTitle || ""}
-                        description={productScope || ""}
+                        projectTitle={(projectTitle || "Specification").slice(0, 200)}
+                        description={(productScope || projectTitle || "System requirements").slice(0, 10000)}
                         srsContent={srsContent}
                         onUpdate={async (newDfdInput) => {
                             const newDFD = {

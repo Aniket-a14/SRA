@@ -1,7 +1,7 @@
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
-import { readSpec, SPEC_FILE } from '../lib/spec.js';
+import { readSpec, writeSpec, SPEC_FILE } from '../lib/spec.js';
 import { buildTraceability } from '../lib/traceability.js';
 
 const reqText = (r) => (typeof r === 'string' ? r : String(r?.description || '')).trim();
@@ -183,8 +183,10 @@ export async function push(options = {}) {
 
     logger.updateSpinner(`Pushing ${(spec.features || []).length} requirement group(s)...`);
 
+    let updated;
     try {
-        await api.put(`/api/analyze/${analysisId}`, payload);
+        const response = await api.put(`/api/analyze/${analysisId}`, payload);
+        updated = response?.data || response;
     } catch (error) {
         logger.stopSpinner(false, 'Push failed');
         logger.error('The platform rejected the update', describeError(error));
@@ -192,8 +194,19 @@ export async function push(options = {}) {
         return;
     }
 
+    if (updated?.id && updated.id !== analysisId) {
+        if (typeof configManager.save === 'function') {
+            await configManager.save({ analysisId: updated.id });
+        }
+        spec.analysisId = updated.id;
+        if (updated.version) spec.version = updated.version;
+        await writeSpec(spec);
+    }
+
     const sections = [...bySection.keys()];
-    logger.stopSpinner(true, 'Verification results pushed.');
+    logger.stopSpinner(true, updated?.id && updated.id !== analysisId
+        ? `Verification results pushed as v${updated.version || spec.version || 'new'} (${updated.id}).`
+        : 'Verification results pushed.');
 
     if (sections.length > 0) {
         logger.info(`Updated section(s): ${sections.join(', ')}`);

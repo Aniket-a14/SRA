@@ -4,6 +4,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
 import { authEndpoint, startOAuth, type OAuthProvider } from "@/lib/auth-endpoints"
+import { extractErrorMessage } from "@/lib/api-response"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -34,7 +35,7 @@ export default function SignupPage() {
             const data = await res.json()
 
             if (!res.ok) {
-                throw new Error(data.error || "Signup failed")
+                throw new Error(extractErrorMessage(data, "Signup failed"))
             }
 
             login(data.token, data.user)
@@ -107,7 +108,7 @@ export default function SignupPage() {
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                                 required
-                                minLength={6}
+                                minLength={8}
                             />
                         </div>
                         <Button

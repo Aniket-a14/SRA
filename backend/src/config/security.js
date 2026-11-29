@@ -3,10 +3,19 @@
  * Generates Content Security Policy (CSP) headers based on environment
  */
 
-export const getCSP = (_isDev = false) => {
-    const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
-        ? process.env.ALLOWED_ORIGINS.split(',')
-        : ["'self'", "http://localhost:*", "https://*.vercel.app"];
+export const getCSP = (isDev = false) => {
+    const frontendUrl = (process.env.FRONTEND_URL || (isDev ? 'http://localhost:3001' : '')).trim().replace(/\/$/, '');
+    const parsedOrigins = process.env.ALLOWED_ORIGINS
+        ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+        : (isDev ? ["http://localhost:*", "https://*.vercel.app"] : ["https://*.vercel.app"]);
+
+    const connectSources = [...new Set([
+        "'self'",
+        "https://generativelanguage.googleapis.com",
+        ...(frontendUrl ? [frontendUrl] : []),
+        ...(isDev ? ["http://localhost:*"] : []),
+        ...parsedOrigins,
+    ])];
 
     return {
         directives: {
@@ -35,11 +44,7 @@ export const getCSP = (_isDev = false) => {
                 "https://*.googleusercontent.com", // Auth images
                 "https://avatars.githubusercontent.com" // GitHub images
             ],
-            connectSrc: [
-                "'self'",
-                "https://generativelanguage.googleapis.com",
-                ...ALLOWED_ORIGINS // Dynamic Allowlist
-            ],
+            connectSrc: connectSources,
             frameSrc: ["'self'", "https://vercel.live"],
             frameAncestors: ["'none'"],
         }

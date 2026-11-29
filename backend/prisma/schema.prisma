@@ -180,7 +180,7 @@ model Account {
   providerAccountId String
   access_token      String?
   refresh_token     String?
-  user              User    @relation(fields: [userId], references: [id])
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
   @@index([userId])

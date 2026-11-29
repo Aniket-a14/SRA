@@ -486,9 +486,10 @@ export function DocumentCanvas({
 
             {/* DFD Generator Dialog */}
             <DFDGenerationDialog
-                projectName={analysis.projectTitle || analysis.title || "Specification"}
-                description={analysis.inputText || ""}
+                projectName={(analysis.projectTitle || analysis.title || "Specification").slice(0, 200)}
+                description={(analysis.inputText || analysis.projectTitle || analysis.title || "System requirements").slice(0, 10000)}
                 srsContent={JSON.stringify(analysis.resultJson)}
+                settings={analysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
                 open={isDfdOpen}
                 onOpenChange={setIsDfdOpen}
                 trigger={null}

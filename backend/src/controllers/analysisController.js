@@ -1,4 +1,5 @@
 import { getUserAnalyses, getAnalysisById, getAnalysisHistory, deleteAnalysis as deleteAnalysisService, createDraftAnalysis } from '../services/analysisService.js';
+import { invalidateAnalysisList } from '../services/analysisJobState.js';
 import { processChat, processChatStream } from '../services/chatService.js';
 import { addAnalysisJob, getJobStatus, resumeAnalysisJob } from '../services/queueService.js';
 import { surgicalRefine } from '../services/surgicalRefineService.js';
@@ -147,13 +148,6 @@ export const checkJobStatus = async (req, res, next) => {
     try {
         const { id } = req.params;
         const status = await getJobStatus(id, req.user.userId);
-
-        if (!status) {
-            const error = new Error('Job not found');
-            error.statusCode = 404;
-            throw error;
-        }
-
         return successResponse(res, status);
     } catch (error) {
         next(error);
@@ -163,7 +157,10 @@ export const checkJobStatus = async (req, res, next) => {
 export const getHistory = async (req, res, next) => {
     try {
         const history = await getUserAnalyses(req.user.userId);
-        return successResponse(res, history);
+        const projectId = typeof req.query?.projectId === 'string' && req.query.projectId.trim()
+            ? req.query.projectId.trim()
+            : null;
+        return successResponse(res, projectId ? history.filter((item) => item.projectId === projectId) : history);
     } catch (error) {
         next(error);
     }
@@ -320,6 +317,7 @@ export const updateAnalysis = async (req, res, next) => {
                         : currentAnalysis.resultJson
                 }
             });
+            await invalidateAnalysisList(req.user.userId);
             return successResponse(res, {
                 ...updated.resultJson,
                 id: updated.id,
@@ -396,6 +394,7 @@ export const updateAnalysis = async (req, res, next) => {
                 metadata: newMetadata
             }));
         });
+        await invalidateAnalysisList(req.user.userId);
 
         return successResponse(res, {
             ...newAnalysis.resultJson,
@@ -885,7 +884,11 @@ export const repairDiagram = async (req, res, _next) => {
         // Raw provider error text isn't logged — see the note in chatStream's catch.
         const sanitized = sanitizeError(error, { providerHint: req.body?.settings?.modelProvider });
         logger.error({ msg: '[repairDiagram] Failed', code: sanitized.code, statusCode: sanitized.statusCode });
-        return res.status(sanitized.statusCode).json({ success: false, error: sanitized.message });
+        return res.status(sanitized.statusCode).json({
+            success: false,
+            message: sanitized.message,
+            error: sanitized.message
+        });
     }
 };
 

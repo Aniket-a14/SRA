@@ -8,6 +8,8 @@ import { motion, AnimatePresence } from "framer-motion"
 import { toast } from "sonner"
 import { generateDFD } from "@/lib/analysis-api"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
+import { resolveDefaultProviderSettings, type ProviderModelSettings } from "@/lib/default-provider"
 // import DFDViewer, { DFDInput } from "@/components/DFDViewer" // STATIC
 import dynamic from 'next/dynamic'
 import { DFDInput } from "@/components/DFDViewer" // Type only
@@ -24,11 +26,13 @@ interface DFDDiagramSectionProps {
     projectTitle: string
     description: string
     srsContent?: string
+    settings?: ProviderModelSettings
     onUpdate?: (newData: DFDInput) => void
 }
 
-export function DFDDiagramSection({ data, projectTitle, description, srsContent, onUpdate }: DFDDiagramSectionProps) {
+export function DFDDiagramSection({ data, projectTitle, description, srsContent, settings, onUpdate }: DFDDiagramSectionProps) {
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
     const [isLoading, setIsLoading] = useState(false)
     const [localData, setLocalData] = useState<DFDInput | null>(null)
     const [loadingPhase, setLoadingPhase] = useState(0)
@@ -59,11 +63,13 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
         }, 2500)
 
         try {
+            const resolvedSettings = await resolveDefaultProviderSettings(authFetch, settings)
             const result = await generateDFD(token, {
                 projectName: projectTitle,
                 description,
-                srsContent
-            })
+                srsContent,
+                ...(resolvedSettings ? { settings: resolvedSettings } : {}),
+            }, authFetch)
 
             // Optimistic Update
             setLocalData(result);

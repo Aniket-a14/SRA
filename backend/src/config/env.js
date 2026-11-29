@@ -3,9 +3,6 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const isProd = process.env.NODE_ENV === 'production';
-const usesRealQueue = isProd && process.env.MOCK_QSTASH !== 'true';
-
 /**
  * Environment schema. Split into three tiers:
  *  - Always required: the app cannot start or stay secure without these.
@@ -32,8 +29,9 @@ const envSchema = z.object({
 
     // The one and only platform-held provider credential, and it funds embeddings alone.
     // Every generation-side call runs on the requesting user's own key (see
-    // providerKeyService). There are deliberately no platform OpenAI/Anthropic/xAI keys.
-    GEMINI_API_KEY: z.string().min(1, 'GEMINI_API_KEY is required (embeddings)'),
+    // providerKeyService). Kept optional at boot so pure BYOK / non-Gemini deployments
+    // and health checks still start cleanly; embeddings degrade gracefully if omitted.
+    GEMINI_API_KEY: z.string().min(1).optional(),
 
     // Auth / crypto — all master secrets that MUST be present and non-trivial
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters for HS256 signing'),
@@ -41,8 +39,8 @@ const envSchema = z.object({
     ENCRYPTION_KEY: z.string().min(16, 'ENCRYPTION_KEY must be at least 16 characters (master secret for BYOK provider-key encryption)'),
     ENCRYPTION_SALT: z.string().min(1, 'ENCRYPTION_SALT is required'),
 
-    // Queue / worker (Upstash QStash)
-    QSTASH_TOKEN: z.string().min(1, 'QSTASH_TOKEN is required'),
+    // Queue / worker (Upstash QStash — enforced in production when MOCK_QSTASH !== 'true')
+    QSTASH_TOKEN: z.string().min(1).optional(),
     QSTASH_CURRENT_SIGNING_KEY: z.string().optional(),
     QSTASH_NEXT_SIGNING_KEY: z.string().optional(),
     // Declared because the QStash SDK reads them whether we mention them or not, and between
@@ -63,7 +61,7 @@ const envSchema = z.object({
     GITHUB_CALLBACK_URL: z.string().optional(),
 
     // Backups (only exercised by the backup CLI/service)
-    BACKUP_ENCRYPTION_SALT: z.string().min(1, 'BACKUP_ENCRYPTION_SALT is required'),
+    BACKUP_ENCRYPTION_SALT: z.string().min(1).optional(),
     BACKUP_ENCRYPTION_KEY: z.string().optional(),
 
     // Optional tuning / flags
@@ -90,9 +88,12 @@ const envSchema = z.object({
  */
 const checkConditional = (env) => {
     const errors = [];
+    const prod = env.NODE_ENV === 'production';
+    const realQueue = prod && env.MOCK_QSTASH !== 'true';
 
-    if (usesRealQueue) {
+    if (realQueue) {
         if (!env.BACKEND_URL) errors.push('BACKEND_URL is required in production (QStash callback + signature URL)');
+        if (!env.QSTASH_TOKEN) errors.push('QSTASH_TOKEN is required in production when MOCK_QSTASH !== true');
         if (!env.QSTASH_CURRENT_SIGNING_KEY) errors.push('QSTASH_CURRENT_SIGNING_KEY is required in production (worker signature verification)');
         if (!env.QSTASH_NEXT_SIGNING_KEY) errors.push('QSTASH_NEXT_SIGNING_KEY is required in production (worker signature key rotation)');
 
@@ -120,7 +121,7 @@ const checkConditional = (env) => {
     return errors;
 };
 
-export const validateEnv = () => {
+export const validateEnv = ({ exitOnFailure = true } = {}) => {
     let env;
     try {
         env = envSchema.parse(process.env);
@@ -133,19 +134,27 @@ export const validateEnv = () => {
         } else {
             console.error('❌ Failed to parse environment variables:', error);
         }
-        process.exit(1);
+        if (exitOnFailure) process.exit(1);
+        throw error;
     }
 
     const conditionalErrors = checkConditional(env);
     if (conditionalErrors.length > 0) {
         console.error('❌ Environment misconfiguration:');
         conditionalErrors.forEach((msg) => console.error(`   - ${msg}`));
-        process.exit(1);
+        if (exitOnFailure) process.exit(1);
+        throw new Error(conditionalErrors.join('; '));
     }
 
     // Non-fatal warnings — the app runs, but degraded.
+    if (!env.GEMINI_API_KEY && env.MOCK_AI !== 'true') {
+        console.warn('⚠️  GEMINI_API_KEY not set — vector embeddings and RAG reuse are disabled (BYOK generation remains active).');
+    }
     if (!env.REDIS_URL) {
         console.warn('⚠️  REDIS_URL not set — rate limiting and analyses caching fall back to in-memory (not shared across replicas).');
+    }
+    if (env.NODE_ENV === 'production' && !env.FRONTEND_URL) {
+        console.warn('⚠️  FRONTEND_URL not set in production — OAuth redirects and default CORS fall back to http://localhost:3001.');
     }
 
     return env;

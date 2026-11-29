@@ -56,6 +56,10 @@ export const processJob = async (req, res, next) => {
             log.info({ msg: "Worker finished job", projectId });
             return res.status(200).json({ success: true, result });
         } catch (error) {
+            if (error?.alreadyPersistedFailure) {
+                log.warn({ msg: "Worker stopped after persisting terminal failure", analysisId });
+                return res.status(200).json({ success: true, failed: true });
+            }
             if (!error?.paused) throw error;
 
             // Out of time with work left. The checkpoint is already durable, so hand the

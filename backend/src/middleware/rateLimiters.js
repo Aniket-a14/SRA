@@ -68,4 +68,8 @@ export const apiLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     store: createStore('rl:api:'), // Unique store with prefix
+    message: {
+        error: "Too many requests, please try again later.",
+        message: "Too many requests, please try again later.",
+    },
 });

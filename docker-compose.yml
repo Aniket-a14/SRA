@@ -1,4 +1,14 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: sra-redis
+    restart: always
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
   nginx:
     image: nginx:alpine
     container_name: sra-nginx
@@ -28,6 +38,10 @@ services:
       # who has actually put TLS in front of this stack.
       - NODE_ENV=${NODE_ENV:-development}
       - AI_NAME=SRA
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+    depends_on:
+      redis:
+        condition: service_healthy
     deploy:
       replicas: 2 # Simulate Load Balancing with 2 instances
       resources:
@@ -45,6 +59,8 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_BACKEND_URL: ${NEXT_PUBLIC_BACKEND_URL:-http://localhost:8080}
     container_name: sra-frontend
     restart: always
     env_file:
@@ -53,8 +69,9 @@ services:
       - "3001:3001"
     environment:
       - NODE_ENV=${NODE_ENV:-development}
-      # Update to point to Nginx Load Balancer!
-      - NEXT_PUBLIC_BACKEND_URL=http://localhost:8080
+      # Browser requests go to the Nginx host port; SSR BFF proxy calls Nginx inside Compose.
+      - NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL:-http://localhost:8080}
+      - INTERNAL_BACKEND_URL=http://nginx:80
     deploy:
       resources:
         limits:
@@ -62,6 +79,8 @@ services:
     logging:
       driver: "json-file"
     depends_on:
+      nginx:
+        condition: service_started
       backend:
         condition: service_healthy
     healthcheck:
@@ -83,4 +102,6 @@ services:
       - ./workspace:/app/workspace
     environment:
       - SRA_API_KEY=${SRA_API_KEY}
+      - SRA_BACKEND_URL=${SRA_BACKEND_URL:-http://nginx:80}
+      - SRA_TRUSTED_HOSTS=${SRA_TRUSTED_HOSTS:-nginx,localhost,127.0.0.1}
     profiles: [ "tools" ] # Prevent it from starting by default during up

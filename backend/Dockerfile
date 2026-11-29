@@ -13,7 +13,6 @@ FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Copy workspace package files
 COPY backend/package.json ./backend/
-COPY cli/package.json ./cli/
 # Copy Prisma schema for generation
 COPY backend/prisma ./backend/prisma/
 COPY backend/prisma.config.js ./backend/
@@ -29,7 +28,7 @@ RUN pnpm --filter backend run prisma:generate
 
 # Stage 3: Runner
 FROM node:24.22.1-alpine AS runner
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl gcompat
 WORKDIR /app
 
 ENV NODE_ENV=production
