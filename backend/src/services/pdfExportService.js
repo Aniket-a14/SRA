@@ -11,8 +11,43 @@ const SAFE_ASSET_PATH_RE = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:png|jpe?g)
 const DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/;
 const TEX_HEX_ESCAPE_RE = /\^\^[0-9a-f]{2}/i;
 const FORBIDDEN_TEX_PRIMITIVE_RE = /\\(?:input|include|InputIfFileExists|verbatiminput|VerbatimInput|lstinputlisting|openin|openout|read|readline|immediate|write|newwrite|newread|special|directlua|latelua|luaexec|luadirect|catcode|csname|endcsname|scantokens)\b/i;
-const FORBIDDEN_PACKAGE_RE = /\\usepackage(?:\s*\[[^\]]*\])?\s*\{[^}]*\b(?:verbatim|catchfile|luacode|luatex|shellesc|write18|import|currfile)\b[^}]*\}/i;
-const INCLUDEGRAPHICS_RE = /\\includegraphics(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}/g;
+const FORBIDDEN_PACKAGES = new Set(['verbatim', 'catchfile', 'luacode', 'luatex', 'shellesc', 'write18', 'import', 'currfile']);
+
+/**
+ * Extract the brace argument following `\command[...]` using strict linear-time indexing
+ * (zero backtracking regexes) to avoid ReDoS on malformed LaTeX inputs.
+ */
+function extractBraceArgsAfterCommand(tex, commandName) {
+    const args = [];
+    const cmdLen = commandName.length;
+    let idx = 0;
+
+    while ((idx = tex.indexOf(commandName, idx)) !== -1) {
+        let pos = idx + cmdLen;
+        const nextChar = tex[pos];
+        // Ensure whole command name match (e.g. don't match \usepackagefoo)
+        if (nextChar && /[a-zA-Z]/.test(nextChar)) {
+            idx = pos;
+            continue;
+        }
+        while (pos < tex.length && (tex[pos] === ' ' || tex[pos] === '\t' || tex[pos] === '\n' || tex[pos] === '\r')) pos++;
+        if (tex[pos] === '[') {
+            const closeBracket = tex.indexOf(']', pos + 1);
+            if (closeBracket === -1) break;
+            pos = closeBracket + 1;
+            while (pos < tex.length && (tex[pos] === ' ' || tex[pos] === '\t' || tex[pos] === '\n' || tex[pos] === '\r')) pos++;
+        }
+        if (tex[pos] === '{') {
+            const closeBrace = tex.indexOf('}', pos + 1);
+            if (closeBrace === -1) break;
+            args.push(tex.slice(pos + 1, closeBrace));
+            idx = closeBrace + 1;
+        } else {
+            idx = pos;
+        }
+    }
+    return args;
+}
 
 /**
  * Strip `data:image/...;base64,` if present and validate base64-encoded image bytes.
@@ -42,12 +77,15 @@ function assertSafeLatexSource(tex, assets) {
     if (primitive) {
         throw Object.assign(new Error(`Disallowed LaTeX command: ${primitive[0]}`), { statusCode: 400 });
     }
-    const forbiddenPkg = tex.match(FORBIDDEN_PACKAGE_RE);
-    if (forbiddenPkg) {
-        throw Object.assign(new Error('Disallowed LaTeX package in export source'), { statusCode: 400 });
+    for (const pkgGroup of extractBraceArgsAfterCommand(tex, '\\usepackage')) {
+        for (const pkg of pkgGroup.split(',')) {
+            if (FORBIDDEN_PACKAGES.has(pkg.trim().toLowerCase())) {
+                throw Object.assign(new Error(`Disallowed LaTeX package in export source: ${pkg.trim()}`), { statusCode: 400 });
+            }
+        }
     }
-    for (const match of tex.matchAll(INCLUDEGRAPHICS_RE)) {
-        const refPath = (match[1] || '').trim();
+    for (const ref of extractBraceArgsAfterCommand(tex, '\\includegraphics')) {
+        const refPath = ref.trim();
         if (!SAFE_ASSET_PATH_RE.test(refPath) || refPath.includes('..') || !Object.hasOwn(assets, refPath)) {
             throw Object.assign(new Error(`Undeclared or unsafe \\includegraphics reference: ${refPath}`), { statusCode: 400 });
         }
