@@ -110,7 +110,7 @@ export function HeroSection() {
           >
             Turn raw stakeholder text into a complete requirements specification —
             in IEEE 830, ISO 29148, Volere, or Agile PRD format — drafted, reviewed,
-            and refined by a multi-agent AI pipeline, then verified against your real codebase.
+            and refined by a provider-agnostic multi-agent AI pipeline, then verified against your real codebase.
           </p>
 
           {/* CTAs */}
@@ -153,7 +153,7 @@ export function HeroSection() {
             <div key={i} className="flex gap-16">
               {[
                 { value: "5", label: "agents in the pipeline", company: "MULTI-AGENT" },
-                { value: "4", label: "LLM providers, your key", company: "BRING YOUR OWN KEY" },
+                { value: "5", label: "LLM providers, your key", company: "BRING YOUR OWN KEY" },
                 { value: "4", label: "spec formats: IEEE · ISO · Volere · PRD", company: "MULTI-FORMAT" },
                 { value: "2", label: "max reflection passes per draft", company: "QUALITY LOOP" },
               ].map((stat) => (

@@ -17,14 +17,14 @@ const features = [
   },
   {
     number: "03",
-    title: "Bring Your Own LLM Key",
-    description: "Choose Gemini, OpenAI, Claude, or Grok and generate on your own API key — encrypted at rest and used only for your analyses. Keys stay yours; the platform key is reserved for embeddings.",
+    title: "Provider-Agnostic BYOK",
+    description: "Choose Gemini, OpenAI, Claude, Grok, or Groq and generate on your own API key — with compact schema enforcement across every provider and optional ordered cross-provider fallback. Keys are encrypted at rest; the platform key is reserved for embeddings.",
     visual: "collab",
   },
   {
     number: "04",
     title: "Live Diagrams",
-    description: "Data-flow and sequence diagrams render live from Mermaid, with AI self-repair for broken syntax before they're ever shown to you.",
+    description: "Flowchart, sequence, ERD, and state or class diagrams render live from Mermaid, with deterministic sanitization and AI self-repair for broken syntax before they reach export.",
     visual: "security",
   },
   {

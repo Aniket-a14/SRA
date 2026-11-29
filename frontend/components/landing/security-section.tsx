@@ -7,7 +7,7 @@ const securityFeatures = [
   {
     icon: Lock,
     title: "Encrypted provider keys",
-    description: "Your OpenAI, Claude, Grok, or Gemini API key is encrypted at rest with AES-256-GCM and never returned in plaintext.",
+    description: "Your Gemini, OpenAI, Claude, Grok, or Groq API key is encrypted at rest with AES-256-GCM and never returned in plaintext.",
   },
   {
     icon: Shield,

@@ -88,7 +88,7 @@ graph LR
                         id: "web-quickstart",
                         title: "Option A: Web Workspace Quickstart",
                         content: `1. **Sign In**: Navigate to \`/auth/login\` and authenticate via Google OAuth or Email.
-2. **Add Provider Key**: Go to **Settings → AI Provider Keys** and enter your Google Gemini, OpenAI, Claude, or Grok API key.
+2. **Add Provider Key**: Go to **Settings → AI Provider Keys** and enter your Google Gemini, OpenAI, Claude, Grok, or Groq API key.
 3. **Create Analysis**: Click **New Analysis** (\`⌘N\`), enter your project title (e.g., *"Healthcare Patient Intake Portal"*), and paste your unstructured business requirements or user stories.
 4. **Select Standard**: Choose your target specification standard (IEEE 830-1998, ISO 29148, Volere, or Agile PRD).
 5. **Monitor Live Stream**: Watch the multi-agent system process through Intake Mapping, Architecture Synthesis, and the 6Cs Quality Audit in real time.
@@ -119,21 +119,22 @@ graph LR
             {
                 id: "byok-setup",
                 title: "BYOK (Bring Your Own Key) Multi-Provider Configuration",
-                summary: "Configure your own API keys for Google Gemini, OpenAI GPT-4o, Anthropic Claude, or xAI Grok with AES-256-GCM zero-trust encryption.",
+                summary: "Configure your own API keys for Google Gemini, OpenAI, Anthropic Claude, xAI Grok, or Groq with AES-256-GCM zero-trust encryption.",
                 content: `### Zero-Trust BYOK Security Model
 
 SRA operates on a strict **Bring Your Own Key (BYOK)** architecture for all generation workloads. Your API keys are encrypted at rest using AES-256-GCM symmetric encryption with unique initialization vectors (IVs) and authentication tags.
 
 > [!NOTE]
-> The platform's built-in Gemini key is used **strictly for vector embeddings** (\`text-embedding-004\`, dimension 768) to maintain dimensional consistency in the Supabase \`pgvector\` database. All generation, reasoning, and reflection workloads run through your own nominated provider key.
+> The platform's built-in Gemini key is used **strictly for vector embeddings** (\`gemini-embedding-2\`, dimension 768) to maintain dimensional consistency in the Supabase \`pgvector\` database. All generation, reasoning, and reflection workloads run through your own nominated provider key and discovered model list.
 
-#### Supported Providers & Recommended Models:
-| Provider | Default Model | Best Used For |
+#### Supported Providers:
+| Provider | Discovery | Best Used For |
 | :--- | :--- | :--- |
-| **Google Gemini** | \`gemini-2.5-flash\` | Ultra-fast drafting, large context window (1M+ tokens), low latency |
-| **OpenAI** | \`gpt-4o\` | Structured JSON synthesis, detailed technical schemas |
-| **Anthropic Claude** | \`claude-3-5-sonnet\` | Complex domain reasoning, deep code architecture, formal methods |
-| **xAI Grok** | \`grok-beta\` | Rapid alternative analysis, high-speed reflection audits |`,
+| **Google Gemini** | Live model probe | Large context window drafting, fast iteration |
+| **OpenAI** | Live \`/models\` chat filter | Structured JSON synthesis, detailed technical schemas |
+| **Anthropic Claude** | Paginated \`/models\` | Complex domain reasoning, deep architecture, formal methods |
+| **xAI Grok** | OpenAI-compatible \`/models\` | Rapid alternative analysis, high-speed reflection audits |
+| **Groq** | OpenAI-compatible \`/models\` | Ultra-fast LPU inference across hosted open-weight models |`,
                 subsections: [
                     {
                         id: "key-encryption",

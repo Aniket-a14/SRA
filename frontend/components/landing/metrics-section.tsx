@@ -51,7 +51,7 @@ const metrics = [
     label: "AI agents in the pipeline",
   },
   {
-    value: 4,
+    value: 5,
     suffix: "",
     prefix: "",
     label: "LLM providers supported",
