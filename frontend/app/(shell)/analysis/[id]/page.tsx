@@ -412,17 +412,17 @@ function AnalysisDetailContent() {
         }
     }
 
-    const handleFinalize = async () => {
+    const handleFinalize = async (expectedContentRevision?: number) => {
         if (!id) return;
         setIsFinalizing(true);
         try {
-            await finalizeAnalysis(id, token!, authFetch);
+            await finalizeAnalysis(id, token!, authFetch, expectedContentRevision !== undefined ? { expectedContentRevision } : undefined);
             toast.success("SRS Finalized & Added to Knowledge Base");
             setIsFinalized(true);
             mutate();
         } catch (err) {
             console.error("Could not finalize SRS", err);
-            toast.error("Could not finalize SRS");
+            toast.error(err instanceof Error ? err.message : "Could not finalize SRS");
         } finally {
             setIsFinalizing(false);
         }
@@ -699,9 +699,11 @@ function AnalysisDetailContent() {
                             analysis={analysis}
                             analysisId={id}
                             token={token!}
+                            currentUserId={user?.id}
                             onDiagramEditChange={memoizedOnDiagramEditChange}
                             onRefresh={memoizedOnRefresh}
                             onNavigate={(newId) => router.push(`/analysis/${newId}`)}
+                            onAccessRevoked={() => router.push("/projects")}
                             isFinalizing={isFinalizing}
                             onFinalize={handleFinalize}
                             onImproveClick={() => setIsImproveDialogOpen(true)}

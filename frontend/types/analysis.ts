@@ -266,5 +266,7 @@ export interface UpdateAnalysisInput {
     metadata?: Record<string, unknown>;
     inPlace?: boolean;
     skipAlignment?: boolean;
+    expectedVersion?: number;
+    expectedContentRevision?: number;
 
 }

@@ -235,13 +235,20 @@ export default function ProjectsPage() {
                             {filtered.map((project) => (
                                 <Link key={project.id} href={`/projects/${project.id}`} className="group">
                                     <div className="flex h-full flex-col rounded-2xl border border-border bg-card/40 p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-card hover:shadow-sm">
-                                        <div className="flex items-start justify-between">
+                                        <div className="flex items-start justify-between gap-2">
                                             <div className={`flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${gradientFor(project.id)} text-sm font-semibold`}>
                                                 {initials(project.name)}
                                             </div>
-                                            <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                                                {project._count?.analyses || 0} analyses
-                                            </span>
+                                            <div className="flex items-center gap-1.5">
+                                                {project.myRole && project.myRole !== "OWNER" && (
+                                                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary border border-primary/20">
+                                                        {project.myRole === "VIEWER" ? "Viewer" : "Shared"}
+                                                    </span>
+                                                )}
+                                                <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                                                    {project._count?.analyses || 0} analyses
+                                                </span>
+                                            </div>
                                         </div>
                                         <h3 className="mt-4 line-clamp-1 text-lg font-semibold group-hover:text-foreground">
                                             {project.name}
