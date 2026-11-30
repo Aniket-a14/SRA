@@ -64,7 +64,7 @@ export const aiLimiter = rateLimit({
     },
 });
 
-// Strict limiter for CPU/memory-heavy PDF compilation via node-tectonic
+// Strict limiter for PDF export delegation to @sra/pdf-renderer
 export const pdfLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 30,

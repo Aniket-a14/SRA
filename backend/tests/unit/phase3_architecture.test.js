@@ -33,9 +33,6 @@ jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', (
 jest.unstable_mockModule('../../src/services/reconciliationService.js', () => ({
     runReconciliation: jest.fn()
 }));
-jest.unstable_mockModule('node-tectonic', () => ({
-    compile: mockCompile
-}));
 
 const { withProviderDeadline, withWorkerBudget, PROVIDER_TIMEOUT } = await import('../../src/utils/providerDeadline.js');
 const { processJob, extractGraphJob } = await import('../../src/controllers/workerController.js');
@@ -199,11 +196,11 @@ describe('Phase 3 Architecture Hardening', () => {
 
             // 2 active slots + 10 queued slots = 12 in-flight permitted before rejecting with 503
             const inFlight = Array.from({ length: 12 }, () =>
-                compileLatexToPdf({ tex: '\\documentclass{article}\\begin{document}x\\end{document}' })
+                compileLatexToPdf({ tex: '\\documentclass{article}\\begin{document}x\\end{document}', compiler: mockCompile })
             );
 
             await expect(
-                compileLatexToPdf({ tex: '\\documentclass{article}\\begin{document}overflow\\end{document}' })
+                compileLatexToPdf({ tex: '\\documentclass{article}\\begin{document}overflow\\end{document}', compiler: mockCompile })
             ).rejects.toMatchObject({ statusCode: 503 });
 
             // Release all queued jobs sequentially until empty

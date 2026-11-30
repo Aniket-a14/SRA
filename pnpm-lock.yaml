@@ -121,9 +121,6 @@ importers:
       jsonwebtoken:
         specifier: ^9.0.3
         version: 9.0.3
-      node-tectonic:
-        specifier: ^1.1.0
-        version: 1.1.0
       openai:
         specifier: ^7.43.0
         version: 7.43.0(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)

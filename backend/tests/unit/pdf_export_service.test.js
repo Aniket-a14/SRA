@@ -1,12 +1,8 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import fs from 'node:fs/promises';
 import request from 'supertest';
 
 const mockCompile = jest.fn();
-
-jest.unstable_mockModule('node-tectonic', () => ({
-    compile: mockCompile
-}));
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
@@ -32,8 +28,17 @@ const { default: app } = await import('../../src/app.js');
 const SAMPLE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 describe('pdfExportService & POST /api/analyze/export-pdf', () => {
+    const originalEnv = { ...process.env };
+
     beforeEach(() => {
         mockCompile.mockReset();
+        process.env = { ...originalEnv };
+        delete process.env.PDF_WORKER_URL;
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+        process.env = originalEnv;
     });
 
     it('compiles LaTeX and image assets with untrusted mode and stripped env into a PDF buffer', async () => {
@@ -53,7 +58,8 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
         try {
             const pdf = await compileLatexToPdf({
                 tex: '\\documentclass{article}\\usepackage{graphicx}\\begin{document}\\includegraphics{diagrams/flowchart.png}\\end{document}',
-                assets: { 'diagrams/flowchart.png': `data:image/png;base64,${SAMPLE_PNG_BASE64}` }
+                assets: { 'diagrams/flowchart.png': `data:image/png;base64,${SAMPLE_PNG_BASE64}` },
+                compiler: mockCompile
             });
 
             expect(Buffer.isBuffer(pdf)).toBe(true);
@@ -78,7 +84,8 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
     ])('blocks unsafe LaTeX file-read or undeclared asset directive before invoking Tectonic: %s', async (dangerousTex) => {
         await expect(compileLatexToPdf({
             tex: dangerousTex,
-            assets: { 'diagrams/flowchart.png': `data:image/png;base64,${SAMPLE_PNG_BASE64}` }
+            assets: { 'diagrams/flowchart.png': `data:image/png;base64,${SAMPLE_PNG_BASE64}` },
+            compiler: mockCompile
         })).rejects.toMatchObject({ statusCode: 400 });
 
         expect(mockCompile).not.toHaveBeenCalled();
@@ -88,7 +95,8 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
         mockCompile.mockResolvedValue({ success: true, pdfBuffer: Buffer.from('%PDF-1.4'), stdout: '', stderr: '', failure: null });
         const t0 = Date.now();
         await compileLatexToPdf({
-            tex: '\\documentclass{article}\\begin{document}' + '\\usepackage['.repeat(5000) + '\\includegraphics['.repeat(5000) + '\\end{document}'
+            tex: '\\documentclass{article}\\begin{document}' + '\\usepackage['.repeat(5000) + '\\includegraphics['.repeat(5000) + '\\end{document}',
+            compiler: mockCompile
         });
         expect(Date.now() - t0).toBeLessThan(200);
     });
@@ -96,12 +104,14 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
     it('rejects path traversal and disallowed asset filenames with 400', async () => {
         await expect(compileLatexToPdf({
             tex: '\\documentclass{article}',
-            assets: { '../escape.png': SAMPLE_PNG_BASE64 }
+            assets: { '../escape.png': SAMPLE_PNG_BASE64 },
+            compiler: mockCompile
         })).rejects.toMatchObject({ statusCode: 400 });
 
         await expect(compileLatexToPdf({
             tex: '\\documentclass{article}',
-            assets: { 'script.sh': SAMPLE_PNG_BASE64 }
+            assets: { 'script.sh': SAMPLE_PNG_BASE64 },
+            compiler: mockCompile
         })).rejects.toMatchObject({ statusCode: 400 });
 
         expect(mockCompile).not.toHaveBeenCalled();
@@ -116,18 +126,24 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
         });
 
         await expect(compileLatexToPdf({
-            tex: '\\documentclass{article}\\begin{document}\\boguscmd\\end{document}'
+            tex: '\\documentclass{article}\\begin{document}\\boguscmd\\end{document}',
+            compiler: mockCompile
         })).rejects.toMatchObject({ statusCode: 422 });
     });
 
-    it('serves compiled PDF binary over POST /api/analyze/export-pdf', async () => {
+    it('returns 503 when remote PDF_WORKER_URL is unconfigured without an injected compiler', async () => {
+        await expect(compileLatexToPdf({
+            tex: '\\documentclass{article}\\begin{document}SRS\\end{document}'
+        })).rejects.toMatchObject({ statusCode: 503 });
+    });
+
+    it('serves compiled PDF binary over POST /api/analyze/export-pdf via PDF_WORKER_URL', async () => {
+        process.env.PDF_WORKER_URL = 'https://pdf-renderer.example.com';
+        process.env.PDF_WORKER_SECRET = 'worker-secret';
         const fakePdf = Buffer.from('%PDF-1.4\nMockPDF\n');
-        mockCompile.mockResolvedValue({
-            success: true,
-            pdfBuffer: fakePdf,
-            stdout: '',
-            stderr: '',
-            failure: null
+        const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+            ok: true,
+            arrayBuffer: async () => fakePdf
         });
 
         const res = await request(app)
@@ -138,6 +154,10 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
             });
 
         expect(res.status).toBe(200);
+        expect(fetchSpy).toHaveBeenCalledWith(
+            'https://pdf-renderer.example.com/compile',
+            expect.objectContaining({ method: 'POST' })
+        );
         expect(res.headers['content-type']).toContain('application/pdf');
         expect(res.headers['content-disposition']).toContain('Northstar_Fleet_IEEE830.pdf');
         expect(Buffer.from(res.body).toString('utf8')).toBe('%PDF-1.4\nMockPDF\n');

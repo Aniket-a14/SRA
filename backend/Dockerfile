@@ -28,7 +28,7 @@ RUN pnpm --filter backend run prisma:generate
 
 # Stage 3: Runner
 FROM node:26.13.1-alpine AS runner
-RUN apk add --no-cache openssl gcompat
+RUN apk add --no-cache openssl
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -36,9 +36,6 @@ ENV NODE_ENV=production
 # Create non-root user
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nodejs -u 1001
-
-ENV TECTONIC_CACHE_DIR="/app/.tectonic-cache"
-RUN mkdir -p "$TECTONIC_CACHE_DIR" && chown nodejs:nodejs "$TECTONIC_CACHE_DIR"
 
 COPY --from=build --chown=nodejs:nodejs /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
 COPY --from=build --chown=nodejs:nodejs /app/packages ./packages
@@ -48,9 +45,6 @@ COPY --from=build --chown=nodejs:nodejs /app/backend/node_modules ./backend/node
 COPY --from=build --chown=nodejs:nodejs /app/backend/src ./backend/src
 COPY --from=build --chown=nodejs:nodejs /app/backend/prisma ./backend/prisma
 COPY --from=build --chown=nodejs:nodejs /app/backend/prisma.config.js ./backend/
-
-# Best-effort pre-warm Tectonic cache during image build so runtime containers do not block fetching TeX bundles
-RUN node -e "import('./backend/src/services/pdfExportService.js').then(m => m.compileLatexToPdf({ tex: '\\\\documentclass{article}\\\\begin{document}ok\\\\end{document}' })).catch(() => {})" || true
 
 USER nodejs
 

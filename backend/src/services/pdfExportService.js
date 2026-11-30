@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { compile } from 'node-tectonic';
 import logger from '../config/logger.js';
 import { injectTraceHeaders, withSpan } from '../telemetry/otel.js';
 import { recordHistogramMetric, incrementCounter } from '../utils/telemetry.js';
@@ -93,17 +92,16 @@ function buildTectonicEnv(workDir) {
 
 /**
  * Compile a LaTeX `.tex` document (and optional relative image assets) into a PDF buffer.
- * Delegates to standalone `PDF_WORKER_URL` when configured, or falls back to local
- * Tectonic compilation unless `PDF_ALLOW_LOCAL_FALLBACK=false`.
+ * Delegates to standalone `PDF_WORKER_URL` (`services/pdf-renderer`) or an injected test compiler.
  */
-export async function compileLatexToPdf({ tex, assets = {} } = {}) {
+export async function compileLatexToPdf({ tex, assets = {}, compiler = null } = {}) {
     const validated = validatePdfCompileRequest({ tex, assets });
 
-    if (process.env.PDF_WORKER_URL) {
-        return compileViaRemoteWorker({ tex: validated.tex, assets: validated.assets });
-    }
-    if (process.env.PDF_ALLOW_LOCAL_FALLBACK === 'false') {
-        throw Object.assign(new Error('Remote PDF renderer is not configured'), { statusCode: 503 });
+    if (!compiler) {
+        if (process.env.PDF_WORKER_URL) {
+            return compileViaRemoteWorker({ tex: validated.tex, assets: validated.assets });
+        }
+        throw Object.assign(new Error('Remote PDF renderer (PDF_WORKER_URL) is not configured'), { statusCode: 503 });
     }
 
     await acquirePdfSlot();
@@ -125,7 +123,7 @@ export async function compileLatexToPdf({ tex, assets = {} } = {}) {
             await fs.writeFile(targetPath, buf);
         }
 
-        const result = await compile({
+        const result = await compiler({
             texFile,
             outputDir: workDir,
             cwd: workDir,
