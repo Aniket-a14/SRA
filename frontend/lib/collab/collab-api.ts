@@ -48,13 +48,15 @@ export class CollabApiError extends Error {
     status: number;
     code?: string;
     details?: unknown;
+    isApiError: boolean;
 
-    constructor(message: string, status: number, code?: string, details?: unknown) {
+    constructor(message: string, status: number, code?: string, details?: unknown, isApiError = false) {
         super(message);
         this.name = "CollabApiError";
         this.status = status;
         this.code = code;
         this.details = details;
+        this.isApiError = isApiError;
     }
 }
 
@@ -64,7 +66,7 @@ async function parseCollabJson<T>(res: Response, fallbackMessage: string): Promi
         const msg = body?.error?.message || body?.message || fallbackMessage;
         const code = body?.error?.code || body?.code;
         const details = body?.error?.details || body?.details;
-        throw new CollabApiError(msg, res.status, code, details);
+        throw new CollabApiError(msg, res.status, code, details, Boolean(body));
     }
     return (body?.data ?? body) as T;
 }

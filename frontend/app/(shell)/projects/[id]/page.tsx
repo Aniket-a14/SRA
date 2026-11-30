@@ -160,9 +160,9 @@ export default function ProjectDetailPage() {
                             className="rounded-full gap-1.5 text-xs"
                             onClick={() => setIsShareOpen(true)}
                         >
-                            <Users size={14} /> {project.myRole === "OWNER" ? "Share" : "Team"}
+                            <Users size={14} /> {!project.myRole || project.myRole === "OWNER" ? "Share" : "Team"}
                         </Button>
-                        {project.myRole === "OWNER" && (
+                        {(!project.myRole || project.myRole === "OWNER") && (
                             <>
                                 <Button variant="ghost" size="icon" onClick={() => {
                                     setEditName(project.name);

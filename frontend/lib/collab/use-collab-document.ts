@@ -275,7 +275,7 @@ export function useCollabDocument({
             }
             refreshProjection();
         } catch (err) {
-            if (err instanceof CollabApiError && err.status === 404) {
+            if (err instanceof CollabApiError && err.status === 404 && err.isApiError) {
                 onAccessRevokedRef.current?.();
             }
         }
@@ -409,7 +409,7 @@ export function useCollabDocument({
                 await loadState();
             } catch (err) {
                 if (cancelled || !mountedRef.current) return;
-                if (err instanceof CollabApiError && err.status === 404) {
+                if (err instanceof CollabApiError && err.status === 404 && err.isApiError) {
                     onAccessRevokedRef.current?.();
                 } else {
                     setSyncStatus("offline");
@@ -455,7 +455,10 @@ export function useCollabDocument({
                 if (!res.ok) {
                     sseConnectedRef.current = false;
                     if (res.status === 404 || res.status === 403) {
-                        if (res.status === 404) onAccessRevokedRef.current?.();
+                        if (res.status === 404) {
+                            const errBody = await res.json().catch(() => null);
+                            if (errBody) onAccessRevokedRef.current?.();
+                        }
                         return;
                     }
                     scheduleReconnect();
