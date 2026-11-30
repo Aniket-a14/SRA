@@ -12,6 +12,12 @@ import {
     listRoomPresence,
     updateTabPresence
 } from '../services/collabService.js';
+import {
+    createAnalysisComment,
+    deleteAnalysisComment,
+    listAnalysisComments,
+    updateAnalysisComment
+} from '../services/commentService.js';
 
 export const getState = async (req, res, next) => {
     try {
@@ -50,6 +56,55 @@ export const postSync = async (req, res, next) => {
 export const postPresence = async (req, res, next) => {
     try {
         const result = await updateTabPresence(req.user.userId, req.params.id, req.body);
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const listComments = async (req, res, next) => {
+    try {
+        const { status, sectionId } = req.query;
+        const comments = await listAnalysisComments(req.user.userId, req.params.id, {
+            status: typeof status === 'string' ? status : 'ALL',
+            sectionId: typeof sectionId === 'string' ? sectionId : undefined
+        });
+        return successResponse(res, { comments });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postComment = async (req, res, next) => {
+    try {
+        const comment = await createAnalysisComment(req.user.userId, req.params.id, req.body);
+        return successResponse(res, { comment }, 201);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const patchComment = async (req, res, next) => {
+    try {
+        const comment = await updateAnalysisComment(
+            req.user.userId,
+            req.params.id,
+            req.params.commentId,
+            req.body
+        );
+        return successResponse(res, { comment });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const deleteComment = async (req, res, next) => {
+    try {
+        const result = await deleteAnalysisComment(
+            req.user.userId,
+            req.params.id,
+            req.params.commentId
+        );
         return successResponse(res, result);
     } catch (error) {
         next(error);

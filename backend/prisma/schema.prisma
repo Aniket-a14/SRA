@@ -65,6 +65,8 @@ model User {
   qualityMetrics       QualityMetricRecord[]
   projectMemberships   ProjectMember[]
   projectInvitesSent   ProjectInvite[]       @relation("InvitedBy")
+  authoredComments     AnalysisComment[]     @relation("CommentAuthor")
+  resolvedComments     AnalysisComment[]     @relation("CommentResolver")
 
   @@index([deletedAt])
 }
@@ -168,6 +170,7 @@ model Analysis {
   qualityMetrics   QualityMetricRecord[]
   checkpointRecord AnalysisCheckpoint?
   collabDoc        AnalysisCollabDoc?
+  comments         AnalysisComment[]
 
   @@unique([rootId, version])
   @@index([userId])
@@ -298,6 +301,44 @@ model CollabSyncReceipt {
   @@unique([collabDocId, clientRequestId])
   @@index([createdAt])
   @@map("collab_sync_receipts")
+}
+
+enum CommentStatus {
+  OPEN
+  RESOLVED
+  ORPHANED
+}
+
+/// Persisted review threads anchored to SRS sections or Yjs relative text spans.
+model AnalysisComment {
+  id             String        @id @default(uuid())
+  analysisId     String
+  parentId       String?
+  sectionId      String
+  fieldPath      String?
+  anchorQuote    String?
+  anchorStartRel String?
+  anchorEndRel   String?
+  anchorEpoch    String?
+  body           String
+  status         CommentStatus @default(OPEN)
+  authorId       String?
+  authorName     String        @default("Collaborator")
+  resolvedById   String?
+  resolvedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  analysis   Analysis          @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  parent     AnalysisComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    AnalysisComment[] @relation("CommentReplies")
+  author     User?             @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  resolvedBy User?             @relation("CommentResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([analysisId, status, createdAt])
+  @@index([analysisId, sectionId])
+  @@index([parentId])
+  @@map("analysis_comments")
 }
 
 model KnowledgeChunk {

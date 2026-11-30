@@ -4,11 +4,19 @@ import { validate } from '../middleware/validationMiddleware.js';
 import {
     collabAnalysisParamSchema,
     collabPresenceSchema,
-    collabSyncSchema
+    collabSyncSchema,
+    commentParamSchema,
+    createCommentSchema,
+    listCommentsSchema,
+    updateCommentSchema
 } from '../utils/validationSchemas.js';
 import {
+    deleteComment,
     getDelta,
     getState,
+    listComments,
+    patchComment,
+    postComment,
     postPresence,
     postSync,
     streamRoom
@@ -35,5 +43,9 @@ router.get('/:id/delta', requireScope('read'), validate(collabAnalysisParamSchem
 router.get('/:id/stream', requireScope('read'), validate(collabAnalysisParamSchema), streamRoom);
 router.post('/:id/sync', requireScope('write'), validate(collabSyncSchema), postSync);
 router.post('/:id/presence', requireScope('read'), validate(collabPresenceSchema), postPresence);
+router.get('/:id/comments', requireScope('read'), validate(listCommentsSchema), listComments);
+router.post('/:id/comments', requireScope('write'), validate(createCommentSchema), postComment);
+router.patch('/:id/comments/:commentId', requireScope('write'), validate(updateCommentSchema), patchComment);
+router.delete('/:id/comments/:commentId', requireScope('write'), validate(commentParamSchema), deleteComment);
 
 export default router;

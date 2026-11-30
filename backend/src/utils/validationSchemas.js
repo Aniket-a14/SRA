@@ -427,3 +427,45 @@ export const collabPresenceSchema = z.object({
         status: z.enum(['viewing', 'editing', 'away']).optional()
     })
 });
+
+export const listCommentsSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    query: z.object({
+        status: z.enum(['OPEN', 'RESOLVED', 'ORPHANED', 'ALL']).optional(),
+        sectionId: z.string().max(64).regex(/^[a-zA-Z0-9._-]*$/).optional()
+    }).optional()
+});
+
+export const createCommentSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        sectionId: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
+        fieldPath: z.string().trim().max(160).regex(/^[a-zA-Z0-9._:-]*$/).nullable().optional(),
+        parentId: z.guid("Invalid parent comment ID").nullable().optional(),
+        anchorQuote: z.string().max(300).nullable().optional(),
+        anchorStartRel: z.string().max(1024).nullable().optional(),
+        anchorEndRel: z.string().max(1024).nullable().optional(),
+        anchorEpoch: z.guid("Invalid anchor epoch").nullable().optional(),
+        body: z.string().trim().min(1, "Comment cannot be empty").max(2000)
+    })
+});
+
+export const updateCommentSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid analysis ID"),
+        commentId: z.guid("Invalid comment ID")
+    }),
+    body: z.object({
+        status: z.enum(['OPEN', 'RESOLVED']).optional(),
+        body: z.string().trim().min(1, "Comment cannot be empty").max(2000).optional()
+    }).refine((v) => v.status !== undefined || v.body !== undefined, {
+        message: "Provide status or body to update"
+    })
+});
+
+export const commentParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid analysis ID"),
+        commentId: z.guid("Invalid comment ID")
+    })
+});

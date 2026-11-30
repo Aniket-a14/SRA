@@ -66,6 +66,8 @@ out/
 crash.log
 *.tfvars
 *.tfvars.json
+backend-remote.hcl
+*.backend.hcl
 override.tf
 override.tf.json
 *_override.tf

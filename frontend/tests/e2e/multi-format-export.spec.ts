@@ -91,6 +91,7 @@ test.describe("v4.3 multi-format native LaTeX/PDF exports", () => {
             }))
         )
         await page.route(`**/collab/${analysisId}/presence`, (route) => route.fulfill(json({ success: true, data: { peers: [] } })))
+        await page.route(`**/collab/${analysisId}/comments*`, (route) => route.fulfill(json({ success: true, data: { comments: [] } })))
         await page.route(`**/collab/${analysisId}/stream`, (route) =>
             route.fulfill({
                 status: 200,

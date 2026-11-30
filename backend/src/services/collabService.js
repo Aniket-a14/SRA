@@ -412,6 +412,17 @@ export async function resetCollabEpochTx(tx, analysisId, resultJson, actorUserId
     );
     const nextEpoch = crypto.randomUUID();
     const stateBuffer = Buffer.from(Y.encodeStateAsUpdate(hydrated));
+    if (typeof tx?.analysisComment?.updateMany === 'function') {
+        await tx.analysisComment.updateMany({
+            where: {
+                analysisId,
+                status: 'OPEN',
+                anchorStartRel: { not: null },
+                anchorEpoch: { not: nextEpoch }
+            },
+            data: { status: 'ORPHANED' }
+        });
+    }
     if (!existing) {
         return await tx.analysisCollabDoc.create({
             data: {

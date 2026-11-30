@@ -75,6 +75,7 @@ test.describe("v4.3 collaborative editing, RBAC & invites", () => {
 
         let syncPosted = false
         let currentRole: "EDITOR" | "VIEWER" = "EDITOR"
+        const mockComments: Array<Record<string, unknown>> = []
 
         await mockAuth(page)
         await mockRecentAnalyses(page, [{
@@ -152,6 +153,63 @@ test.describe("v4.3 collaborative editing, RBAC & invites", () => {
         await page.route(`**/collab/${analysisId}/presence`, (route) =>
             route.fulfill(json({ success: true, data: { peers: [] } }))
         )
+        await page.route(`**/collab/${analysisId}/comments`, async (route) => {
+            const method = route.request().method()
+            if (method === "GET") {
+                return route.fulfill(json({ success: true, data: { comments: mockComments } }))
+            }
+            if (method === "POST") {
+                if (currentRole === "VIEWER") {
+                    return route.fulfill(json({ success: false, error: { code: "FORBIDDEN", message: "Viewers cannot comment" } }, 403))
+                }
+                const body = route.request().postDataJSON() as Record<string, unknown>
+                const created = {
+                    id: `cmt_${mockComments.length + 1}`,
+                    analysisId,
+                    parentId: body.parentId || null,
+                    sectionId: String(body.sectionId || "purpose"),
+                    fieldPath: null,
+                    anchorQuote: body.anchorQuote || null,
+                    anchorStartRel: null,
+                    anchorEndRel: null,
+                    anchorEpoch: body.anchorEpoch || EPOCH_1,
+                    body: String(body.body || ""),
+                    status: "OPEN",
+                    authorId: MOCK_USER.id,
+                    authorName: MOCK_USER.name,
+                    resolvedById: null,
+                    resolvedByName: null,
+                    resolvedAt: null,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                    replies: [],
+                }
+                if (body.parentId) {
+                    const parent = mockComments.find((c) => c.id === body.parentId)
+                    if (parent && Array.isArray(parent.replies)) parent.replies.push(created)
+                } else {
+                    mockComments.push(created)
+                }
+                return route.fulfill(json({ success: true, data: { comment: created } }, 201))
+            }
+            return route.fallback()
+        })
+        await page.route(`**/collab/${analysisId}/comments/*`, async (route) => {
+            const urlParts = route.request().url().split("/")
+            const commentId = urlParts[urlParts.length - 1]
+            const target = mockComments.find((c) => c.id === commentId)
+            if (!target) return route.fulfill(json({ success: false, error: { message: "Not found" } }, 404))
+            if (route.request().method() === "PATCH") {
+                const payload = route.request().postDataJSON() as Record<string, unknown>
+                if (payload.status) {
+                    target.status = payload.status
+                    target.resolvedByName = payload.status === "RESOLVED" ? MOCK_USER.name : null
+                }
+                if (payload.body) target.body = payload.body
+                return route.fulfill(json({ success: true, data: { comment: target } }))
+            }
+            return route.fallback()
+        })
         await page.route(`**/collab/${analysisId}/sync`, (route) => {
             syncPosted = true
             return route.fulfill(json({
@@ -190,6 +248,21 @@ test.describe("v4.3 collaborative editing, RBAC & invites", () => {
 
         await expect.poll(() => syncPosted, { timeout: 5000 }).toBe(true)
 
+        // Open Review Threads drawer, post a comment, reply, verify badge, and resolve
+        await page.getByRole("button", { name: "Review threads" }).click()
+        await page.getByPlaceholder("Add a review comment for collaborators...").fill("Check Kafka throughput target.")
+        await page.getByRole("button", { name: /Post comment/i }).click()
+        await expect(page.getByText("Check Kafka throughput target.")).toBeVisible()
+
+        await page.getByRole("button", { name: "Reply", exact: true }).first().click()
+        await page.getByPlaceholder("Write a reply...").fill("Target is 50k msg/s.")
+        await page.getByRole("button", { name: "Post reply", exact: true }).click()
+        await expect(page.getByText("Target is 50k msg/s.")).toBeVisible()
+
+        await page.getByRole("button", { name: "Resolve", exact: true }).first().click()
+        await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible()
+        await page.keyboard.press("Escape")
+
         // Switch backend role to VIEWER and re-open project -> analysis to assert read-only locks
         currentRole = "VIEWER"
         await page.getByRole("button", { name: "Telemetry Project" }).click()
@@ -200,5 +273,9 @@ test.describe("v4.3 collaborative editing, RBAC & invites", () => {
         await expect(page.getByRole("button", { name: /Edit live/i })).toHaveCount(0)
         await expect(page.getByRole("button", { name: "Improve SRS" })).toBeDisabled()
         await expect(page.getByRole("button", { name: "Finalize" })).toBeDisabled()
+
+        await page.getByRole("button", { name: "Review threads" }).click()
+        await expect(page.getByText(/Viewers can read review threads/i)).toBeVisible()
+        await expect(page.getByPlaceholder("Add a review comment for collaborators...")).toHaveCount(0)
     })
 })

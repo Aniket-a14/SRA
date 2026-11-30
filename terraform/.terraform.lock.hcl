@@ -7,6 +7,7 @@ provider "registry.terraform.io/vercel/vercel" {
   hashes = [
     "h1:+LfNcI59XOHxgC2iukjO6LwtjzVYm6NdFplGhbhspdA=",
     "h1:nQF0QmUlIi24AX83ZeaX+WIENCyuSoZhdq1EGPz5/no=",
+    "h1:zykWuEbcObgtUc2Gq6N3cIcD0sKSf9mbnf9zCYvQoao=",
     "zh:42cc63beffd99b00bcddc9291762165db032763d61430c2983e1f44b1ef07b52",
     "zh:4d55cdb82abca2022e972e1a459427c66ad9441747042fca39c525108c47c052",
     "zh:6aa50e2487cf622cb2401c3b772d48840f463d7335fbe2f05d6128abeac0c8ec",

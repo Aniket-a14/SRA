@@ -14,7 +14,7 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network } from "lucide-react"
+import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network, MessageSquare } from "lucide-react"
 import dynamic from "next/dynamic"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -40,6 +40,7 @@ import { TaskInspectorDialog } from "@/components/analysis/task-inspector-dialog
 import { DFDGenerationDialog } from "@/components/analysis/dfd-generation-dialog"
 import { CollabPresenceBar } from "@/components/collab/collab-presence-bar"
 import { ShareProjectDialog } from "@/components/collab/share-project-dialog"
+import { ReviewCommentsSheet } from "@/components/collab/review-comments-sheet"
 import { useCollabDocument } from "@/lib/collab/use-collab-document"
 import * as React from "react"
 
@@ -87,6 +88,8 @@ export function DocumentCanvas({
     const [isInspectorOpen, setIsInspectorOpen] = React.useState(false)
     const [isDfdOpen, setIsDfdOpen] = React.useState(false)
     const [isShareOpen, setIsShareOpen] = React.useState(false)
+    const [isCommentsOpen, setIsCommentsOpen] = React.useState(false)
+    const [openCommentsCount, setOpenCommentsCount] = React.useState(0)
     const [isPdfExporting, setIsPdfExporting] = React.useState(false)
     const isPdfExportingRef = React.useRef(false)
 
@@ -132,6 +135,16 @@ export function DocumentCanvas({
 
     const nativeFormatId = resolveFormatId(liveAnalysis)
     const nativeSpec = getFormatSpec(nativeFormatId)
+    const reviewSections = React.useMemo(
+        () =>
+            nativeSpec.sections.length > 0
+                ? nativeSpec.sections.map((s) => ({
+                    id: s.id,
+                    label: s.number ? `${s.number}. ${s.title}` : s.title,
+                }))
+                : [{ id: "general", label: "General" }],
+        [nativeSpec],
+    )
     const projectTitle = liveAnalysis.projectTitle || liveAnalysis.title || "Project_Context"
     const canFinalizeDoc = collab.role === "OWNER" && !collab.isFinalized
 
@@ -195,6 +208,25 @@ export function DocumentCanvas({
                         title="Task & Execution Inspector"
                     >
                         <Activity className="h-4 w-4 text-emerald-500" />
+                    </Button>
+
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="relative"
+                        onClick={() => setIsCommentsOpen(true)}
+                        aria-label="Review threads"
+                        title="Review threads"
+                    >
+                        <MessageSquare className="h-4 w-4" />
+                        {openCommentsCount > 0 && (
+                            <span
+                                data-testid="open-comments-badge"
+                                className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-medium flex items-center justify-center"
+                            >
+                                {openCommentsCount > 99 ? "99+" : openCommentsCount}
+                            </span>
+                        )}
                     </Button>
 
                     {analysis.rootId && (
@@ -555,6 +587,23 @@ export function DocumentCanvas({
                     onOpenChange={setIsShareOpen}
                 />
             )}
+
+            <ReviewCommentsSheet
+                open={isCommentsOpen}
+                onOpenChange={setIsCommentsOpen}
+                analysisId={analysisId}
+                token={token}
+                authFetch={authFetch}
+                enabled={Boolean(token && analysis.id && analysis.status === "COMPLETED")}
+                currentUserId={currentUserId}
+                role={collab.role}
+                canEdit={collab.canEdit}
+                isFinalized={collab.isFinalized}
+                docEpoch={collab.docEpoch}
+                commentsVersion={collab.commentsVersion}
+                sections={reviewSections}
+                onOpenCountChange={setOpenCommentsCount}
+            />
         </div>
     )
 }

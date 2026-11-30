@@ -47,6 +47,46 @@ export interface CollabSyncPayload {
     missingUpdateBase64: string | null;
 }
 
+export type CommentStatus = "OPEN" | "RESOLVED" | "ORPHANED";
+
+export interface AnalysisComment {
+    id: string;
+    analysisId: string;
+    parentId: string | null;
+    sectionId: string;
+    fieldPath: string | null;
+    anchorQuote: string | null;
+    anchorStartRel: string | null;
+    anchorEndRel: string | null;
+    anchorEpoch: string | null;
+    body: string;
+    status: CommentStatus;
+    authorId: string | null;
+    authorName: string;
+    resolvedById: string | null;
+    resolvedByName: string | null;
+    resolvedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+    replies: AnalysisComment[];
+}
+
+export interface CreateCollabCommentInput {
+    sectionId: string;
+    fieldPath?: string | null;
+    parentId?: string | null;
+    anchorQuote?: string | null;
+    anchorStartRel?: string | null;
+    anchorEndRel?: string | null;
+    anchorEpoch?: string | null;
+    body: string;
+}
+
+export interface UpdateCollabCommentInput {
+    status?: "OPEN" | "RESOLVED";
+    body?: string;
+}
+
 export class CollabApiError extends Error {
     status: number;
     code?: string;
@@ -154,4 +194,72 @@ export async function sendCollabPresence(
         body: JSON.stringify(payload),
     });
     return parseCollabJson<{ peers: CollabPeer[] }>(res, "Failed to update presence");
+}
+
+export async function fetchCollabComments(
+    analysisId: string,
+    token: string,
+    filters: { status?: "ALL" | CommentStatus; sectionId?: string } = {},
+    authFetch: AuthFetch = fetch,
+): Promise<{ comments: AnalysisComment[] }> {
+    const qs = new URLSearchParams();
+    if (filters.status && filters.status !== "ALL") qs.set("status", filters.status);
+    if (filters.sectionId) qs.set("sectionId", filters.sectionId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await authFetch(`${BACKEND_URL}/collab/${analysisId}/comments${suffix}`, {
+        credentials: "include",
+        headers: { Authorization: `Bearer ${token}` },
+    });
+    return parseCollabJson<{ comments: AnalysisComment[] }>(res, "Failed to load review comments");
+}
+
+export async function createCollabComment(
+    analysisId: string,
+    payload: CreateCollabCommentInput,
+    token: string,
+    authFetch: AuthFetch = fetch,
+): Promise<{ comment: AnalysisComment }> {
+    const res = await authFetch(`${BACKEND_URL}/collab/${analysisId}/comments`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+    });
+    return parseCollabJson<{ comment: AnalysisComment }>(res, "Failed to post comment");
+}
+
+export async function updateCollabComment(
+    analysisId: string,
+    commentId: string,
+    payload: UpdateCollabCommentInput,
+    token: string,
+    authFetch: AuthFetch = fetch,
+): Promise<{ comment: AnalysisComment }> {
+    const res = await authFetch(`${BACKEND_URL}/collab/${analysisId}/comments/${commentId}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+    });
+    return parseCollabJson<{ comment: AnalysisComment }>(res, "Failed to update comment");
+}
+
+export async function deleteCollabComment(
+    analysisId: string,
+    commentId: string,
+    token: string,
+    authFetch: AuthFetch = fetch,
+): Promise<{ deleted: boolean; id: string }> {
+    const res = await authFetch(`${BACKEND_URL}/collab/${analysisId}/comments/${commentId}`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: { Authorization: `Bearer ${token}` },
+    });
+    return parseCollabJson<{ deleted: boolean; id: string }>(res, "Failed to delete comment");
 }

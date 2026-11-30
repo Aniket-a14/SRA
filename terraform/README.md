@@ -115,6 +115,7 @@ terraform/
 
 Ensure these files are in `.gitignore`:
 - `terraform.tfvars`
+- `backend-remote.hcl`
 - `terraform.tfstate`
 - `terraform.tfstate.backup`
 - `.terraform/`
@@ -130,31 +131,27 @@ export TF_VAR_database_url="your-db-url"
 terraform apply
 ```
 
-### 3. Remote State (Production)
+### 3. Remote State (Production — Free Tier Postgres)
 
-For production, use remote state backend:
+SRA uses Terraform's built-in `backend "pg"` (`schema_name = "terraform_remote_state"`) backed by your existing Supabase Postgres database (`$0`, no S3/R2 bucket needed):
 
 ```hcl
 # main.tf
 terraform {
-  backend "s3" {
-    bucket = "sra-terraform-state"
-    key    = "production/terraform.tfstate"
-    region = "us-east-1"
+  backend "pg" {
+    schema_name = "terraform_remote_state"
   }
 }
 ```
 
-Or use Terraform Cloud:
-```hcl
-terraform {
-  cloud {
-    organization = "your-org"
-    workspaces {
-      name = "sra-production"
-    }
-  }
-}
+Initialize using `DIRECT_URL` (port 5432 session mode, not transaction pooler 6543):
+```bash
+terraform init -backend-config="conn_str=$DIRECT_URL"
+```
+
+Or copy `backend-remote.hcl.example` to gitignored `backend-remote.hcl` and run:
+```bash
+terraform init -backend-config=backend-remote.hcl
 ```
 
 ## Workflow

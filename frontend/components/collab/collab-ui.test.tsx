@@ -6,6 +6,8 @@ import { hydrateYDocFromResultJson } from "@/lib/contracts/collab";
 import { FormatResults } from "@/components/analysis/format-results";
 import { CollabPresenceBar } from "@/components/collab/collab-presence-bar";
 import { ShareProjectDialog } from "@/components/collab/share-project-dialog";
+import { ReviewCommentsSheet } from "@/components/collab/review-comments-sheet";
+import type { AnalysisComment } from "@/lib/collab/collab-api";
 import { getFormatSpec } from "@/lib/formats";
 
 const agileSpec = getFormatSpec("agile-prd");
@@ -212,5 +214,166 @@ describe("v4.5 Collaborative Frontend UI", () => {
         fireEvent.click(screen.getByRole("button", { name: /Add Analysis Model Diagram/i }));
         const addTitleInput = screen.getByLabelText("Additional diagram 1 title") as HTMLInputElement;
         expect(addTitleInput.value).toBe("New Model");
+    });
+
+    it("renders ReviewCommentsSheet, creates threads, replies, resolves/reopens, shows ORPHANED notice, and locks VIEWER", async () => {
+        let threads: AnalysisComment[] = [
+            {
+                id: "c-open",
+                analysisId: "a-1",
+                parentId: null,
+                sectionId: "overview",
+                fieldPath: null,
+                anchorQuote: "Fast checkout wallet",
+                anchorStartRel: "relA",
+                anchorEndRel: "relB",
+                anchorEpoch: "epoch-1",
+                body: "Add fallback offline timeout.",
+                status: "OPEN",
+                authorId: "u1",
+                authorName: "Aniket",
+                resolvedById: null,
+                resolvedByName: null,
+                resolvedAt: null,
+                createdAt: "2026-11-30T10:00:00.000Z",
+                updatedAt: "2026-11-30T10:00:00.000Z",
+                replies: [],
+            },
+            {
+                id: "c-orphan",
+                analysisId: "a-1",
+                parentId: null,
+                sectionId: "userStories",
+                fieldPath: null,
+                anchorQuote: "Legacy quote",
+                anchorStartRel: "relOld",
+                anchorEndRel: "relOld2",
+                anchorEpoch: "epoch-0",
+                body: "Verify story priority.",
+                status: "ORPHANED",
+                authorId: "u2",
+                authorName: "Alice",
+                resolvedById: null,
+                resolvedByName: null,
+                resolvedAt: null,
+                createdAt: "2026-11-30T09:00:00.000Z",
+                updatedAt: "2026-11-30T09:00:00.000Z",
+                replies: [],
+            },
+        ];
+
+        const authFetch = vi.fn(async (url: string, init?: RequestInit) => {
+            const method = init?.method || "GET";
+            if (url.endsWith("/comments") && method === "GET") {
+                return new Response(JSON.stringify({ success: true, data: { comments: threads } }), { status: 200 });
+            }
+            if (url.endsWith("/comments") && method === "POST") {
+                const payload = JSON.parse(String(init?.body || "{}"));
+                const created: AnalysisComment = {
+                    id: `c-${threads.length + 1}`,
+                    analysisId: "a-1",
+                    parentId: payload.parentId || null,
+                    sectionId: payload.sectionId || "overview",
+                    fieldPath: null,
+                    anchorQuote: payload.anchorQuote || null,
+                    anchorStartRel: null,
+                    anchorEndRel: null,
+                    anchorEpoch: payload.anchorEpoch || null,
+                    body: payload.body,
+                    status: "OPEN",
+                    authorId: "u1",
+                    authorName: "Aniket",
+                    resolvedById: null,
+                    resolvedByName: null,
+                    resolvedAt: null,
+                    createdAt: "2026-11-30T11:00:00.000Z",
+                    updatedAt: "2026-11-30T11:00:00.000Z",
+                    replies: [],
+                };
+                if (payload.parentId) {
+                    threads = threads.map((t) =>
+                        t.id === payload.parentId ? { ...t, replies: [...t.replies, created] } : t,
+                    );
+                } else {
+                    threads = [...threads, created];
+                }
+                return new Response(JSON.stringify({ success: true, data: { comment: created } }), { status: 201 });
+            }
+            if (url.includes("/comments/c-open") && method === "PATCH") {
+                const payload = JSON.parse(String(init?.body || "{}"));
+                threads = threads.map((t) =>
+                    t.id === "c-open" ? { ...t, ...payload, resolvedByName: "Aniket" } : t,
+                );
+                return new Response(
+                    JSON.stringify({ success: true, data: { comment: threads.find((t) => t.id === "c-open") } }),
+                    { status: 200 },
+                );
+            }
+            return new Response(JSON.stringify({ success: true, data: {} }), { status: 200 });
+        });
+
+        const onOpenCountChange = vi.fn();
+        const { rerender } = render(
+            <ReviewCommentsSheet
+                open={true}
+                onOpenChange={vi.fn()}
+                analysisId="a-1"
+                token="tok"
+                authFetch={authFetch}
+                currentUserId="u1"
+                role="EDITOR"
+                canEdit={true}
+                isFinalized={false}
+                docEpoch="epoch-1"
+                commentsVersion={0}
+                sections={[
+                    { id: "overview", label: "1. Overview" },
+                    { id: "userStories", label: "2. User Stories" },
+                ]}
+                onOpenCountChange={onOpenCountChange}
+            />,
+        );
+
+        await waitFor(() => expect(screen.getByText("Add fallback offline timeout.")).toBeInTheDocument());
+        expect(screen.getByText(/Original text anchor moved after an epoch reset/i)).toBeInTheDocument();
+        expect(onOpenCountChange).toHaveBeenCalledWith(1);
+
+        // Post new comment
+        fireEvent.change(screen.getByPlaceholderText("Add a review comment for collaborators..."), {
+            target: { value: "Confirm webhook idempotency key." },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Post comment/i }));
+        await waitFor(() => expect(screen.getByText("Confirm webhook idempotency key.")).toBeInTheDocument());
+
+        // Reply on root thread
+        fireEvent.click(screen.getAllByRole("button", { name: /Reply/i })[0]);
+        fireEvent.change(screen.getByPlaceholderText("Write a reply..."), {
+            target: { value: "Targeting 5s timeout." },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Post reply/i }));
+        await waitFor(() => expect(screen.getByText("Targeting 5s timeout.")).toBeInTheDocument());
+
+        // Resolve c-open
+        fireEvent.click(screen.getAllByRole("button", { name: /^Resolve$/i })[0]);
+        await waitFor(() => expect(screen.getByRole("button", { name: /^Reopen$/i })).toBeInTheDocument());
+
+        // Re-render as VIEWER -> composer disabled/hidden with read-only notice
+        rerender(
+            <ReviewCommentsSheet
+                open={true}
+                onOpenChange={vi.fn()}
+                analysisId="a-1"
+                token="tok"
+                authFetch={authFetch}
+                currentUserId="u3"
+                role="VIEWER"
+                canEdit={false}
+                isFinalized={false}
+                docEpoch="epoch-1"
+                commentsVersion={0}
+                sections={[{ id: "overview", label: "1. Overview" }]}
+            />,
+        );
+        expect(screen.getByText(/Viewers can read review threads/i)).toBeInTheDocument();
     });
 });

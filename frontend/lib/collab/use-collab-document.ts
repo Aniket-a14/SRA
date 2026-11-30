@@ -85,6 +85,7 @@ export interface UseCollabDocumentResult {
         cursor?: CollabCursorSelection | null,
     ) => void;
     latestVersionId: string | null;
+    commentsVersion: number;
 }
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
@@ -170,6 +171,7 @@ export function useCollabDocument({
     const [canUndo, setCanUndo] = useState(false);
     const [canRedo, setCanRedo] = useState(false);
     const [latestVersionId, setLatestVersionId] = useState<string | null>(null);
+    const [commentsVersion, setCommentsVersion] = useState(0);
     const [streamAttempt, setStreamAttempt] = useState(0);
 
     useEffect(() => {
@@ -711,6 +713,10 @@ export function useCollabDocument({
                                 break;
                             case "epoch_reset":
                                 void loadState();
+                                setCommentsVersion((v) => v + 1);
+                                break;
+                            case "comments_changed":
+                                setCommentsVersion((v) => v + 1);
                                 break;
                             case "head_changed":
                                 if (evt.newAnalysisId) {
@@ -889,6 +895,7 @@ export function useCollabDocument({
             discardRecoveryDraft,
             setActiveSection,
             latestVersionId,
+            commentsVersion,
         }),
         [
             docState,
@@ -911,6 +918,7 @@ export function useCollabDocument({
             discardRecoveryDraft,
             setActiveSection,
             latestVersionId,
+            commentsVersion,
         ],
     );
 }

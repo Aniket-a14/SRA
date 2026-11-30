@@ -8,10 +8,12 @@ terraform {
     }
   }
 
-  # Remote encrypted state (configure via `terraform init -backend-config=backend-remote.hcl`).
-  # Avoid committing or relying on local terraform.tfstate across team machines.
-  backend "s3" {
-    encrypt = true
+  # Free remote state in existing Supabase PostgreSQL (no paid S3/R2 bucket needed).
+  # Pass connection string at init time:
+  #   terraform init -backend-config=backend-remote.hcl
+  # For offline validation only: terraform init -backend=false && terraform validate
+  backend "pg" {
+    schema_name = "terraform_remote_state"
   }
 }
 
