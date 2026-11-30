@@ -5,6 +5,12 @@ variable "vercel_api_token" {
   default     = ""
 }
 
+variable "vercel_team_id" {
+  description = "Vercel team/org ID owning the SRA projects"
+  type        = string
+  default     = "team_duh3KfxhHg6ubSwhygPFDGpV"
+}
+
 variable "frontend_project_name" {
   description = "Vercel project name for frontend"
   type        = string
