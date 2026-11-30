@@ -4,6 +4,7 @@ import { embedText } from './embeddingService.js';
 import { reciprocalRankFusion } from './rerankService.js';
 import logger from '../../config/logger.js';
 import { traverseGraph } from './graphService.js';
+import { resolveProjectAccess } from '../../utils/ownership.js';
 
 // Global token limit for context injection (Layer 5 policy)
 // Increased to 32k tokens to leverage Gemini 2.5 Pro/Flash capacity while staying within Free Tier TPM limits.
@@ -33,6 +34,9 @@ export const retrieveContext = async (queryText, options = {}) => {
             : DEFAULT_RETRIEVAL_LIMIT;
 
         const overfetchLimit = safeLimit * 3;
+        const authorizedProjectId = projectId
+            ? ((await resolveProjectAccess(projectId, userId).catch(() => null)) ? projectId : null)
+            : null;
 
         // 1. Dense Semantic Vector Search + 2. Stored tsvector GIN Lexical Search
         const embedding = await embedText(queryText);
@@ -61,7 +65,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc.embedding IS NOT NULL
-                AND (kc."userId" = ${userId} OR a."userId" = ${userId})
+                AND (kc."userId" = ${userId} OR a."userId" = ${userId} OR (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text))
                 ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
                 LIMIT ${overfetchLimit};
             `;
@@ -85,7 +89,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc."contentSearch" @@ plainto_tsquery('english', ${cleanedQuery})
-                AND (kc."userId" = ${userId} OR a."userId" = ${userId})
+                AND (kc."userId" = ${userId} OR a."userId" = ${userId} OR (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text))
                 ORDER BY "lexicalRank" DESC
                 LIMIT ${overfetchLimit};
             `.catch(() => [])
@@ -111,7 +115,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                     JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                     LEFT JOIN "Project" p ON a."projectId" = p.id
                     WHERE kc.embedding IS NOT NULL
-                    AND (kc."userId" = ${userId} OR a."userId" = ${userId})
+                    AND (kc."userId" = ${userId} OR a."userId" = ${userId} OR (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text))
                     ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
                     LIMIT ${overfetchLimit};
                 `;

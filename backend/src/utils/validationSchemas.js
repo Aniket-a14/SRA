@@ -216,8 +216,17 @@ export const updateAnalysisSchema = z.object({
         inPlace: z.boolean().optional(),
         skipAlignment: z.boolean().optional(),
         expectedVersion: z.number().int().min(1).optional(),
+        expectedContentRevision: z.number().int().min(0).optional(),
         ...writableResultKeys
     })
+});
+
+export const finalizeAnalysisSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        expectedContentRevision: z.number().int().min(0).optional(),
+        idempotencyKey: z.string().min(8).max(128).optional()
+    }).optional()
 });
 
 export const chatSchema = z.object({
@@ -348,5 +357,70 @@ export const exportPdfSchema = z.object({
             z.string().regex(SAFE_PDF_ASSET_PATH, "Unsafe or unsupported asset path"),
             z.string().max(4_000_000)
         ).refine((obj) => Object.keys(obj).length <= 25, "Too many diagram assets (max 25)").optional()
+    })
+});
+
+export const createInviteSchema = z.object({
+    params: z.object({ id: z.guid("Invalid project ID") }),
+    body: z.object({
+        role: z.enum(['EDITOR', 'VIEWER']).default('EDITOR'),
+        email: z.string().email("Invalid email format").optional(),
+        expiresInDays: z.number().int().min(1).max(30).optional()
+    })
+});
+
+export const acceptInviteSchema = z.object({
+    body: z.object({
+        token: z.string().min(16, "Invite token is required").max(256)
+    })
+});
+
+export const memberParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid project ID"),
+        memberId: z.guid("Invalid member ID")
+    })
+});
+
+export const inviteParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid project ID"),
+        inviteId: z.guid("Invalid invite ID")
+    })
+});
+
+export const updateMemberRoleSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid project ID"),
+        memberId: z.guid("Invalid member ID")
+    }),
+    body: z.object({
+        role: z.enum(['EDITOR', 'VIEWER'])
+    })
+});
+
+export const collabAnalysisParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid analysis ID")
+    })
+});
+
+export const collabSyncSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        docEpoch: z.guid("Invalid document epoch"),
+        clientRequestId: z.string().min(8).max(128),
+        updateBase64: z.string().min(4).max(524_288),
+        stateVectorBase64: z.string().min(2).max(65_536).optional()
+    })
+});
+
+export const collabPresenceSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        tabId: z.string().min(4).max(64).regex(/^[a-zA-Z0-9_-]+$/),
+        activeSectionId: z.string().max(64).regex(/^[a-zA-Z0-9._-]*$/).nullable().optional(),
+        editingLabel: z.string().max(80).nullable().optional(),
+        status: z.enum(['viewing', 'editing', 'away']).optional()
     })
 });

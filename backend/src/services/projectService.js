@@ -1,14 +1,10 @@
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
-import { assertOwned } from '../utils/ownership.js';
+import { assertProjectAccess } from '../utils/ownership.js';
 
 export const ensureProjectExists = async (userId, projectId, srsData, text) => {
     if (projectId) {
-        const project = await prisma.project.findFirst({
-            where: { id: projectId, userId },
-            select: { id: true, userId: true }
-        });
-        assertOwned(project, userId, 'Project');
+        const { project } = await assertProjectAccess(projectId, userId, 'EDITOR');
         return project.id;
     }
 

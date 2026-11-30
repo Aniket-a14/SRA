@@ -80,7 +80,12 @@ describe('Phase 1 non-mocked unit checks', () => {
         expect(mockPrismaClient.graphNode.findMany).toHaveBeenCalledWith({
             where: {
                 projectId: 'proj-1',
-                project: { userId: 'user-1' },
+                project: {
+                    OR: [
+                        { userId: 'user-1' },
+                        { members: { some: { userId: 'user-1' } } }
+                    ]
+                },
                 name: { in: ['AuthService'] }
             }
         });

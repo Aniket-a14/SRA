@@ -27,6 +27,12 @@ import { createReviewSnapshot } from '../utils/promptCompaction.js';
 import { createCooldown } from '../utils/throttle.js';
 import { withWorkerBudget } from '../utils/providerDeadline.js';
 import { sanitizeError } from '../utils/errorSanitizer.js';
+import {
+    analysisAccessWhere,
+    assertAnalysisAccess,
+    invalidateProjectMembersCaches,
+    resolveAnalysisAccess
+} from '../utils/ownership.js';
 const CACHE_TTL = 3600; // 1 hour in seconds
 
 // Gemini free-tier rate limits (requests/minute) are the reason for these — not
@@ -1030,7 +1036,14 @@ export const getUserAnalyses = async (userId) => {
                 "projectId",
                 metadata
             FROM "Analysis"
-            WHERE "userId" = ${userId}
+            WHERE (
+                ("userId" = ${userId} AND "projectId" IS NULL)
+                OR "projectId" IN (
+                    SELECT id FROM "Project" WHERE "userId" = ${userId}
+                    UNION
+                    SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                )
+            )
             -- DRAFT rows are pre-pipeline (Layer 1 wizard state, not a real analysis yet).
             -- FAILED rows now DO stick in the list — the user needs to see them and resume
             -- from the last checkpoint rather than have them silently disappear.
@@ -1134,7 +1147,12 @@ export const getUserAnalyses = async (userId) => {
 
 export const getAnalysisHistory = async (userId, rootId) => {
     const history = await prisma.analysis.findMany({
-        where: { userId, rootId },
+        where: {
+            AND: [
+                { OR: [{ id: rootId }, { rootId }] },
+                analysisAccessWhere(userId)
+            ]
+        },
         orderBy: { version: 'desc' },
         select: {
             id: true,
@@ -1151,30 +1169,19 @@ export const getAnalysisHistory = async (userId, rootId) => {
 
 export const getAnalysisById = async (userId, analysisId) => {
     logger.info(`[getAnalysisById] Searching for analysisId: ${analysisId} (user: ${userId})`);
-    const analysis = await prisma.analysis.findUnique({
-        where: { id: analysisId },
-    });
+    const resolved = await resolveAnalysisAccess(analysisId, userId);
 
-    if (!analysis) {
-        logger.warn(`[getAnalysisById] Analysis ${analysisId} not found in database.`);
+    if (!resolved) {
+        logger.warn(`[getAnalysisById] Analysis ${analysisId} not found or inaccessible for ${userId}`);
         return null;
     }
 
-    // Deliberately 404 (via the caller's own "not found" branch, not a thrown 403
-    // here) rather than a distinct "unauthorized" response — every other ownership
-    // check in this codebase returns the same 404 for "not yours" and "doesn't
-    // exist" so a non-owner can't tell them apart (see projectController, and the
-    // IDOR comment in getChatHistory). Returning null lets it fall through the
-    // existing `if (!analysis)` 404 handling already present in every caller.
-    if (analysis.userId !== userId) {
-        logger.warn(`[getAnalysisById] Analysis ${analysisId} belongs to ${analysis.userId}, but requested by ${userId}`);
-        return null;
-    }
+    const { analysis, role } = resolved;
 
     // The resume checkpoint holds a full draft SRS and has no client consumer — `resumable`
     // and `failedStage` next to it are what the UI reads. Same strip as getUserAnalyses.
     const { checkpoint: _omit, workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...slimMeta } = analysis.metadata || {};
-    return { ...analysis, metadata: slimMeta };
+    return { ...analysis, myRole: role, metadata: slimMeta };
 };
 
 // A finalized analysis has been shredded into KnowledgeChunk rows (see finalizeAnalysis
@@ -1191,13 +1198,7 @@ const assertNotFinalized = (analysis) => {
 };
 
 export const deleteAnalysis = async (userId, analysisId, { chain = false } = {}) => {
-    const analysis = await getAnalysisById(userId, analysisId); // returns null on not-found or wrong-owner, handled below
-
-    if (!analysis) {
-        const error = new Error('Analysis not found');
-        error.statusCode = 404;
-        throw error;
-    }
+    const { analysis } = await assertAnalysisAccess(analysisId, userId, 'OWNER');
 
     if (!chain) {
         assertNotFinalized(analysis);
@@ -1210,14 +1211,17 @@ export const deleteAnalysis = async (userId, analysisId, { chain = false } = {})
         }
 
         await prisma.analysis.delete({ where: { id: analysisId } });
-        await invalidateUserAnalysesCache(userId);
+        await invalidateProjectMembersCaches(analysis.projectId, userId);
         return { deletedCount: 1, mode: 'leaf' };
     }
 
     // Chain delete: the whole rootId lineage in one shot.
     const rootId = analysis.rootId || analysis.id;
+    const chainScope = analysis.projectId
+        ? { projectId: analysis.projectId, OR: [{ id: rootId }, { rootId }] }
+        : { userId, OR: [{ id: rootId }, { rootId }] };
     const chainAnalyses = await prisma.analysis.findMany({
-        where: { userId, OR: [{ id: rootId }, { rootId }] },
+        where: chainScope,
         select: { id: true, isFinalized: true }
     });
 
@@ -1228,9 +1232,9 @@ export const deleteAnalysis = async (userId, analysisId, { chain = false } = {})
     }
 
     const { count } = await prisma.analysis.deleteMany({
-        where: { userId, OR: [{ id: rootId }, { rootId }] }
+        where: chainScope
     });
-    await invalidateUserAnalysesCache(userId);
+    await invalidateProjectMembersCaches(analysis.projectId, userId);
     return { deletedCount: count, mode: 'chain' };
 };
 

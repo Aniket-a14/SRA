@@ -6,7 +6,12 @@ import { createNextVersion } from './versioning.js';
 import { assertWithinQuota } from './quotaService.js';
 import { resolveProviderKey } from './providers/providerKeyService.js';
 import { isModelExhausted } from './providers/modelQuotaService.js';
-import { assertOwned } from '../utils/ownership.js';
+import {
+    analysisAccessWhere,
+    assertAnalysisAccess,
+    assertProjectAccess,
+    invalidateProjectMembersCaches
+} from '../utils/ownership.js';
 import { OUTBOX_EVENT_TYPES, buildWorkerEnvelope } from '../contracts/events.js';
 import { getActiveTraceContext, formatTraceparent, injectTraceHeaders } from '../telemetry/otel.js';
 import {
@@ -127,19 +132,11 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     const normalizedRootId = rootId ?? null;
 
     if (normalizedProjectId) {
-        const ownedProject = await prisma.project.findFirst({
-            where: { id: normalizedProjectId, userId },
-            select: { id: true, userId: true }
-        });
-        assertOwned(ownedProject, userId, 'Project');
+        await assertProjectAccess(normalizedProjectId, userId, 'EDITOR');
     }
 
     if (normalizedParentId) {
-        const ownedParent = await prisma.analysis.findFirst({
-            where: { id: normalizedParentId, userId },
-            select: { id: true, userId: true, rootId: true }
-        });
-        assertOwned(ownedParent, userId, 'Analysis');
+        const { analysis: ownedParent } = await assertAnalysisAccess(normalizedParentId, userId, 'EDITOR');
         if (normalizedRootId && ownedParent.rootId && ownedParent.rootId !== normalizedRootId) {
             const mismatchError = new Error('Analysis not found');
             mismatchError.statusCode = 404;
@@ -148,14 +145,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     }
 
     if (normalizedRootId) {
-        const ownedRoot = await prisma.analysis.findFirst({
-            where: {
-                userId,
-                OR: [{ id: normalizedRootId }, { rootId: normalizedRootId }]
-            },
-            select: { id: true, userId: true }
-        });
-        assertOwned(ownedRoot, userId, 'Analysis');
+        await assertAnalysisAccess(normalizedRootId, userId, 'EDITOR');
     }
 
     // 0. IDEMPOTENCY CHECK
@@ -284,7 +274,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // sidebar or the analyses list at all until the cache aged out, which reads as the run
     // having silently vanished, and as still being missing after closing and reopening the
     // site. It has to happen here, before dispatch, so the row is visible while it runs.
-    await invalidateUserAnalysesCache(userId);
+    await invalidateProjectMembersCaches(created.projectId ?? normalizedProjectId, userId);
 
     // Thin queue message: heavy inputText and promptSettings live in Postgres and are read by processJob.
     const payload = envelope;
@@ -467,16 +457,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
     if (!useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
 
-    const analysis = await prisma.analysis.findUnique({
-        where: { id: analysisId },
-        select: { id: true, userId: true, status: true, stateVersion: true, inputText: true, projectId: true, parentId: true, rootId: true, updatedAt: true, resultQuality: true, metadata: true }
-    });
-
-    // Same 404 for "doesn't exist" and "not yours" — see utils/ownership.js.
-    // Previously a 403 on mismatch, which both leaked existence and (since this
-    // throw has a statusCode) was inconsistent with the 404 used one line above
-    // for the exact same "can't resume this" outcome.
-    assertOwned(analysis, userId, 'Analysis');
+    const { analysis } = await assertAnalysisAccess(analysisId, userId, 'EDITOR');
     const stale = analysis.status === 'IN_PROGRESS' &&
         Date.now() - analysis.updatedAt?.getTime() >= STALE_IN_PROGRESS_THRESHOLD_MS;
     if (analysis.status !== 'FAILED' && !stale) {
@@ -544,7 +525,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         const { count } = await client.analysis.updateMany({
             where: {
                 id: analysisId,
-                userId,
+                userId: analysis.userId,
                 status: analysis.status,
                 ...(hasStateVersion ? { stateVersion: analysis.stateVersion } : { updatedAt: analysis.updatedAt })
             },
@@ -581,7 +562,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     } else {
         await persistResume(prisma);
     }
-    await invalidateUserAnalysesCache(userId);
+    await invalidateProjectMembersCaches(analysis.projectId, userId);
 
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: Resuming analysis locally", analysisId });
@@ -589,7 +570,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
             try {
                 const { performAnalysis } = await import('./analysisService.js');
                 // Worker normally does the PENDING → IN_PROGRESS flip; do it here for the mock path.
-                await prisma.analysis.updateMany({ where: { id: analysisId, userId, status: 'PENDING' }, data: { status: 'IN_PROGRESS' } });
+                await prisma.analysis.updateMany({ where: { id: analysisId, status: 'PENDING' }, data: { status: 'IN_PROGRESS' } });
                 await performAnalysis(userId, analysis.inputText, analysis.projectId, analysis.parentId, analysis.rootId, settings, analysisId);
             } catch (error) {
                 log.error({ msg: "MOCK_QSTASH: Resume failed", error: error.message });
@@ -699,15 +680,6 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
     return { queued: true, messageId: result.messageId };
 };
 
-/** Invalidate the cached dashboard list (mirrors analysisService's helper). */
-const invalidateUserAnalysesCache = async (userId) => {
-    try {
-        const { getRedisClient } = await import('../config/redis.js');
-        const redis = getRedisClient();
-        if (redis) await redis.del(`user:analyses:v2:${userId}`);
-    } catch { /* cache invalidation is best-effort */ }
-};
-
 /**
  * Poll a job's status and, once finished, its result.
  *
@@ -725,7 +697,10 @@ export const getJobStatus = async (jobId, userId) => {
     if (!userId) throw new Error('getJobStatus requires a userId');
 
     const analysis = await prisma.analysis.findFirst({
-        where: { id: jobId, userId },
+        where: {
+            id: jobId,
+            ...analysisAccessWhere(userId)
+        },
         select: {
             status: true,
             resultQuality: true,

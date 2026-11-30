@@ -65,10 +65,18 @@ describe('globalSearch', () => {
 
         await globalSearch(makeReq('login', 'user-42'), res, next);
 
-        expect(mockAnalysisFindMany.mock.calls[0][0].where.userId).toBe('user-42');
-        expect(mockProjectFindMany.mock.calls[0][0].where.userId).toBe('user-42');
+        const analysisAccess = {
+            OR: [
+                { userId: 'user-42', projectId: null },
+                { project: { OR: [{ userId: 'user-42' }, { members: { some: { userId: 'user-42' } } }] } }
+            ]
+        };
+        expect(mockAnalysisFindMany.mock.calls[0][0].where.AND[0]).toEqual(analysisAccess);
+        expect(mockProjectFindMany.mock.calls[0][0].where.AND[0]).toEqual({
+            OR: [{ userId: 'user-42' }, { members: { some: { userId: 'user-42' } } }]
+        });
         expect(mockKnowledgeChunkFindMany.mock.calls[0][0].where).toEqual({
-            sourceAnalysis: { userId: 'user-42' },
+            sourceAnalysis: analysisAccess,
             OR: expect.any(Array),
         });
     });
@@ -104,7 +112,7 @@ describe('globalSearch', () => {
 
         await globalSearch(makeReq('x'.repeat(500)), res, next);
 
-        const usedQuery = mockAnalysisFindMany.mock.calls[0][0].where.OR[0].title.contains;
+        const usedQuery = mockAnalysisFindMany.mock.calls[0][0].where.AND[1].OR[0].title.contains;
         expect(usedQuery).toHaveLength(100);
     });
 

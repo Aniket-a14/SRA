@@ -83,17 +83,25 @@ describe('Global Search Service & Controller', () => {
 
         await globalSearch(req, res, next);
 
+        const expectedAnalysisAccess = {
+            OR: [
+                { userId: USER_ID, projectId: null },
+                { project: { OR: [{ userId: USER_ID }, { members: { some: { userId: USER_ID } } }] } }
+            ]
+        };
         expect(mockAnalysisFindMany).toHaveBeenCalledTimes(1);
         const analysisWhere = mockAnalysisFindMany.mock.calls[0][0].where;
-        expect(analysisWhere.userId).toBe(USER_ID);
+        expect(analysisWhere.AND[0]).toEqual(expectedAnalysisAccess);
 
         expect(mockProjectFindMany).toHaveBeenCalledTimes(1);
         const projectWhere = mockProjectFindMany.mock.calls[0][0].where;
-        expect(projectWhere.userId).toBe(USER_ID);
+        expect(projectWhere.AND[0]).toEqual({
+            OR: [{ userId: USER_ID }, { members: { some: { userId: USER_ID } } }]
+        });
 
         expect(mockKnowledgeChunkFindMany).toHaveBeenCalledTimes(1);
         const chunkWhere = mockKnowledgeChunkFindMany.mock.calls[0][0].where;
-        expect(chunkWhere.sourceAnalysis.userId).toBe(USER_ID);
+        expect(chunkWhere.sourceAnalysis).toEqual(expectedAnalysisAccess);
 
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
             success: true,

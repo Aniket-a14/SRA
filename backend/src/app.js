@@ -23,6 +23,7 @@ import reuseRoutes from './routes/reuseRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import formatRoutes from './routes/formatRoutes.js';
 import searchRoutes from './routes/searchRoutes.js';
+import collabRoutes from './routes/collabRoutes.js';
 // Note: the former unauthenticated `/internal/analyze` HTTP route was removed — it had no
 // caller and exposed an expensive AI endpoint anonymously. `analyzeText` remains an
 // in-process service function (used by validation/quality/refine services + controllers).
@@ -137,6 +138,7 @@ const pkg = require('../package.json');
     if (mountApi) {
         app.use(['/auth', '/api/auth', '/api/v1/auth'], authLimiter, authRoutes);
         app.use(['/analyze', '/api/analyze', '/api/v1/analyze'], aiLimiter, analysisRoutes);
+        app.use(['/collab', '/api/collab', '/api/v1/collab'], collabRoutes);
         app.use(['/projects', '/api/projects', '/api/v1/projects'], projectRoutes);
         app.use(['/validation', '/api/validation', '/api/v1/validation'], validationRoutes);
         app.use(['/reuse', '/api/reuse', '/api/v1/reuse'], reuseRoutes);

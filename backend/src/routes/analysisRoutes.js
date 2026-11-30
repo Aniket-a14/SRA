@@ -18,7 +18,7 @@ import {
     expandFeatureSchema,
     repairDiagramSchema,
     generateDFDSchema,
-    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema } from '../utils/validationSchemas.js';
+    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema, finalizeAnalysisSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -37,7 +37,7 @@ router.delete('/:id', requireScope('admin'), validate(deleteAnalysisSchema), del
 router.post('/:id/regenerate', requireScope('write'), validate(regenerateSchema), regenerate);
 router.post('/:id/resume', requireScope('write'), validate(resumeAnalysisSchema), resumeAnalysis);
 router.post('/:id/validate', requireScope('write'), validate(idParamSchema), validateAnalysis);
-router.post('/:id/finalize', requireScope('write'), validate(idParamSchema), finalizeAnalysis);
+router.post('/:id/finalize', requireScope('write'), validate(finalizeAnalysisSchema), finalizeAnalysis);
 router.post('/:id/auto-fix', requireScope('write'), validate(autoFixSchema), autoFixValidationIssue);
 router.post('/:id/chat', requireScope('write'), validate(chatSchema), chat);
 router.post('/:id/chat/stream', requireScope('write'), validate(chatSchema), chatStream);

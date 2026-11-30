@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import { successResponse } from '../utils/response.js';
 import logger from '../config/logger.js';
+import { analysisAccessWhere, projectAccessWhere } from '../utils/ownership.js';
 
 /**
  * Global Search Controller
@@ -38,10 +39,14 @@ export const globalSearch = async (req, res, next) => {
             // 1. Search Analyses
             prisma.analysis.findMany({
                 where: {
-                    userId,
-                    OR: [
-                        { title: { contains: sanitizedQuery, mode: 'insensitive' } },
-                        { inputText: { contains: sanitizedQuery, mode: 'insensitive' } }
+                    AND: [
+                        analysisAccessWhere(userId),
+                        {
+                            OR: [
+                                { title: { contains: sanitizedQuery, mode: 'insensitive' } },
+                                { inputText: { contains: sanitizedQuery, mode: 'insensitive' } }
+                            ]
+                        }
                     ]
                 },
                 select: {
@@ -67,10 +72,14 @@ export const globalSearch = async (req, res, next) => {
             // 2. Search Projects
             prisma.project.findMany({
                 where: {
-                    userId,
-                    OR: [
-                        { name: { contains: sanitizedQuery, mode: 'insensitive' } },
-                        { description: { contains: sanitizedQuery, mode: 'insensitive' } }
+                    AND: [
+                        projectAccessWhere(userId),
+                        {
+                            OR: [
+                                { name: { contains: sanitizedQuery, mode: 'insensitive' } },
+                                { description: { contains: sanitizedQuery, mode: 'insensitive' } }
+                            ]
+                        }
                     ]
                 },
                 select: {
@@ -89,7 +98,7 @@ export const globalSearch = async (req, res, next) => {
             // 3. Search Knowledge Chunks
             prisma.knowledgeChunk.findMany({
                 where: {
-                    sourceAnalysis: { userId },
+                    sourceAnalysis: analysisAccessWhere(userId),
                     OR: [
                         { type: { contains: sanitizedQuery, mode: 'insensitive' } },
                         { tags: { hasSome: [sanitizedQuery.toLowerCase()] } }

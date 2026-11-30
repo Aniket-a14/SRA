@@ -1,5 +1,4 @@
 import { getUserAnalyses, getAnalysisById, getAnalysisHistory, deleteAnalysis as deleteAnalysisService, createDraftAnalysis } from '../services/analysisService.js';
-import { invalidateAnalysisList } from '../services/analysisJobState.js';
 import { processChat, processChatStream } from '../services/chatService.js';
 import { addAnalysisJob, getJobStatus, resumeAnalysisJob } from '../services/queueService.js';
 import { surgicalRefine } from '../services/surgicalRefineService.js';
@@ -24,6 +23,26 @@ import { ErrorCodes } from '../utils/errorCodes.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import { ensureProjectExists } from '../services/projectService.js';
 import { getFormat } from '../formats/index.js';
+import {
+    analysisAccessWhere,
+    assertAnalysisAccess,
+    invalidateProjectMembersCaches
+} from '../utils/ownership.js';
+import { publishRoomEvent, resetCollabEpochTx } from '../services/collabService.js';
+
+async function requireAnalysisRole(id, userId, minRole) {
+    if (typeof prisma.analysis?.findUnique === 'function') {
+        const { analysis } = await assertAnalysisAccess(id, userId, minRole);
+        return analysis;
+    }
+    const analysis = await getAnalysisById(userId, id);
+    if (!analysis) {
+        const error = new Error('Analysis not found');
+        error.statusCode = 404;
+        throw error;
+    }
+    return analysis;
+}
 
 export const analyze = async (req, res, next) => {
     try {
@@ -51,6 +70,7 @@ export const analyze = async (req, res, next) => {
                     draftProjectId,
                     req.body.settings
                 );
+                await invalidateProjectMembersCaches(draftProjectId, req.user.userId);
 
                 return successResponse(res, {
                     id: newAnalysis.id,
@@ -289,15 +309,10 @@ export const updateAnalysis = async (req, res, next) => {
         // part of the document. Left in the rest object they were merged straight into
         // resultJson, so every in-place save (the web editor's, and `sra push`'s) wrote two
         // stray control flags into the stored SRS and they persisted from then on.
-        const { metadata, inPlace, skipAlignment, expectedVersion, ...resultUpdates } = req.body;
+        const { metadata, inPlace, skipAlignment, expectedVersion, expectedContentRevision, ...resultUpdates } = req.body;
 
-        // 1. Fetch existing analysis
-        const currentAnalysis = await getAnalysisById(req.user.userId, id);
-        if (!currentAnalysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
-            throw error;
-        }
+        // 1. Fetch existing analysis (requires EDITOR+ on project-backed analyses)
+        const currentAnalysis = await requireAnalysisRole(id, req.user.userId, 'EDITOR');
 
         if (expectedVersion !== undefined && currentAnalysis.version !== expectedVersion) {
             const error = new Error(
@@ -306,6 +321,29 @@ export const updateAnalysis = async (req, res, next) => {
             error.statusCode = 409;
             error.code = 'VERSION_CONFLICT';
             throw error;
+        }
+
+        if (currentAnalysis.isFinalized) {
+            const error = new Error('Finalized analyses cannot be edited');
+            error.statusCode = 409;
+            error.code = 'ANALYSIS_FINALIZED';
+            throw error;
+        }
+
+        if (expectedContentRevision !== undefined && typeof prisma.analysisCollabDoc?.findUnique === 'function') {
+            const collabState = await prisma.analysisCollabDoc.findUnique({
+                where: { analysisId: id },
+                select: { contentRevision: true }
+            });
+            const actualRevision = collabState?.contentRevision ?? 0;
+            if (actualRevision !== expectedContentRevision) {
+                const error = new Error(
+                    `Collaborative content conflict: expected rev ${expectedContentRevision}, current is rev ${actualRevision}.`
+                );
+                error.statusCode = 409;
+                error.code = 'REVISION_CONFLICT';
+                throw error;
+            }
         }
 
         // 2. Determine merge logic
@@ -322,22 +360,46 @@ export const updateAnalysis = async (req, res, next) => {
         const applyInPlace = inPlace || isDraft;
 
         if (applyInPlace) {
-            // Update in place (Layer 1 drafting or explicit request)
-            const updated = await prisma.analysis.update({
-                where: { id },
-                data: {
-                    metadata: newMetadata,
-                    resultJson: Object.keys(resultUpdates).length > 0
-                        ? { ...currentAnalysis.resultJson, ...resultUpdates }
-                        : currentAnalysis.resultJson
-                }
-            });
-            await invalidateAnalysisList(req.user.userId);
+            const nextResultJson = Object.keys(resultUpdates).length > 0
+                ? { ...currentAnalysis.resultJson, ...resultUpdates }
+                : currentAnalysis.resultJson;
+            let resetCollab = null;
+            const useCollabTx = typeof prisma.$transaction === 'function'
+                && typeof prisma.analysisCollabDoc?.findUnique === 'function';
+            const updated = await (useCollabTx
+                ? prisma.$transaction(async (tx) => {
+                    const row = await tx.analysis.update({
+                        where: { id },
+                        data: {
+                            metadata: newMetadata,
+                            resultJson: nextResultJson
+                        }
+                    });
+                    resetCollab = await resetCollabEpochTx(tx, id, nextResultJson, req.user.userId);
+                    return row;
+                })
+                : prisma.analysis.update({
+                    where: { id },
+                    data: {
+                        metadata: newMetadata,
+                        resultJson: nextResultJson
+                    }
+                }));
+            await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
+            if (resetCollab) {
+                await publishRoomEvent(id, {
+                    type: 'epoch_reset',
+                    docEpoch: resetCollab.docEpoch,
+                    contentRevision: resetCollab.contentRevision,
+                    actorId: req.user.userId
+                });
+            }
             return successResponse(res, {
                 ...updated.resultJson,
                 id: updated.id,
                 metadata: updated.metadata,
-                version: updated.version
+                version: updated.version,
+                ...(resetCollab ? { docEpoch: resetCollab.docEpoch, contentRevision: resetCollab.contentRevision } : {})
             });
         }
 
@@ -412,7 +474,13 @@ export const updateAnalysis = async (req, res, next) => {
                 metadata: newMetadata
             }));
         });
-        await invalidateAnalysisList(req.user.userId);
+        await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
+        await publishRoomEvent(id, {
+            type: 'head_changed',
+            analysisId: id,
+            newAnalysisId: newAnalysis.id,
+            actorId: req.user.userId
+        });
 
         return successResponse(res, {
             ...newAnalysis.resultJson,
@@ -452,15 +520,10 @@ export const chatStream = async (req, res, next) => {
         return next(error);
     }
 
-    // Ownership/existence check BEFORE committing to a 200 streaming response — a
+    // Ownership/RBAC check BEFORE committing to a 200 streaming response — a
     // 403/404 needs to come back as a normal JSON error, not a mid-stream error frame.
     try {
-        const analysis = await getAnalysisById(req.user.userId, id);
-        if (!analysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
-            return next(error);
-        }
+        await requireAnalysisRole(id, req.user.userId, 'EDITOR');
     } catch (error) {
         return next(error);
     }
@@ -487,28 +550,15 @@ export const chatStream = async (req, res, next) => {
 export const getChatHistory = async (req, res, next) => {
     try {
         const { id } = req.params;
-        // Ownership is part of the lookup itself, not a check afterward — an unscoped
-        // findUnique plus a manual comparison lets a caller distinguish "not mine" from
-        // "doesn't exist" by timing/error shape, which is an IDOR by another name.
-        const analysis = await prisma.analysis.findFirst({ where: { id, userId: req.user.userId } });
-        if (!analysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
-            throw error;
-        }
+        const analysis = await requireAnalysisRole(id, req.user.userId, 'VIEWER');
 
         const rootId = analysis.rootId || analysis.id;
 
-        // Find all analyses in this chain. Scoped to the caller as well as the chain: a
-        // version tree should only ever contain one user's rows, but this query is what
-        // decides which chat transcripts get returned, and it should not depend on that
-        // invariant holding everywhere it is maintained.
         const chainAnalyses = await prisma.analysis.findMany({
             where: {
-                userId: req.user.userId,
-                OR: [
-                    { id: rootId },
-                    { rootId: rootId }
+                AND: [
+                    { OR: [{ id: rootId }, { rootId: rootId }] },
+                    analysisAccessWhere(req.user.userId)
                 ]
             },
             select: { id: true }
@@ -537,13 +587,8 @@ export const regenerate = async (req, res, next) => {
             throw error;
         }
 
-        // 1. Fetch Current Analysis
-        const currentAnalysis = await getAnalysisById(req.user.userId, id);
-        if (!currentAnalysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
-            throw error;
-        }
+        // 1. Fetch Current Analysis (requires EDITOR+)
+        const currentAnalysis = await requireAnalysisRole(id, req.user.userId, 'EDITOR');
 
         // 2. Version Check (Hard cap at 8 for sanity)
         if (currentAnalysis.version >= 8) {
@@ -605,7 +650,13 @@ export const regenerate = async (req, res, next) => {
             }));
         });
 
-        await invalidateAnalysisList(req.user.userId);
+        await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
+        await publishRoomEvent(id, {
+            type: 'head_changed',
+            analysisId: id,
+            newAnalysisId: newAnalysis.id,
+            actorId: req.user.userId
+        });
         logger.info({ msg: "[Layer 4] Surgical refinement complete", newId: newAnalysis.id, version: newAnalysis.version, modifiedSections: Object.keys(partialUpdate) });
 
         return successResponse(res, {
@@ -625,12 +676,28 @@ export const regenerate = async (req, res, next) => {
 export const finalizeAnalysis = async (req, res, next) => {
     try {
         const { id } = req.params;
+        const { expectedContentRevision } = req.body || {};
 
-        const analysis = await getAnalysisById(req.user.userId, id);
-        if (!analysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
+        const analysis = await requireAnalysisRole(id, req.user.userId, 'OWNER');
+        if (analysis.isFinalized) {
+            const error = new Error('Analysis is already finalized');
+            error.statusCode = 409;
+            error.code = 'ANALYSIS_FINALIZED';
             throw error;
+        }
+        if (expectedContentRevision !== undefined && typeof prisma.analysisCollabDoc?.findUnique === 'function') {
+            const preCheckCollab = await prisma.analysisCollabDoc.findUnique({
+                where: { analysisId: id },
+                select: { contentRevision: true }
+            });
+            if (preCheckCollab && preCheckCollab.contentRevision !== expectedContentRevision) {
+                const error = new Error(
+                    `Document edited concurrently (expected rev ${expectedContentRevision}, actual rev ${preCheckCollab.contentRevision}). Review latest edits before finalizing.`
+                );
+                error.statusCode = 409;
+                error.code = 'REVISION_CONFLICT';
+                throw error;
+            }
         }
 
         let embeddingVector = [];
@@ -763,6 +830,31 @@ export const finalizeAnalysis = async (req, res, next) => {
         });
 
         await prisma.$transaction(async (tx) => {
+            if (typeof tx.$queryRaw === 'function') {
+                const lockedRows = await tx.$queryRaw`
+                    SELECT id, "isFinalized" FROM "Analysis" WHERE id = ${id} FOR UPDATE
+                `;
+                if (lockedRows?.[0]?.isFinalized) {
+                    const err = new Error('Analysis is already finalized');
+                    err.statusCode = 409;
+                    err.code = 'ANALYSIS_FINALIZED';
+                    throw err;
+                }
+            }
+            if (expectedContentRevision !== undefined && typeof tx.analysisCollabDoc?.findUnique === 'function') {
+                const collabDoc = await tx.analysisCollabDoc.findUnique({
+                    where: { analysisId: id },
+                    select: { contentRevision: true }
+                });
+                if (collabDoc && collabDoc.contentRevision !== expectedContentRevision) {
+                    const err = new Error(
+                        `Document edited concurrently (expected rev ${expectedContentRevision}, actual rev ${collabDoc.contentRevision}).`
+                    );
+                    err.statusCode = 409;
+                    err.code = 'REVISION_CONFLICT';
+                    throw err;
+                }
+            }
             await tx.analysis.update({
                 where: { id },
                 data: {
@@ -815,6 +907,13 @@ export const finalizeAnalysis = async (req, res, next) => {
             timeout: 30000
         });
 
+        await invalidateProjectMembersCaches(analysis.projectId, req.user.userId);
+        await publishRoomEvent(id, {
+            type: 'finalized',
+            analysisId: id,
+            actorId: req.user.userId
+        });
+
         return successResponse(res, {
             message: "Analysis finalized and broken into reusable chunks with semantic embeddings",
             id: id,
@@ -828,13 +927,7 @@ export const finalizeAnalysis = async (req, res, next) => {
 export const validateAnalysis = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const analysis = await prisma.analysis.findFirst({ where: { id, userId: req.user.userId } });
-
-        if (!analysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
-            throw error;
-        }
+        const analysis = await requireAnalysisRole(id, req.user.userId, 'EDITOR');
 
         const draftData = analysis.metadata?.draftData || {};
 
@@ -989,12 +1082,7 @@ export const autoFixValidationIssue = async (req, res, next) => {
             throw error;
         }
 
-        const analysis = await prisma.analysis.findFirst({ where: { id, userId: req.user.userId } });
-        if (!analysis) {
-            const error = new Error('Analysis not found');
-            error.statusCode = 404;
-            throw error;
-        }
+        const analysis = await requireAnalysisRole(id, req.user.userId, 'EDITOR');
 
         const fixedText = await autoFixRequirements(
             analysis.metadata,

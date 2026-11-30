@@ -40,7 +40,20 @@ describe('processChat 404s instead of 500ing on a bad/foreign analysis id', () =
 
         const error = await processChat('user-1', 'not-mine-or-missing', 'hello').catch(e => e);
 
-        expect(mockAnalysisFindFirst.mock.calls[0][0].where).toEqual({ id: 'not-mine-or-missing', userId: 'user-1' });
+        expect(mockAnalysisFindFirst.mock.calls[0][0].where).toEqual({
+            id: 'not-mine-or-missing',
+            OR: [
+                { userId: 'user-1', projectId: null },
+                {
+                    project: {
+                        OR: [
+                            { userId: 'user-1' },
+                            { members: { some: { userId: 'user-1' } } }
+                        ]
+                    }
+                }
+            ]
+        });
         expect(error.statusCode).toBe(404);
         expect(error.message).toBe('Analysis not found');
     });

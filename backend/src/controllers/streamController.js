@@ -4,7 +4,7 @@ import { failureDetails } from '../services/analysisJobState.js';
 import { progressChannel } from '../services/progressService.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import logger from '../config/logger.js';
-import prisma from '../config/prisma.js';
+import { resolveAnalysisAccess } from '../utils/ownership.js';
 
 export const streamAnalysisProgress = async (req, res, next) => {
     const { id } = req.params;
@@ -63,10 +63,8 @@ export const streamAnalysisProgress = async (req, res, next) => {
         try {
             const event = JSON.parse(message);
             if (event.terminal && event.status) {
-                const current = await prisma.analysis.findFirst({
-                    where: { id, userId: req.user.userId },
-                    select: { status: true, metadata: true }
-                });
+                const access = await resolveAnalysisAccess(id, req.user.userId);
+                const current = access?.analysis;
                 if (!current || current.status !== event.status) return;
                 if (event.status === 'FAILED' &&
                     (current.metadata?.workerDispatchId ?? null) !== (event.dispatchId ?? null)) return;

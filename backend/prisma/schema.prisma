@@ -63,6 +63,8 @@ model User {
   knowledgeChunks      KnowledgeChunk[]
   chatMessages         ChatMessage[]
   qualityMetrics       QualityMetricRecord[]
+  projectMemberships   ProjectMember[]
+  projectInvitesSent   ProjectInvite[]       @relation("InvitedBy")
 
   @@index([deletedAt])
 }
@@ -165,6 +167,7 @@ model Analysis {
   knowledgeChunks  KnowledgeChunk[]
   qualityMetrics   QualityMetricRecord[]
   checkpointRecord AnalysisCheckpoint?
+  collabDoc        AnalysisCollabDoc?
 
   @@unique([rootId, version])
   @@index([userId])
@@ -204,18 +207,79 @@ model Account {
 }
 
 model Project {
-  id          String      @id @default(uuid())
+  id          String          @id @default(uuid())
   name        String
   description String?
   userId      String
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
   settings    Json?
   analyses    Analysis[]
   nodes       GraphNode[]
-  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  members     ProjectMember[]
+  invites     ProjectInvite[]
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+enum ProjectRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+model ProjectMember {
+  id          String      @id @default(uuid())
+  projectId   String
+  userId      String
+  role        ProjectRole @default(EDITOR)
+  invitedById String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@map("project_members")
+}
+
+model ProjectInvite {
+  id           String      @id @default(uuid())
+  projectId    String
+  email        String?
+  tokenHash    String      @unique
+  role         ProjectRole @default(EDITOR)
+  invitedById  String
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  acceptedById String?
+  revokedAt    DateTime?
+  createdAt    DateTime    @default(now())
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy User    @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([projectId, revokedAt, acceptedAt])
+  @@map("project_invites")
+}
+
+/// Compacted Yjs CRDT state isolated from Analysis rows to avoid JSONB TOAST bloat during live collaboration.
+model AnalysisCollabDoc {
+  id              String   @id @default(uuid())
+  analysisId      String   @unique
+  docEpoch        String   @default(uuid())
+  yjsState        Bytes
+  contentRevision Int      @default(0)
+  lastSyncedReqId String?
+  lastEditedById  String?
+  updatedAt       DateTime @updatedAt
+
+  analysis Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  @@map("analysis_collab_docs")
 }
 
 model KnowledgeChunk {

@@ -48,14 +48,27 @@ beforeEach(() => {
 });
 
 describe('getJobStatus is scoped to the caller', () => {
-    it('filters on userId, not just the job id', async () => {
+    it('filters on caller access (owner or collaborator), not just the job id', async () => {
         const { getJobStatus } = await import('../../src/services/queueService.js');
         mockAnalysisFindFirst.mockResolvedValue({ id: ANALYSIS_ID, status: 'COMPLETED', resultJson: {} });
 
         await getJobStatus(ANALYSIS_ID, OWNER);
 
         const where = mockAnalysisFindFirst.mock.calls[0][0].where;
-        expect(where).toEqual({ id: ANALYSIS_ID, userId: OWNER });
+        expect(where).toEqual({
+            id: ANALYSIS_ID,
+            OR: [
+                { userId: OWNER, projectId: null },
+                {
+                    project: {
+                        OR: [
+                            { userId: OWNER },
+                            { members: { some: { userId: OWNER } } }
+                        ]
+                    }
+                }
+            ]
+        });
     });
 
     it("reports another user's job as unknown, disclosing nothing — not even that it exists", async () => {

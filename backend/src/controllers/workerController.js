@@ -13,6 +13,7 @@ import {
 
 
 import prisma from '../config/prisma.js';
+import { resolveProjectAccess } from '../utils/ownership.js';
 
 export const processJob = async (req, res, next) => {
     const budget = createStageBudget();
@@ -143,17 +144,18 @@ export const extractGraphJob = async (req, res, next) => {
 
         const analysis = await prisma.analysis.findFirst({
             where: { id: analysisId, userId },
-            select: { inputText: true, metadata: true }
+            select: { inputText: true, metadata: true, projectId: true }
         });
         if (!analysis) {
             return res.status(404).json({ error: 'Analysis record not found' });
         }
 
-        const project = await prisma.project.findFirst({
-            where: { id: projectId, userId },
-            select: { id: true }
-        });
-        if (!project) {
+        if (analysis.projectId && analysis.projectId !== projectId) {
+            return res.status(404).json({ error: 'Project not found' });
+        }
+
+        const access = await resolveProjectAccess(projectId, userId).catch(() => null);
+        if (!access) {
             return res.status(404).json({ error: 'Project not found' });
         }
 

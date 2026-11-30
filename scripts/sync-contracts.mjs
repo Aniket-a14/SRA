@@ -88,6 +88,9 @@ function serializeFrontendSpec(spec) {
 
 const eventsContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/events.js'), 'utf8')}`;
 const pdfContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/pdf.js'), 'utf8')}`;
+const collabContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/collab.js'), 'utf8');
+const backendCollabSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${collabContractRaw.replace("from './formats.js';", "from '../formats/index.js';")}`;
+const frontendCollabSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${collabContractRaw.replace("from './formats.js';", "from '@/lib/formats';")}`;
 
 const TARGETS = [
     {
@@ -133,6 +136,14 @@ const TARGETS = [
     {
         file: path.join(ROOT, 'services/pdf-renderer/src/contracts/pdf.js'),
         content: pdfContractSource
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/collab.js'),
+        content: backendCollabSource
+    },
+    {
+        file: path.join(ROOT, 'frontend/lib/contracts/collab.js'),
+        content: frontendCollabSource
     }
 ];
 

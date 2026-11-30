@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import { BaseAgent } from '../../agents/BaseAgent.js';
 import { getUtilityModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
+import { assertProjectAccess, projectAccessWhere } from '../../utils/ownership.js';
 
 // Graph Extraction Prompt
 const GRAPH_EXTRACTION_PROMPT = `
@@ -179,7 +180,7 @@ export const traverseGraph = async (nodeNames, projectId, depth, prismaClient = 
         const nodes = await prismaClient.graphNode.findMany({
             where: {
                 projectId,
-                project: { userId },
+                project: projectAccessWhere(userId),
                 name: { in: nodeNames }
             }
         });
@@ -232,18 +233,7 @@ export const traverseGraph = async (nodeNames, projectId, depth, prismaClient = 
 export const getFullProjectGraph = async (projectId, userId) => {
     if (!userId) throw new Error('getFullProjectGraph requires a userId');
 
-    // Outside the try: a 404 here is an authorization outcome, not a database failure, and
-    // must not be swallowed into the generic "Error fetching project graph" error path.
-    const project = await prisma.project.findFirst({
-        where: { id: projectId, userId },
-        select: { id: true }
-    });
-
-    if (!project) {
-        const error = new Error('Project not found or unauthorized');
-        error.statusCode = 404;
-        throw error;
-    }
+    await assertProjectAccess(projectId, userId, 'VIEWER');
 
     try {
         const nodes = await prisma.graphNode.findMany({

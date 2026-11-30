@@ -10,6 +10,13 @@
         "./formats": "./src/formats.js",
         "./providers": "./src/providers.js",
         "./events": "./src/events.js",
-        "./pdf": "./src/pdf.js"
+        "./pdf": "./src/pdf.js",
+        "./collab": "./src/collab.js"
+    },
+    "scripts": {
+        "test": "node --test tests/*.test.js"
+    },
+    "dependencies": {
+        "yjs": "^13.6.33"
     }
 }

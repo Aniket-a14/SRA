@@ -39,6 +39,10 @@ export const isValidFormatId = (id) => Object.prototype.hasOwnProperty.call(REGI
 
 export const getFormat = (id) => REGISTRY[id] || REGISTRY[DEFAULT_FORMAT_ID];
 
+export const getFormatSpec = getFormat;
+
+export const resolveFormatId = (data) => (data?.formatId && isValidFormatId(data.formatId)) ? data.formatId : DEFAULT_FORMAT_ID;
+
 export const listFormats = () =>
     Object.values(REGISTRY).map(({ id, name, description, tier }) => ({ id, name, description, tier }));
 
