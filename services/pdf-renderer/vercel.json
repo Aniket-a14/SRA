@@ -1,5 +1,9 @@
 {
+    "$schema": "https://openapi.vercel.sh/vercel.json",
     "version": 2,
+    "git": {
+        "deploymentEnabled": false
+    },
     "functions": {
         "api/index.js": {
             "maxDuration": 300,

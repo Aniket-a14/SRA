@@ -1,0 +1,556 @@
+name: Vercel CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Vercel target(s) to deploy
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - frontend
+          - backend
+          - pdf-renderer
+      environment:
+        description: Deployment environment
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+          - preview
+
+permissions:
+  contents: read
+  actions: read
+  deployments: write
+  pull-requests: write
+
+concurrency:
+  group: vercel-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERCEL_CLI_VERSION: '65.16.0'
+
+jobs:
+  changes:
+    name: Detect Vercel Targets
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.detect.outputs.frontend }}
+      backend: ${{ steps.detect.outputs.backend }}
+      pdf_renderer: ${{ steps.detect.outputs.pdf_renderer }}
+      migrations: ${{ steps.detect.outputs.migrations }}
+      is_prod: ${{ steps.mode.outputs.is_prod }}
+      can_deploy: ${{ steps.mode.outputs.can_deploy }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Determine deployment mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_ENV: ${{ inputs.environment }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          is_prod=false
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+            is_prod=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_ENV" = "production" ]; then
+            is_prod=true
+          fi
+
+          can_deploy=true
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            can_deploy=false
+          fi
+
+          echo "is_prod=$is_prod" >> "$GITHUB_OUTPUT"
+          echo "can_deploy=$can_deploy" >> "$GITHUB_OUTPUT"
+
+      - name: Detect changed targets
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+          DISPATCH_TARGET: ${{ inputs.target }}
+        run: |
+          CHANGED_FILES=""
+          ASSUME_ALL_CHANGED=false
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git diff --name-only "${PR_BASE_SHA}...${CURRENT_SHA}")
+            else
+              ASSUME_ALL_CHANGED=true
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git diff --name-only "${PUSH_BEFORE_SHA}" "${CURRENT_SHA}")
+            else
+              ASSUME_ALL_CHANGED=true
+            fi
+          fi
+
+          export CHANGED_FILES
+          export DISPATCH_TARGET
+          export ASSUME_ALL_CHANGED
+          node .github/scripts/detect-vercel-targets.mjs >> "$GITHUB_OUTPUT"
+
+  verify-frontend:
+    name: Gate - Frontend Checks
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        name: Setup pnpm cache
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run target-detection tests
+        run: node --test .github/scripts/detect-vercel-targets.test.mjs
+
+      - name: Run Lint
+        run: pnpm --filter frontend run lint
+
+      - name: Run Type Check
+        run: pnpm --filter frontend exec tsc --noEmit
+
+      - name: Run Unit & Component Tests
+        run: pnpm --filter frontend run test
+
+  verify-frontend-e2e:
+    name: Gate - Frontend E2E
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        name: Setup pnpm cache
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: ./frontend
+
+      - name: Run Playwright E2E Suite
+        run: pnpm --filter frontend run test:e2e
+        env:
+          CI: 'true'
+
+  verify-backend:
+    name: Gate - Backend & PDF Renderer
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.pdf_renderer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        name: Setup pnpm cache
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run target-detection tests
+        run: node --test .github/scripts/detect-vercel-targets.test.mjs
+
+      - name: Validate & Test Backend
+        if: needs.changes.outputs.backend == 'true'
+        run: |
+          pnpm --filter backend exec prisma validate
+          pnpm --filter backend run lint
+          pnpm --filter backend test
+
+      - name: Lint, Test & Build-Verify PDF Renderer
+        if: needs.changes.outputs.pdf_renderer == 'true'
+        run: |
+          pnpm --filter @sra/pdf-renderer run lint
+          pnpm --filter @sra/pdf-renderer test
+          SKIP_TECTONIC_PREWARM=true pnpm --filter @sra/pdf-renderer run build
+
+  gate-migrations:
+    name: Gate - Wait for Supabase Migrations
+    needs: [changes]
+    if: needs.changes.outputs.is_prod == 'true' && needs.changes.outputs.can_deploy == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wait for Supabase Migrations workflow when schema changed
+        if: needs.changes.outputs.migrations == 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          RUN_ID=""
+          for _ in $(seq 1 18); do
+            RUN_ID=$(gh run list --repo "$REPO" --workflow=supabase-migrate.yml --commit "$SHA" --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$RUN_ID" ] && break
+            sleep 5
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::Timed out waiting for Supabase Migrations run for commit $SHA."
+            exit 1
+          fi
+          gh run watch "$RUN_ID" --repo "$REPO" --exit-status
+
+      - name: Skip migration gate when schema unchanged
+        if: needs.changes.outputs.migrations != 'true' || github.event_name != 'push'
+        run: echo "No pending push migration gate required."
+
+  deploy-pdf-renderer:
+    name: Deploy PDF Renderer to Vercel
+    needs: [changes, verify-backend]
+    if: ${{ !cancelled() && needs.changes.outputs.pdf_renderer == 'true' && needs.changes.outputs.can_deploy == 'true' && needs.verify-backend.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ${{ needs.changes.outputs.is_prod == 'true' && 'production' || 'preview' }}
+      url: ${{ steps.deploy.outputs.url }}
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Install Vercel CLI
+        run: npm install --global "vercel@${VERCEL_CLI_VERSION}"
+
+      - name: Deploy sra-pdf-renderer to Vercel
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PDF_RENDERER_PROJECT_ID }}
+          IS_PROD: ${{ needs.changes.outputs.is_prod }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_REF: ${{ github.head_ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing required Vercel secrets (VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PDF_RENDERER_PROJECT_ID)."
+            exit 1
+          fi
+
+          PROD_FLAG=""
+          if [ "$IS_PROD" = "true" ]; then
+            PROD_FLAG="--prod"
+          fi
+
+          DEPLOY_URL=$(vercel deploy --archive=tgz --yes $PROD_FLAG \
+            --token="$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$COMMIT_SHA" \
+            --meta "githubCommitRef=$COMMIT_REF" \
+            --meta "githubRepo=$REPO" | tr -d '\r' | tail -n 1)
+
+          if [[ ! "$DEPLOY_URL" =~ ^https:// ]]; then
+            echo "::error::Unexpected Vercel deploy URL output: $DEPLOY_URL"
+            exit 1
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Verify PDF Renderer health
+        env:
+          IS_PROD: ${{ needs.changes.outputs.is_prod }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          TARGET_URL="$DEPLOY_URL"
+          if [ "$IS_PROD" = "true" ]; then
+            TARGET_URL="https://sra-pdf-renderer.vercel.app"
+          fi
+          RESPONSE=$(curl -fsS "${TARGET_URL}/health/live")
+          echo "$RESPONSE"
+          if [[ "$RESPONSE" != *"\"status\":\"UP\""* ]]; then
+            echo "::error::PDF renderer health check failed: $RESPONSE"
+            exit 1
+          fi
+
+  deploy-backend:
+    name: Deploy Backend to Vercel
+    needs: [changes, verify-backend, gate-migrations]
+    if: ${{ !cancelled() && needs.changes.outputs.backend == 'true' && needs.changes.outputs.can_deploy == 'true' && needs.verify-backend.result == 'success' && (needs.gate-migrations.result == 'success' || needs.gate-migrations.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ${{ needs.changes.outputs.is_prod == 'true' && 'production' || 'preview' }}
+      url: ${{ steps.deploy.outputs.url }}
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Install Vercel CLI
+        run: npm install --global "vercel@${VERCEL_CLI_VERSION}"
+
+      - name: Deploy sra-backend to Vercel
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_BACKEND_PROJECT_ID }}
+          IS_PROD: ${{ needs.changes.outputs.is_prod }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_REF: ${{ github.head_ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing required Vercel secrets (VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_BACKEND_PROJECT_ID)."
+            exit 1
+          fi
+
+          PROD_FLAG=""
+          if [ "$IS_PROD" = "true" ]; then
+            PROD_FLAG="--prod"
+          fi
+
+          DEPLOY_URL=$(vercel deploy --archive=tgz --yes $PROD_FLAG \
+            --token="$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$COMMIT_SHA" \
+            --meta "githubCommitRef=$COMMIT_REF" \
+            --meta "githubRepo=$REPO" | tr -d '\r' | tail -n 1)
+
+          if [[ ! "$DEPLOY_URL" =~ ^https:// ]]; then
+            echo "::error::Unexpected Vercel deploy URL output: $DEPLOY_URL"
+            exit 1
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Backend production health
+        if: needs.changes.outputs.is_prod == 'true'
+        run: |
+          RESPONSE=$(curl -fsS https://sra-backend-six.vercel.app/api/health)
+          echo "$RESPONSE"
+          if [[ "$RESPONSE" != *"\"success\":true"* ]]; then
+            echo "::error::Backend health check failed: $RESPONSE"
+            exit 1
+          fi
+
+  deploy-frontend:
+    name: Deploy Frontend to Vercel
+    needs: [changes, verify-frontend, verify-frontend-e2e, gate-migrations]
+    if: ${{ !cancelled() && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.can_deploy == 'true' && needs.verify-frontend.result == 'success' && needs.verify-frontend-e2e.result == 'success' && (needs.gate-migrations.result == 'success' || needs.gate-migrations.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ${{ needs.changes.outputs.is_prod == 'true' && 'production' || 'preview' }}
+      url: ${{ steps.deploy.outputs.url }}
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        name: Setup pnpm cache
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Vercel CLI
+        run: npm install --global "vercel@${VERCEL_CLI_VERSION}"
+
+      - name: Pull, Build & Deploy Prebuilt sra-frontend to Vercel
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_FRONTEND_PROJECT_ID }}
+          IS_PROD: ${{ needs.changes.outputs.is_prod }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_REF: ${{ github.head_ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing required Vercel secrets (VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_FRONTEND_PROJECT_ID)."
+            exit 1
+          fi
+
+          VERCEL_ENV="preview"
+          PROD_FLAG=""
+          if [ "$IS_PROD" = "true" ]; then
+            VERCEL_ENV="production"
+            PROD_FLAG="--prod"
+          fi
+
+          vercel pull --cwd frontend --yes --environment="$VERCEL_ENV" --token="$VERCEL_TOKEN"
+          vercel build --cwd frontend $PROD_FLAG --token="$VERCEL_TOKEN"
+          DEPLOY_URL=$(vercel deploy --cwd frontend --prebuilt $PROD_FLAG --yes \
+            --token="$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$COMMIT_SHA" \
+            --meta "githubCommitRef=$COMMIT_REF" \
+            --meta "githubRepo=$REPO" | tr -d '\r' | tail -n 1)
+
+          rm -rf frontend/.vercel
+
+          if [[ ! "$DEPLOY_URL" =~ ^https:// ]]; then
+            echo "::error::Unexpected Vercel deploy URL output: $DEPLOY_URL"
+            exit 1
+          fi
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Frontend production health
+        if: needs.changes.outputs.is_prod == 'true'
+        run: |
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" https://sra-xi.vercel.app/)
+          if [ "$CODE" -ne 200 ]; then
+            echo "::error::Frontend health check returned HTTP $CODE"
+            exit 1
+          fi
+
+  pr-preview-comment:
+    name: Comment Preview URLs on PR
+    needs: [changes, deploy-frontend, deploy-backend, deploy-pdf-renderer]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.changes.outputs.can_deploy == 'true' && (needs.deploy-frontend.result == 'success' || needs.deploy-backend.result == 'success' || needs.deploy-pdf-renderer.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post or update preview comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          FRONTEND_URL: ${{ needs.deploy-frontend.outputs.url }}
+          BACKEND_URL: ${{ needs.deploy-backend.outputs.url }}
+          PDF_URL: ${{ needs.deploy-pdf-renderer.outputs.url }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          MARKER="<!-- sra-vercel-ci-previews -->"
+          BT=$(printf '\140')
+          BODY=$(printf '%s\n### Vercel Preview Deployments\nCommit: %s%s%s\n\n| Service | Preview URL |\n| --- | --- |\n' "$MARKER" "$BT" "${SHA:0:7}" "$BT")
+          if [ -n "$FRONTEND_URL" ]; then
+            BODY+=$(printf '| Frontend (%ssra-frontend%s) | %s |\n' "$BT" "$BT" "$FRONTEND_URL")
+          fi
+          if [ -n "$BACKEND_URL" ]; then
+            BODY+=$(printf '| Backend (%ssra-backend%s) | %s |\n' "$BT" "$BT" "$BACKEND_URL")
+          fi
+          if [ -n "$PDF_URL" ]; then
+            BODY+=$(printf '| PDF Renderer (%ssra-pdf-renderer%s) | %s |\n' "$BT" "$BT" "$PDF_URL")
+          fi
+
+          EXISTING_ID=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1 || true)
+          if [ -n "$EXISTING_ID" ]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -f body="$BODY" >/dev/null
+          else
+            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -f body="$BODY" >/dev/null
+          fi
