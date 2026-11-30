@@ -1,6 +1,11 @@
 import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
+import { buildTectonicCliArgs, compileWithTectonic } from '../src/tectonicCompiler.js';
 
 describe('@sra/pdf-renderer service', () => {
     const originalEnv = { ...process.env };
@@ -75,5 +80,94 @@ describe('@sra/pdf-renderer service', () => {
         }
         const results = await Promise.all(pending);
         expect(results.every((r) => r.status === 200)).toBe(true);
+    });
+
+    test('tectonicCompiler builds safe CLI flags and prefers bundled static binary when present', async () => {
+        expect(buildTectonicCliArgs({
+            inputPath: '/tmp/main.tex',
+            outputDir: '/tmp/out',
+            onlyCached: true,
+            untrusted: true
+        })).toEqual(['--only-cached', '--untrusted', '--outdir', '/tmp/out', '/tmp/main.tex']);
+
+        const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-compiler-test-'));
+        try {
+            const fakeBin = path.join(workDir, 'tectonic');
+            const texFile = path.join(workDir, 'main.tex');
+            await fs.writeFile(fakeBin, '#!/bin/sh\n', 'utf8');
+            await fs.writeFile(texFile, '\\documentclass{article}\\begin{document}Hi\\end{document}', 'utf8');
+
+            const fallbackCompile = jest.fn();
+            const spawnImpl = jest.fn((bin, args) => {
+                const emitter = new EventEmitter();
+                emitter.stdout = new EventEmitter();
+                emitter.stderr = new EventEmitter();
+                emitter.stdin = { end: jest.fn() };
+                emitter.kill = jest.fn(() => true);
+                queueMicrotask(async () => {
+                    expect(bin).toBe(fakeBin);
+                    expect(args).toEqual(['--untrusted', '--outdir', workDir, texFile]);
+                    await fs.writeFile(path.join(workDir, 'main.pdf'), Buffer.from('%PDF-1.7 static'));
+                    emitter.emit('close', 0);
+                });
+                return emitter;
+            });
+
+            const res = await compileWithTectonic(
+                { texFile, outputDir: workDir, returnBuffer: true, untrusted: true },
+                { bundledBinPath: fakeBin, spawnImpl, nodeTectonicCompile: fallbackCompile }
+            );
+
+            expect(res.success).toBe(true);
+            expect(res.pdfBuffer.toString()).toBe('%PDF-1.7 static');
+            expect(fallbackCompile).not.toHaveBeenCalled();
+
+            // When no bundled binary is present, falls back cleanly to node-tectonic.
+            fallbackCompile.mockResolvedValueOnce({ success: true, pdfBuffer: Buffer.from('%PDF-fallback') });
+            const fbRes = await compileWithTectonic(
+                { texFile, outputDir: workDir, returnBuffer: true },
+                { bundledBinPath: null, nodeTectonicCompile: fallbackCompile }
+            );
+            expect(fallbackCompile).toHaveBeenCalledTimes(1);
+            expect(fbRes.pdfBuffer.toString()).toBe('%PDF-fallback');
+        } finally {
+            await fs.rm(workDir, { recursive: true, force: true });
+        }
+    });
+
+    test('classifies exit code 127 binary load failure as 502 instead of 422 LaTeX syntax error', async () => {
+        const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pdf-binerr-test-'));
+        try {
+            const fakeBin = path.join(workDir, 'tectonic');
+            const texFile = path.join(workDir, 'main.tex');
+            await fs.writeFile(fakeBin, '', 'utf8');
+            await fs.writeFile(texFile, '\\documentclass{article}\\begin{document}Hi\\end{document}', 'utf8');
+
+            const spawnImpl = jest.fn(() => {
+                const emitter = new EventEmitter();
+                emitter.stdout = new EventEmitter();
+                emitter.stderr = new EventEmitter();
+                emitter.stdin = { end: jest.fn() };
+                emitter.kill = jest.fn(() => true);
+                queueMicrotask(() => {
+                    emitter.stderr.emit('data', Buffer.from('error while loading shared libraries: libgraphite2.so.3'));
+                    emitter.emit('close', 127);
+                });
+                return emitter;
+            });
+
+            const app = createApp({
+                compiler: (cfg) => compileWithTectonic(cfg, { bundledBinPath: fakeBin, spawnImpl })
+            });
+            process.env.NODE_ENV = 'test';
+            const res = await request(app)
+                .post('/compile')
+                .send({ tex: '\\documentclass{article}\\begin{document}Hi\\end{document}' });
+
+            expect(res.status).toBe(502);
+            expect(res.body.error).toContain('Tectonic exited with code 127');
+        } finally {
+            await fs.rm(workDir, { recursive: true, force: true });
+        }
     });
 });

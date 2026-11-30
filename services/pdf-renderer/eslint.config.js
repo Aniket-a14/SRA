@@ -3,7 +3,7 @@ import globals from 'globals';
 
 export default [
     {
-        ignores: ['.vercel/**', '.tectonic-cache/**', 'node_modules/**']
+        ignores: ['.vercel/**', '.tectonic-cache/**', 'bin/**', 'node_modules/**']
     },
     js.configs.recommended,
     {

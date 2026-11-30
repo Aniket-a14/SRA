@@ -4,7 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { compile } from 'node-tectonic';
+import {
+    compileWithTectonic,
+    ensureTlsCertEnv,
+    resolveBundledPath
+} from './tectonicCompiler.js';
 import {
     PDF_LIMITS,
     decodePdfAsset,
@@ -40,9 +44,9 @@ function hydrateTectonicCacheDir() {
     if (process.platform === 'darwin') return null;
 
     const runtimeCache = path.join(os.tmpdir(), 'sra-tectonic-cache');
-    const bundledCache = path.resolve(process.cwd(), '.tectonic-cache');
+    const bundledCache = resolveBundledPath('.tectonic-cache');
     try {
-        if (!fsSync.existsSync(runtimeCache) && fsSync.existsSync(bundledCache)) {
+        if (!fsSync.existsSync(runtimeCache) && bundledCache && fsSync.existsSync(bundledCache)) {
             fsSync.cpSync(bundledCache, runtimeCache, { recursive: true });
         }
     } catch {
@@ -66,10 +70,10 @@ function buildTectonicEnv(workDir) {
     }
     const cacheDir = hydrateTectonicCacheDir();
     if (cacheDir) env.XDG_CACHE_HOME = cacheDir;
-    return env;
+    return ensureTlsCertEnv(env);
 }
 
-export function createApp({ compiler = compile } = {}) {
+export function createApp({ compiler = compileWithTectonic } = {}) {
     const app = express();
     let activeJobs = 0;
     const waitQueue = [];
@@ -172,7 +176,11 @@ export function createApp({ compiler = compile } = {}) {
             if (!result?.success || !result?.pdfBuffer) {
                 const code = result?.failure?.code;
                 const statusCode = code === 'compile' || code === 'missing-output' ? 422 : 502;
-                return res.status(statusCode).json({ error: result?.failure?.message || 'Tectonic failed to produce PDF' });
+                const errMessage = result?.failure?.message || 'Tectonic failed to produce PDF';
+                if (process.env.NODE_ENV !== 'test') {
+                    console.warn(`[pdf-renderer] Compile failed (${code || 'unknown'}): ${errMessage}`);
+                }
+                return res.status(statusCode).json({ error: errMessage });
             }
 
             res.setHeader('Content-Type', 'application/pdf');

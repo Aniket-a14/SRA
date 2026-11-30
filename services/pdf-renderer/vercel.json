@@ -2,7 +2,8 @@
     "version": 2,
     "functions": {
         "api/index.js": {
-            "maxDuration": 300
+            "maxDuration": 300,
+            "includeFiles": "{bin,.tectonic-cache}/**"
         }
     },
     "rewrites": [
