@@ -5,6 +5,8 @@ import type { Analysis } from "@/types/analysis";
 import { DocumentCanvas } from "./document-canvas";
 
 const mockExportSrsToPdf = vi.fn();
+const mockExportSrsToDocx = vi.fn();
+const mockExportSrsToMarkdown = vi.fn();
 const mockSaveAs = vi.fn();
 
 vi.mock("@/lib/hooks", () => ({
@@ -29,6 +31,8 @@ vi.mock("@/lib/srs-export", async () => {
     return {
         ...actual,
         exportSrsToPdf: (...args: unknown[]) => mockExportSrsToPdf(...args),
+        exportSrsToDocx: (...args: unknown[]) => mockExportSrsToDocx(...args),
+        exportSrsToMarkdown: (...args: unknown[]) => mockExportSrsToMarkdown(...args),
     };
 });
 
@@ -79,6 +83,8 @@ vi.mock("@/components/analysis/print-cover-page", () => ({
 describe("DocumentCanvas PDF export in-flight guard", () => {
     beforeEach(() => {
         mockExportSrsToPdf.mockReset();
+        mockExportSrsToDocx.mockReset();
+        mockExportSrsToMarkdown.mockReset();
         mockSaveAs.mockReset();
     });
 
@@ -116,5 +122,64 @@ describe("DocumentCanvas PDF export in-flight guard", () => {
         await vi.waitFor(() => expect(pdfIeeeButton).not.toBeDisabled());
         expect(mockSaveAs).toHaveBeenCalledTimes(1);
         expect(mockExportSrsToPdf).toHaveBeenCalledTimes(1);
+    });
+
+    it("locks download exports directly to the generated analysis format (e.g. Volere)", async () => {
+        mockExportSrsToPdf.mockResolvedValue({
+            blob: new Blob(["%PDF-1.4"]),
+            filename: "Fleet_Portal_VOLERE.pdf",
+            tex: "",
+        });
+        mockExportSrsToDocx.mockResolvedValue({
+            blob: new Blob(["docx"]),
+            filename: "Fleet_Portal_VOLERE.docx",
+        });
+        mockExportSrsToMarkdown.mockReturnValue({
+            text: "# Fleet Portal",
+            filename: "Fleet_Portal_VOLERE.md",
+        });
+
+        render(
+            <DocumentCanvas
+                analysis={{ projectTitle: "Fleet Portal", formatId: "volere" } as unknown as Analysis}
+                analysisId="a1"
+                token="jwt-1"
+                onNavigate={vi.fn()}
+                isFinalizing={false}
+                onFinalize={vi.fn()}
+                onImproveClick={vi.fn()}
+            />
+        );
+
+        expect(screen.getByText("Format: Volere")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /IEEE 830-1998/i })).toBeNull();
+
+        fireEvent.click(screen.getByRole("button", { name: "Download PDF (Volere)" }));
+        await vi.waitFor(() =>
+            expect(mockExportSrsToPdf).toHaveBeenCalledWith(
+                expect.objectContaining({ formatId: "volere" }),
+                "Fleet Portal",
+                "volere",
+                expect.objectContaining({ token: "jwt-1" })
+            )
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Download Word (.docx)" }));
+        await vi.waitFor(() =>
+            expect(mockExportSrsToDocx).toHaveBeenCalledWith(
+                expect.objectContaining({ formatId: "volere" }),
+                "Fleet Portal",
+                "volere"
+            )
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Download Markdown (.md)" }));
+        await vi.waitFor(() =>
+            expect(mockExportSrsToMarkdown).toHaveBeenCalledWith(
+                expect.objectContaining({ formatId: "volere" }),
+                "Fleet Portal",
+                "volere"
+            )
+        );
     });
 });

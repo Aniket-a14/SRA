@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import {
     AlertDialog,
@@ -26,7 +26,6 @@ import {
     exportSrsToPdf,
     openInOverleaf,
     exportSrsToTypst,
-    listFormats
 } from "@/lib/srs-export"
 import { useAuthFetch } from "@/lib/hooks"
 import { PrintCoverPage } from "@/components/analysis/print-cover-page"
@@ -82,6 +81,26 @@ export function DocumentCanvas({
     const [isDfdOpen, setIsDfdOpen] = React.useState(false)
     const [isPdfExporting, setIsPdfExporting] = React.useState(false)
     const isPdfExportingRef = React.useRef(false)
+    const nativeFormatId = resolveFormatId(analysis)
+    const nativeSpec = getFormatSpec(nativeFormatId)
+    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context"
+
+    const saveTextExport = async (
+        build: () => { content: string; filename: string },
+        mimeType: string,
+        successLabel: string,
+        errorLabel: string,
+    ) => {
+        try {
+            const { saveAs } = await import("file-saver")
+            const { content, filename } = build()
+            saveAs(new Blob([content], { type: mimeType }), filename)
+            toast.success(`${nativeSpec.name} ${successLabel} downloaded`)
+        } catch (err) {
+            console.error(`${successLabel} Export Failed`, err)
+            toast.error(errorLabel)
+        }
+    }
 
     return (
         <div className={cn("flex flex-col h-full bg-background", className)}>
@@ -180,190 +199,106 @@ export function DocumentCanvas({
                                 <Download className="h-4 w-4" />
                             </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Export SRS (PDF via LaTeX)</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
-                                    {listFormats().map((fmt) => (
-                                        <DropdownMenuItem
-                                            key={fmt.id}
-                                            disabled={isPdfExporting}
-                                            onClick={async () => {
-                                                if (isPdfExportingRef.current) return;
-                                                isPdfExportingRef.current = true;
-                                                setIsPdfExporting(true);
-                                                const loading = toast.loading(`Compiling ${fmt.name} LaTeX to PDF...`);
-                                                try {
-                                                    const { saveAs } = await import("file-saver");
-                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                                    const { blob, filename } = await exportSrsToPdf(analysis, projectTitle, fmt.id, {
-                                                        token,
-                                                        authFetch,
-                                                    });
-                                                    saveAs(blob, filename);
-                                                    toast.success(`${fmt.name} PDF downloaded`, { id: loading });
-                                                } catch (err) {
-                                                    console.error("SRS PDF Export Failed", err);
-                                                    const msg = err instanceof Error ? err.message : "Failed to compile PDF from LaTeX";
-                                                    toast.error(msg, { id: loading });
-                                                } finally {
-                                                    isPdfExportingRef.current = false;
-                                                    setIsPdfExporting(false);
-                                                }
-                                            }}
-                                        >
-                                            <div className="flex flex-col">
-                                                <span>{fmt.name}</span>
-                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
-                                            </div>
-                                        </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Export SRS (Word .docx)</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a template</DropdownMenuLabel>
-                                    {listFormats().map((fmt) => (
-                                        <DropdownMenuItem
-                                            key={fmt.id}
-                                            onClick={async () => {
-                                                const loading = toast.loading(`Generating ${fmt.name} document...`);
-                                                try {
-                                                    const { saveAs } = await import("file-saver");
-                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                                    const { blob, filename } = await exportSrsToDocx(analysis, projectTitle, fmt.id);
-                                                    saveAs(blob, filename);
-                                                    toast.success(`${fmt.name} document downloaded`, { id: loading });
-                                                } catch (err) {
-                                                    console.error("SRS Word Export Failed", err);
-                                                    toast.error("Failed to generate Word document", { id: loading });
-                                                }
-                                            }}
-                                        >
-                                            <div className="flex flex-col">
-                                                <span>{fmt.name}</span>
-                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
-                                            </div>
-                                        </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Export SRS (Markdown .md)</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
-                                    {listFormats().map((fmt) => (
-                                        <DropdownMenuItem
-                                            key={fmt.id}
-                                            onClick={async () => {
-                                                try {
-                                                    const { saveAs } = await import("file-saver");
-                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                                    const { text, filename } = exportSrsToMarkdown(analysis, projectTitle, fmt.id);
-                                                    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
-                                                    saveAs(blob, filename);
-                                                    toast.success(`${fmt.name} Markdown downloaded`);
-                                                } catch (err) {
-                                                    console.error("SRS Markdown Export Failed", err);
-                                                    toast.error("Failed to generate Markdown document");
-                                                }
-                                            }}
-                                        >
-                                            <div className="flex flex-col">
-                                                <span>{fmt.name}</span>
-                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
-                                            </div>
-                                        </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Export LaTeX (.tex)</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
-                                    {listFormats().map((fmt) => (
-                                        <DropdownMenuItem
-                                            key={fmt.id}
-                                            onClick={async () => {
-                                                try {
-                                                    const { saveAs } = await import("file-saver");
-                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                                    const { tex, filename } = exportSrsToLatex(analysis, projectTitle, fmt.id);
-                                                    const blob = new Blob([tex], { type: "application/x-tex;charset=utf-8" });
-                                                    saveAs(blob, filename);
-                                                    toast.success(`${fmt.name} LaTeX (.tex) downloaded`);
-                                                } catch (err) {
-                                                    console.error("LaTeX Export Failed", err);
-                                                    toast.error("Failed to generate LaTeX document");
-                                                }
-                                            }}
-                                        >
-                                            <div className="flex flex-col">
-                                                <span>{fmt.name}</span>
-                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
-                                            </div>
-                                        </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Open in Overleaf ↗</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
-                                    {listFormats().map((fmt) => (
-                                        <DropdownMenuItem
-                                            key={fmt.id}
-                                            onClick={() => {
-                                                try {
-                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                                    const { tex, filename } = exportSrsToLatex(analysis, projectTitle, fmt.id);
-                                                    openInOverleaf(tex, filename);
-                                                    toast.success(`Opening ${fmt.name} in Overleaf...`);
-                                                } catch (err) {
-                                                    console.error("Overleaf launch failed", err);
-                                                    toast.error("Failed to open project in Overleaf");
-                                                }
-                                            }}
-                                        >
-                                            <div className="flex flex-col">
-                                                <span>{fmt.name}</span>
-                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
-                                            </div>
-                                        </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Export Typst (.typ)</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground">Choose a standard</DropdownMenuLabel>
-                                    {listFormats().map((fmt) => (
-                                        <DropdownMenuItem
-                                            key={fmt.id}
-                                            onClick={async () => {
-                                                try {
-                                                    const { saveAs } = await import("file-saver");
-                                                    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context";
-                                                    const { typ, filename } = exportSrsToTypst(analysis, projectTitle, fmt.id);
-                                                    const blob = new Blob([typ], { type: "text/plain;charset=utf-8" });
-                                                    saveAs(blob, filename);
-                                                    toast.success(`${fmt.name} Typst downloaded`);
-                                                } catch (err) {
-                                                    console.error("Typst Export Failed", err);
-                                                    toast.error("Failed to generate Typst document");
-                                                }
-                                            }}
-                                        >
-                                            <div className="flex flex-col">
-                                                <span>{fmt.name}</span>
-                                                <span className="text-xs text-muted-foreground">{fmt.description}</span>
-                                            </div>
-                                        </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                            </DropdownMenuSub>
+                        <DropdownMenuContent align="end" className="w-64">
+                            <DropdownMenuLabel className="text-xs text-muted-foreground">
+                                Format: {nativeSpec.name}
+                            </DropdownMenuLabel>
+                            <DropdownMenuItem
+                                disabled={isPdfExporting}
+                                onClick={async () => {
+                                    if (isPdfExportingRef.current) return;
+                                    isPdfExportingRef.current = true;
+                                    setIsPdfExporting(true);
+                                    const loading = toast.loading(`Compiling ${nativeSpec.name} LaTeX to PDF...`);
+                                    try {
+                                        const { saveAs } = await import("file-saver");
+                                        const { blob, filename } = await exportSrsToPdf(analysis, projectTitle, nativeFormatId, {
+                                            token,
+                                            authFetch,
+                                        });
+                                        saveAs(blob, filename);
+                                        toast.success(`${nativeSpec.name} PDF downloaded`, { id: loading });
+                                    } catch (err) {
+                                        console.error("SRS PDF Export Failed", err);
+                                        const msg = err instanceof Error ? err.message : "Failed to compile PDF from LaTeX";
+                                        toast.error(msg, { id: loading });
+                                    } finally {
+                                        isPdfExportingRef.current = false;
+                                        setIsPdfExporting(false);
+                                    }
+                                }}
+                            >
+                                Download PDF ({nativeSpec.name})
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={async () => {
+                                    const loading = toast.loading(`Generating ${nativeSpec.name} document...`);
+                                    try {
+                                        const { saveAs } = await import("file-saver");
+                                        const { blob, filename } = await exportSrsToDocx(analysis, projectTitle, nativeFormatId);
+                                        saveAs(blob, filename);
+                                        toast.success(`${nativeSpec.name} document downloaded`, { id: loading });
+                                    } catch (err) {
+                                        console.error("SRS Word Export Failed", err);
+                                        toast.error("Failed to generate Word document", { id: loading });
+                                    }
+                                }}
+                            >
+                                Download Word (.docx)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => saveTextExport(
+                                    () => {
+                                        const { text, filename } = exportSrsToMarkdown(analysis, projectTitle, nativeFormatId);
+                                        return { content: text, filename };
+                                    },
+                                    "text/markdown;charset=utf-8",
+                                    "Markdown",
+                                    "Failed to generate Markdown document",
+                                )}
+                            >
+                                Download Markdown (.md)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => saveTextExport(
+                                    () => {
+                                        const { tex, filename } = exportSrsToLatex(analysis, projectTitle, nativeFormatId);
+                                        return { content: tex, filename };
+                                    },
+                                    "application/x-tex;charset=utf-8",
+                                    "LaTeX (.tex)",
+                                    "Failed to generate LaTeX document",
+                                )}
+                            >
+                                Download LaTeX (.tex)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => {
+                                    try {
+                                        const { tex, filename } = exportSrsToLatex(analysis, projectTitle, nativeFormatId);
+                                        openInOverleaf(tex, filename);
+                                        toast.success(`Opening ${nativeSpec.name} in Overleaf...`);
+                                    } catch (err) {
+                                        console.error("Overleaf launch failed", err);
+                                        toast.error("Failed to open project in Overleaf");
+                                    }
+                                }}
+                            >
+                                Open in Overleaf ↗
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => saveTextExport(
+                                    () => {
+                                        const { typ, filename } = exportSrsToTypst(analysis, projectTitle, nativeFormatId);
+                                        return { content: typ, filename };
+                                    },
+                                    "text/plain;charset=utf-8",
+                                    "Typst",
+                                    "Failed to generate Typst document",
+                                )}
+                            >
+                                Download Typst (.typ)
+                            </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={() => {
                                 window.print();
@@ -378,7 +313,6 @@ export function DocumentCanvas({
                                     setIsPdfExporting(true);
                                     try {
                                         toast.info("Generating bundle...");
-                                        const projectTitle = analysis.projectTitle || analysis.title || "Project_Analysis";
                                         await downloadBundle(analysis, projectTitle, token, authFetch);
                                         toast.success("Bundle downloaded successfully");
                                     } catch (err) {
