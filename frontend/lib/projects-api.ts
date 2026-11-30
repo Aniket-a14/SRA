@@ -4,8 +4,15 @@ import { handleResponse } from "@/lib/api-response";
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
 type AuthFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-export async function fetchProjects(token: string, authFetch: AuthFetch = fetch): Promise<Project[]> {
-    const res = await authFetch(`${BACKEND_URL}/projects`, {
+export async function fetchProjects(
+    token: string,
+    authFetch: AuthFetch = fetch,
+    options: { teamId?: string | null } = {},
+): Promise<Project[]> {
+    const qs = new URLSearchParams();
+    if (options.teamId) qs.set("teamId", options.teamId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await authFetch(`${BACKEND_URL}/projects${suffix}`, {
         credentials: "include",
         headers: { Authorization: `Bearer ${token}` }
     });
@@ -26,7 +33,11 @@ export async function fetchProject(token: string, id: string, authFetch: AuthFet
     return json.data || json;
 }
 
-export async function createProject(token: string, data: { name: string; description?: string }, authFetch: AuthFetch = fetch): Promise<Project> {
+export async function createProject(
+    token: string,
+    data: { name: string; description?: string; teamId?: string | null },
+    authFetch: AuthFetch = fetch,
+): Promise<Project> {
     const res = await authFetch(`${BACKEND_URL}/projects`, {
         method: "POST",
         credentials: "include",
@@ -41,7 +52,18 @@ export async function createProject(token: string, data: { name: string; descrip
     return json.data || json;
 }
 
-export async function updateProject(token: string, id: string, data: { name?: string; description?: string; settings?: PromptSettings }, authFetch: AuthFetch = fetch): Promise<Project> {
+export async function updateProject(
+    token: string,
+    id: string,
+    data: {
+        name?: string;
+        description?: string;
+        settings?: PromptSettings;
+        teamId?: string | null;
+        expectedTeamId?: string | null;
+    },
+    authFetch: AuthFetch = fetch,
+): Promise<Project> {
     const res = await authFetch(`${BACKEND_URL}/projects/${id}`, {
         method: "PUT",
         credentials: "include",

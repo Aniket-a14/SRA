@@ -32,8 +32,23 @@ export const findReuseCandidate = async (text, userId) => {
                     SELECT id, 1 - ("vectorSignature" <=> ${vectorString}::vector) as similarity
                     FROM "Analysis"
                     WHERE "isFinalized" = true
-                    AND "userId" = ${userId}
                     AND "vectorSignature" IS NOT NULL
+                    AND (
+                        ("userId" = ${userId} AND "projectId" IS NULL)
+                        OR "projectId" IN (
+                            SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                            UNION
+                            SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                            UNION
+                            SELECT tp.id FROM "Project" tp
+                            INNER JOIN "teams" t ON tp."teamId" = t.id
+                            WHERE t."ownerId" = ${userId}
+                            UNION
+                            SELECT tp.id FROM "Project" tp
+                            INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
+                            WHERE tm."userId" = ${userId}
+                        )
+                    )
                     ORDER BY "vectorSignature" <=> ${vectorString}::vector ASC
                     LIMIT 1;
                  `;

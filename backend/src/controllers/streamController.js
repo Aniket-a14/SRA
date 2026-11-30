@@ -50,10 +50,12 @@ export const streamAnalysisProgress = async (req, res, next) => {
     // dedicated duplicate — never the shared client also used for caching/rate limiting.
     const subscriber = redis.duplicate();
     let closed = false;
+    let reauthTimer = null;
 
     const cleanup = () => {
         if (closed) return;
         closed = true;
+        if (reauthTimer) clearInterval(reauthTimer);
         subscriber.unsubscribe().catch(() => {});
         subscriber.quit().catch(() => {});
         sse.close();
@@ -92,6 +94,16 @@ export const streamAnalysisProgress = async (req, res, next) => {
         await sse.writeEvent({ stage: 'unavailable', terminal: true, message: 'Live progress unavailable; falling back to polling.' });
         return sse.close();
     }
+
+    reauthTimer = setInterval(async () => {
+        try {
+            const latest = await resolveAnalysisAccess(id, req.user.userId);
+            if (!latest) cleanup();
+        } catch {
+            // Transient DB error waits for next check.
+        }
+    }, 20_000);
+    if (reauthTimer.unref) reauthTimer.unref();
 
     req.on('close', cleanup);
 };

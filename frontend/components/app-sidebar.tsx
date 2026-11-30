@@ -28,8 +28,13 @@ import {
     Search,
     Activity,
     BookOpen,
+    Users,
+    ChevronsUpDown,
+    User as UserIcon,
+    Check,
 } from "lucide-react"
 import { useLayer } from "@/lib/layer-context"
+import { useWorkspace } from "@/lib/workspace-context"
 import { useRouter, useParams } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
 import useSWR from "swr"
@@ -59,6 +64,7 @@ interface AnalysisHistoryItem {
 interface ProjectSummary {
     id: string
     name: string
+    teamId?: string | null
 }
 
 const layers = [
@@ -88,6 +94,14 @@ export function AppSidebar({
     const router = useRouter()
     const params = useParams()
     const { token, user, logout } = useAuth()
+    const {
+        teams,
+        activeTeam,
+        activeTeamId,
+        isTeamsMode,
+        setPersonalWorkspace,
+        selectTeamWorkspace,
+    } = useWorkspace()
     const authFetch = useAuthFetch()
     const swrFetcher = useMemo(() => createAuthFetcher(authFetch), [authFetch])
 
@@ -127,7 +141,13 @@ export function AppSidebar({
         return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/projects`, token] as const
     }, [token])
     const { data: projectsData } = useSWR<ProjectSummary[]>(projectsSwrKey, swrFetcher, swrOptions)
-    const projects = Array.isArray(projectsData) ? projectsData : []
+    const projects = useMemo(() => {
+        const list = Array.isArray(projectsData) ? projectsData : []
+        if (activeTeamId) {
+            return list.filter((project) => project.teamId === activeTeamId)
+        }
+        return list.filter((project) => !project.teamId)
+    }, [projectsData, activeTeamId])
 
     const handleLogout = () => {
         logout()
@@ -141,14 +161,72 @@ export function AppSidebar({
         )}>
             {/* Room for the drawer's close button, which overlays this corner. */}
             <div className={cn("px-4 py-4 border-b border-foreground/10 shrink-0", inSheet && "pr-14")}>
-                <Link href="/" className="flex items-center gap-2 mb-4">
+                <Link href="/" className="flex items-center gap-2 mb-3">
                     <span className="text-xl font-display">SRA</span>
                     <span className="text-[10px] text-muted-foreground font-mono mt-1">MULTI-FORMAT</span>
                 </Link>
+
+                {/* Personal / Team Workspace Switcher */}
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            aria-label="Workspace switcher"
+                            data-testid="workspace-switcher"
+                            className="w-full justify-between px-2.5 h-8 mb-2.5 text-xs border-foreground/15 bg-muted/20 hover:bg-foreground/5"
+                        >
+                            <span className="flex items-center gap-1.5 truncate">
+                                {isTeamsMode ? (
+                                    <Users className="h-3.5 w-3.5 shrink-0 text-primary" />
+                                ) : (
+                                    <UserIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                )}
+                                <span className="truncate font-medium">
+                                    {activeTeam ? activeTeam.name : "Personal"}
+                                </span>
+                            </span>
+                            <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-60" />
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="w-56" align="start">
+                        <DropdownMenuLabel className="text-[11px] font-mono uppercase text-muted-foreground">
+                            Workspace Mode
+                        </DropdownMenuLabel>
+                        <DropdownMenuItem onClick={() => setPersonalWorkspace()}>
+                            <UserIcon className="mr-2 h-3.5 w-3.5" />
+                            <span className="flex-1 truncate">Personal Workspace</span>
+                            {!isTeamsMode && <Check className="h-3.5 w-3.5 ml-2" />}
+                        </DropdownMenuItem>
+                        {teams.length > 0 && <DropdownMenuSeparator />}
+                        {teams.length > 0 && (
+                            <DropdownMenuLabel className="text-[11px] font-mono uppercase text-muted-foreground">
+                                Teams
+                            </DropdownMenuLabel>
+                        )}
+                        {teams.map((team) => (
+                            <DropdownMenuItem
+                                key={team.id}
+                                onClick={() => selectTeamWorkspace(team.id)}
+                            >
+                                <Users className="mr-2 h-3.5 w-3.5 text-primary" />
+                                <span className="flex-1 truncate">{team.name}</span>
+                                <span className="ml-2 text-[10px] font-mono text-muted-foreground">{team.myRole}</span>
+                                {activeTeamId === team.id && <Check className="h-3.5 w-3.5 ml-1" />}
+                            </DropdownMenuItem>
+                        ))}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => router.push("/teams")}>
+                            <Users className="mr-2 h-3.5 w-3.5" />
+                            Manage teams
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+
                 <Button
                     variant="outline"
                     className="w-full justify-start gap-2 rounded-full border-foreground/20 hover:bg-foreground/5"
-                    onClick={() => router.push("/analysis/new")}
+                    onClick={() => router.push(activeTeamId ? `/analysis/new?teamId=${activeTeamId}` : "/analysis/new")}
                 >
                     <Plus className="h-4 w-4" />
                     New analysis
@@ -337,6 +415,10 @@ export function AppSidebar({
                             <DropdownMenuItem onClick={() => router.push("/projects")}>
                                 <Folder className="mr-2 h-4 w-4" />
                                 Projects
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => router.push("/teams")}>
+                                <Users className="mr-2 h-4 w-4" />
+                                Teams
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => router.push("/settings")}>
                                 <Settings className="mr-2 h-4 w-4" />

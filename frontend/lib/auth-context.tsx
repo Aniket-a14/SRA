@@ -58,6 +58,17 @@ function resolvePostAuthDestination(): string {
     if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
         return next
     }
+    try {
+        const storedNext = window.sessionStorage.getItem("sra:postAuthNext")
+        if (storedNext) {
+            window.sessionStorage.removeItem("sra:postAuthNext")
+            if (storedNext.startsWith("/") && !storedNext.startsWith("//") && !storedNext.startsWith("/\\")) {
+                return storedNext
+            }
+        }
+    } catch {
+        // Ignore sessionStorage restrictions.
+    }
     return "/projects"
 }
 

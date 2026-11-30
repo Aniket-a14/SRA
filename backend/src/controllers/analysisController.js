@@ -26,6 +26,7 @@ import { getFormat } from '../formats/index.js';
 import {
     analysisAccessWhere,
     assertAnalysisAccess,
+    assertAnalysisCapability,
     invalidateProjectMembersCaches
 } from '../utils/ownership.js';
 import { publishRoomEvent, resetCollabEpochTx } from '../services/collabService.js';
@@ -42,6 +43,14 @@ async function requireAnalysisRole(id, userId, minRole) {
         throw error;
     }
     return analysis;
+}
+
+async function requireAnalysisFinalizeAccess(id, userId) {
+    if (typeof prisma.analysis?.findUnique === 'function' && typeof assertAnalysisCapability === 'function') {
+        const { analysis } = await assertAnalysisCapability(id, userId, 'canFinalize');
+        return analysis;
+    }
+    return await requireAnalysisRole(id, userId, 'OWNER');
 }
 
 export const analyze = async (req, res, next) => {
@@ -62,7 +71,8 @@ export const analyze = async (req, res, next) => {
                     req.user.userId,
                     req.body.projectId,
                     srsData,
-                    text
+                    text,
+                    ...(req.body.teamId !== undefined ? [req.body.teamId] : [])
                 );
                 const newAnalysis = await createDraftAnalysis(
                     req.user.userId,
@@ -149,7 +159,11 @@ export const analyze = async (req, res, next) => {
             logger.warn({ msg: "[Reuse] Search failed (non-fatal), proceeding without reuse", error: reuseErr.message });
         }
 
-        const job = await addAnalysisJob(req.user.userId, sanitizedText, req.body.projectId, {
+        const targetProjectId = (!req.body.projectId && req.body.teamId)
+            ? await ensureProjectExists(req.user.userId, null, srsData, sanitizedText, req.body.teamId)
+            : req.body.projectId;
+
+        const job = await addAnalysisJob(req.user.userId, sanitizedText, targetProjectId, {
             ...req.body.settings,
             projectName, // Force extraction/propagation
             reuseMetadata // Pass tiered reuse info to worker
@@ -182,7 +196,10 @@ export const checkJobStatus = async (req, res, next) => {
 
 export const getHistory = async (req, res, next) => {
     try {
-        const history = await getUserAnalyses(req.user.userId);
+        const teamId = typeof req.query?.teamId === 'string' && req.query.teamId.trim()
+            ? req.query.teamId.trim()
+            : null;
+        const history = await getUserAnalyses(req.user.userId, teamId ? { teamId } : {});
         const projectId = typeof req.query?.projectId === 'string' && req.query.projectId.trim()
             ? req.query.projectId.trim()
             : null;
@@ -699,7 +716,7 @@ export const finalizeAnalysis = async (req, res, next) => {
         const { id } = req.params;
         const { expectedContentRevision } = req.body || {};
 
-        const analysis = await requireAnalysisRole(id, req.user.userId, 'OWNER');
+        const analysis = await requireAnalysisFinalizeAccess(id, req.user.userId);
         if (analysis.isFinalized) {
             const error = new Error('Analysis is already finalized');
             error.statusCode = 409;

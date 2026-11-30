@@ -30,6 +30,7 @@ import { sanitizeError } from '../utils/errorSanitizer.js';
 import {
     analysisAccessWhere,
     assertAnalysisAccess,
+    assertAnalysisCapability,
     invalidateProjectMembersCaches,
     resolveAnalysisAccess
 } from '../utils/ownership.js';
@@ -994,17 +995,21 @@ export const createDraftAnalysis = async (userId, srsData, projectId, settings =
 
 const inFlightAnalysesLoads = new Map();
 
-export const getUserAnalyses = async (userId) => {
+export const getUserAnalyses = async (userId, { teamId = null } = {}) => {
     // Detached, throttled cluster-wide, and ahead of the cache check — a cache hit is still a live
     // user, and this is the one request every signed-in user makes.
     triggerReconcileInBackground();
 
-    // 0. Cache Check
+    // 0. Cache Check (only for unfiltered list; fenced by per-user authVersion so concurrent
+    // revocations cannot be overwritten by an older in-flight SQL read)
     const redis = getRedisClient();
     const CACHE_KEY = `user:analyses:v2:${userId}`;
+    const VER_KEY = `user:analyses:ver:${userId}`;
+    let verBefore = null;
 
-    if (redis) {
+    if (redis && !teamId) {
         try {
+            verBefore = typeof redis.get === 'function' ? await redis.get(VER_KEY) : null;
             const cached = await redis.get(CACHE_KEY);
             if (cached) {
                 return JSON.parse(cached);
@@ -1014,42 +1019,85 @@ export const getUserAnalyses = async (userId) => {
         }
     }
 
-    // Single-Flight in-process mutex to prevent cache stampedes
-    if (inFlightAnalysesLoads.has(userId)) {
+    // Single-Flight in-process mutex to prevent cache stampedes (unfiltered requests only)
+    if (!teamId && inFlightAnalysesLoads.has(userId)) {
         return await inFlightAnalysesLoads.get(userId);
     }
 
     const loadPromise = (async () => {
         try {
-            const analyses = await prisma.$queryRaw`
-            SELECT DISTINCT ON ("rootId")
-                id,
-                "createdAt",
-                "updatedAt",
-                LEFT("inputText", 500) AS "inputText",
-                version,
-                title,
-                status,
-                "resultQuality",
-                "rootId",
-                "parentId",
-                "projectId",
-                metadata
-            FROM "Analysis"
-            WHERE (
-                ("userId" = ${userId} AND "projectId" IS NULL)
-                OR "projectId" IN (
-                    SELECT id FROM "Project" WHERE "userId" = ${userId}
-                    UNION
-                    SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
-                )
-            )
-            -- DRAFT rows are pre-pipeline (Layer 1 wizard state, not a real analysis yet).
-            -- FAILED rows now DO stick in the list — the user needs to see them and resume
-            -- from the last checkpoint rather than have them silently disappear.
-            AND status != 'DRAFT'
-            ORDER BY "rootId", version DESC
-        `;
+            const analyses = teamId
+                ? await prisma.$queryRaw`
+                    SELECT DISTINCT ON ("rootId")
+                        id,
+                        "createdAt",
+                        "updatedAt",
+                        LEFT("inputText", 500) AS "inputText",
+                        version,
+                        title,
+                        status,
+                        "resultQuality",
+                        "rootId",
+                        "parentId",
+                        "projectId",
+                        metadata
+                    FROM "Analysis"
+                    WHERE "projectId" IN (
+                        SELECT p.id FROM "Project" p
+                        LEFT JOIN "teams" t ON p."teamId" = t.id
+                        WHERE p."teamId" = ${teamId}
+                        AND (
+                            t."ownerId" = ${userId}
+                            OR EXISTS (
+                                SELECT 1 FROM "team_members" tm
+                                WHERE tm."teamId" = p."teamId" AND tm."userId" = ${userId}
+                            )
+                            OR EXISTS (
+                                SELECT 1 FROM "project_members" pm
+                                WHERE pm."projectId" = p.id AND pm."userId" = ${userId}
+                            )
+                        )
+                    )
+                    AND status != 'DRAFT'
+                    ORDER BY "rootId", version DESC
+                `
+                : await prisma.$queryRaw`
+                    SELECT DISTINCT ON ("rootId")
+                        id,
+                        "createdAt",
+                        "updatedAt",
+                        LEFT("inputText", 500) AS "inputText",
+                        version,
+                        title,
+                        status,
+                        "resultQuality",
+                        "rootId",
+                        "parentId",
+                        "projectId",
+                        metadata
+                    FROM "Analysis"
+                    WHERE (
+                        ("userId" = ${userId} AND "projectId" IS NULL)
+                        OR "projectId" IN (
+                            SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                            UNION
+                            SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                            UNION
+                            SELECT p.id FROM "Project" p
+                            INNER JOIN "teams" t ON p."teamId" = t.id
+                            WHERE t."ownerId" = ${userId}
+                            UNION
+                            SELECT p.id FROM "Project" p
+                            INNER JOIN "team_members" tm ON p."teamId" = tm."teamId"
+                            WHERE tm."userId" = ${userId}
+                        )
+                    )
+                    -- DRAFT rows are pre-pipeline (Layer 1 wizard state, not a real analysis yet).
+                    -- FAILED rows now DO stick in the list — the user needs to see them and resume
+                    -- from the last checkpoint rather than have them silently disappear.
+                    AND status != 'DRAFT'
+                    ORDER BY "rootId", version DESC
+                `;
 
         // Sort resulting list by createdAt desc (most recent projects first)
         analyses.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -1122,10 +1170,34 @@ export const getUserAnalyses = async (userId) => {
             };
         });
 
-        // 4. Cache Result
-        if (redis) {
+        // 4. Cache Result (atomic Lua compare-and-set on VER_KEY so concurrent revocation
+        // invalidation can never be overwritten by an older in-flight SQL read)
+        if (redis && !teamId) {
             try {
-                await redis.set(CACHE_KEY, JSON.stringify(result), 'EX', CACHE_TTL);
+                const payloadStr = JSON.stringify(result);
+                if (typeof redis.eval === 'function') {
+                    const luaCasSet = `
+                        local cur = redis.call('get', KEYS[1])
+                        if (not cur and ARGV[1] == '') or (cur == ARGV[1]) then
+                            return redis.call('set', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+                        end
+                        return nil
+                    `;
+                    await redis.eval(
+                        luaCasSet,
+                        2,
+                        VER_KEY,
+                        CACHE_KEY,
+                        verBefore ?? '',
+                        payloadStr,
+                        String(CACHE_TTL)
+                    );
+                } else {
+                    const verAfter = typeof redis.get === 'function' ? await redis.get(VER_KEY) : verBefore;
+                    if (verAfter === verBefore) {
+                        await redis.set(CACHE_KEY, payloadStr, 'EX', CACHE_TTL);
+                    }
+                }
             } catch (err) {
                 logger.warn({ msg: "Redis Cache Write Error", error: err.message });
             }
@@ -1137,11 +1209,11 @@ export const getUserAnalyses = async (userId) => {
             logger.error({ msg: "Error fetching user analyses", error: error });
             throw error;
         } finally {
-            inFlightAnalysesLoads.delete(userId);
+            if (!teamId) inFlightAnalysesLoads.delete(userId);
         }
     })();
 
-    inFlightAnalysesLoads.set(userId, loadPromise);
+    if (!teamId) inFlightAnalysesLoads.set(userId, loadPromise);
     return await loadPromise;
 };
 
@@ -1176,12 +1248,12 @@ export const getAnalysisById = async (userId, analysisId) => {
         return null;
     }
 
-    const { analysis, role } = resolved;
+    const { analysis, role, capabilities } = resolved;
 
     // The resume checkpoint holds a full draft SRS and has no client consumer — `resumable`
     // and `failedStage` next to it are what the UI reads. Same strip as getUserAnalyses.
     const { checkpoint: _omit, workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...slimMeta } = analysis.metadata || {};
-    return { ...analysis, myRole: role, metadata: slimMeta };
+    return { ...analysis, myRole: role, capabilities, metadata: slimMeta };
 };
 
 // A finalized analysis has been shredded into KnowledgeChunk rows (see finalizeAnalysis
@@ -1198,7 +1270,9 @@ const assertNotFinalized = (analysis) => {
 };
 
 export const deleteAnalysis = async (userId, analysisId, { chain = false } = {}) => {
-    const { analysis } = await assertAnalysisAccess(analysisId, userId, 'OWNER');
+    const { analysis } = typeof assertAnalysisCapability === 'function'
+        ? await assertAnalysisCapability(analysisId, userId, 'canDeleteAnalysis')
+        : await assertAnalysisAccess(analysisId, userId, 'OWNER');
 
     if (!chain) {
         assertNotFinalized(analysis);

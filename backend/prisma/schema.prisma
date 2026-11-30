@@ -67,6 +67,10 @@ model User {
   projectInvitesSent   ProjectInvite[]       @relation("InvitedBy")
   authoredComments     AnalysisComment[]     @relation("CommentAuthor")
   resolvedComments     AnalysisComment[]     @relation("CommentResolver")
+  ownedTeams           Team[]                @relation("TeamOwner")
+  teamMemberships      TeamMember[]          @relation("TeamMemberUser")
+  teamInvitesSent      TeamInvite[]          @relation("TeamInvitedBy")
+  teamInvitesAccepted  TeamInvite[]          @relation("TeamAcceptedBy")
 
   @@index([deletedAt])
 }
@@ -214,6 +218,7 @@ model Project {
   name        String
   description String?
   userId      String
+  teamId      String?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
   settings    Json?
@@ -222,8 +227,76 @@ model Project {
   members     ProjectMember[]
   invites     ProjectInvite[]
   user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team        Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   @@index([userId])
+  @@index([teamId])
+}
+
+enum TeamRole {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model Team {
+  id          String       @id @default(uuid())
+  name        String
+  slug        String       @unique
+  description String?
+  ownerId     String
+  authVersion Int          @default(1)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  owner    User         @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members  TeamMember[]
+  invites  TeamInvite[]
+  projects Project[]
+
+  @@index([ownerId])
+  @@map("teams")
+}
+
+model TeamMember {
+  id          String   @id @default(uuid())
+  teamId      String
+  userId      String
+  role        TeamRole @default(EDITOR)
+  invitedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation("TeamMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+model TeamInvite {
+  id           String    @id @default(uuid())
+  teamId       String
+  email        String?
+  tokenHash    String    @unique
+  role         TeamRole  @default(EDITOR)
+  invitedById  String?
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  acceptedById String?
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  team       Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  invitedBy  User? @relation("TeamInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  acceptedBy User? @relation("TeamAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([teamId, revokedAt, acceptedAt])
+  @@index([invitedById])
+  @@index([acceptedById])
+  @@map("team_invites")
 }
 
 enum ProjectRole {

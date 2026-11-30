@@ -150,10 +150,8 @@ function determineAction(req, res) {
     if (path.endsWith('/auth/me') && method === 'DELETE') return 'DELETE_USER';
 
     // Project operations
-    if (path.includes('/projects')) {
-        if (method === 'POST') return 'CREATE_PROJECT';
-        if (method === 'DELETE') return 'DELETE_PROJECT';
-    }
+    if (path.endsWith('/projects') && method === 'POST') return 'CREATE_PROJECT';
+    if (/\/projects\/[^/]+$/.test(path) && method === 'DELETE') return 'DELETE_PROJECT';
 
     // Analysis operations
     if (path.includes('/analyze')) {
@@ -202,7 +200,19 @@ export async function auditProjectAction(userId, projectId, action, changes = nu
         action,
         resource: 'project',
         resourceId: projectId,
+        metadata: changes || {},
         changes
+    });
+}
+
+export async function auditTeamAction(userId, teamId, action, metadata = {}) {
+    return logAuditEvent({
+        userId,
+        action,
+        resource: 'team',
+        resourceId: teamId,
+        metadata,
+        changes: metadata
     });
 }
 

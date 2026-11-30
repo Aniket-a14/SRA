@@ -2,14 +2,21 @@ import prisma from '../config/prisma.js';
 import { successResponse } from '../utils/response.js';
 import {
     assertProjectAccess,
+    assertProjectCapability,
+    assertTeamAccess,
+    computeProjectCapabilities,
+    evaluateProjectAccess,
     invalidateProjectMembersCaches,
+    invalidateTeamMembersCaches,
     projectAccessWhere
 } from '../utils/ownership.js';
+import { moveProjectWorkspace } from '../services/teamService.js';
 import logger from '../config/logger.js';
 
 export const createProject = async (req, res, next) => {
     try {
-        const { name, description } = req.body;
+        const { name, description, teamId } = req.body;
+        const userId = req.user.userId;
 
         if (!name) {
             const error = new Error('Project name is required');
@@ -17,15 +24,38 @@ export const createProject = async (req, res, next) => {
             throw error;
         }
 
+        const normalizedTeamId = teamId || null;
+        let teamRole = null;
+        if (normalizedTeamId) {
+            const access = await assertTeamAccess(normalizedTeamId, userId, 'EDITOR');
+            teamRole = access.role;
+        }
+
         const project = await prisma.project.create({
             data: {
-                name,
-                description,
-                userId: req.user.userId
+                name: String(name).trim(),
+                description: description ? String(description).trim() : null,
+                userId,
+                teamId: normalizedTeamId
+            },
+            include: {
+                team: { select: { id: true, name: true, slug: true } },
+                _count: { select: { analyses: true, members: true } }
             }
         });
 
-        return successResponse(res, { ...project, myRole: 'OWNER' }, 'Project created', 201);
+        if (normalizedTeamId) {
+            await invalidateTeamMembersCaches(normalizedTeamId, userId);
+        }
+
+        const myRole = normalizedTeamId ? (teamRole === 'OWNER' ? 'OWNER' : 'EDITOR') : 'OWNER';
+        const capabilities = computeProjectCapabilities({
+            effectiveRole: myRole,
+            teamRole,
+            grantSource: normalizedTeamId ? 'team' : 'direct'
+        });
+
+        return successResponse(res, { ...project, myRole, capabilities }, 'Project created', 201);
     } catch (error) {
         next(error);
     }
@@ -39,8 +69,18 @@ export const getProjects = async (req, res, next) => {
         }
 
         const userId = req.user.userId;
+        const teamFilter = typeof req.query?.teamId === 'string' && req.query.teamId.trim()
+            ? req.query.teamId.trim()
+            : null;
+
+        const whereClause = teamFilter === 'personal'
+            ? { AND: [projectAccessWhere(userId), { teamId: null }] }
+            : teamFilter
+                ? { AND: [projectAccessWhere(userId), { teamId: teamFilter }] }
+                : projectAccessWhere(userId);
+
         const projects = await prisma.project.findMany({
-            where: projectAccessWhere(userId),
+            where: whereClause,
             orderBy: { updatedAt: 'desc' },
             include: {
                 _count: {
@@ -48,15 +88,32 @@ export const getProjects = async (req, res, next) => {
                 },
                 members: {
                     where: { userId },
-                    select: { role: true }
+                    select: { role: true, userId: true }
+                },
+                team: {
+                    select: {
+                        id: true,
+                        name: true,
+                        slug: true,
+                        ownerId: true,
+                        members: {
+                            where: { userId },
+                            select: { role: true, userId: true }
+                        }
+                    }
                 }
             }
         });
 
-        const formatted = projects.map(({ members, ...rest }) => ({
-            ...rest,
-            myRole: rest.userId === userId ? 'OWNER' : (members?.[0]?.role || 'VIEWER')
-        }));
+        const formatted = projects.map(({ members, team, ...rest }) => {
+            const evaluated = evaluateProjectAccess({ ...rest, members, team }, userId);
+            return {
+                ...rest,
+                team: team ? { id: team.id, name: team.name, slug: team.slug } : null,
+                myRole: evaluated?.role || 'VIEWER',
+                capabilities: evaluated?.capabilities || null
+            };
+        });
 
         return successResponse(res, formatted);
     } catch (error) {
@@ -68,7 +125,6 @@ export const getProject = async (req, res, next) => {
     try {
         const { id } = req.params;
         const userId = req.user.userId;
-        const { role } = await assertProjectAccess(id, userId, 'VIEWER');
 
         const project = await prisma.project.findUnique({
             where: { id },
@@ -90,11 +146,40 @@ export const getProject = async (req, res, next) => {
                         updatedAt: true
                     }
                 },
+                members: {
+                    where: { userId },
+                    select: { id: true, role: true, userId: true }
+                },
+                team: {
+                    select: {
+                        id: true,
+                        name: true,
+                        slug: true,
+                        ownerId: true,
+                        members: {
+                            where: { userId },
+                            select: { id: true, role: true, userId: true }
+                        }
+                    }
+                },
                 _count: { select: { members: true } }
             }
         });
 
-        return successResponse(res, { ...project, myRole: role });
+        const evaluated = project ? evaluateProjectAccess(project, userId) : null;
+        if (!evaluated) {
+            const err = new Error('Project not found');
+            err.statusCode = 404;
+            throw err;
+        }
+
+        const { members: _omitMembers, team, ...rest } = project;
+        return successResponse(res, {
+            ...rest,
+            team: team ? { id: team.id, name: team.name, slug: team.slug } : null,
+            myRole: evaluated.role,
+            capabilities: evaluated.capabilities
+        });
     } catch (error) {
         next(error);
     }
@@ -103,20 +188,42 @@ export const getProject = async (req, res, next) => {
 export const updateProject = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const { name, description } = req.body;
+        const { name, description, teamId, expectedTeamId } = req.body;
+        const userId = req.user.userId;
 
-        await assertProjectAccess(id, req.user.userId, 'EDITOR');
+        await assertProjectAccess(id, userId, 'EDITOR');
 
-        const updated = await prisma.project.update({
-            where: { id },
-            data: {
-                name: name || undefined,
-                description: description || undefined,
-                settings: req.body.settings || undefined
-            }
-        });
+        let latestProject = null;
+        if (teamId !== undefined) {
+            latestProject = await moveProjectWorkspace({
+                projectId: id,
+                actorUserId: userId,
+                nextTeamId: teamId,
+                expectedTeamId
+            });
+        }
 
-        return successResponse(res, updated);
+        const hasFieldUpdates = name !== undefined || description !== undefined || req.body.settings !== undefined;
+        if (hasFieldUpdates) {
+            latestProject = await prisma.project.update({
+                where: { id },
+                data: {
+                    ...(name !== undefined ? { name: String(name).trim() } : {}),
+                    ...(description !== undefined ? { description: description ? String(description).trim() : null } : {}),
+                    ...(req.body.settings !== undefined ? { settings: req.body.settings } : {})
+                },
+                include: {
+                    team: { select: { id: true, name: true, slug: true } },
+                    _count: { select: { analyses: true, members: true } }
+                }
+            });
+        }
+
+        if (!latestProject) {
+            const access = await assertProjectAccess(id, userId, 'EDITOR');
+            latestProject = access.project;
+        }
+        return successResponse(res, latestProject);
     } catch (error) {
         next(error);
     }
@@ -125,13 +232,10 @@ export const updateProject = async (req, res, next) => {
 export const deleteProject = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const { project } = await assertProjectAccess(id, req.user.userId, 'OWNER');
+        const { project } = await assertProjectCapability(id, req.user.userId, 'canDeleteProject');
 
         await invalidateProjectMembersCaches(id, req.user.userId);
 
-        // Prevent leaving non-finalized collaborator-authored rows stranded with projectId = NULL
-        // (which would leak back to another user's private `Analysis.userId` view). Keep finalized
-        // rows re-pinned to the canonical project owner so KnowledgeChunk links remain intact.
         if (typeof prisma.$transaction === 'function') {
             await prisma.$transaction(async (tx) => {
                 await tx.analysis.updateMany({

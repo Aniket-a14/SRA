@@ -108,13 +108,20 @@ describe('exportUserData never exports a usable credential', () => {
 
 describe('exportUserData is self-service, not an admin tool', () => {
     it('scopes every collection to the requesting user', async () => {
+        const { projectAccessWhere, analysisAccessWhere } = await import('../../src/utils/ownership.js');
         const { exportUserData } = await import('../../src/services/auth/dataExportService.js');
         await exportUserData(USER_ID);
 
         expect(whereOf(mockUserFindUnique)).toEqual({ id: USER_ID });
-        for (const mock of [mockProjectFindMany, mockAnalysisFindMany, mockSessionFindMany,
+        expect(whereOf(mockProjectFindMany)).toEqual(projectAccessWhere(USER_ID));
+        expect(whereOf(mockAnalysisFindMany)).toEqual(analysisAccessWhere(USER_ID));
+        expect(whereOf(mockChunkFindMany)).toEqual({
+            userId: USER_ID,
+            sourceAnalysis: analysisAccessWhere(USER_ID)
+        });
+        for (const mock of [mockSessionFindMany,
             mockAccountFindMany, mockApiKeyFindMany, mockProviderKeyFindMany,
-            mockChunkFindMany, mockQualityMetricFindMany, mockQuotaFindMany, mockAuditLogFindMany]) {
+            mockQualityMetricFindMany, mockQuotaFindMany, mockAuditLogFindMany]) {
             expect(whereOf(mock)).toEqual({ userId: USER_ID });
         }
         expect(selectOf(mockChunkFindMany).embedding).toBeUndefined();

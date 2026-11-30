@@ -13,7 +13,8 @@ import {
 
 
 import prisma from '../config/prisma.js';
-import { resolveProjectAccess } from '../utils/ownership.js';
+import { resolveAnalysisAccess, resolveProjectAccess } from '../utils/ownership.js';
+import { hasMinimumRole } from '../contracts/collab.js';
 
 export const processJob = async (req, res, next) => {
     const budget = createStageBudget();
@@ -31,7 +32,14 @@ export const processJob = async (req, res, next) => {
 
         const existing = await prisma.analysis.findUnique({ where: { id: analysisId } });
         if (!existing) return res.status(404).json({ error: "Analysis record not found" });
-        if (existing.userId !== userId) return res.status(403).json({ error: "userId mismatch with analysis record" });
+        if (existing.userId !== userId) {
+            const access = typeof resolveAnalysisAccess === 'function'
+                ? await resolveAnalysisAccess(analysisId, userId).catch(() => null)
+                : null;
+            if (!access || !hasMinimumRole(access.role, 'EDITOR')) {
+                return res.status(403).json({ error: "userId mismatch with analysis record" });
+            }
+        }
 
         const text = body.text || existing.inputText;
         const projectId = body.projectId ?? existing.projectId ?? null;
@@ -62,7 +70,6 @@ export const processJob = async (req, res, next) => {
         const { count } = await prisma.analysis.updateMany({
             where: {
                 id: analysisId,
-                userId,
                 status: expectedStatus,
                 ...(hasStateVersion
                     ? { stateVersion: existing.stateVersion }
@@ -113,7 +120,7 @@ export const processJob = async (req, res, next) => {
                 const ownsDispatch = prepared
                     ? row?.metadata?.workerDispatchId === prepared && !row?.metadata?.workerDispatchClaimed
                     : row?.metadata?.workerDispatchId === claimed.dispatchId && row?.metadata?.workerDispatchClaimed;
-                if (row?.status === 'IN_PROGRESS' && row.userId === claimed.userId && ownsDispatch) {
+                if (row?.status === 'IN_PROGRESS' && ownsDispatch) {
                     await failInterruptedJob(row, JOB_INTERRUPTED);
                 }
             } catch (persistError) {
@@ -143,8 +150,8 @@ export const extractGraphJob = async (req, res, next) => {
         }
 
         const analysis = await prisma.analysis.findFirst({
-            where: { id: analysisId, userId },
-            select: { inputText: true, metadata: true, projectId: true }
+            where: { id: analysisId },
+            select: { userId: true, inputText: true, metadata: true, projectId: true }
         });
         if (!analysis) {
             return res.status(404).json({ error: 'Analysis record not found' });
@@ -155,7 +162,7 @@ export const extractGraphJob = async (req, res, next) => {
         }
 
         const access = await resolveProjectAccess(projectId, userId).catch(() => null);
-        if (!access) {
+        if (!access || (!hasMinimumRole(access.role, 'EDITOR') && analysis.userId !== userId)) {
             return res.status(404).json({ error: 'Project not found' });
         }
 

@@ -18,8 +18,14 @@ export function failureDetails(metadata = {}) {
 }
 
 export async function invalidateAnalysisList(userId) {
+    if (!userId) return;
     try {
-        await getRedisClient()?.del(`user:analyses:v2:${userId}`);
+        const redis = getRedisClient();
+        if (!redis) return;
+        if (typeof redis.incr === 'function') {
+            await redis.incr(`user:analyses:ver:${userId}`).catch(() => {});
+        }
+        await redis.del?.(`user:analyses:v2:${userId}`);
     } catch { /* Cache invalidation is best effort. */ }
 }
 
@@ -33,7 +39,7 @@ export async function failInterruptedJob(row, message) {
     const { count } = await prisma.analysis.updateMany({
         where: {
             id: row.id,
-            userId: row.userId,
+            ...(row.userId ? { userId: row.userId } : {}),
             status: row.status,
             ...(hasStateVersion
                 ? { stateVersion: row.stateVersion }

@@ -36,6 +36,16 @@ export async function mockAuth(page: Page) {
         route.fulfill(json({ message: "No active session" }, 401))
     )
     await page.route("**/api/auth/logout", (route) => route.fulfill(json({ message: "Logged out" })))
+    // AppShell mounts WorkspaceProvider which fetches GET /teams cleanly on every authenticated shell page.
+    await page.route("**/teams", (route) => {
+        if (route.request().resourceType() === "document") {
+            return route.fallback()
+        }
+        if (route.request().method() === "GET") {
+            return route.fulfill(json({ success: true, data: [] }))
+        }
+        return route.fallback()
+    })
 }
 
 /** Project/analysis/settings endpoints call NEXT_PUBLIC_BACKEND_URL directly (cross-origin in dev). */

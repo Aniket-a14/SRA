@@ -1,17 +1,22 @@
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
-import { assertProjectAccess } from '../utils/ownership.js';
+import { assertProjectAccess, assertTeamAccess } from '../utils/ownership.js';
 
-export const ensureProjectExists = async (userId, projectId, srsData, text) => {
+export const ensureProjectExists = async (userId, projectId, srsData, text, teamId = null) => {
+    const normalizedTeamId = typeof teamId === 'string' && teamId.trim() ? teamId.trim() : null;
+
     if (projectId) {
         const { project } = await assertProjectAccess(projectId, userId, 'EDITOR');
         return project.id;
     }
 
-    logger.info("Analysis started without Project ID. Auto-creating...");
-    let projectName = "New Project";
+    if (normalizedTeamId) {
+        await assertTeamAccess(normalizedTeamId, userId, 'EDITOR');
+    }
 
-    // Try to extract a meaningful name
+    logger.info({ msg: 'Analysis started without Project ID. Auto-creating in workspace...', teamId: normalizedTeamId });
+    let projectName = 'New Project';
+
     if (srsData?.details?.projectName?.content) {
         projectName = srsData.details.projectName.content.trim();
     } else if (srsData?.details?.fullDescription?.content) {
@@ -24,26 +29,27 @@ export const ensureProjectExists = async (userId, projectId, srsData, text) => {
         projectName = `Project ${new Date().toLocaleDateString()}`;
     }
 
-    // Check for existing project with same name
+    // Scope lookup strictly to the active workspace so personal and team specs with
+    // matching titles never hijack each other across boundaries.
     const existingProject = await prisma.project.findFirst({
-        where: {
-            userId: userId,
-            name: projectName
-        }
+        where: normalizedTeamId
+            ? { teamId: normalizedTeamId, name: projectName }
+            : { userId, teamId: null, name: projectName }
     });
 
     if (existingProject) {
-        logger.info({ msg: "Reusing existing project", projectId: existingProject.id });
+        logger.info({ msg: 'Reusing existing workspace project', projectId: existingProject.id, teamId: normalizedTeamId });
         return existingProject.id;
-    } else {
-        const newProject = await prisma.project.create({
-            data: {
-                name: projectName,
-                description: "Auto-created from analysis",
-                userId: userId
-            }
-        });
-        logger.info({ msg: "Auto-created project", projectId: newProject.id });
-        return newProject.id;
     }
+
+    const newProject = await prisma.project.create({
+        data: {
+            name: projectName,
+            description: 'Auto-created from analysis',
+            userId,
+            ...(normalizedTeamId ? { teamId: normalizedTeamId } : {})
+        }
+    });
+    logger.info({ msg: 'Auto-created workspace project', projectId: newProject.id, teamId: normalizedTeamId });
+    return newProject.id;
 };

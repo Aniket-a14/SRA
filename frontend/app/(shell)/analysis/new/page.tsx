@@ -4,10 +4,11 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
+import { useWorkspace } from "@/lib/workspace-context"
 import { fetchProject } from "@/lib/projects-api"
 import { PromptSettings } from "@/types/project"
 import { toast } from "sonner"
-import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound } from "lucide-react"
+import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -83,8 +84,14 @@ function NewAnalysisContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const { token, user } = useAuth()
+    const { activeTeam, activeTeamId, teams, refreshWorkspaceData } = useWorkspace()
     const authFetch = useAuthFetch()
     const projectId = searchParams.get("projectId")
+    const urlTeamId = searchParams.get("teamId")
+    const targetTeamId = !projectId ? (urlTeamId || activeTeamId || null) : null
+    const targetTeam = targetTeamId
+        ? teams.find((t) => t.id === targetTeamId) || (activeTeam?.id === targetTeamId ? activeTeam : null)
+        : null
     const initialTemplate = searchParams.get("template")
     const initialTitle = searchParams.get("title")
     const initialDesc = searchParams.get("desc")
@@ -114,7 +121,13 @@ function NewAnalysisContent() {
     const [keysLoaded, setKeysLoaded] = useState(false)
     const [keysError, setKeysError] = useState(false)
     const [keyLoadAttempt, setKeyLoadAttempt] = useState(0)
-    const [contextProject, setContextProject] = useState<{ id: string; name: string } | null>(null)
+    const [contextProject, setContextProject] = useState<{
+        id: string;
+        name: string;
+        teamName?: string | null;
+        canEdit?: boolean;
+        missing?: boolean;
+    } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -124,7 +137,13 @@ function NewAnalysisContent() {
         if (projectId && token) {
             fetchProject(token, projectId, authFetch).then(p => {
                 if (!active) return
-                setContextProject({ id: projectId, name: p.name })
+                const canEdit = p.capabilities ? p.capabilities.canEditContent : (!p.myRole || p.myRole !== "VIEWER")
+                setContextProject({
+                    id: projectId,
+                    name: p.name,
+                    teamName: p.team?.name || null,
+                    canEdit,
+                })
                 if (p.settings) {
                     setSettings(prev => ({
                         ...prev,
@@ -133,7 +152,7 @@ function NewAnalysisContent() {
                     }))
                 }
             }).catch(() => {
-                if (active) setContextProject({ id: projectId, name: "Unknown project" })
+                if (active) setContextProject({ id: projectId, name: "Unavailable project", canEdit: false, missing: true })
             })
         }
         return () => { active = false }
@@ -227,6 +246,18 @@ function NewAnalysisContent() {
         if (isAnalyzing || projectLoading || !modelUsable) {
             return
         }
+        if (projectId && contextProject && contextProject.canEdit === false) {
+            toast.error(
+                contextProject.missing
+                    ? "The target project is unavailable or you no longer have access."
+                    : "Read-only viewers cannot start a new analysis in this project.",
+            )
+            return
+        }
+        if (!projectId && targetTeam && targetTeam.capabilities && !targetTeam.capabilities.canCreateProjects) {
+            toast.error("Your role in this team cannot create new specs or projects.")
+            return
+        }
         if (settings.allowModelFallback === true && eligibleFallbackModels.length === 0) {
             toast.error("Choose at least one approved fallback model, or turn automatic fallback off.")
             return
@@ -237,6 +268,7 @@ function NewAnalysisContent() {
             return
         }
         const effectiveName = projectName.trim() || deriveName(desc) || "Untitled System"
+        const snapshotTeamId = targetTeamId
 
         setIsAnalyzing(true)
         const loadingToast = toast.loading("Capturing your brief...")
@@ -267,6 +299,7 @@ function NewAnalysisContent() {
                         },
                     },
                     projectId: projectId || undefined,
+                    teamId: snapshotTeamId || undefined,
                     settings: {
                         ...settings,
                         modelName: selectedModel.value,
@@ -309,6 +342,7 @@ function NewAnalysisContent() {
                     // review screen (pre-filled) where they can retry the check.
                     toast.warning("Saved your brief — the quality check is busy, you can retry it there.", { id: loadingToast })
                 }
+                await refreshWorkspaceData()
                 router.push(`/analysis/${data.id}`)
             } else {
                 throw new Error("Unexpected response from server.")
@@ -325,13 +359,24 @@ function NewAnalysisContent() {
     return (
         <div className="min-h-[calc(100vh-1px)] flex flex-col items-center justify-center px-4 py-16">
             <div className="w-full max-w-2xl">
-                {projectId && (
+                {projectId ? (
                     <div className="mb-6 mx-auto w-fit border border-foreground/10 rounded-full px-3 py-1.5 flex items-center gap-2 text-xs">
                         <Folder size={13} className="text-muted-foreground" />
                         <span className="text-muted-foreground">Adding to</span>
                         <strong className="font-medium">{projectLoading ? "…" : contextProject?.name}</strong>
+                        {contextProject?.teamName && (
+                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                                {contextProject.teamName}
+                            </span>
+                        )}
                     </div>
-                )}
+                ) : targetTeam ? (
+                    <div className="mb-6 mx-auto w-fit border border-primary/30 bg-primary/5 rounded-full px-3 py-1.5 flex items-center gap-2 text-xs">
+                        <Users size={13} className="text-primary" />
+                        <span className="text-muted-foreground">Team Workspace:</span>
+                        <strong className="font-medium text-foreground">{targetTeam.name}</strong>
+                    </div>
+                ) : null}
 
                 <div className="text-center mb-8">
                     <h1 className="text-3xl lg:text-4xl font-display tracking-tight mb-2">

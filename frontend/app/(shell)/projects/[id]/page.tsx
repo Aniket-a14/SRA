@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch, useRevalidateOnRestore } from "@/lib/hooks";
 import { createAuthFetcher } from "@/lib/swr-utils";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { updateProject, deleteProject } from "@/lib/projects-api";
+import { useWorkspace } from "@/lib/workspace-context";
 import { Project } from "@/types/project";
 import { cleanInputText } from "@/lib/utils";
 
@@ -34,6 +35,8 @@ import {
 
 export default function ProjectDetailPage() {
     const { token, isLoading: isAuthLoading } = useAuth();
+    const { teams, refreshWorkspaceData } = useWorkspace();
+    const { mutate: globalMutate } = useSWRConfig();
     const params = useParams();
     const router = useRouter();
     const authFetch = useAuthFetch();
@@ -53,6 +56,7 @@ export default function ProjectDetailPage() {
     const [editName, setEditName] = useState("");
     const [editDesc, setEditDesc] = useState("");
     const [isShareOpen, setIsShareOpen] = useState(false);
+    const [isMovingWorkspace, setIsMovingWorkspace] = useState(false);
 
     useEffect(() => {
         if (!isAuthLoading && !token) router.replace("/auth/login");
@@ -65,7 +69,8 @@ export default function ProjectDetailPage() {
                 name: editName,
                 description: editDesc
             }, authFetch);
-            await mutate(current => current ? { ...current, ...updated } : updated, { revalidate: true });
+            await mutate(current => current ? { ...current, ...updated, analyses: current.analyses } : updated, { revalidate: true });
+            await refreshWorkspaceData();
             setIsEditing(false);
             toast.success("Project updated");
         } catch (e) {
@@ -73,9 +78,28 @@ export default function ProjectDetailPage() {
         }
     };
 
+    const handleMoveWorkspace = async (nextTeamId: string | null) => {
+        if (!project || !token) return;
+        setIsMovingWorkspace(true);
+        try {
+            const updated = await updateProject(token, project.id, {
+                teamId: nextTeamId,
+                expectedTeamId: project.teamId ?? null,
+            }, authFetch);
+            await mutate(current => current ? { ...current, ...updated, analyses: current.analyses } : updated, { revalidate: true });
+            await refreshWorkspaceData();
+            toast.success(nextTeamId ? "Project moved to team workspace" : "Project moved to Personal workspace");
+        } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Failed to move project");
+        } finally {
+            setIsMovingWorkspace(false);
+        }
+    };
+
     const handleDelete = async () => {
         try {
             await deleteProject(token!, project!.id, authFetch);
+            await refreshWorkspaceData();
             toast.success("Project deleted");
             router.push("/projects");
         } catch (e) {
@@ -99,12 +123,35 @@ export default function ProjectDetailPage() {
             </div>
         </div>
     );
+    const errorStatus = (error as { status?: number } | undefined)?.status;
+    if (error && (errorStatus === 403 || errorStatus === 404)) {
+        return (
+            <div className="max-w-[640px] mx-auto px-6 py-16 space-y-4" role="alert">
+                <h1 className="text-xl font-semibold">Project unavailable</h1>
+                <p className="text-sm text-muted-foreground">
+                    You no longer have access to this project, or it was moved or removed.
+                </p>
+                <Button variant="outline" onClick={() => {
+                    void globalMutate([`${process.env.NEXT_PUBLIC_BACKEND_URL}/projects`, token]);
+                    router.push("/projects");
+                }}>
+                    Back to projects
+                </Button>
+            </div>
+        );
+    }
     if (!project) return error ? (
         <div className="p-8" role="alert">
             <p>Could not load this project.</p>
             <Button variant="outline" onClick={() => void mutate()}>Retry</Button>
         </div>
     ) : null;
+
+    const canEditContent = project.capabilities ? project.capabilities.canEditContent : (!project.myRole || project.myRole !== "VIEWER");
+    const canDeleteProject = project.capabilities ? project.capabilities.canDeleteProject : (!project.myRole || project.myRole === "OWNER");
+    const canMoveProject = project.capabilities ? project.capabilities.canMoveProject : (!project.myRole || project.myRole === "OWNER");
+    const canManageShares = project.capabilities ? project.capabilities.canManageProjectShares : (!project.myRole || project.myRole === "OWNER");
+    const writableTeams = teams.filter((t) => t.capabilities?.canAttachProjects);
 
     return (
         <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
@@ -145,7 +192,21 @@ export default function ProjectDetailPage() {
             ) : (
                 <div className="flex justify-between items-start mb-10 border-b border-foreground/10 pb-6">
                     <div>
-                        <h1 className="text-3xl lg:text-4xl font-display tracking-tight mb-2">{project?.name}</h1>
+                        <div className="flex items-center gap-2.5 flex-wrap mb-2">
+                            <h1 className="text-3xl lg:text-4xl font-display tracking-tight">{project?.name}</h1>
+                            {project.team ? (
+                                <Link
+                                    href={`/teams/${project.team.id}`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/15"
+                                >
+                                    <Users size={12} /> {project.team.name}
+                                </Link>
+                            ) : (
+                                <span className="inline-flex items-center rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
+                                    Personal
+                                </span>
+                            )}
+                        </div>
                         <p className="text-muted-foreground">{project?.description}</p>
                         <div className="flex gap-4 mt-4 text-sm text-muted-foreground">
                             <span className="flex items-center gap-1 font-mono text-xs">
@@ -153,25 +214,45 @@ export default function ProjectDetailPage() {
                             </span>
                         </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                        {canMoveProject && (project.team || writableTeams.length > 0) && (
+                            <select
+                                aria-label="Workspace assignment"
+                                disabled={isMovingWorkspace}
+                                value={project.teamId || ""}
+                                onChange={(e) => void handleMoveWorkspace(e.target.value || null)}
+                                className="h-8 rounded-full border border-input bg-background px-3 text-xs text-foreground"
+                            >
+                                <option value="">Personal Workspace</option>
+                                {writableTeams.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                        Team: {t.name}
+                                    </option>
+                                ))}
+                                {project.team && !writableTeams.some((t) => t.id === project.team?.id) && (
+                                    <option value={project.team.id}>Team: {project.team.name}</option>
+                                )}
+                            </select>
+                        )}
                         <Button
                             variant="outline"
                             size="sm"
                             className="rounded-full gap-1.5 text-xs"
                             onClick={() => setIsShareOpen(true)}
                         >
-                            <Users size={14} /> {!project.myRole || project.myRole === "OWNER" ? "Share" : "Team"}
+                            <Users size={14} /> {canManageShares ? "Share" : "Members"}
                         </Button>
-                        {(!project.myRole || project.myRole === "OWNER") && (
-                            <>
-                                <Button variant="ghost" size="icon" onClick={() => {
-                                    setEditName(project.name);
-                                    setEditDesc(project.description || "");
-                                    setIsEditing(true);
-                                }} aria-label="Edit project">
-                                    <Edit2 size={16} />
-                                </Button>
-                                <AlertDialog>
+                        {canEditContent && (
+                            <Button variant="ghost" size="icon" onClick={() => {
+                                setEditName(project.name);
+                                setEditDesc(project.description || "");
+                                setIsEditing(true);
+                            }} aria-label="Edit project">
+                                <Edit2 size={16} />
+                            </Button>
+                        )}
+                        {canDeleteProject && (
+                            <AlertDialog>
                                     <AlertDialogTrigger asChild>
                                         <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label="Delete project">
                                             <Trash2 size={16} />
@@ -190,7 +271,6 @@ export default function ProjectDetailPage() {
                                         </AlertDialogFooter>
                                     </AlertDialogContent>
                                 </AlertDialog>
-                            </>
                         )}
                     </div>
                 </div>
@@ -201,7 +281,7 @@ export default function ProjectDetailPage() {
                     <h2 className="text-xl font-display flex items-center gap-2">
                         <FileText size={20} /> Recent analyses
                     </h2>
-                    {project.myRole !== "VIEWER" && (
+                    {canEditContent && (
                         <Button
                             asChild
                             className="bg-foreground hover:bg-foreground/90 text-background rounded-full gap-2"
@@ -240,7 +320,7 @@ export default function ProjectDetailPage() {
                         icon={FileText}
                         heading="No analyses yet"
                         description="Start a new analysis to turn this project's requirements into a spec."
-                        cta={project.myRole !== "VIEWER" ? { label: "New analysis", onClick: () => router.push(`/analysis/new?projectId=${project?.id}`) } : undefined}
+                        cta={canEditContent ? { label: "New analysis", onClick: () => router.push(`/analysis/new?projectId=${project?.id}`) } : undefined}
                     />
                 )}
             </div>

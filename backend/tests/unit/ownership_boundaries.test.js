@@ -49,6 +49,7 @@ beforeEach(() => {
 
 describe('getJobStatus is scoped to the caller', () => {
     it('filters on caller access (owner or collaborator), not just the job id', async () => {
+        const { analysisAccessWhere } = await import('../../src/utils/ownership.js');
         const { getJobStatus } = await import('../../src/services/queueService.js');
         mockAnalysisFindFirst.mockResolvedValue({ id: ANALYSIS_ID, status: 'COMPLETED', resultJson: {} });
 
@@ -57,17 +58,7 @@ describe('getJobStatus is scoped to the caller', () => {
         const where = mockAnalysisFindFirst.mock.calls[0][0].where;
         expect(where).toEqual({
             id: ANALYSIS_ID,
-            OR: [
-                { userId: OWNER, projectId: null },
-                {
-                    project: {
-                        OR: [
-                            { userId: OWNER },
-                            { members: { some: { userId: OWNER } } }
-                        ]
-                    }
-                }
-            ]
+            ...analysisAccessWhere(OWNER)
         });
     });
 
@@ -93,6 +84,7 @@ describe('getJobStatus is scoped to the caller', () => {
 
 describe('getFullProjectGraph is scoped to the caller', () => {
     it('returns the graph when the project belongs to the caller', async () => {
+        const { projectAccessWhere } = await import('../../src/utils/ownership.js');
         const { getFullProjectGraph } = await import('../../src/services/knowledge/graphService.js');
         mockProjectFindFirst.mockResolvedValue({ id: PROJECT_ID });
         mockGraphNodeFindMany.mockResolvedValue([{ id: 'n1' }]);
@@ -100,7 +92,10 @@ describe('getFullProjectGraph is scoped to the caller', () => {
 
         const graph = await getFullProjectGraph(PROJECT_ID, OWNER);
 
-        expect(mockProjectFindFirst.mock.calls[0][0].where).toEqual({ id: PROJECT_ID, userId: OWNER });
+        expect(mockProjectFindFirst.mock.calls[0][0].where).toEqual({
+            id: PROJECT_ID,
+            ...projectAccessWhere(OWNER)
+        });
         expect(graph.nodes).toHaveLength(1);
     });
 

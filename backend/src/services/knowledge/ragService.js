@@ -65,7 +65,28 @@ export const retrieveContext = async (queryText, options = {}) => {
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc.embedding IS NOT NULL
-                AND (kc."userId" = ${userId} OR a."userId" = ${userId} OR (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text))
+                AND (
+                    (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text)
+                    OR (
+                        ${authorizedProjectId}::text IS NULL
+                        AND (
+                            (a."projectId" IS NULL AND a."userId" = ${userId})
+                            OR a."projectId" IN (
+                                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                                UNION
+                                SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                                UNION
+                                SELECT tp.id FROM "Project" tp
+                                INNER JOIN "teams" t ON tp."teamId" = t.id
+                                WHERE t."ownerId" = ${userId}
+                                UNION
+                                SELECT tp.id FROM "Project" tp
+                                INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
+                                WHERE tm."userId" = ${userId}
+                            )
+                        )
+                    )
+                )
                 ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
                 LIMIT ${overfetchLimit};
             `;
@@ -89,7 +110,28 @@ export const retrieveContext = async (queryText, options = {}) => {
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc."contentSearch" @@ plainto_tsquery('english', ${cleanedQuery})
-                AND (kc."userId" = ${userId} OR a."userId" = ${userId} OR (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text))
+                AND (
+                    (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text)
+                    OR (
+                        ${authorizedProjectId}::text IS NULL
+                        AND (
+                            (a."projectId" IS NULL AND a."userId" = ${userId})
+                            OR a."projectId" IN (
+                                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                                UNION
+                                SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                                UNION
+                                SELECT tp.id FROM "Project" tp
+                                INNER JOIN "teams" t ON tp."teamId" = t.id
+                                WHERE t."ownerId" = ${userId}
+                                UNION
+                                SELECT tp.id FROM "Project" tp
+                                INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
+                                WHERE tm."userId" = ${userId}
+                            )
+                        )
+                    )
+                )
                 ORDER BY "lexicalRank" DESC
                 LIMIT ${overfetchLimit};
             `.catch(() => [])
@@ -115,7 +157,28 @@ export const retrieveContext = async (queryText, options = {}) => {
                     JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                     LEFT JOIN "Project" p ON a."projectId" = p.id
                     WHERE kc.embedding IS NOT NULL
-                    AND (kc."userId" = ${userId} OR a."userId" = ${userId} OR (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text))
+                    AND (
+                        (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text)
+                        OR (
+                            ${authorizedProjectId}::text IS NULL
+                            AND (
+                                (a."projectId" IS NULL AND a."userId" = ${userId})
+                                OR a."projectId" IN (
+                                    SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                                    UNION
+                                    SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                                    UNION
+                                    SELECT tp.id FROM "Project" tp
+                                    INNER JOIN "teams" t ON tp."teamId" = t.id
+                                    WHERE t."ownerId" = ${userId}
+                                    UNION
+                                    SELECT tp.id FROM "Project" tp
+                                    INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
+                                    WHERE tm."userId" = ${userId}
+                                )
+                            )
+                        )
+                    )
                     ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
                     LIMIT ${overfetchLimit};
                 `;

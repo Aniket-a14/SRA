@@ -525,7 +525,6 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         const { count } = await client.analysis.updateMany({
             where: {
                 id: analysisId,
-                userId: analysis.userId,
                 status: analysis.status,
                 ...(hasStateVersion ? { stateVersion: analysis.stateVersion } : { updatedAt: analysis.updatedAt })
             },

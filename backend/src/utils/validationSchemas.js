@@ -78,6 +78,7 @@ export const analyzeSchema = z.object({
             .min(1, "Text input cannot be empty")
             .max(50000, "Text input exceeds 50,000 characters"),
         projectId: z.union([z.guid(), z.literal(""), z.null()]).optional(),
+        teamId: z.union([z.guid(), z.literal(""), z.null()]).optional(),
         parentId: z.guid().optional(),
         rootId: z.guid().optional(),
         settings: clientAiSettingsSchema.optional(),
@@ -123,16 +124,19 @@ export const restoreAccountSchema = z.object({
 
 export const projectCreateSchema = z.object({
     body: z.object({
-        name: z.string().min(1, "Project name is required").max(100),
-        description: z.string().nullable().optional()
+        name: z.string().trim().min(1, "Project name is required").max(100),
+        description: z.string().trim().max(1000).nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional()
     })
 });
 
 export const projectUpdateSchema = z.object({
     body: z.object({
-        name: z.string().min(1, "Project name is required").max(100).optional(),
-        description: z.string().nullable().optional(),
-        settings: z.record(z.string(), z.any()).optional()
+        name: z.string().trim().min(1, "Project name is required").max(100).optional(),
+        description: z.string().trim().max(1000).nullable().optional(),
+        settings: z.record(z.string(), z.any()).optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional(),
+        expectedTeamId: z.guid("Invalid expected team ID").nullable().optional()
     })
 });
 
@@ -467,5 +471,80 @@ export const commentParamSchema = z.object({
     params: z.object({
         id: z.guid("Invalid analysis ID"),
         commentId: z.guid("Invalid comment ID")
+    })
+});
+
+export const teamParamSchema = z.object({
+    params: z.object({ id: z.guid("Invalid team ID") })
+});
+
+export const createTeamSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(2, "Team name must be at least 2 characters").max(80),
+        description: z.string().trim().max(500).nullable().optional()
+    })
+});
+
+export const updateTeamSchema = z.object({
+    params: z.object({ id: z.guid("Invalid team ID") }),
+    body: z.object({
+        name: z.string().trim().min(2, "Team name must be at least 2 characters").max(80).optional(),
+        description: z.string().trim().max(500).nullable().optional()
+    }).refine((v) => v.name !== undefined || v.description !== undefined, {
+        message: "Provide name or description to update"
+    })
+});
+
+export const createTeamInviteSchema = z.object({
+    params: z.object({ id: z.guid("Invalid team ID") }),
+    body: z.object({
+        role: z.enum(['ADMIN', 'EDITOR', 'VIEWER']).default('EDITOR'),
+        email: z.string().trim().email("Invalid email format").optional(),
+        expiresInDays: z.number().int().min(1).max(30).optional()
+    })
+});
+
+export const acceptTeamInviteSchema = z.object({
+    body: z.object({
+        token: z.string().min(16, "Invite token is required").max(256)
+    })
+});
+
+export const updateTeamMemberRoleSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid team ID"),
+        memberId: z.guid("Invalid member ID")
+    }),
+    body: z.object({
+        role: z.enum(['ADMIN', 'EDITOR', 'VIEWER'])
+    })
+});
+
+export const teamMemberParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid team ID"),
+        memberId: z.guid("Invalid member ID")
+    })
+});
+
+export const teamInviteParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid team ID"),
+        inviteId: z.guid("Invalid invite ID")
+    })
+});
+
+export const assignTeamProjectSchema = z.object({
+    params: z.object({ id: z.guid("Invalid team ID") }),
+    body: z.object({
+        projectId: z.guid("Invalid project ID"),
+        expectedTeamId: z.guid("Invalid expected team ID").nullable().optional()
+    })
+});
+
+export const teamProjectParamSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid team ID"),
+        projectId: z.guid("Invalid project ID")
     })
 });

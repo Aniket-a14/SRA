@@ -19,13 +19,14 @@ describe('ensureProjectExists', () => {
     });
 
     it('verifies ownership when an explicit projectId is provided', async () => {
-        findFirst.mockResolvedValue({ id: 'project-1', userId: 'user-1' });
+        const { projectAccessWhere } = await import('../../src/utils/ownership.js');
+        findFirst.mockResolvedValue({ id: 'project-1', userId: 'user-1', teamId: null });
 
         await expect(ensureProjectExists('user-1', 'project-1', {}, '')).resolves.toBe('project-1');
 
         expect(findFirst).toHaveBeenCalledWith({
-            where: { id: 'project-1', userId: 'user-1' },
-            select: { id: true, userId: true }
+            where: { id: 'project-1', ...projectAccessWhere('user-1') },
+            select: { id: true, userId: true, teamId: true }
         });
         expect(create).not.toHaveBeenCalled();
     });
@@ -50,7 +51,7 @@ describe('ensureProjectExists', () => {
         )).resolves.toBe('existing-project');
 
         expect(findFirst).toHaveBeenCalledWith({
-            where: { userId: 'user-1', name: 'Password Reset' }
+            where: { userId: 'user-1', teamId: null, name: 'Password Reset' }
         });
         expect(create).not.toHaveBeenCalled();
     });

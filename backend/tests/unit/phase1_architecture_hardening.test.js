@@ -72,6 +72,7 @@ describe('Phase 1 non-mocked unit checks', () => {
             graphEdge: { findMany: jest.fn() }
         };
 
+        const { projectAccessWhere } = await import('../../src/utils/ownership.js');
         const { traverseGraph } = await import('../../src/services/knowledge/graphService.js');
 
         await expect(traverseGraph(['AuthService'], 'proj-1', 1, mockPrismaClient, null)).rejects.toThrow('userId');
@@ -80,12 +81,7 @@ describe('Phase 1 non-mocked unit checks', () => {
         expect(mockPrismaClient.graphNode.findMany).toHaveBeenCalledWith({
             where: {
                 projectId: 'proj-1',
-                project: {
-                    OR: [
-                        { userId: 'user-1' },
-                        { members: { some: { userId: 'user-1' } } }
-                    ]
-                },
+                project: projectAccessWhere('user-1'),
                 name: { in: ['AuthService'] }
             }
         });

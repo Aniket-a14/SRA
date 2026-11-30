@@ -3,7 +3,8 @@
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { fetchProjects, createProject } from "@/lib/projects-api";
+import { createProject } from "@/lib/projects-api";
+import { useWorkspace } from "@/lib/workspace-context";
 import { Project } from "@/types/project";
 import useSWR from "swr";
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils";
@@ -12,7 +13,7 @@ import { useAuthFetch } from "@/lib/hooks";
 import Link from "next/link";
 import { toast } from "sonner";
 import { formatRelative } from "@/lib/format-date";
-import { Plus, Folder, MessageSquare, Search, Clock, ArrowUpRight, X } from "lucide-react";
+import { Plus, Folder, MessageSquare, Search, Clock, ArrowUpRight, X, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,14 +45,25 @@ function initials(name: string) {
 
 export default function ProjectsPage() {
     const { token, isLoading: isAuthLoading } = useAuth();
+    const { activeTeam, activeTeamId, isTeamsMode, refreshTeams } = useWorkspace();
     const authFetch = useAuthFetch();
     const swrFetcher = useMemo(() => createAuthFetcher(authFetch), [authFetch]);
     const router = useRouter();
-    const [projects, setProjects] = useState<Project[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const [scopeMode, setScopeMode] = useState<"workspace" | "all">("workspace");
     const [isCreating, setIsCreating] = useState(false);
     const [newProjectName, setNewProjectName] = useState("");
     const [query, setQuery] = useState("");
+
+    const projectsSwrKey = useMemo(() => {
+        if (!token) return null;
+        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/projects`, token] as const;
+    }, [token]);
+    const { data: projectsData, isLoading, mutate: mutateProjects } = useSWR<Project[]>(
+        projectsSwrKey,
+        swrFetcher,
+        { ...swrOptions, revalidateOnFocus: true },
+    );
+    const projects = useMemo(() => (Array.isArray(projectsData) ? projectsData : []), [projectsData]);
 
     const recentSwrKey = useMemo(() => {
         if (!token) return null;
@@ -61,47 +73,46 @@ export default function ProjectsPage() {
     const recent = (Array.isArray(recentData) ? recentData : []).slice(0, 6);
 
     useEffect(() => {
-        if (isAuthLoading) return;
-
-        const loadProjects = async () => {
-            try {
-                const data = await fetchProjects(token!, authFetch);
-                setProjects(data);
-            } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Failed to load projects");
-            } finally {
-                Promise.resolve().then(() => setIsLoading(false));
-            }
-        };
-
-        if (token) {
-            loadProjects();
-        } else {
-            Promise.resolve().then(() => setIsLoading(false));
+        if (!isAuthLoading && !token) {
             router.push("/");
         }
-    }, [token, authFetch, isAuthLoading, router]);
+    }, [token, isAuthLoading, router]);
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
+        // Capture destination workspace when submit starts so switching workspaces mid-request cannot retarget it.
+        const targetTeamId = activeTeamId;
         try {
-            const project = await createProject(token!, { name: newProjectName }, authFetch);
-            setProjects([project, ...projects]);
+            const project = await createProject(
+                token!,
+                { name: newProjectName, ...(targetTeamId ? { teamId: targetTeamId } : {}) },
+                authFetch,
+            );
+            await mutateProjects((prev) => [project, ...(Array.isArray(prev) ? prev : [])], { revalidate: false });
+            if (targetTeamId) void refreshTeams();
             setNewProjectName("");
             setIsCreating(false);
-            toast.success("Project created");
+            toast.success(targetTeamId ? "Team project created" : "Project created");
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to create project");
         }
     };
 
+    const canCreateInActiveWorkspace = !activeTeam || Boolean(activeTeam.capabilities?.canCreateProjects);
+
+    const workspaceProjects = useMemo(() => {
+        if (scopeMode === "all") return projects;
+        if (activeTeamId) return projects.filter((p) => p.teamId === activeTeamId);
+        return projects.filter((p) => !p.teamId);
+    }, [projects, scopeMode, activeTeamId]);
+
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
-        if (!q) return projects;
-        return projects.filter(p =>
+        if (!q) return workspaceProjects;
+        return workspaceProjects.filter(p =>
             p.name.toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q)
         );
-    }, [projects, query]);
+    }, [workspaceProjects, query]);
 
     return (
         <div className="min-h-screen">
@@ -109,25 +120,42 @@ export default function ProjectsPage() {
                 {/* Header */}
                 <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
                     <div>
-                        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Projects</h1>
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
+                                {activeTeam ? `${activeTeam.name} Projects` : "Projects"}
+                            </h1>
+                            {isTeamsMode && activeTeam && (
+                                <Link
+                                    href={`/teams/${activeTeam.id}`}
+                                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/15"
+                                >
+                                    <Users className="h-3 w-3" />
+                                    Team Workspace ({activeTeam.myRole})
+                                </Link>
+                            )}
+                        </div>
                         <p className="mt-1 text-sm text-muted-foreground">
-                            Projects for the systems you&apos;re specifying.
+                            {activeTeam
+                                ? `Shared workspace projects accessible across ${activeTeam.name}.`
+                                : "Projects for the systems you're specifying."}
                         </p>
                     </div>
                     <div className="flex items-center gap-2">
                         <Button
                             variant="outline"
                             className="gap-2 rounded-lg"
-                            onClick={() => router.push("/analysis/new")}
+                            onClick={() => router.push(activeTeamId ? `/analysis/new?teamId=${activeTeamId}` : "/analysis/new")}
                         >
                             <MessageSquare className="h-4 w-4" /> New analysis
                         </Button>
-                        <Button
-                            onClick={() => setIsCreating(true)}
-                            className="gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90"
-                        >
-                            <Plus className="h-4 w-4" /> New project
-                        </Button>
+                        {canCreateInActiveWorkspace && (
+                            <Button
+                                onClick={() => setIsCreating(true)}
+                                className="gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90"
+                            >
+                                <Plus className="h-4 w-4" /> New project
+                            </Button>
+                        )}
                     </div>
                 </div>
 
@@ -192,10 +220,29 @@ export default function ProjectsPage() {
 
                 {/* Projects */}
                 <section className="mt-9">
-                    <div className="mb-4 flex items-center justify-between">
-                        <h2 className="text-sm font-medium text-muted-foreground">All projects</h2>
+                    <div className="mb-4 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={scopeMode === "workspace" ? "default" : "ghost"}
+                                className="h-7 px-2.5 text-xs rounded-full"
+                                onClick={() => setScopeMode("workspace")}
+                            >
+                                {activeTeam ? activeTeam.name : "Personal & shared"}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={scopeMode === "all" ? "default" : "ghost"}
+                                className="h-7 px-2.5 text-xs rounded-full"
+                                onClick={() => setScopeMode("all")}
+                            >
+                                All accessible ({projects.length})
+                            </Button>
+                        </div>
                         {!isLoading && projects.length > 0 && (
-                            <span className="text-xs text-muted-foreground">{filtered.length} of {projects.length}</span>
+                            <span className="text-xs text-muted-foreground">{filtered.length} shown</span>
                         )}
                     </div>
 
@@ -239,7 +286,12 @@ export default function ProjectsPage() {
                                             <div className={`flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${gradientFor(project.id)} text-sm font-semibold`}>
                                                 {initials(project.name)}
                                             </div>
-                                            <div className="flex items-center gap-1.5">
+                                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                {project.team && (
+                                                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-secondary-foreground border border-border">
+                                                        {project.team.name}
+                                                    </span>
+                                                )}
                                                 {project.myRole && project.myRole !== "OWNER" && (
                                                     <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary border border-primary/20">
                                                         {project.myRole === "VIEWER" ? "Viewer" : "Shared"}

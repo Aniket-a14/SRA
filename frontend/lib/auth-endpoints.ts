@@ -27,5 +27,15 @@ export function oauthStartUrl(provider: OAuthProvider, backendUrl = process.env.
 
 /** Full-page navigation to the backend origin; OAuth cannot run through router.push. */
 export function startOAuth(provider: OAuthProvider): void {
+    if (typeof window !== "undefined") {
+        try {
+            const next = new URLSearchParams(window.location.search).get("next")
+            if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
+                window.sessionStorage.setItem("sra:postAuthNext", next)
+            }
+        } catch {
+            // Ignore sessionStorage restrictions.
+        }
+    }
     window.location.assign(oauthStartUrl(provider))
 }

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Menu, Search, Activity } from "lucide-react"
 import { LayerProvider } from "@/lib/layer-context"
+import { WorkspaceProvider, useWorkspace } from "@/lib/workspace-context"
 import { AppSidebar } from "@/components/app-sidebar"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
@@ -13,14 +14,14 @@ import { ActivityCenter } from "@/components/activity-center"
 import { NotificationCenter } from "@/components/notification-center"
 import { WelcomeBackNotifier } from "@/components/welcome-back-dialog"
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+function ShellContent({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
     const [commandPaletteOpen, setCommandPaletteOpen] = React.useState(false)
     const [activityCenterOpen, setActivityCenterOpen] = React.useState(false)
+    const { activeTeam } = useWorkspace()
 
     return (
-        <LayerProvider>
-            <div className="min-h-screen bg-background flex flex-col">
+        <div className="min-h-screen bg-background flex flex-col">
                 <WelcomeBackNotifier />
 
                 <CommandPalette
@@ -106,6 +107,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 ⌘K
                             </kbd>
                         </Button>
+                        {activeTeam && (
+                            <Link
+                                href={`/teams/${activeTeam.id}`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/15 transition-colors"
+                            >
+                                <span>Team: {activeTeam.name}</span>
+                            </Link>
+                        )}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -126,6 +135,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {children}
                 </main>
             </div>
-        </LayerProvider>
+    )
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+    return (
+        <WorkspaceProvider>
+            <LayerProvider>
+                <ShellContent>{children}</ShellContent>
+            </LayerProvider>
+        </WorkspaceProvider>
     )
 }

@@ -28,6 +28,7 @@ jest.unstable_mockModule('../../src/config/logger.js', () => ({
     REDACTED_PATHS: []
 }));
 
+const { analysisAccessWhere } = await import('../../src/utils/ownership.js');
 const { processChat } = await import('../../src/services/chatService.js');
 
 describe('processChat 404s instead of 500ing on a bad/foreign analysis id', () => {
@@ -42,17 +43,7 @@ describe('processChat 404s instead of 500ing on a bad/foreign analysis id', () =
 
         expect(mockAnalysisFindFirst.mock.calls[0][0].where).toEqual({
             id: 'not-mine-or-missing',
-            OR: [
-                { userId: 'user-1', projectId: null },
-                {
-                    project: {
-                        OR: [
-                            { userId: 'user-1' },
-                            { members: { some: { userId: 'user-1' } } }
-                        ]
-                    }
-                }
-            ]
+            ...analysisAccessWhere('user-1')
         });
         expect(error.statusCode).toBe(404);
         expect(error.message).toBe('Analysis not found');

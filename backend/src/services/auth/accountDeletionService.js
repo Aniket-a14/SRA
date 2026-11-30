@@ -100,6 +100,74 @@ export async function cancelAccountDeletion(userId) {
  */
 export async function hardDeleteUser(userId) {
     return prisma.$transaction(async (tx) => {
+        // 1. Preserve shared teams if other members exist by transferring ownership to the
+        // longest-tenured ADMIN (or EDITOR if no ADMIN exists).
+        if (typeof tx.team?.findMany === 'function') {
+            const ownedTeams = await tx.team.findMany({
+                where: { ownerId: userId },
+                include: {
+                    members: {
+                        where: { userId: { not: userId } },
+                        orderBy: { createdAt: 'asc' },
+                        select: { id: true, userId: true, role: true }
+                    }
+                }
+            });
+            for (const team of ownedTeams) {
+                const successor =
+                    team.members.find((m) => m.role === 'ADMIN') ||
+                    team.members.find((m) => m.role === 'EDITOR') ||
+                    team.members[0];
+                if (successor) {
+                    await tx.team.update({
+                        where: { id: team.id },
+                        data: { ownerId: successor.userId }
+                    });
+                    await tx.teamMember.update({
+                        where: { id: successor.id },
+                        data: { role: 'OWNER' }
+                    });
+                }
+            }
+        }
+
+        // 2. Reassign shared team projects and analyses authored by the departing user to the
+        // surviving team owner so GDPR erasure of one contributor never wipes shared team work.
+        if (typeof tx.project?.findMany === 'function') {
+            const teamProjects = await tx.project.findMany({
+                where: { userId, teamId: { not: null } },
+                select: { id: true, team: { select: { ownerId: true } } }
+            });
+            for (const tp of teamProjects) {
+                if (tp.team?.ownerId && tp.team.ownerId !== userId) {
+                    await tx.project.update({
+                        where: { id: tp.id },
+                        data: { userId: tp.team.ownerId }
+                    });
+                }
+            }
+        }
+
+        const teamAnalyses = await tx.analysis.findMany({
+            where: { userId, project: { teamId: { not: null } } },
+            select: { id: true, project: { select: { team: { select: { ownerId: true } } } } }
+        });
+        for (const ta of teamAnalyses) {
+            const successorOwnerId = ta.project?.team?.ownerId;
+            if (successorOwnerId && successorOwnerId !== userId) {
+                await tx.analysis.update({
+                    where: { id: ta.id },
+                    data: { userId: successorOwnerId }
+                });
+                if (typeof tx.knowledgeChunk?.updateMany === 'function') {
+                    await tx.knowledgeChunk.updateMany({
+                        where: { sourceAnalysisId: ta.id, userId },
+                        data: { userId: successorOwnerId }
+                    });
+                }
+            }
+        }
+
         const analyses = await tx.analysis.findMany({
             where: { userId },
             select: { id: true }

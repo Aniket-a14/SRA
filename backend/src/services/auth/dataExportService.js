@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { analysisAccessWhere, projectAccessWhere } from '../../utils/ownership.js';
 
 /**
  * Everything the platform holds about one user, assembled for that user.
@@ -46,11 +47,11 @@ export async function exportUserData(userId) {
         auditLogs
     ] = await Promise.all([
         prisma.project.findMany({
-            where: { userId },
-            select: { id: true, name: true, description: true, settings: true, createdAt: true, updatedAt: true }
+            where: projectAccessWhere(userId),
+            select: { id: true, name: true, description: true, settings: true, teamId: true, createdAt: true, updatedAt: true }
         }),
         prisma.analysis.findMany({
-            where: { userId },
+            where: analysisAccessWhere(userId),
             select: {
                 id: true, title: true, inputText: true, resultJson: true, metadata: true,
                 status: true, version: true, rootId: true, parentId: true, projectId: true,
@@ -77,7 +78,7 @@ export async function exportUserData(userId) {
         }),
         prisma.knowledgeChunk?.findMany
             ? prisma.knowledgeChunk.findMany({
-                where: { userId },
+                where: { userId, sourceAnalysis: analysisAccessWhere(userId) },
                 select: { id: true, type: true, content: true, hash: true, tags: true, qualityScore: true, sourceAnalysisId: true, createdAt: true }
             })
             : Promise.resolve([]),

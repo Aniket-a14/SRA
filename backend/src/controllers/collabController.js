@@ -179,13 +179,20 @@ export const streamRoom = async (req, res, next) => {
         return cleanup();
     }
 
-    // Periodic membership recheck even if a Redis revocation notice was missed.
+    let currentRole = access.role;
+
+    // Periodic membership & role recheck even if a Redis notification was missed.
     reauthTimer = setInterval(async () => {
         try {
             const latest = await resolveAnalysisAccess(analysisId, userId);
             if (!latest) {
                 await sse.writeEvent({ type: 'access_revoked' }).catch(() => {});
                 cleanup();
+                return;
+            }
+            if (latest.role !== currentRole) {
+                currentRole = latest.role;
+                await sse.writeEvent({ type: 'role_changed', role: latest.role }).catch(() => {});
             }
         } catch {
             // Transient DB glitch waits until next interval or reconnect.

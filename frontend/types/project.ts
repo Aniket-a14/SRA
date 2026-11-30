@@ -1,5 +1,6 @@
 import { Analysis } from './analysis';
 import type { ProjectRole } from '@/lib/contracts/collab';
+import type { ProjectCapabilities } from './team';
 
 export interface PromptSettings {
     profile: string;
@@ -46,17 +47,27 @@ export interface ProjectMembersResponse {
     pendingInvites: ProjectInvite[];
 }
 
+export interface ProjectTeamRef {
+    id: string;
+    name: string;
+    slug: string;
+}
+
 export interface Project {
     id: string;
     name: string;
     description?: string;
     settings?: PromptSettings;
     userId: string;
+    teamId?: string | null;
+    team?: ProjectTeamRef | null;
     myRole?: ProjectRole;
+    capabilities?: ProjectCapabilities | null;
     createdAt: string;
     updatedAt: string;
     analyses?: Analysis[];
     _count?: {
         analyses: number;
+        members?: number;
     }
 }

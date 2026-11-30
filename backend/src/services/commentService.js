@@ -183,7 +183,7 @@ export async function createAnalysisComment(userId, analysisId, payload) {
 }
 
 export async function updateAnalysisComment(userId, analysisId, commentId, { status, body }) {
-    const { analysis, role } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
+    const { analysis, role, capabilities } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
     const existing = await prisma.analysisComment.findUnique({
         where: { id: commentId },
         select: { id: true, analysisId: true, authorId: true, sectionId: true, status: true }
@@ -200,14 +200,11 @@ export async function updateAnalysisComment(userId, analysisId, commentId, { sta
         throw err;
     }
     if (analysis.isFinalized) {
-        const err = new Error('Finalized analyses cannot be modified');
-        err.statusCode = 409;
-        err.code = 'ANALYSIS_FINALIZED';
-        throw err;
+        throw finalizedError();
     }
 
     const isAuthor = Boolean(existing.authorId && existing.authorId === userId);
-    const isOwner = role === 'OWNER';
+    const canModerate = Boolean(capabilities?.canModerateComments ?? (role === 'OWNER'));
 
     if (body !== undefined && !isAuthor) {
         const err = new Error('Only the comment author can edit comment text');
@@ -215,8 +212,8 @@ export async function updateAnalysisComment(userId, analysisId, commentId, { sta
         err.code = 'FORBIDDEN';
         throw err;
     }
-    if (status !== undefined && !isAuthor && !isOwner) {
-        const err = new Error('Only the comment author or project owner can resolve or reopen this thread');
+    if (status !== undefined && !isAuthor && !canModerate) {
+        const err = new Error('Only the comment author, project owner, or team admin can resolve or reopen this thread');
         err.statusCode = 403;
         err.code = 'FORBIDDEN';
         throw err;
@@ -264,7 +261,7 @@ export async function updateAnalysisComment(userId, analysisId, commentId, { sta
 }
 
 export async function deleteAnalysisComment(userId, analysisId, commentId) {
-    const { analysis, role } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
+    const { analysis, role, capabilities } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
     const existing = await prisma.analysisComment.findUnique({
         where: { id: commentId },
         select: { id: true, analysisId: true, authorId: true, sectionId: true }
@@ -281,14 +278,12 @@ export async function deleteAnalysisComment(userId, analysisId, commentId) {
         throw err;
     }
     if (analysis.isFinalized) {
-        const err = new Error('Finalized analyses cannot be modified');
-        err.statusCode = 409;
-        err.code = 'ANALYSIS_FINALIZED';
-        throw err;
+        throw finalizedError();
     }
     const isAuthor = Boolean(existing.authorId && existing.authorId === userId);
-    if (!isAuthor && role !== 'OWNER') {
-        const err = new Error('Only the comment author or project owner can delete this comment');
+    const canModerate = Boolean(capabilities?.canModerateComments ?? (role === 'OWNER'));
+    if (!isAuthor && !canModerate) {
+        const err = new Error('Only the comment author, project owner, or team admin can delete this comment');
         err.statusCode = 403;
         err.code = 'FORBIDDEN';
         throw err;
