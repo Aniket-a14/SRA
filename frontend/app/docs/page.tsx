@@ -97,7 +97,7 @@ export default function DocsOverviewPage() {
                             <h2 className="text-2xl font-display font-medium mt-1">Multi-Layer Manufacturing Pipeline</h2>
                         </div>
                         <span className="font-mono text-xs text-muted-foreground">
-                            v4.2.2 Architecture
+                            v4.3.0 Architecture
                         </span>
                     </div>
 

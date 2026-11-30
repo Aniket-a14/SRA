@@ -136,7 +136,7 @@ export function DocsSearch({ open, onOpenChange }: DocsSearchProps) {
                         <Sparkles className="h-3 w-3 text-primary" />
                         SRA Enterprise Documentation Index
                     </span>
-                    <span>v4.2.2</span>
+                    <span>v4.3.0</span>
                 </div>
             </DialogContent>
         </Dialog>

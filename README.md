@@ -17,7 +17,7 @@
 [![Dependabot](https://img.shields.io/badge/Dependabot-enabled-success)](https://github.com/Aniket-a14/SRA/blob/main/.github/dependabot.yml)
 [![Maintenance](https://img.shields.io/badge/Maintained%3F-yes-green.svg)](https://github.com/Aniket-a14/SRA/graphs/commit-activity)
 [![Frontend Deploy](https://img.shields.io/badge/Frontend-Live-brightgreen?logo=vercel)](https://sra-xi.vercel.app/)
-[![Socket Badge](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/4.2.2)](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/4.2.2)
+[![Socket Badge](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/4.3.0)](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/4.3.0)
 
 <p align="center">
   <img src="assets/sra.png" alt="SRA Platform Dashboard" width="100%" />
@@ -125,13 +125,18 @@ The pipeline runs entirely server-side and survives the browser being closed: wo
 -   **Interactive Explorer**: Powered by `@xyflow/react` with support for high-fidelity **PNG Export**.
 *   **Self-Healing Diagrams**: Integrated **Mermaid Repair Engine** that identifies and fixes syntax errors in generated UML.
 
+### 🤝 Collaborative Real-Time Editing (v4.3.0)
+*   **Multi-User Live Co-Editing**: Conflict-free **Yjs CRDT** synchronization backed by Redis Pub/Sub SSE hints and Supabase PostgreSQL across **all 4 specification formats** (IEEE 830, ISO/IEC/IEEE 29148:2018, Volere, Agile PRD) with IME/cursor-preserving editing and `Y.UndoManager`.
+*   **Project RBAC & Share Links**: Fine-grained `OWNER` / `EDITOR` / `VIEWER` roles with single-use hashed URL-fragment (`#token`) invitations, live role/access revocation signals, and `404` non-disclosure isolation.
+*   **Live Presence & Export Consistency**: Real-time collaborator avatar stacks, active section editing indicators, revision-fenced finalization, and automatic CRDT flush before PDF, DOCX, Markdown, LaTeX, Typst, Overleaf, or ZIP exports.
+
 ### 🔒 Security, Privacy & Governance
 *   **Proactive PII Redaction**: Automated sanitization of user intent (Emails, Phone, CC) before processing by external AI providers.
 *   **RBAC Architecture**: Secure access control with JWT integration and social OAuth (Google/GitHub).
 *   **Revision History**: Complete versioning system with visual diff tracking between requirement updates.
 *   **Audit-Ready Exports**: One-click professional PDF generation with table of contents and revision logs.
 
-### 🛠️ SRA CLI Toolkit (v4.2.2)
+### 🛠️ SRA CLI Toolkit (v4.3.0)
 *   **Spec-to-Code Traceability**: Requirement groups link to the source files that implement them, surfaced back on the web workspace for every format.
 *   **Reverse Engineering**: `sra reverse` reduces an existing codebase to a structural digest — interfaces, entities, module layout, dependencies — runs it through the same multi-agent pipeline, and proposes source links for the requirements it produces.
 *   **Local Compliance Engine**: `sra check` confirms links resolve; `--deep` re-checks that the linked files still carry the requirement's own identifiers, catching links that rotted as code moved.
@@ -325,7 +330,7 @@ docker compose up --build -d
 *   **API Service**: `http://localhost:3000` (Optimized Multi-stage Build)
 *   **Application UI**: `http://localhost:3001` (Next.js Standalone Build)
 
-### ⌨️ CLI (v4.2.2)
+### ⌨️ CLI (v4.3.0)
 The SRA toolkit operates cross-workspace for unified project control. See [`cli/README.md`](cli/README.md) for the full command reference.
 ```bash
 pnpm install -g @sra-srs/sra-cli
@@ -425,7 +430,7 @@ SRA/
 - [x] **v3.2**: **Industry Benchmarking & MAS Refinement**.
 - [x] **v4.0**: **Full CLI Toolkit & Spec-to-Code Traceability**.
 - [x] **v4.1**: **Multi-Provider BYOK Architecture**, SSE-based live pipeline/chat streaming, and a ChatGPT-style frontend rehaul (unified landing + product app).
-- [ ] **v4.5**: Collaborative Real-time Multi-User Editing.
+- [x] **v4.3**: **Collaborative Real-Time Multi-User Editing** (Yjs CRDT live co-editing across all 4 SRS standards, Project RBAC, URL-fragment team invites, and live collaborator presence).
 - [ ] **v5.0**: Custom Model Fine-tuning (MLOps integration).
 
 ### Contributing

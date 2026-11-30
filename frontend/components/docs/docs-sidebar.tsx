@@ -79,7 +79,7 @@ export function DocsSidebar({ onSearchClick, onNavigate, className }: DocsSideba
                         </span>
                     </Link>
                     <Badge variant="outline" className="text-[10px] font-mono py-0 px-1.5 border-foreground/20">
-                        v4.2.2
+                        v4.3.0
                     </Badge>
                 </div>
 

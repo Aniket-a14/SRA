@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [4.3.0] - 2026-11-30
+
+### Collaborative Real-Time Multi-User Editing
+- **Added** **Yjs CRDT Contract & Synchronization Engine** (`@sra/contracts/collab`, `/collab/:id/state`, `/delta`, `/sync`, `/stream`, `/presence`) supporting simultaneous multi-user editing across all four SRS standards (**IEEE 830**, **ISO/IEC/IEEE 29148:2018**, **Volere**, and **Agile PRD**) using Redis Pub/Sub SSE revision hints and Supabase PostgreSQL transactional persistence (`SELECT ... FOR UPDATE`).
+- **Added** **Project-Level RBAC & Team Invitations** (`ProjectMember` with `OWNER` / `EDITOR` / `VIEWER` hierarchy, hashed URL-fragment `#token` invites at `/projects/invite`, member management UI in `ShareProjectDialog`, and immediate cache/stream revocation signals).
+- **Added** **Live Presence & CRDT Editor UX** (`CollabPresenceBar` collaborator avatars and active section editing pills, `Y.UndoManager` undo/redo, IME- and cursor-preserving inputs via `Y.createRelativePositionFromTypeIndex`, revision-fenced finalization, and automatic CRDT flush prior to PDF/DOCX/LaTeX/Markdown/Typst/ZIP exports).
+
+### Publication Export Hardening
+- **Overhauled** LaTeX and compiled PDF templates across all four SRS standards for print-ready academic/enterprise formatting without extraneous color blocks.
+- **Locked** single-click Web workspace exports in `DocumentCanvas` to the analysis's native generated format.
+
 ## [Unreleased]
 
 ### Modernization pass (evidence-scoped audit, see docs/MODERNIZATION.md)
