@@ -87,8 +87,16 @@ describe('Phase 1 non-mocked unit checks', () => {
     });
 
     describe('addAnalysisJob tenant isolation', () => {
+        const prevMockQstash = process.env.MOCK_QSTASH;
+
         beforeEach(() => {
             jest.resetModules();
+            process.env.MOCK_QSTASH = 'true';
+        });
+
+        afterEach(() => {
+            if (prevMockQstash === undefined) delete process.env.MOCK_QSTASH;
+            else process.env.MOCK_QSTASH = prevMockQstash;
         });
 
         it('rejects foreign projectId with 404 before enqueueing', async () => {

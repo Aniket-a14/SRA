@@ -104,7 +104,6 @@ jobs:
           if-no-files-found: error
 
       - name: Upload encrypted backup to S3/R2 object storage (optional)
-        if: ${{ secrets.BACKUP_S3_BUCKET != '' && secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
         working-directory: ./backend
         env:
           BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
@@ -113,6 +112,10 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'auto' }}
         run: |
+          if [ -z "$BACKUP_S3_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "Object store backup secrets not configured; skipping S3/R2 upload."
+            exit 0
+          fi
           LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for object store upload"; exit 1; }
           ENDPOINT_ARG=""
