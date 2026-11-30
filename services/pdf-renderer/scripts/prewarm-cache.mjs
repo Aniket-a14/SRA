@@ -73,7 +73,17 @@ async function prewarm() {
         const texFile = path.join(workDir, 'warm.tex');
         await fs.writeFile(
             texFile,
-            '\\documentclass{article}\\usepackage{geometry}\\usepackage{tabularx}\\usepackage{hyperref}\\usepackage{graphicx}\\usepackage{booktabs}\\begin{document}SRA\\end{document}',
+            [
+                '\\documentclass[11pt,a4paper]{article}',
+                '\\usepackage[utf8]{inputenc}',
+                '\\usepackage[T1]{fontenc}',
+                '\\usepackage{lmodern}',
+                '\\usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}',
+                '\\usepackage{booktabs,tabularx,graphicx,float,tcolorbox,fancyhdr,xcolor,enumitem,microtype,listings,parskip,lastpage}',
+                '\\usepackage[hidelinks]{hyperref}',
+                '\\tcbuselibrary{breakable}',
+                '\\begin{document}SRA\\end{document}'
+            ].join('\n'),
             'utf8'
         );
 

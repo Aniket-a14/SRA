@@ -1,5 +1,5 @@
 % ==========================================================================
-% System Requirements Specification: Golden Title
+% Product Requirements Document: Golden Title
 % Specification Standard: Agile PRD (AGILE-PRD)
 % Generated with SRA (Smart Requirements Analyzer)
 % Date: 2026-09-14
@@ -7,6 +7,7 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
@@ -20,80 +21,56 @@
 \usepackage{listings}
 \usepackage{parskip}
 \usepackage{lastpage}
-\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent,plainpages=false,pdfpagelabels]{hyperref}
+\usepackage[hidelinks,plainpages=false,pdfpagelabels]{hyperref}
 
-% Brand and Accent Palette
-\definecolor{sraprimary}{HTML}{0F172A}
-\definecolor{sraaccent}{HTML}{4F46E5}
-\definecolor{slatebg}{HTML}{F8FAFC}
-\definecolor{slateborder}{HTML}{E2E8F0}
-\definecolor{darkslate}{HTML}{1E293B}
-\definecolor{frcolor}{HTML}{6366F1}
-\definecolor{prcolor}{HTML}{D97706}
-\definecolor{statusgreen}{HTML}{16A34A}
+% Neutral Monochrome Specification Palette
+\definecolor{specink}{HTML}{111111}
+\definecolor{specmuted}{HTML}{555555}
+\definecolor{specborder}{HTML}{CCCCCC}
+\definecolor{specbg}{HTML}{F7F7F7}
 
-% Custom Styled Environments
-\tcbuselibrary{skins,breakable}
-\newtcolorbox{requirementbox}[3]{
-    enhanced,
+\tcbuselibrary{breakable}
+\newtcolorbox{requirementbox}[2]{
     breakable,
-    colback=slatebg,
-    colframe=slateborder,
-    coltitle=darkslate,
-    fonttitle=\bfseries\sffamily,
-    title={\textcolor{sraaccent}{\texttt{#1}} \quad #2 \hfill \footnotesize\textsc{\textcolor{statusgreen}{#3}}},
-    arc=2mm,
-    leftrule=4mm,
-    borderline west={4mm}{0pt}{frcolor},
+    colback=specbg,
+    colframe=specborder,
+    colbacktitle=white,
+    coltitle=specink,
+    fonttitle=\bfseries\sffamily\small,
+    title={\texttt{#1} \quad #2},
     boxrule=0.5pt,
-    top=8pt,
-    bottom=8pt,
-    left=10pt,
-    right=10pt,
-    before skip=10pt,
-    after skip=10pt
-}
-
-\newtcolorbox{infobox}[1]{
-    enhanced,
-    breakable,
-    colback=slatebg,
-    colframe=sraaccent,
-    coltitle=sraprimary,
-    fonttitle=\bfseries\sffamily,
-    title={#1},
-    arc=1.5mm,
-    boxrule=0.8pt,
-    top=6pt,
-    bottom=6pt,
-    left=8pt,
-    right=8pt,
+    leftrule=2pt,
+    arc=0pt,
+    top=7pt,
+    bottom=7pt,
+    left=9pt,
+    right=9pt,
     before skip=8pt,
     after skip=8pt
 }
 
-\newtcolorbox{warningbox}[1]{
-    enhanced,
+\newtcolorbox{specbox}[1]{
     breakable,
-    colback=white,
-    colframe=prcolor,
-    coltitle=prcolor,
-    fonttitle=\bfseries\sffamily,
+    colback=specbg,
+    colframe=specborder,
+    colbacktitle=white,
+    coltitle=specink,
+    fonttitle=\bfseries\sffamily\small,
     title={#1},
-    arc=1.5mm,
-    leftrule=3mm,
-    boxrule=0.6pt,
+    boxrule=0.5pt,
+    leftrule=2pt,
+    arc=0pt,
     top=6pt,
     bottom=6pt,
-    left=8pt,
-    right=8pt,
+    left=9pt,
+    right=9pt,
     before skip=8pt,
     after skip=8pt
 }
 
 \lstdefinestyle{sracodestyle}{
-    backgroundcolor=\color{slatebg},
-    basicstyle=\ttfamily\footnotesize\color{darkslate},
+    backgroundcolor=\color{specbg},
+    basicstyle=\ttfamily\footnotesize\color{specink},
     breakatwhitespace=false,
     breaklines=true,
     captionpos=b,
@@ -104,54 +81,52 @@
     showtabs=false,
     tabsize=2,
     frame=single,
-    rulecolor=\color{slateborder}
+    rulecolor=\color{specborder}
 }
 \lstset{style=sracodestyle}
 
-\pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\textsl{Golden Title --- Agile PRD}}
-\fancyhead[R]{\small\textbf{\textcolor{sraaccent}{AGILE-PRD}}}
-\fancyfoot[L]{\footnotesize\textsc{\textcolor{gray}{Confidential \& Proprietary}}}
-\fancyfoot[R]{\footnotesize Page \thepage\ of \pageref{LastPage}}
+\fancyhead[L]{\small\color{specmuted}\textsl{Golden Title}}
+\fancyhead[R]{\small\color{specmuted}Agile PRD}
+\fancyfoot[L]{\footnotesize\color{specmuted}Product Requirements Document}
+\fancyfoot[R]{\footnotesize\color{specmuted}Page \thepage\ of \pageref{LastPage}}
 \renewcommand{\headrulewidth}{0.4pt}
 \renewcommand{\footrulewidth}{0.4pt}
 
 \begin{document}
 
-% --- FORMAL COVER PAGE ---
+% --- FORMAL TITLE PAGE ---
 \hypersetup{pageanchor=false}
 \begin{titlepage}
     \centering
-    \vspace*{1.5cm}
-    {\Huge\bfseries\sffamily\textcolor{sraprimary}{Golden Title} \par}
+    \vspace*{2cm}
+    {\small\textsc{\color{specmuted}Agile PRD} \par}
     \vspace{0.6cm}
-    {\Large\textsc{\textcolor{sraaccent}{Product Requirements Document}} \par}
-    \vspace{1.2cm}
-    {\color{slateborder}\rule{\linewidth}{1.2pt}}\\[0.4cm]
-    {\large \textbf{Standard:} Agile PRD (AGILE-PRD) \quad \textbf{Version:} 1.0.0}\\[0.2cm]
-    {\color{slateborder}\rule{\linewidth}{1.2pt}}
-    \vspace{1.8cm}
-
-    \begin{infobox}{Executive Scope \& Purpose}
-        This formal engineering specification establishes the architectural, functional, non-functional, and verification baseline for the system.
-    \end{infobox}
-
-    \vfill
-    \begin{tabularx}{0.85\linewidth}{rX}
-        \textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\
-        \textbf{Standard Template:} & Agile PRD \\
-        \textbf{Release Date:} & September 14, 2026 \\
-        \textbf{Classification:} & \textsc{Confidential / Engineering Baseline} \\
-    \end{tabularx}
+    {\Huge\bfseries\color{specink}Golden Title \par}
+    \vspace{0.5cm}
+    {\Large\color{specmuted}Product Requirements Document \par}
     \vspace{1cm}
+    {\color{specborder}\rule{\linewidth}{0.8pt}}\\[0.35cm]
+    {\normalsize Standard: \textbf{Agile PRD} \quad $\cdot$ \quad Version 1.0.0 \quad $\cdot$ \quad September 14, 2026}\\[0.25cm]
+    {\color{specborder}\rule{\linewidth}{0.8pt}}
+    \vspace{1.4cm}
+    \begin{flushleft}
+    \small\textbf{Scope Summary}\\[4pt]
+    \normalsize Make peer recognition a two-click habit.
+    \end{flushleft}
+    \vfill
+    \begin{tabularx}{0.85\linewidth}{r X}
+        \toprule
+        \textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\
+        \textbf{Specification Standard:} & Agile PRD (AGILE-PRD) \\
+        \textbf{Document Date:} & 2026-09-14 \\
+        \bottomrule
+    \end{tabularx}
+    \vspace{0.8cm}
 \end{titlepage}
 \hypersetup{pageanchor=true}
+\pagestyle{plain}
 \pagenumbering{roman}
-
-\tableofcontents
-\newpage
-\pagenumbering{arabic}
 
 \section*{Document Revision History}
 \addcontentsline{toc}{section}{Document Revision History}
@@ -161,11 +136,15 @@
 \toprule
 \textbf{Version} & \textbf{Date} & \textbf{Description of Changes} & \textbf{Author / Source} \\
 \midrule
-1.0.0 & 2026-09-14 & Baseline specification generated from architectural analysis & SRA Engine \\
+1.0.0 & 2026-09-14 & Baseline Agile PRD specification & SRA Engine \\
 \bottomrule
 \end{tabularx}
 \end{table}
-\vspace{1cm}
+
+\tableofcontents
+\clearpage
+\pagestyle{fancy}
+\pagenumbering{arabic}
 
 \section{Overview}
 \subsection{Vision}
@@ -181,20 +160,21 @@ Recognition currently happens ad hoc in Slack and gets lost.
 \end{enumerate}
 
 \section{Personas}
-\begin{infobox}{Persona: Priya the Manager}
-\textbf{Profile:} Wants visibility into team morale.\par
-\vspace{3pt}\textbf{Primary Goals:}
+\begin{specbox}{Persona: Priya the Manager}
+\textbf{Profile:} Wants visibility into team morale.\par\vspace{4pt}
+\textbf{Primary Goals:}
 \begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]
     \item See recognition trends
     \item Nominate for awards
 \end{itemize}
-\end{infobox}
+\end{specbox}
 
-\begin{infobox}{Persona: Sam the IC}
-\end{infobox}
+\begin{specbox}{Persona: Sam the IC}
+\textit{No persona details specified.}
+\end{specbox}
 
 \section{User Stories}
-\begin{requirementbox}{US-1}{User Story: team member}{APPROVED}
+\begin{requirementbox}{US-1}{User Story --- team member}
 \textbf{As a} team member, \textbf{I want} give a kudos to a teammate, \textbf{so that} I can recognize their help immediately.
 \par\vspace{4pt}
 \textbf{Acceptance Criteria:}
@@ -204,8 +184,8 @@ Recognition currently happens ad hoc in Slack and gets lost.
 \end{itemize}
 \end{requirementbox}
 
-\begin{requirementbox}{US-2}{User Story: manager}{APPROVED}
-\textbf{As a} manager, \textbf{I want} export a monthly recognition report, \textbf{so that} .
+\begin{requirementbox}{US-2}{User Story --- manager}
+\textbf{As a} manager, \textbf{I want} export a monthly recognition report.
 \end{requirementbox}
 
 \section{Non-Functional Requirements}

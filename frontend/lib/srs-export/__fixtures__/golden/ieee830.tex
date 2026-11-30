@@ -1,5 +1,5 @@
 % ==========================================================================
-% System Requirements Specification: Golden Title
+% Software Requirements Specification: Golden Title
 % Specification Standard: IEEE 830-1998 (IEEE830)
 % Generated with SRA (Smart Requirements Analyzer)
 % Date: 2026-09-14
@@ -7,6 +7,7 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
@@ -20,80 +21,56 @@
 \usepackage{listings}
 \usepackage{parskip}
 \usepackage{lastpage}
-\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent,plainpages=false,pdfpagelabels]{hyperref}
+\usepackage[hidelinks,plainpages=false,pdfpagelabels]{hyperref}
 
-% Brand and Accent Palette
-\definecolor{sraprimary}{HTML}{0F172A}
-\definecolor{sraaccent}{HTML}{4F46E5}
-\definecolor{slatebg}{HTML}{F8FAFC}
-\definecolor{slateborder}{HTML}{E2E8F0}
-\definecolor{darkslate}{HTML}{1E293B}
-\definecolor{frcolor}{HTML}{6366F1}
-\definecolor{prcolor}{HTML}{D97706}
-\definecolor{statusgreen}{HTML}{16A34A}
+% Neutral Monochrome Specification Palette
+\definecolor{specink}{HTML}{111111}
+\definecolor{specmuted}{HTML}{555555}
+\definecolor{specborder}{HTML}{CCCCCC}
+\definecolor{specbg}{HTML}{F7F7F7}
 
-% Custom Styled Environments
-\tcbuselibrary{skins,breakable}
-\newtcolorbox{requirementbox}[3]{
-    enhanced,
+\tcbuselibrary{breakable}
+\newtcolorbox{requirementbox}[2]{
     breakable,
-    colback=slatebg,
-    colframe=slateborder,
-    coltitle=darkslate,
-    fonttitle=\bfseries\sffamily,
-    title={\textcolor{sraaccent}{\texttt{#1}} \quad #2 \hfill \footnotesize\textsc{\textcolor{statusgreen}{#3}}},
-    arc=2mm,
-    leftrule=4mm,
-    borderline west={4mm}{0pt}{frcolor},
+    colback=specbg,
+    colframe=specborder,
+    colbacktitle=white,
+    coltitle=specink,
+    fonttitle=\bfseries\sffamily\small,
+    title={\texttt{#1} \quad #2},
     boxrule=0.5pt,
-    top=8pt,
-    bottom=8pt,
-    left=10pt,
-    right=10pt,
-    before skip=10pt,
-    after skip=10pt
-}
-
-\newtcolorbox{infobox}[1]{
-    enhanced,
-    breakable,
-    colback=slatebg,
-    colframe=sraaccent,
-    coltitle=sraprimary,
-    fonttitle=\bfseries\sffamily,
-    title={#1},
-    arc=1.5mm,
-    boxrule=0.8pt,
-    top=6pt,
-    bottom=6pt,
-    left=8pt,
-    right=8pt,
+    leftrule=2pt,
+    arc=0pt,
+    top=7pt,
+    bottom=7pt,
+    left=9pt,
+    right=9pt,
     before skip=8pt,
     after skip=8pt
 }
 
-\newtcolorbox{warningbox}[1]{
-    enhanced,
+\newtcolorbox{specbox}[1]{
     breakable,
-    colback=white,
-    colframe=prcolor,
-    coltitle=prcolor,
-    fonttitle=\bfseries\sffamily,
+    colback=specbg,
+    colframe=specborder,
+    colbacktitle=white,
+    coltitle=specink,
+    fonttitle=\bfseries\sffamily\small,
     title={#1},
-    arc=1.5mm,
-    leftrule=3mm,
-    boxrule=0.6pt,
+    boxrule=0.5pt,
+    leftrule=2pt,
+    arc=0pt,
     top=6pt,
     bottom=6pt,
-    left=8pt,
-    right=8pt,
+    left=9pt,
+    right=9pt,
     before skip=8pt,
     after skip=8pt
 }
 
 \lstdefinestyle{sracodestyle}{
-    backgroundcolor=\color{slatebg},
-    basicstyle=\ttfamily\footnotesize\color{darkslate},
+    backgroundcolor=\color{specbg},
+    basicstyle=\ttfamily\footnotesize\color{specink},
     breakatwhitespace=false,
     breaklines=true,
     captionpos=b,
@@ -104,54 +81,52 @@
     showtabs=false,
     tabsize=2,
     frame=single,
-    rulecolor=\color{slateborder}
+    rulecolor=\color{specborder}
 }
 \lstset{style=sracodestyle}
 
-\pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\textsl{Golden Title --- IEEE 830-1998}}
-\fancyhead[R]{\small\textbf{\textcolor{sraaccent}{IEEE830}}}
-\fancyfoot[L]{\footnotesize\textsc{\textcolor{gray}{Confidential \& Proprietary}}}
-\fancyfoot[R]{\footnotesize Page \thepage\ of \pageref{LastPage}}
+\fancyhead[L]{\small\color{specmuted}\textsl{Golden Title}}
+\fancyhead[R]{\small\color{specmuted}IEEE 830-1998}
+\fancyfoot[L]{\footnotesize\color{specmuted}Software Requirements Specification}
+\fancyfoot[R]{\footnotesize\color{specmuted}Page \thepage\ of \pageref{LastPage}}
 \renewcommand{\headrulewidth}{0.4pt}
 \renewcommand{\footrulewidth}{0.4pt}
 
 \begin{document}
 
-% --- FORMAL COVER PAGE ---
+% --- FORMAL TITLE PAGE ---
 \hypersetup{pageanchor=false}
 \begin{titlepage}
     \centering
-    \vspace*{1.5cm}
-    {\Huge\bfseries\sffamily\textcolor{sraprimary}{Golden Title} \par}
+    \vspace*{2cm}
+    {\small\textsc{\color{specmuted}IEEE 830-1998} \par}
     \vspace{0.6cm}
-    {\Large\textsc{\textcolor{sraaccent}{Software Requirements Specification}} \par}
-    \vspace{1.2cm}
-    {\color{slateborder}\rule{\linewidth}{1.2pt}}\\[0.4cm]
-    {\large \textbf{Standard:} IEEE 830-1998 (IEEE830) \quad \textbf{Version:} 1.0.0}\\[0.2cm]
-    {\color{slateborder}\rule{\linewidth}{1.2pt}}
-    \vspace{1.8cm}
-
-    \begin{infobox}{Executive Scope \& Purpose}
-        Provide a secure payment processing infrastructure.
-    \end{infobox}
-
-    \vfill
-    \begin{tabularx}{0.85\linewidth}{rX}
-        \textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\
-        \textbf{Standard Template:} & IEEE 830-1998 \\
-        \textbf{Release Date:} & September 14, 2026 \\
-        \textbf{Classification:} & \textsc{Confidential / Engineering Baseline} \\
-    \end{tabularx}
+    {\Huge\bfseries\color{specink}Golden Title \par}
+    \vspace{0.5cm}
+    {\Large\color{specmuted}Software Requirements Specification \par}
     \vspace{1cm}
+    {\color{specborder}\rule{\linewidth}{0.8pt}}\\[0.35cm]
+    {\normalsize Standard: \textbf{IEEE 830-1998} \quad $\cdot$ \quad Version 1.0.0 \quad $\cdot$ \quad September 14, 2026}\\[0.25cm]
+    {\color{specborder}\rule{\linewidth}{0.8pt}}
+    \vspace{1.4cm}
+    \begin{flushleft}
+    \small\textbf{Scope Summary}\\[4pt]
+    \normalsize Provide a secure payment processing infrastructure.
+    \end{flushleft}
+    \vfill
+    \begin{tabularx}{0.85\linewidth}{r X}
+        \toprule
+        \textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\
+        \textbf{Specification Standard:} & IEEE 830-1998 (IEEE830) \\
+        \textbf{Document Date:} & 2026-09-14 \\
+        \bottomrule
+    \end{tabularx}
+    \vspace{0.8cm}
 \end{titlepage}
 \hypersetup{pageanchor=true}
+\pagestyle{plain}
 \pagenumbering{roman}
-
-\tableofcontents
-\newpage
-\pagenumbering{arabic}
 
 \section*{Document Revision History}
 \addcontentsline{toc}{section}{Document Revision History}
@@ -165,7 +140,11 @@
 \bottomrule
 \end{tabularx}
 \end{table}
-\vspace{1cm}
+
+\tableofcontents
+\clearpage
+\pagestyle{fancy}
+\pagenumbering{arabic}
 
 \section{Introduction}
 \subsection{Purpose}
@@ -178,7 +157,7 @@ IEEE 830-1998 standard conventions.
 Engineering, QA, and compliance stakeholders.
 
 \subsection{Product Scope}
-\textit{None specified.}\par\vspace{6pt}
+\textit{None specified.}\par\vspace{4pt}
 
 \subsection{References}
 \begin{itemize}[leftmargin=*]
@@ -211,10 +190,10 @@ A standalone payment microservice.
 \end{table}
 
 \subsection{Operating Environment}
-\textit{None specified.}\par\vspace{6pt}
+\textit{None specified.}\par\vspace{4pt}
 
 \subsection{Design and Implementation Constraints}
-\textit{None specified.}\par\vspace{6pt}
+\textit{None specified.}\par\vspace{4pt}
 \subsection{User Documentation}
 \begin{itemize}[leftmargin=*]
     \item API reference
@@ -230,7 +209,7 @@ A standalone payment microservice.
 None --- this is a backend service.
 
 \subsection{Hardware Interfaces}
-\textit{None specified.}\par\vspace{6pt}
+\textit{None specified.}\par\vspace{4pt}
 
 \subsection{Software Interfaces}
 REST API over HTTPS.
@@ -249,11 +228,11 @@ Processes Visa and Mastercard transactions.
 \end{enumerate}
 
 \subsubsection*{Requirements Specifications}
-\begin{requirementbox}{GT-FR-1.1}{Functional Requirement}{VERIFIED}
+\begin{requirementbox}{GT-FR-1.1}{Functional Requirement}
 The system shall validate the 16-digit card number using the Luhn algorithm.
 \end{requirementbox}
 
-\begin{requirementbox}{FR-CUSTOM-1}{Credit Card Processing}{VERIFIED}
+\begin{requirementbox}{FR-CUSTOM-1}{Credit Card Processing}
 The system shall verify CVV with the card issuing network.
 \begin{itemize}[leftmargin=*,itemsep=2pt,topsep=4pt]
     \item \textbf{Rationale:} Reduces card-not-present fraud.
@@ -271,7 +250,7 @@ The system shall verify CVV with the card issuing network.
 \end{itemize}
 
 \subsection{Safety Requirements}
-\textit{None specified.}\par\vspace{6pt}
+\textit{None specified.}\par\vspace{4pt}
 \subsection{Security Requirements}
 \begin{itemize}[leftmargin=*]
     \item All card data encrypted at rest with AES-256.
@@ -283,13 +262,15 @@ The system shall verify CVV with the card issuing network.
 \end{itemize}
 
 \subsection{Business Rules}
-\textit{None specified.}\par\vspace{6pt}
+\textit{None specified.}\par\vspace{4pt}
 \section{Other Requirements}
 \begin{enumerate}[leftmargin=*]
     \item Must support PCI DSS re-certification annually.
 \end{enumerate}
 
-\section{Appendix A: Glossary}
+\clearpage
+\appendix
+\section{Glossary}
 \begin{table}[h!]
 \centering
 \begin{tabularx}{\linewidth}{l X}
@@ -302,7 +283,7 @@ The system shall verify CVV with the card issuing network.
 \end{tabularx}
 \end{table}
 
-\section{Appendix B: Analysis Models}
+\section{Analysis Models}
 \subsection{System Architecture Flowchart}
 \begin{lstlisting}[language={},caption={Flowchart Model (Mermaid Source)}]
 flowchart TD
@@ -321,26 +302,5 @@ sequenceDiagram
 erDiagram
   USER ||--o{ ORDER : places
 \end{lstlisting}
-
-\section{Quality Audit \& Specification Integrity}
-
-\begin{infobox}{Engineering Quality Score}
-    \textbf{Automated Compliance Score:} \textcolor{sraaccent}{\textbf{92/100}}\par
-    \textbf{Standard Adherence Status:} COMPLIANT\par
-    \vspace{4pt}
-    This score reflects automated verification of unambiguous phrasing, testability, non-contradiction, and section completeness.
-\end{infobox}
-
-\begin{warningbox}{Identified Contradictions \& Ambiguities}
-\begin{itemize}[leftmargin=*]
-    \item Section 3.2 conflicts with Section 5.1 on retry timeout.
-\end{itemize}
-\end{warningbox}
-
-\begin{warningbox}{Missing Architectural Logic \& Edge Cases}
-\begin{itemize}[leftmargin=*]
-    \item No handling specified for a declined card mid-transaction.
-\end{itemize}
-\end{warningbox}
 
 \end{document}

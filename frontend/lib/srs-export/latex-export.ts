@@ -153,7 +153,29 @@ function formatTableCell(raw: string): string {
         .join("");
 }
 
-const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{6pt}";
+const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{4pt}";
+
+/**
+ * Extract genuine executive purpose prose across any SRS format without falling back
+ * to synthetic filler when the field is an object or omitted.
+ */
+function extractCoverSummary(data: AnyData): string {
+    const intro = data.introduction as AnyData | undefined;
+    const purpose = data.purpose as AnyData | undefined;
+    const overview = data.overview as AnyData | undefined;
+    const candidates = [
+        intro?.purpose,
+        intro?.scope,
+        purpose?.businessProblem,
+        overview?.vision,
+        typeof data.purpose === "string" ? data.purpose : "",
+    ];
+    for (const candidate of candidates) {
+        const text = toStr(candidate).trim();
+        if (text) return text;
+    }
+    return "";
+}
 
 export interface DiagramBoxDimensions {
     widthIn: number;
@@ -161,6 +183,10 @@ export interface DiagramBoxDimensions {
 }
 
 class LatexRenderer implements SectionRenderer {
+    private appendixStarted = false;
+    private inShellListField = false;
+    private emittedItemInField = false;
+
     constructor(
         private readonly acronym: string,
         private readonly diagramFiles: Record<string, string> = {},
@@ -168,13 +194,18 @@ class LatexRenderer implements SectionRenderer {
     ) {}
 
     sectionHeading(section: FormatSection): string[] {
-        const heading = section.appendix
-            ? `\\section{Appendix ${section.number}: ${escapeLatex(section.title)}}`
-            : `\\section{${escapeLatex(section.title)}}`;
-        return [heading];
+        const out: string[] = [];
+        if (section.appendix && !this.appendixStarted) {
+            this.appendixStarted = true;
+            out.push("\\clearpage", "\\appendix");
+        }
+        out.push(`\\section{${escapeLatex(section.title)}}`);
+        return out;
     }
 
     fieldHeading(_section: FormatSection, field: FormatField): string[] {
+        this.inShellListField = field.kind === "shell-list";
+        this.emittedItemInField = false;
         return [`\\subsection{${escapeLatex(field.label)}}`];
     }
 
@@ -240,14 +271,17 @@ class LatexRenderer implements SectionRenderer {
     }
 
     requirementItem(req: NormalizedRequirement, label: string, context: "group" | "feature"): string[] {
+        this.emittedItemInField = true;
         const lines: string[] = [];
         const id = req.explicitId || this.fallbackId(req);
-        // Plain-string feature requirements get a fixed title; every other case (shells, and
-        // group shell-list items of either shape) uses the passed label. Matches the
-        // pre-refactor split between the "Functional Requirement" literal and feat.name.
-        const title = context === "feature" && !req.shell ? "Functional Requirement" : label;
+        // For feature items without a shell, use "Functional Requirement"; for group shell-list
+        // sections (e.g. Volere NFR subsections), use "Requirement" so the subsection title is
+        // not repeated verbatim on every box.
+        const title = context === "feature"
+            ? (req.shell ? label : "Functional Requirement")
+            : "Requirement";
 
-        lines.push(`\\begin{requirementbox}{${escapeLatex(id)}}{${escapeLatex(title)}}{VERIFIED}`);
+        lines.push(`\\begin{requirementbox}{${escapeLatex(id)}}{${escapeLatex(title)}}`);
         lines.push(formatLatexText(req.shell ? req.shell.description : req.plainText));
         if (req.shell) {
             const shell = req.shell;
@@ -266,7 +300,9 @@ class LatexRenderer implements SectionRenderer {
     }
 
     afterRequirementList(): string[] {
-        return [];
+        const shouldEmitEmpty = this.inShellListField && !this.emittedItemInField;
+        this.inShellListField = false;
+        return shouldEmitEmpty ? [EMPTY_NOTE, ""] : [];
     }
 
     featureHeading(_section: FormatSection, featureIndex: number, name: string): string[] {
@@ -307,26 +343,37 @@ class LatexRenderer implements SectionRenderer {
     }
 
     personaBlock(persona: AnyData): string[] {
-        const lines: string[] = [`\\begin{infobox}{Persona: ${escapeLatex(safeField(persona.name))}}`];
-        const profile = safeField(persona.description);
+        const lines: string[] = [`\\begin{specbox}{Persona: ${escapeLatex(safeField(persona.name) || "User Persona")}}`];
+        const profile = safeField(persona.description).trim();
         const hasGoals = Array.isArray(persona.goals) && persona.goals.length > 0;
-        if (profile) {
-            lines.push(`\\textbf{Profile:} ${formatLatexText(profile)}${hasGoals ? "\\par" : ""}`);
+        if (!profile && !hasGoals) {
+            lines.push("\\textit{No persona details specified.}");
+        } else {
+            if (profile) {
+                lines.push(`\\textbf{Profile:} ${formatLatexText(profile)}${hasGoals ? "\\par\\vspace{4pt}" : ""}`);
+            }
+            if (hasGoals) {
+                lines.push("\\textbf{Primary Goals:}");
+                lines.push("\\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]");
+                (persona.goals as unknown[]).forEach((g) => lines.push(`    \\item ${formatLatexText(safeField(g))}`));
+                lines.push("\\end{itemize}");
+            }
         }
-        if (hasGoals) {
-            lines.push("\\vspace{3pt}\\textbf{Primary Goals:}");
-            lines.push("\\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]");
-            (persona.goals as unknown[]).forEach((g) => lines.push(`    \\item ${formatLatexText(safeField(g))}`));
-            lines.push("\\end{itemize}");
-        }
-        lines.push("\\end{infobox}", "");
+        lines.push("\\end{specbox}", "");
         return lines;
     }
 
     userStoryBlock(story: AnyData, index: number): string[] {
+        const role = escapeLatex(safeField(story.role) || "User");
+        const action = formatLatexText(safeField(story.action || story.feature));
+        const benefit = formatLatexText(safeField(story.benefit)).trim();
+        const statement = benefit
+            ? `\\textbf{As a} ${role}, \\textbf{I want} ${action}, \\textbf{so that} ${benefit}.`
+            : `\\textbf{As a} ${role}, \\textbf{I want} ${action}.`;
+
         const lines: string[] = [
-            `\\begin{requirementbox}{US-${index + 1}}{User Story: ${escapeLatex(safeField(story.role) || "User")}}{APPROVED}`,
-            `\\textbf{As a} ${escapeLatex(safeField(story.role))}, \\textbf{I want} ${formatLatexText(safeField(story.action || story.feature))}, \\textbf{so that} ${formatLatexText(safeField(story.benefit))}.`,
+            `\\begin{requirementbox}{US-${index + 1}}{User Story --- ${role}}`,
+            statement,
         ];
         if (Array.isArray(story.acceptanceCriteria) && story.acceptanceCriteria.length > 0) {
             lines.push("\\par\\vspace{4pt}");
@@ -340,14 +387,19 @@ class LatexRenderer implements SectionRenderer {
     }
 
     issuesList(items: AnyData[]): string[] {
+        if (items.length === 0) return this.emptyNote();
         const lines: string[] = [];
         items.forEach((it) => {
-            lines.push(`\\begin{warningbox}{Issue: ${escapeLatex(safeField(it.issue))}}`);
-            const impact = safeField(it.impact);
-            const mitigation = safeField(it.mitigation);
-            if (impact) lines.push(`\\textbf{Impact:} ${formatLatexText(impact)}${mitigation ? "\\par\\vspace{2pt}" : ""}`);
-            if (mitigation) lines.push(`\\textbf{Mitigation:} ${formatLatexText(mitigation)}`);
-            lines.push("\\end{warningbox}", "");
+            lines.push(`\\begin{specbox}{Issue: ${escapeLatex(safeField(it.issue))}}`);
+            const impact = safeField(it.impact).trim();
+            const mitigation = safeField(it.mitigation).trim();
+            if (!impact && !mitigation) {
+                lines.push("\\textit{Details pending.}");
+            } else {
+                if (impact) lines.push(`\\textbf{Impact:} ${formatLatexText(impact)}${mitigation ? "\\par\\vspace{3pt}" : ""}`);
+                if (mitigation) lines.push(`\\textbf{Mitigation:} ${formatLatexText(mitigation)}`);
+            }
+            lines.push("\\end{specbox}", "");
         });
         return lines;
     }
@@ -439,7 +491,7 @@ export function exportSrsToLatex(
 
     // Preamble
     lines.push("% ==========================================================================");
-    lines.push(`% System Requirements Specification: ${safeTitle}`);
+    lines.push(`% ${spec.coverSubtitle}: ${safeTitle}`);
     lines.push(`% Specification Standard: ${spec.name} (${spec.id.toUpperCase()})`);
     lines.push(`% Generated with SRA (Smart Requirements Analyzer)`);
     lines.push(`% Date: ${generatedAt.toISOString().slice(0, 10)}`);
@@ -447,6 +499,7 @@ export function exportSrsToLatex(
     lines.push("\\documentclass[11pt,a4paper]{article}");
     lines.push("\\usepackage[utf8]{inputenc}");
     lines.push("\\usepackage[T1]{fontenc}");
+    lines.push("\\usepackage{lmodern}");
     lines.push("\\usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}");
     lines.push("\\usepackage{booktabs}");
     lines.push("\\usepackage{tabularx}");
@@ -460,77 +513,53 @@ export function exportSrsToLatex(
     lines.push("\\usepackage{listings}");
     lines.push("\\usepackage{parskip}");
     lines.push("\\usepackage{lastpage}");
-    lines.push("\\usepackage[hidelinks,colorlinks=true,linkcolor=sraprimary,urlcolor=sraaccent,citecolor=sraaccent,plainpages=false,pdfpagelabels]{hyperref}");
+    lines.push("\\usepackage[hidelinks,plainpages=false,pdfpagelabels]{hyperref}");
     lines.push("");
 
-    // Colors
-    lines.push("% Brand and Accent Palette");
-    lines.push("\\definecolor{sraprimary}{HTML}{0F172A}");
-    lines.push("\\definecolor{sraaccent}{HTML}{4F46E5}");
-    lines.push("\\definecolor{slatebg}{HTML}{F8FAFC}");
-    lines.push("\\definecolor{slateborder}{HTML}{E2E8F0}");
-    lines.push("\\definecolor{darkslate}{HTML}{1E293B}");
-    lines.push("\\definecolor{frcolor}{HTML}{6366F1}");
-    lines.push("\\definecolor{prcolor}{HTML}{D97706}");
-    lines.push("\\definecolor{statusgreen}{HTML}{16A34A}");
+    // Neutral Monochrome Print Palette (zero decorative color clutter)
+    lines.push("% Neutral Monochrome Specification Palette");
+    lines.push("\\definecolor{specink}{HTML}{111111}");
+    lines.push("\\definecolor{specmuted}{HTML}{555555}");
+    lines.push("\\definecolor{specborder}{HTML}{CCCCCC}");
+    lines.push("\\definecolor{specbg}{HTML}{F7F7F7}");
     lines.push("");
 
-    // Custom Environments
-    lines.push("% Custom Styled Environments");
-    lines.push("\\tcbuselibrary{skins,breakable}");
-    lines.push("\\newtcolorbox{requirementbox}[3]{");
-    lines.push("    enhanced,");
+    // Clean Specification Containers (breakable across pages, crisp hairline rules)
+    lines.push("\\tcbuselibrary{breakable}");
+    lines.push("\\newtcolorbox{requirementbox}[2]{");
     lines.push("    breakable,");
-    lines.push("    colback=slatebg,");
-    lines.push("    colframe=slateborder,");
-    lines.push("    coltitle=darkslate,");
-    lines.push("    fonttitle=\\bfseries\\sffamily,");
-    lines.push("    title={\\textcolor{sraaccent}{\\texttt{#1}} \\quad #2 \\hfill \\footnotesize\\textsc{\\textcolor{statusgreen}{#3}}},");
-    lines.push("    arc=2mm,");
-    lines.push("    leftrule=4mm,");
-    lines.push("    borderline west={4mm}{0pt}{frcolor},");
+    lines.push("    colback=specbg,");
+    lines.push("    colframe=specborder,");
+    lines.push("    colbacktitle=white,");
+    lines.push("    coltitle=specink,");
+    lines.push("    fonttitle=\\bfseries\\sffamily\\small,");
+    lines.push("    title={\\texttt{#1} \\quad #2},");
     lines.push("    boxrule=0.5pt,");
-    lines.push("    top=8pt,");
-    lines.push("    bottom=8pt,");
-    lines.push("    left=10pt,");
-    lines.push("    right=10pt,");
-    lines.push("    before skip=10pt,");
-    lines.push("    after skip=10pt");
-    lines.push("}");
-    lines.push("");
-    lines.push("\\newtcolorbox{infobox}[1]{");
-    lines.push("    enhanced,");
-    lines.push("    breakable,");
-    lines.push("    colback=slatebg,");
-    lines.push("    colframe=sraaccent,");
-    lines.push("    coltitle=sraprimary,");
-    lines.push("    fonttitle=\\bfseries\\sffamily,");
-    lines.push("    title={#1},");
-    lines.push("    arc=1.5mm,");
-    lines.push("    boxrule=0.8pt,");
-    lines.push("    top=6pt,");
-    lines.push("    bottom=6pt,");
-    lines.push("    left=8pt,");
-    lines.push("    right=8pt,");
+    lines.push("    leftrule=2pt,");
+    lines.push("    arc=0pt,");
+    lines.push("    top=7pt,");
+    lines.push("    bottom=7pt,");
+    lines.push("    left=9pt,");
+    lines.push("    right=9pt,");
     lines.push("    before skip=8pt,");
     lines.push("    after skip=8pt");
     lines.push("}");
     lines.push("");
-    lines.push("\\newtcolorbox{warningbox}[1]{");
-    lines.push("    enhanced,");
+    lines.push("\\newtcolorbox{specbox}[1]{");
     lines.push("    breakable,");
-    lines.push("    colback=white,");
-    lines.push("    colframe=prcolor,");
-    lines.push("    coltitle=prcolor,");
-    lines.push("    fonttitle=\\bfseries\\sffamily,");
+    lines.push("    colback=specbg,");
+    lines.push("    colframe=specborder,");
+    lines.push("    colbacktitle=white,");
+    lines.push("    coltitle=specink,");
+    lines.push("    fonttitle=\\bfseries\\sffamily\\small,");
     lines.push("    title={#1},");
-    lines.push("    arc=1.5mm,");
-    lines.push("    leftrule=3mm,");
-    lines.push("    boxrule=0.6pt,");
+    lines.push("    boxrule=0.5pt,");
+    lines.push("    leftrule=2pt,");
+    lines.push("    arc=0pt,");
     lines.push("    top=6pt,");
     lines.push("    bottom=6pt,");
-    lines.push("    left=8pt,");
-    lines.push("    right=8pt,");
+    lines.push("    left=9pt,");
+    lines.push("    right=9pt,");
     lines.push("    before skip=8pt,");
     lines.push("    after skip=8pt");
     lines.push("}");
@@ -538,8 +567,8 @@ export function exportSrsToLatex(
 
     // Listings Style
     lines.push("\\lstdefinestyle{sracodestyle}{");
-    lines.push("    backgroundcolor=\\color{slatebg},");
-    lines.push("    basicstyle=\\ttfamily\\footnotesize\\color{darkslate},");
+    lines.push("    backgroundcolor=\\color{specbg},");
+    lines.push("    basicstyle=\\ttfamily\\footnotesize\\color{specink},");
     lines.push("    breakatwhitespace=false,");
     lines.push("    breaklines=true,");
     lines.push("    captionpos=b,");
@@ -550,18 +579,17 @@ export function exportSrsToLatex(
     lines.push("    showtabs=false,");
     lines.push("    tabsize=2,");
     lines.push("    frame=single,");
-    lines.push("    rulecolor=\\color{slateborder}");
+    lines.push("    rulecolor=\\color{specborder}");
     lines.push("}");
     lines.push("\\lstset{style=sracodestyle}");
     lines.push("");
 
-    // Headers & Footers
-    lines.push("\\pagestyle{fancy}");
+    // Running Headers & Footers (applied starting on main Arabic body pages)
     lines.push("\\fancyhf{}");
-    lines.push(`\\fancyhead[L]{\\small\\textsl{${escapeLatex(safeTitle)} --- ${escapeLatex(spec.name)}}}`);
-    lines.push(`\\fancyhead[R]{\\small\\textbf{\\textcolor{sraaccent}{${escapeLatex(spec.id.toUpperCase())}}}}`);
-    lines.push("\\fancyfoot[L]{\\footnotesize\\textsc{\\textcolor{gray}{Confidential \\& Proprietary}}}");
-    lines.push("\\fancyfoot[R]{\\footnotesize Page \\thepage\\ of \\pageref{LastPage}}");
+    lines.push(`\\fancyhead[L]{\\small\\color{specmuted}\\textsl{${escapeLatex(safeTitle)}}}`);
+    lines.push(`\\fancyhead[R]{\\small\\color{specmuted}${escapeLatex(spec.name)}}`);
+    lines.push(`\\fancyfoot[L]{\\footnotesize\\color{specmuted}${escapeLatex(spec.coverSubtitle)}}`);
+    lines.push("\\fancyfoot[R]{\\footnotesize\\color{specmuted}Page \\thepage\\ of \\pageref{LastPage}}");
     lines.push("\\renewcommand{\\headrulewidth}{0.4pt}");
     lines.push("\\renewcommand{\\footrulewidth}{0.4pt}");
     lines.push("");
@@ -569,45 +597,45 @@ export function exportSrsToLatex(
     lines.push("\\begin{document}");
     lines.push("");
 
-    // Title / Cover Page (disable page anchors to avoid duplicate page.1 hyperref warning)
-    lines.push("% --- FORMAL COVER PAGE ---");
+    // Formal Specification Title Page
+    const coverSummary = extractCoverSummary(anyData);
+    lines.push("% --- FORMAL TITLE PAGE ---");
     lines.push("\\hypersetup{pageanchor=false}");
     lines.push("\\begin{titlepage}");
     lines.push("    \\centering");
-    lines.push("    \\vspace*{1.5cm}");
-    lines.push("    {\\Huge\\bfseries\\sffamily\\textcolor{sraprimary}{" + escapeLatex(safeTitle) + "} \\par}");
+    lines.push("    \\vspace*{2cm}");
+    lines.push(`    {\\small\\textsc{\\color{specmuted}${escapeLatex(spec.name)}} \\par}`);
     lines.push("    \\vspace{0.6cm}");
-    lines.push(`    {\\Large\\textsc{\\textcolor{sraaccent}{${escapeLatex(spec.coverSubtitle)}}} \\par}`);
-    lines.push("    \\vspace{1.2cm}");
-    lines.push("    {\\color{slateborder}\\rule{\\linewidth}{1.2pt}}\\\\[0.4cm]");
-    lines.push(`    {\\large \\textbf{Standard:} ${escapeLatex(spec.name)} (${escapeLatex(spec.id.toUpperCase())}) \\quad \\textbf{Version:} 1.0.0}\\\\[0.2cm]`);
-    lines.push("    {\\color{slateborder}\\rule{\\linewidth}{1.2pt}}");
-    lines.push("    \\vspace{1.8cm}");
-    lines.push("");
-    lines.push("    \\begin{infobox}{Executive Scope \\& Purpose}");
-    const introPurpose = toStr(anyData.overview || anyData.purpose || (anyData.introduction as AnyData)?.purpose) || "This formal engineering specification establishes the architectural, functional, non-functional, and verification baseline for the system.";
-    lines.push(`        ${formatLatexText(introPurpose)}`);
-    lines.push("    \\end{infobox}");
-    lines.push("");
-    lines.push("    \\vfill");
-    lines.push("    \\begin{tabularx}{0.85\\linewidth}{rX}");
-    lines.push("        \\textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\\\");
-    lines.push(`        \\textbf{Standard Template:} & ${escapeLatex(spec.name)} \\\\`);
-    lines.push(`        \\textbf{Release Date:} & ${generatedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })} \\\\`);
-    lines.push("        \\textbf{Classification:} & \\textsc{Confidential / Engineering Baseline} \\\\");
-    lines.push("    \\end{tabularx}");
+    lines.push(`    {\\Huge\\bfseries\\color{specink}${escapeLatex(safeTitle)} \\par}`);
+    lines.push("    \\vspace{0.5cm}");
+    lines.push(`    {\\Large\\color{specmuted}${escapeLatex(spec.coverSubtitle)} \\par}`);
     lines.push("    \\vspace{1cm}");
+    lines.push("    {\\color{specborder}\\rule{\\linewidth}{0.8pt}}\\\\[0.35cm]");
+    lines.push(`    {\\normalsize Standard: \\textbf{${escapeLatex(spec.name)}} \\quad $\\cdot$ \\quad Version 1.0.0 \\quad $\\cdot$ \\quad ${generatedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}}\\\\[0.25cm]`);
+    lines.push("    {\\color{specborder}\\rule{\\linewidth}{0.8pt}}");
+    if (coverSummary) {
+        lines.push("    \\vspace{1.4cm}");
+        lines.push("    \\begin{flushleft}");
+        lines.push("    \\small\\textbf{Scope Summary}\\\\[4pt]");
+        lines.push(`    \\normalsize ${formatLatexText(coverSummary)}`);
+        lines.push("    \\end{flushleft}");
+    }
+    lines.push("    \\vfill");
+    lines.push("    \\begin{tabularx}{0.85\\linewidth}{r X}");
+    lines.push("        \\toprule");
+    lines.push("        \\textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\\\");
+    lines.push(`        \\textbf{Specification Standard:} & ${escapeLatex(spec.name)} (${escapeLatex(spec.id.toUpperCase())}) \\\\`);
+    lines.push(`        \\textbf{Document Date:} & ${generatedAt.toISOString().slice(0, 10)} \\\\`);
+    lines.push("        \\bottomrule");
+    lines.push("    \\end{tabularx}");
+    lines.push("    \\vspace{0.8cm}");
     lines.push("\\end{titlepage}");
     lines.push("\\hypersetup{pageanchor=true}");
+    lines.push("\\pagestyle{plain}");
     lines.push("\\pagenumbering{roman}");
     lines.push("");
 
-    // Table of Contents & Revision Table
-    lines.push("\\tableofcontents");
-    lines.push("\\newpage");
-    lines.push("\\pagenumbering{arabic}");
-    lines.push("");
-
+    // Revision History & Table of Contents
     lines.push("\\section*{Document Revision History}");
     lines.push("\\addcontentsline{toc}{section}{Document Revision History}");
     lines.push("\\begin{table}[h!]");
@@ -621,58 +649,22 @@ export function exportSrsToLatex(
             lines.push(`${escapeLatex(safeField(rev?.version))} & ${escapeLatex(safeField(rev?.date))} & ${formatLatexText(safeField(rev?.description))} & ${escapeLatex(safeField(rev?.author))} \\\\`);
         });
     } else {
-        lines.push(`1.0.0 & ${generatedAt.toISOString().slice(0, 10)} & Baseline specification generated from architectural analysis & SRA Engine \\\\`);
+        lines.push(`1.0.0 & ${generatedAt.toISOString().slice(0, 10)} & Baseline ${escapeLatex(spec.name)} specification & SRA Engine \\\\`);
     }
     lines.push("\\bottomrule");
     lines.push("\\end{tabularx}");
     lines.push("\\end{table}");
-    lines.push("\\vspace{1cm}");
+    lines.push("");
+    lines.push("\\tableofcontents");
+    lines.push("\\clearpage");
+    lines.push("\\pagestyle{fancy}");
+    lines.push("\\pagenumbering{arabic}");
     lines.push("");
 
-    // Dynamic Sections based on the chosen FormatSpec
+    // Specification Body derived strictly from the chosen FormatSpec
     spec.sections.forEach((section) => {
         lines.push(...walkSection(section, anyData, renderer));
     });
-
-    // Quality Audit & Compliance section (appended if present)
-    if (data.qualityAudit || (Array.isArray(data.missingLogic) && data.missingLogic.length > 0) || (Array.isArray(data.contradictions) && data.contradictions.length > 0)) {
-        lines.push("\\section{Quality Audit \\& Specification Integrity}");
-        lines.push("");
-
-        if (data.qualityAudit) {
-            lines.push("\\begin{infobox}{Engineering Quality Score}");
-            lines.push(`    \\textbf{Automated Compliance Score:} \\textcolor{sraaccent}{\\textbf{${data.qualityAudit.score}/100}}\\par`);
-            if (data.qualityAudit.ieeeCompliance?.status) {
-                lines.push(`    \\textbf{Standard Adherence Status:} ${escapeLatex(safeField(data.qualityAudit.ieeeCompliance.status))}\\par`);
-            }
-            lines.push("    \\vspace{4pt}");
-            lines.push("    This score reflects automated verification of unambiguous phrasing, testability, non-contradiction, and section completeness.");
-            lines.push("\\end{infobox}");
-            lines.push("");
-        }
-
-        if (Array.isArray(data.contradictions) && data.contradictions.length > 0) {
-            lines.push("\\begin{warningbox}{Identified Contradictions \\& Ambiguities}");
-            lines.push("\\begin{itemize}[leftmargin=*]");
-            data.contradictions.forEach(c => {
-                lines.push(`    \\item ${formatLatexText(c)}`);
-            });
-            lines.push("\\end{itemize}");
-            lines.push("\\end{warningbox}");
-            lines.push("");
-        }
-
-        if (Array.isArray(data.missingLogic) && data.missingLogic.length > 0) {
-            lines.push("\\begin{warningbox}{Missing Architectural Logic \\& Edge Cases}");
-            lines.push("\\begin{itemize}[leftmargin=*]");
-            data.missingLogic.forEach(m => {
-                lines.push(`    \\item ${formatLatexText(m)}`);
-            });
-            lines.push("\\end{itemize}");
-            lines.push("\\end{warningbox}");
-            lines.push("");
-        }
-    }
 
     lines.push("\\end{document}");
 

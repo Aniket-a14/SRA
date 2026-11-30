@@ -168,4 +168,49 @@ describe("Multi-Standard Specification Exporters", () => {
         expect(typ).toContain("VOL-REQ-101")
         expect(typ).toContain("New route presented within 3 seconds")
     })
+
+    it.each(["ieee830", "iso29148", "volere", "agile-prd"] as const)(
+        "uses monochrome typography, omits fake status badges and QA audit clutter in %s LaTeX",
+        (formatId) => {
+            const source = {
+                ieee830: {
+                    ...mockIEEE,
+                    qualityAudit: { score: 88, ieeeCompliance: { status: "PASS" } },
+                    missingLogic: ["Internal note"],
+                    contradictions: ["Internal contradiction"],
+                } as unknown as AnalysisResult,
+                iso29148: mockISO,
+                volere: mockVolere,
+                "agile-prd": mockAgile,
+            }[formatId]
+            const { tex } = exportSrsToLatex(source, "Clean Spec", formatId)
+
+            expect(tex).toContain("\\definecolor{specink}")
+            expect(tex).not.toContain("{VERIFIED}")
+            expect(tex).not.toContain("{APPROVED}")
+            expect(tex).not.toContain("#4F46E5")
+            expect(tex).not.toContain("Quality Audit")
+            expect(tex).not.toContain("Internal note")
+        }
+    )
+
+    it("uses real \\appendix numbering and omits empty agile benefit tails", () => {
+        const ieeeWithAppendix = {
+            ...mockIEEE,
+            appendices: { analysisModels: { flowchartDiagram: "flowchart TD\nA-->B" } },
+        } as unknown as AnalysisResult
+        const { tex: ieeeTex } = exportSrsToLatex(ieeeWithAppendix, "Spec", "ieee830")
+        expect(ieeeTex).toContain("\\appendix\n\\section{Glossary}")
+        expect(ieeeTex).not.toContain("\\section{Appendix A:")
+
+        const agilePartial = {
+            ...mockAgile,
+            personas: [{ name: "Empty Persona" }],
+            userStories: [{ role: "Admin", action: "reset passwords", benefit: "" }],
+        } as unknown as AnalysisResult
+        const { tex: agileTex } = exportSrsToLatex(agilePartial, "Spec", "agile-prd")
+        expect(agileTex).toContain("\\textit{No persona details specified.}")
+        expect(agileTex).toContain("\\textbf{As a} Admin, \\textbf{I want} reset passwords.")
+        expect(agileTex).not.toContain(", \\textbf{so that} .")
+    })
 })
