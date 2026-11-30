@@ -38,6 +38,9 @@ import { FormatResults } from "@/components/analysis/format-results"
 import { getFormatSpec, resolveFormatId } from "@/lib/formats"
 import { TaskInspectorDialog } from "@/components/analysis/task-inspector-dialog"
 import { DFDGenerationDialog } from "@/components/analysis/dfd-generation-dialog"
+import { CollabPresenceBar } from "@/components/collab/collab-presence-bar"
+import { ShareProjectDialog } from "@/components/collab/share-project-dialog"
+import { useCollabDocument } from "@/lib/collab/use-collab-document"
 import * as React from "react"
 
 const ResultsTabs = dynamic(() => import("@/components/results-tabs").then(mod => mod.ResultsTabs), {
@@ -52,12 +55,14 @@ interface DocumentCanvasProps {
     analysis: Analysis
     analysisId: string
     token: string
+    currentUserId?: string | null
     onClose?: () => void
     onDiagramEditChange?: (isEditing: boolean) => void
     onRefresh?: () => void
     onNavigate: (id: string) => void
+    onAccessRevoked?: () => void
     isFinalizing: boolean
-    onFinalize: () => void
+    onFinalize: (expectedContentRevision?: number) => void | Promise<void>
     onImproveClick: () => void
     onOpenChat?: () => void
     className?: string
@@ -67,10 +72,12 @@ export function DocumentCanvas({
     analysis,
     analysisId,
     token,
+    currentUserId = null,
     onClose,
     onDiagramEditChange,
     onRefresh,
     onNavigate,
+    onAccessRevoked,
     isFinalizing,
     onFinalize,
     onImproveClick,
@@ -79,11 +86,54 @@ export function DocumentCanvas({
     const authFetch = useAuthFetch()
     const [isInspectorOpen, setIsInspectorOpen] = React.useState(false)
     const [isDfdOpen, setIsDfdOpen] = React.useState(false)
+    const [isShareOpen, setIsShareOpen] = React.useState(false)
     const [isPdfExporting, setIsPdfExporting] = React.useState(false)
     const isPdfExportingRef = React.useRef(false)
-    const nativeFormatId = resolveFormatId(analysis)
+
+    const collab = useCollabDocument({
+        analysisId,
+        token,
+        authFetch,
+        enabled: Boolean(token && analysis.id && analysis.status === "COMPLETED"),
+        baseAnalysis: analysis,
+        onHeadChanged: (newAnalysisId) => {
+            toast.info("A newer version of this analysis was created.", {
+                action: {
+                    label: "Open latest",
+                    onClick: () => onNavigate(newAnalysisId),
+                },
+            })
+        },
+        onFinalized: () => {
+            toast.info("This document was finalized and is now read-only.")
+            onRefresh?.()
+        },
+        onAccessRevoked: () => {
+            toast.error("Your access to this project was revoked.")
+            onAccessRevoked?.()
+        },
+        onErrorMessage: (message) => toast.error(message),
+    })
+
+    const liveAnalysis: Analysis = React.useMemo(
+        () => ({
+            ...analysis,
+            ...collab.liveResult,
+            id: analysis.id,
+            version: analysis.version,
+            projectId: analysis.projectId,
+            rootId: analysis.rootId,
+            parentId: analysis.parentId,
+            isFinalized: collab.isFinalized,
+            metadata: analysis.metadata,
+        }),
+        [analysis, collab.liveResult, collab.isFinalized],
+    )
+
+    const nativeFormatId = resolveFormatId(liveAnalysis)
     const nativeSpec = getFormatSpec(nativeFormatId)
-    const projectTitle = analysis.projectTitle || analysis.title || "Project_Context"
+    const projectTitle = liveAnalysis.projectTitle || liveAnalysis.title || "Project_Context"
+    const canFinalizeDoc = collab.role === "OWNER" && !collab.isFinalized
 
     const saveTextExport = async (
         build: () => { content: string; filename: string },
@@ -92,6 +142,7 @@ export function DocumentCanvas({
         errorLabel: string,
     ) => {
         try {
+            await collab.flushNow()
             const { saveAs } = await import("file-saver")
             const { content, filename } = build()
             saveAs(new Blob([content], { type: mimeType }), filename)
@@ -113,10 +164,26 @@ export function DocumentCanvas({
                         size="sm"
                         className="h-7 text-xs gap-1.5 border-foreground/20 hover:bg-foreground/5 rounded-full"
                         onClick={() => setIsDfdOpen(true)}
+                        disabled={!collab.canEdit}
                     >
                         <Network className="h-3.5 w-3.5 text-indigo-500" />
                         <span>Generate DFD</span>
                     </Button>
+
+                    <CollabPresenceBar
+                        peers={collab.peers}
+                        currentUserId={currentUserId}
+                        syncStatus={collab.syncStatus}
+                        role={collab.role}
+                        hasUnsyncedChanges={collab.hasUnsyncedChanges}
+                        canEdit={collab.canEdit}
+                        canUndo={collab.canUndo}
+                        canRedo={collab.canRedo}
+                        onUndo={collab.undo}
+                        onRedo={collab.redo}
+                        showShare={Boolean(analysis.projectId)}
+                        onOpenShare={() => setIsShareOpen(true)}
+                    />
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
@@ -155,7 +222,7 @@ export function DocumentCanvas({
 
                     <Sheet>
                         <SheetTrigger asChild>
-                            <Button variant="ghost" size="icon" disabled={analysis.isFinalized} aria-label="Recycling" title="Knowledge recycling">
+                            <Button variant="ghost" size="icon" disabled={!collab.canEdit} aria-label="Recycling" title="Knowledge recycling">
                                 <Zap className="h-4 w-4 text-amber-500" />
                             </Button>
                         </SheetTrigger>
@@ -167,14 +234,16 @@ export function DocumentCanvas({
                                 onApply={async (content: string | Record<string, unknown>) => {
                                     const loadingToast = toast.loading("Applying recycled requirement...");
                                     try {
+                                        const flushed = await collab.flushNow();
                                         const newFeature = (typeof content === 'string'
                                             ? { name: "Recycled Feature", description: content, functionalRequirements: [] }
                                             : content) as unknown as SystemFeature;
 
-                                        const updatedFeatures: SystemFeature[] = [...(analysis.systemFeatures || []), newFeature];
+                                        const updatedFeatures: SystemFeature[] = [...(liveAnalysis.systemFeatures || []), newFeature];
 
                                         const updatedData = await updateAnalysis(analysisId, token, {
                                             systemFeatures: updatedFeatures,
+                                            expectedContentRevision: flushed.contentRevision,
                                             skipAlignment: true,
                                         });
 
@@ -189,7 +258,7 @@ export function DocumentCanvas({
                         </SheetContent>
                     </Sheet>
 
-                    <Button variant="ghost" size="icon" onClick={onImproveClick} disabled={analysis.isFinalized} aria-label="Improve SRS" title="Improve SRS">
+                    <Button variant="ghost" size="icon" onClick={onImproveClick} disabled={!collab.canEdit} aria-label="Improve SRS" title="Improve SRS">
                         <Sparkles className="h-4 w-4 text-amber-500" />
                     </Button>
 
@@ -211,8 +280,9 @@ export function DocumentCanvas({
                                     setIsPdfExporting(true);
                                     const loading = toast.loading(`Compiling ${nativeSpec.name} LaTeX to PDF...`);
                                     try {
+                                        await collab.flushNow();
                                         const { saveAs } = await import("file-saver");
-                                        const { blob, filename } = await exportSrsToPdf(analysis, projectTitle, nativeFormatId, {
+                                        const { blob, filename } = await exportSrsToPdf(liveAnalysis, projectTitle, nativeFormatId, {
                                             token,
                                             authFetch,
                                         });
@@ -234,8 +304,9 @@ export function DocumentCanvas({
                                 onClick={async () => {
                                     const loading = toast.loading(`Generating ${nativeSpec.name} document...`);
                                     try {
+                                        await collab.flushNow();
                                         const { saveAs } = await import("file-saver");
-                                        const { blob, filename } = await exportSrsToDocx(analysis, projectTitle, nativeFormatId);
+                                        const { blob, filename } = await exportSrsToDocx(liveAnalysis, projectTitle, nativeFormatId);
                                         saveAs(blob, filename);
                                         toast.success(`${nativeSpec.name} document downloaded`, { id: loading });
                                     } catch (err) {
@@ -249,7 +320,7 @@ export function DocumentCanvas({
                             <DropdownMenuItem
                                 onClick={() => saveTextExport(
                                     () => {
-                                        const { text, filename } = exportSrsToMarkdown(analysis, projectTitle, nativeFormatId);
+                                        const { text, filename } = exportSrsToMarkdown(liveAnalysis, projectTitle, nativeFormatId);
                                         return { content: text, filename };
                                     },
                                     "text/markdown;charset=utf-8",
@@ -262,7 +333,7 @@ export function DocumentCanvas({
                             <DropdownMenuItem
                                 onClick={() => saveTextExport(
                                     () => {
-                                        const { tex, filename } = exportSrsToLatex(analysis, projectTitle, nativeFormatId);
+                                        const { tex, filename } = exportSrsToLatex(liveAnalysis, projectTitle, nativeFormatId);
                                         return { content: tex, filename };
                                     },
                                     "application/x-tex;charset=utf-8",
@@ -273,9 +344,10 @@ export function DocumentCanvas({
                                 Download LaTeX (.tex)
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                                onClick={() => {
+                                onClick={async () => {
                                     try {
-                                        const { tex, filename } = exportSrsToLatex(analysis, projectTitle, nativeFormatId);
+                                        await collab.flushNow();
+                                        const { tex, filename } = exportSrsToLatex(liveAnalysis, projectTitle, nativeFormatId);
                                         openInOverleaf(tex, filename);
                                         toast.success(`Opening ${nativeSpec.name} in Overleaf...`);
                                     } catch (err) {
@@ -289,7 +361,7 @@ export function DocumentCanvas({
                             <DropdownMenuItem
                                 onClick={() => saveTextExport(
                                     () => {
-                                        const { typ, filename } = exportSrsToTypst(analysis, projectTitle, nativeFormatId);
+                                        const { typ, filename } = exportSrsToTypst(liveAnalysis, projectTitle, nativeFormatId);
                                         return { content: typ, filename };
                                     },
                                     "text/plain;charset=utf-8",
@@ -312,8 +384,9 @@ export function DocumentCanvas({
                                     isPdfExportingRef.current = true;
                                     setIsPdfExporting(true);
                                     try {
+                                        await collab.flushNow();
                                         toast.info("Generating bundle...");
-                                        await downloadBundle(analysis, projectTitle, token, authFetch);
+                                        await downloadBundle(liveAnalysis, projectTitle, token, authFetch);
                                         toast.success("Bundle downloaded successfully");
                                     } catch (err) {
                                         console.error("Bundle Export Failed", err);
@@ -332,18 +405,19 @@ export function DocumentCanvas({
                     <AlertDialog>
                         <AlertDialogTrigger asChild>
                             <Button
-                                variant={analysis.isFinalized ? "outline" : "default"}
+                                variant={collab.isFinalized ? "outline" : "default"}
                                 size="sm"
                                 className={cn(
                                     "gap-2 rounded-full ml-1",
-                                    analysis.isFinalized
+                                    collab.isFinalized
                                         ? "border-green-500/30 text-green-600 bg-green-500/5 hover:bg-green-500/10"
                                         : "bg-foreground text-background hover:bg-foreground/90"
                                 )}
-                                disabled={isFinalizing || analysis.isFinalized}
+                                disabled={isFinalizing || !canFinalizeDoc}
+                                title={collab.role !== "OWNER" ? "Only the project owner can finalize this SRS" : undefined}
                             >
                                 {isFinalizing ? <Loader2 className="h-4 w-4 animate-spin" /> :
-                                    analysis.isFinalized ? (
+                                    collab.isFinalized ? (
                                         <>
                                             <Database className="h-4 w-4" />
                                             Finalized
@@ -352,18 +426,24 @@ export function DocumentCanvas({
                             </Button>
                         </AlertDialogTrigger>
 
-                        {!analysis.isFinalized && (
+                        {canFinalizeDoc && (
                             <AlertDialogContent>
                                 <AlertDialogHeader>
                                     <AlertDialogTitle>Finalize SRS analysis?</AlertDialogTitle>
                                     <AlertDialogDescription>
-                                        Once you finalize, you cannot &quot;Improve&quot; this specific SRS version again using the AI refinement tools.
+                                        Once you finalize, you cannot edit or &quot;Improve&quot; this specific SRS version again.
                                         Further changes will require performing a separate analysis.
                                     </AlertDialogDescription>
                                 </AlertDialogHeader>
                                 <AlertDialogFooter>
                                     <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                    <AlertDialogAction onClick={onFinalize} className="bg-foreground hover:bg-foreground/90 text-background">
+                                    <AlertDialogAction
+                                        onClick={async () => {
+                                            const { contentRevision } = await collab.flushNow();
+                                            await onFinalize(contentRevision);
+                                        }}
+                                        className="bg-foreground hover:bg-foreground/90 text-background"
+                                    >
                                         Yes, finalize
                                     </AlertDialogAction>
                                 </AlertDialogFooter>
@@ -382,29 +462,38 @@ export function DocumentCanvas({
             <div className="flex-1 overflow-y-auto">
                 <div className="flex flex-col gap-2 w-full max-w-5xl mx-auto">
                     {/* Print-only executive cover page */}
-                    <PrintCoverPage analysis={analysis} title={analysis.projectTitle || analysis.title} />
+                    <PrintCoverPage analysis={liveAnalysis} title={projectTitle} />
 
-                    {analysis.metadata?.ragSources && analysis.metadata.ragSources.length > 0 && (
+                    {liveAnalysis.metadata?.ragSources && liveAnalysis.metadata.ragSources.length > 0 && (
                         <div className="px-4 sm:px-6 pt-2">
-                            <SourcesPanel sources={analysis.metadata.ragSources} />
+                            <SourcesPanel sources={liveAnalysis.metadata.ragSources} />
                         </div>
                     )}
-                    {analysis.metadata?.cliTraceability?.groups && analysis.metadata.cliTraceability.groups.length > 0 && (
+                    {liveAnalysis.metadata?.cliTraceability?.groups && liveAnalysis.metadata.cliTraceability.groups.length > 0 && (
                         <div id="cli-traceability-section" className="px-4 sm:px-6">
-                            <CliTraceabilityPanel traceability={analysis.metadata.cliTraceability} />
+                            <CliTraceabilityPanel traceability={liveAnalysis.metadata.cliTraceability} />
                         </div>
                     )}
                     <ErrorBoundary name="Results View">
-                        {resolveFormatId(analysis) === "ieee830" ? (
+                        {nativeFormatId === "ieee830" ? (
                             <ResultsTabs
-                                data={analysis}
+                                data={liveAnalysis}
+                                collabDoc={collab.doc}
+                                collabRevision={collab.contentRevision}
+                                canEdit={collab.canEdit}
+                                onFlushCollab={collab.flushNow}
+                                onFocusSection={collab.setActiveSection}
                                 onDiagramEditChange={onDiagramEditChange}
                                 onRefresh={onRefresh}
                             />
                         ) : (
                             <FormatResults
-                                spec={getFormatSpec(resolveFormatId(analysis))}
-                                data={analysis as unknown as Record<string, unknown>}
+                                spec={nativeSpec}
+                                data={liveAnalysis as unknown as Record<string, unknown>}
+                                collabDoc={collab.doc}
+                                canEdit={collab.canEdit}
+                                peers={collab.peers}
+                                onFocusSection={collab.setActiveSection}
                             />
                         )}
                     </ErrorBoundary>
@@ -413,21 +502,32 @@ export function DocumentCanvas({
 
             {/* Task & Manufacturing Execution Inspector */}
             <TaskInspectorDialog
-                analysis={analysis}
+                analysis={liveAnalysis}
                 open={isInspectorOpen}
                 onOpenChange={setIsInspectorOpen}
             />
 
             {/* DFD Generator Dialog */}
             <DFDGenerationDialog
-                projectName={(analysis.projectTitle || analysis.title || "Specification").slice(0, 200)}
-                description={(analysis.inputText || analysis.projectTitle || analysis.title || "System requirements").slice(0, 10000)}
-                srsContent={JSON.stringify(analysis.resultJson)}
-                settings={analysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
+                projectName={projectTitle.slice(0, 200)}
+                description={(liveAnalysis.inputText || projectTitle || "System requirements").slice(0, 10000)}
+                srsContent={JSON.stringify(liveAnalysis.resultJson || liveAnalysis)}
+                settings={liveAnalysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
                 open={isDfdOpen}
                 onOpenChange={setIsDfdOpen}
                 trigger={null}
             />
+
+            {analysis.projectId && (
+                <ShareProjectDialog
+                    projectId={analysis.projectId}
+                    projectName={projectTitle}
+                    token={token}
+                    authFetch={authFetch}
+                    open={isShareOpen}
+                    onOpenChange={setIsShareOpen}
+                />
+            )}
         </div>
     )
 }

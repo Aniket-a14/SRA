@@ -12,7 +12,8 @@ import { cleanInputText } from "@/lib/utils";
 import Link from "next/link";
 import { toast } from "sonner";
 import { formatAbsolute } from "@/lib/format-date";
-import { ArrowLeft, Edit2, Trash2, FileText, Calendar, Plus } from "lucide-react";
+import { ArrowLeft, Edit2, Trash2, FileText, Calendar, Plus, Users } from "lucide-react";
+import { ShareProjectDialog } from "@/components/collab/share-project-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useRouter, useParams } from "next/navigation";
@@ -51,6 +52,7 @@ export default function ProjectDetailPage() {
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState("");
     const [editDesc, setEditDesc] = useState("");
+    const [isShareOpen, setIsShareOpen] = useState(false);
 
     useEffect(() => {
         if (!isAuthLoading && !token) router.replace("/auth/login");
@@ -151,33 +153,45 @@ export default function ProjectDetailPage() {
                             </span>
                         </div>
                     </div>
-                    <div className="flex gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => {
-                            setEditName(project.name);
-                            setEditDesc(project.description || "");
-                            setIsEditing(true);
-                        }} aria-label="Edit project">
-                            <Edit2 size={16} />
+                    <div className="flex items-center gap-1.5">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="rounded-full gap-1.5 text-xs"
+                            onClick={() => setIsShareOpen(true)}
+                        >
+                            <Users size={14} /> {!project.myRole || project.myRole === "OWNER" ? "Share" : "Team"}
                         </Button>
-                        <AlertDialog>
-                            <AlertDialogTrigger asChild>
-                                <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label="Delete project">
-                                    <Trash2 size={16} />
+                        {(!project.myRole || project.myRole === "OWNER") && (
+                            <>
+                                <Button variant="ghost" size="icon" onClick={() => {
+                                    setEditName(project.name);
+                                    setEditDesc(project.description || "");
+                                    setIsEditing(true);
+                                }} aria-label="Edit project">
+                                    <Edit2 size={16} />
                                 </Button>
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                                <AlertDialogHeader>
-                                    <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                        This action cannot be undone. This will permanently delete your project and remove all associated analyses.
-                                    </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                    <AlertDialogAction onClick={handleDelete} className="bg-destructive hover:bg-destructive/90">Delete</AlertDialogAction>
-                                </AlertDialogFooter>
-                            </AlertDialogContent>
-                        </AlertDialog>
+                                <AlertDialog>
+                                    <AlertDialogTrigger asChild>
+                                        <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label="Delete project">
+                                            <Trash2 size={16} />
+                                        </Button>
+                                    </AlertDialogTrigger>
+                                    <AlertDialogContent>
+                                        <AlertDialogHeader>
+                                            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+                                            <AlertDialogDescription>
+                                                This action cannot be undone. This will permanently delete your project and remove all associated analyses.
+                                            </AlertDialogDescription>
+                                        </AlertDialogHeader>
+                                        <AlertDialogFooter>
+                                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                            <AlertDialogAction onClick={handleDelete} className="bg-destructive hover:bg-destructive/90">Delete</AlertDialogAction>
+                                        </AlertDialogFooter>
+                                    </AlertDialogContent>
+                                </AlertDialog>
+                            </>
+                        )}
                     </div>
                 </div>
             )}
@@ -187,14 +201,16 @@ export default function ProjectDetailPage() {
                     <h2 className="text-xl font-display flex items-center gap-2">
                         <FileText size={20} /> Recent analyses
                     </h2>
-                    <Button
-                        asChild
-                        className="bg-foreground hover:bg-foreground/90 text-background rounded-full gap-2"
-                    >
-                        <Link href={`/analysis/new?projectId=${project?.id}`}>
-                            <Plus size={16} /> New analysis
-                        </Link>
-                    </Button>
+                    {project.myRole !== "VIEWER" && (
+                        <Button
+                            asChild
+                            className="bg-foreground hover:bg-foreground/90 text-background rounded-full gap-2"
+                        >
+                            <Link href={`/analysis/new?projectId=${project?.id}`}>
+                                <Plus size={16} /> New analysis
+                            </Link>
+                        </Button>
+                    )}
                 </div>
 
                 {project?.analyses && project.analyses.length > 0 ? (
@@ -224,10 +240,21 @@ export default function ProjectDetailPage() {
                         icon={FileText}
                         heading="No analyses yet"
                         description="Start a new analysis to turn this project's requirements into a spec."
-                        cta={{ label: "New analysis", onClick: () => router.push(`/analysis/new?projectId=${project?.id}`) }}
+                        cta={project.myRole !== "VIEWER" ? { label: "New analysis", onClick: () => router.push(`/analysis/new?projectId=${project?.id}`) } : undefined}
                     />
                 )}
             </div>
+
+            {token && project && (
+                <ShareProjectDialog
+                    projectId={project.id}
+                    projectName={project.name}
+                    token={token}
+                    authFetch={authFetch}
+                    open={isShareOpen}
+                    onOpenChange={setIsShareOpen}
+                />
+            )}
         </div>
     );
 }

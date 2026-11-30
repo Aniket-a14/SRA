@@ -86,10 +86,21 @@ export async function startAnalysis(token: string, data: StartAnalysisInput, aut
     return await res.json();
 }
 
-export async function finalizeAnalysis(id: string, token: string, authFetch: AuthFetch = fetch) {
+export async function finalizeAnalysis(
+    id: string,
+    token: string,
+    authFetch: AuthFetch = fetch,
+    options?: { expectedContentRevision?: number }
+) {
     const res = await authFetch(`${BACKEND_URL}/analyze/${id}/finalize`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
+        headers: {
+            ...(options?.expectedContentRevision !== undefined ? { "Content-Type": "application/json" } : {}),
+            Authorization: `Bearer ${token}`
+        },
+        ...(options?.expectedContentRevision !== undefined
+            ? { body: JSON.stringify({ expectedContentRevision: options.expectedContentRevision }) }
+            : {})
     });
     await handleResponse(res); // throws if not ok
     return true;

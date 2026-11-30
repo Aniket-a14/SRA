@@ -1,9 +1,20 @@
 "use client"
 
-import { memo, Fragment } from "react"
+import { memo, Fragment, useEffect, useState } from "react"
 import dynamic from "next/dynamic"
+import * as Y from "yjs"
+import { Plus, Trash2, Pencil, Check } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
 import { ErrorBoundary } from "@/components/error-boundary"
+import { CollabInput, CollabTextarea } from "@/components/collab/collab-text-field"
+import { COLLAB_LOCAL_ORIGIN } from "@/lib/collab/use-collab-document"
+import type { CollabPeer } from "@/lib/collab/collab-api"
+import {
+    addCollectionRecord,
+    deleteCollectionRecord,
+    sortCollectionEntries,
+} from "@/lib/contracts/collab"
 import type { FormatSpec, FormatSection } from "@/lib/formats"
 import type { RequirementShell } from "@/lib/formats/types"
 
@@ -80,7 +91,574 @@ const RequirementItems = ({ items, prefix }: { items?: unknown; prefix: string }
 const diagramCode = (d: unknown): string =>
     typeof d === "string" ? d : (d && typeof d === "object" && "code" in d ? String((d as { code?: string }).code || "") : "")
 
+function UserClasses({ items }: { items?: unknown }) {
+    const list = Array.isArray(items) ? items as AnyData[] : []
+    if (list.length === 0) return <p className="text-sm italic text-muted-foreground">Not specified.</p>
+    return (
+        <div className="space-y-2">
+            {list.map((u, i) => (
+                <p key={i} className="text-sm"><span className="font-semibold">{String(u.userClass || "")}: </span>{String(u.characteristics || "")}</p>
+            ))}
+        </div>
+    )
+}
+
+// ---- live Yjs editors for FormatResults ----------------------------------
+
+function useYMapVersion(yMap?: Y.Map<unknown> | null) {
+    const [, setTick] = useState(0)
+    useEffect(() => {
+        if (!yMap) return
+        const onChange = () => setTick((n) => n + 1)
+        yMap.observe(onChange)
+        return () => yMap.unobserve(onChange)
+    }, [yMap])
+}
+
+function getOrCreateYText(doc: Y.Doc, map: Y.Map<unknown>, key: string): Y.Text {
+    const existing = map.get(key)
+    if (existing instanceof Y.Text) return existing
+    let created = new Y.Text()
+    doc.transact(() => {
+        const again = map.get(key)
+        if (again instanceof Y.Text) {
+            created = again
+        } else {
+            map.set(key, created)
+        }
+    }, COLLAB_LOCAL_ORIGIN)
+    return created
+}
+
+function getOrCreateYMap(doc: Y.Doc, parent: Y.Map<unknown>, key: string): Y.Map<unknown> {
+    const existing = parent.get(key)
+    if (existing instanceof Y.Map) return existing
+    let created = new Y.Map<unknown>()
+    doc.transact(() => {
+        const again = parent.get(key)
+        if (again instanceof Y.Map) {
+            created = again
+        } else {
+            parent.set(key, created)
+        }
+    }, COLLAB_LOCAL_ORIGIN)
+    return created
+}
+
+function LiveStringListEditor({
+    doc,
+    collectionMap,
+    label,
+    sectionId,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    collectionMap: Y.Map<unknown>
+    label: string
+    sectionId: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+}) {
+    useYMapVersion(collectionMap)
+    const entries = sortCollectionEntries(collectionMap)
+
+    return (
+        <div className="space-y-2">
+            {entries.map((entry, idx) => {
+                const yText = entry.record.get("text") as Y.Text | undefined
+                if (!(yText instanceof Y.Text)) return null
+                return (
+                    <div key={entry.id} className="flex items-start gap-2">
+                        <span className="mt-2 font-mono text-xs text-muted-foreground w-6 shrink-0">{idx + 1}.</span>
+                        <CollabTextarea
+                            yText={yText}
+                            rows={2}
+                            className="flex-1 text-sm"
+                            aria-label={`${label} item ${idx + 1}`}
+                            onFocus={() => onFocusSection?.(sectionId, label)}
+                        />
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-destructive hover:bg-destructive/10 shrink-0"
+                            onClick={() => deleteCollectionRecord(doc, collectionMap, entry.id, COLLAB_LOCAL_ORIGIN)}
+                            aria-label={`Delete ${label} item ${idx + 1}`}
+                        >
+                            <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                    </div>
+                )
+            })}
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full border-dashed text-xs"
+                onClick={() => addCollectionRecord(doc, collectionMap, "string", "", COLLAB_LOCAL_ORIGIN)}
+            >
+                <Plus className="h-3.5 w-3.5 mr-1.5" /> Add {label} item
+            </Button>
+        </div>
+    )
+}
+
+function LiveRequirementListEditor({
+    doc,
+    collectionMap,
+    prefix,
+    sectionId,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    collectionMap: Y.Map<unknown>
+    prefix: string
+    sectionId: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+}) {
+    useYMapVersion(collectionMap)
+    const entries = sortCollectionEntries(collectionMap)
+
+    return (
+        <div className="space-y-3">
+            {entries.map((entry, idx) => {
+                const shape = entry.record.get("shape")
+                const desc = entry.record.get("description") as Y.Text | undefined
+                if (shape === "string" && desc instanceof Y.Text) {
+                    return (
+                        <div key={entry.id} className="flex items-start gap-2">
+                            <span className="mt-2 font-mono text-xs text-primary shrink-0">{prefix}-{idx + 1}</span>
+                            <CollabTextarea
+                                yText={desc}
+                                rows={2}
+                                className="flex-1 text-sm"
+                                onFocus={() => onFocusSection?.(sectionId, `${prefix}-${idx + 1}`)}
+                            />
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-destructive hover:bg-destructive/10 shrink-0"
+                                onClick={() => deleteCollectionRecord(doc, collectionMap, entry.id, COLLAB_LOCAL_ORIGIN)}
+                                aria-label={`Delete ${prefix}-${idx + 1}`}
+                            >
+                                <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                        </div>
+                    )
+                }
+
+                const reqId = getOrCreateYText(doc, entry.record, "reqId")
+                const description = getOrCreateYText(doc, entry.record, "description")
+                const rationale = getOrCreateYText(doc, entry.record, "rationale")
+                const fitCriterion = getOrCreateYText(doc, entry.record, "fitCriterion")
+                const verificationMethod = getOrCreateYText(doc, entry.record, "verificationMethod")
+
+                return (
+                    <div key={entry.id} className="rounded-lg border border-foreground/15 p-3 space-y-2 bg-card/40">
+                        <div className="flex items-center gap-2">
+                            <CollabInput
+                                yText={reqId}
+                                placeholder={`${prefix}-${idx + 1}`}
+                                className="w-32 h-8 font-mono text-xs"
+                                onFocus={() => onFocusSection?.(sectionId, `${prefix}-${idx + 1}`)}
+                            />
+                            <div className="flex-1" />
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                                onClick={() => deleteCollectionRecord(doc, collectionMap, entry.id, COLLAB_LOCAL_ORIGIN)}
+                                aria-label={`Delete requirement ${idx + 1}`}
+                            >
+                                <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                        </div>
+                        <CollabTextarea
+                            yText={description}
+                            rows={2}
+                            placeholder="Requirement description…"
+                            className="text-sm"
+                            onFocus={() => onFocusSection?.(sectionId, `${prefix}-${idx + 1}`)}
+                        />
+                        <div className="grid gap-2 sm:grid-cols-3">
+                            <CollabInput
+                                yText={rationale}
+                                placeholder="Rationale"
+                                className="h-8 text-xs"
+                                onFocus={() => onFocusSection?.(sectionId, `${prefix}-${idx + 1}`)}
+                            />
+                            <CollabInput
+                                yText={fitCriterion}
+                                placeholder="Fit criterion"
+                                className="h-8 text-xs"
+                                onFocus={() => onFocusSection?.(sectionId, `${prefix}-${idx + 1}`)}
+                            />
+                            <CollabInput
+                                yText={verificationMethod}
+                                placeholder="Verification method"
+                                className="h-8 text-xs"
+                                onFocus={() => onFocusSection?.(sectionId, `${prefix}-${idx + 1}`)}
+                            />
+                        </div>
+                    </div>
+                )
+            })}
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full border-dashed text-xs"
+                onClick={() => addCollectionRecord(doc, collectionMap, "requirement", { description: "" }, COLLAB_LOCAL_ORIGIN)}
+            >
+                <Plus className="h-3.5 w-3.5 mr-1.5" /> Add requirement
+            </Button>
+        </div>
+    )
+}
+
+function LiveStructuredRowsEditor({
+    doc,
+    collectionMap,
+    kind,
+    sectionId,
+    sectionTitle,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    collectionMap: Y.Map<unknown>
+    kind: string
+    sectionId: string
+    sectionTitle: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+}) {
+    useYMapVersion(collectionMap)
+    const entries = sortCollectionEntries(collectionMap)
+
+    const fieldsByKind: Record<string, Array<{ key: string; label: string; kind: "text" | "textarea" | "list" }>> = {
+        "user-classes": [
+            { key: "userClass", label: "User class", kind: "text" },
+            { key: "characteristics", label: "Characteristics", kind: "textarea" },
+        ],
+        stakeholders: [
+            { key: "role", label: "Role", kind: "text" },
+            { key: "interest", label: "Interest", kind: "textarea" },
+        ],
+        personas: [
+            { key: "name", label: "Persona name", kind: "text" },
+            { key: "description", label: "Description", kind: "textarea" },
+            { key: "goals", label: "Goals", kind: "list" },
+        ],
+        "user-stories": [
+            { key: "role", label: "As a (role)", kind: "text" },
+            { key: "action", label: "I want (action)", kind: "text" },
+            { key: "benefit", label: "So that (benefit)", kind: "text" },
+            { key: "acceptanceCriteria", label: "Acceptance criteria", kind: "list" },
+        ],
+        issues: [
+            { key: "issue", label: "Issue", kind: "text" },
+            { key: "type", label: "Type", kind: "text" },
+            { key: "impact", label: "Impact", kind: "textarea" },
+        ],
+        glossary: [
+            { key: "term", label: "Term", kind: "text" },
+            { key: "definition", label: "Definition", kind: "textarea" },
+        ],
+    }
+
+    const specs = fieldsByKind[kind] || []
+
+    return (
+        <div className="space-y-3">
+            {entries.map((entry, idx) => (
+                <div key={entry.id} className="rounded-lg border border-foreground/15 p-3 space-y-2 bg-card/40">
+                    <div className="flex items-center justify-between">
+                        <span className="font-mono text-xs text-muted-foreground">#{idx + 1}</span>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-destructive hover:bg-destructive/10"
+                            onClick={() => deleteCollectionRecord(doc, collectionMap, entry.id, COLLAB_LOCAL_ORIGIN)}
+                            aria-label={`Delete ${sectionTitle} item ${idx + 1}`}
+                        >
+                            <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                    </div>
+                    {specs.map((f) => {
+                        if (f.kind === "list") {
+                            const nested = getOrCreateYMap(doc, entry.record, f.key)
+                            return (
+                                <div key={f.key} className="pl-2 border-l border-border space-y-1">
+                                    <p className="text-xs font-medium text-muted-foreground">{f.label}</p>
+                                    <LiveStringListEditor
+                                        doc={doc}
+                                        collectionMap={nested}
+                                        label={f.label}
+                                        sectionId={sectionId}
+                                        onFocusSection={onFocusSection}
+                                    />
+                                </div>
+                            )
+                        }
+                        const yText = getOrCreateYText(doc, entry.record, f.key)
+                        return f.kind === "text" ? (
+                            <CollabInput
+                                key={f.key}
+                                yText={yText}
+                                placeholder={f.label}
+                                className="h-8 text-sm"
+                                onFocus={() => onFocusSection?.(sectionId, sectionTitle)}
+                            />
+                        ) : (
+                            <CollabTextarea
+                                key={f.key}
+                                yText={yText}
+                                rows={2}
+                                placeholder={f.label}
+                                className="text-sm"
+                                onFocus={() => onFocusSection?.(sectionId, sectionTitle)}
+                            />
+                        )
+                    })}
+                </div>
+            ))}
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full border-dashed text-xs"
+                onClick={() => addCollectionRecord(doc, collectionMap, kind, {}, COLLAB_LOCAL_ORIGIN)}
+            >
+                <Plus className="h-3.5 w-3.5 mr-1.5" /> Add {sectionTitle} entry
+            </Button>
+        </div>
+    )
+}
+
+function LiveFeatureListEditor({
+    doc,
+    collectionMap,
+    sectionNumber,
+    sectionId,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    collectionMap: Y.Map<unknown>
+    sectionNumber: string | number
+    sectionId: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+}) {
+    useYMapVersion(collectionMap)
+    const entries = sortCollectionEntries(collectionMap)
+
+    return (
+        <div className="space-y-4">
+            {entries.map((entry, idx) => {
+                const nameText = getOrCreateYText(doc, entry.record, "name")
+                const descText = getOrCreateYText(doc, entry.record, "description")
+                const seqMap = getOrCreateYMap(doc, entry.record, "stimulusResponseSequences")
+                const frMap = getOrCreateYMap(doc, entry.record, "functionalRequirements")
+                const label = `${sectionNumber}.${idx + 1}`
+
+                return (
+                    <div key={entry.id} className="rounded-lg border border-foreground/15 p-4 space-y-3 border-l-4 border-l-primary/50">
+                        <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs text-muted-foreground">{label}</span>
+                            <CollabInput
+                                yText={nameText}
+                                placeholder="Feature / Function Name"
+                                className="flex-1 font-semibold h-9"
+                                onFocus={() => onFocusSection?.(sectionId, `Feature ${label}`)}
+                            />
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                                onClick={() => deleteCollectionRecord(doc, collectionMap, entry.id, COLLAB_LOCAL_ORIGIN)}
+                                aria-label={`Delete feature ${label}`}
+                            >
+                                <Trash2 className="h-4 w-4" />
+                            </Button>
+                        </div>
+                        <CollabTextarea
+                            yText={descText}
+                            rows={3}
+                            placeholder="Description…"
+                            className="text-sm"
+                            onFocus={() => onFocusSection?.(sectionId, `Feature ${label}`)}
+                        />
+                        <div className="space-y-1.5">
+                            <p className="text-xs font-medium text-muted-foreground">Stimulus / Response Sequences</p>
+                            <LiveStringListEditor
+                                doc={doc}
+                                collectionMap={seqMap}
+                                label="Sequence"
+                                sectionId={sectionId}
+                                onFocusSection={onFocusSection}
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <p className="text-xs font-medium text-muted-foreground">Functional Requirements</p>
+                            <LiveRequirementListEditor
+                                doc={doc}
+                                collectionMap={frMap}
+                                prefix="FR"
+                                sectionId={sectionId}
+                                onFocusSection={onFocusSection}
+                            />
+                        </div>
+                    </div>
+                )
+            })}
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full border-dashed text-xs"
+                onClick={() => addCollectionRecord(doc, collectionMap, "feature", { name: "New Feature", description: "" }, COLLAB_LOCAL_ORIGIN)}
+            >
+                <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Feature
+            </Button>
+        </div>
+    )
+}
+
 // ---- per-kind section renderer -------------------------------------------
+
+function LiveSectionEditor({
+    section,
+    doc,
+    onFocusSection,
+}: {
+    section: FormatSection
+    doc: Y.Doc
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+}) {
+    const srs = doc.getMap("srs")
+
+    switch (section.kind) {
+        case "prose": {
+            const yText = getOrCreateYText(doc, srs, section.id)
+            return (
+                <CollabTextarea
+                    yText={yText}
+                    rows={4}
+                    className="text-sm"
+                    onFocus={() => onFocusSection?.(section.id, section.title)}
+                />
+            )
+        }
+        case "list": {
+            const yMap = getOrCreateYMap(doc, srs, section.id)
+            return (
+                <LiveStringListEditor
+                    doc={doc}
+                    collectionMap={yMap}
+                    label={section.title}
+                    sectionId={section.id}
+                    onFocusSection={onFocusSection}
+                />
+            )
+        }
+        case "group": {
+            const grpMap = getOrCreateYMap(doc, srs, section.id)
+            return (
+                <div className="space-y-4">
+                    {(section.fields || []).map((f, idx) => {
+                        const fieldLabel = `${section.number}.${idx + 1} ${f.label}`
+                        return (
+                            <div key={f.id} className="space-y-1.5">
+                                <h4 className="text-sm font-semibold text-foreground/80">{fieldLabel}</h4>
+                                {f.kind === "prose" && (
+                                    <CollabTextarea
+                                        yText={getOrCreateYText(doc, grpMap, f.id)}
+                                        rows={3}
+                                        className="text-sm"
+                                        onFocus={() => onFocusSection?.(section.id, f.label)}
+                                    />
+                                )}
+                                {f.kind === "list" && (
+                                    <LiveStringListEditor
+                                        doc={doc}
+                                        collectionMap={getOrCreateYMap(doc, grpMap, f.id)}
+                                        label={f.label}
+                                        sectionId={section.id}
+                                        onFocusSection={onFocusSection}
+                                    />
+                                )}
+                                {f.kind === "shell-list" && (
+                                    <LiveRequirementListEditor
+                                        doc={doc}
+                                        collectionMap={getOrCreateYMap(doc, grpMap, f.id)}
+                                        prefix={f.label.split(" ")[0].toUpperCase().slice(0, 3)}
+                                        sectionId={section.id}
+                                        onFocusSection={onFocusSection}
+                                    />
+                                )}
+                                {f.kind === "user-classes" && (
+                                    <LiveStructuredRowsEditor
+                                        doc={doc}
+                                        collectionMap={getOrCreateYMap(doc, grpMap, f.id)}
+                                        kind="user-classes"
+                                        sectionId={section.id}
+                                        sectionTitle={f.label}
+                                        onFocusSection={onFocusSection}
+                                    />
+                                )}
+                            </div>
+                        )
+                    })}
+                </div>
+            )
+        }
+        case "feature-list": {
+            const featMap = getOrCreateYMap(doc, srs, section.id)
+            return (
+                <LiveFeatureListEditor
+                    doc={doc}
+                    collectionMap={featMap}
+                    sectionNumber={section.number}
+                    sectionId={section.id}
+                    onFocusSection={onFocusSection}
+                />
+            )
+        }
+        case "requirement-group": {
+            const reqMap = getOrCreateYMap(doc, srs, section.id)
+            return (
+                <LiveRequirementListEditor
+                    doc={doc}
+                    collectionMap={reqMap}
+                    prefix="REQ"
+                    sectionId={section.id}
+                    onFocusSection={onFocusSection}
+                />
+            )
+        }
+        case "user-classes":
+        case "stakeholders":
+        case "personas":
+        case "user-stories":
+        case "issues":
+        case "glossary": {
+            const rowsMap = getOrCreateYMap(doc, srs, section.id)
+            return (
+                <LiveStructuredRowsEditor
+                    doc={doc}
+                    collectionMap={rowsMap}
+                    kind={section.kind}
+                    sectionId={section.id}
+                    sectionTitle={section.title}
+                    onFocusSection={onFocusSection}
+                />
+            )
+        }
+        default:
+            return null
+    }
+}
 
 function SectionBody({ section, data }: { section: FormatSection; data: AnyData }) {
     const value = data[section.id]
@@ -115,7 +693,7 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
             return (
                 <div className="space-y-5">
                     {feats.map((f, i) => (
-                        <div key={i} className="space-y-2 border-l-2 border-primary/30 pl-4">
+                        <div key={String(f.id || i)} className="space-y-2 border-l-2 border-primary/30 pl-4">
                             <h4 className="font-semibold">{section.number}.{i + 1} {String(f.name || "")}</h4>
                             <Prose text={f.description} />
                             {Array.isArray(f.stimulusResponseSequences) && f.stimulusResponseSequences.length > 0 && (
@@ -256,39 +834,104 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
     }
 }
 
-function UserClasses({ items }: { items?: unknown }) {
-    const list = Array.isArray(items) ? items as AnyData[] : []
-    if (list.length === 0) return <p className="text-sm italic text-muted-foreground">Not specified.</p>
-    return (
-        <div className="space-y-2">
-            {list.map((u, i) => (
-                <p key={i} className="text-sm"><span className="font-semibold">{String(u.userClass || "")}: </span>{String(u.characteristics || "")}</p>
-            ))}
-        </div>
-    )
-}
-
 /**
  * Generic, format-driven results view. Walks the chosen format's descriptor and renders each
- * section by kind from the format-shaped resultJson. Used for every non-IEEE format; IEEE keeps
- * its bespoke interactive tabs.
+ * section by kind from the format-shaped resultJson — plus live collaborative Yjs editors for
+ * ISO 29148, Volere, Agile PRD and any non-IEEE format when `collabDoc` is active.
  */
-export const FormatResults = memo(function FormatResults({ spec, data }: { spec: FormatSpec; data: AnyData }) {
+export const FormatResults = memo(function FormatResults({
+    spec,
+    data,
+    collabDoc = null,
+    canEdit = false,
+    peers = [],
+    onFocusSection,
+}: {
+    spec: FormatSpec
+    data: AnyData
+    collabDoc?: Y.Doc | null
+    canEdit?: boolean
+    peers?: CollabPeer[]
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+}) {
+    const [isEditing, setIsEditing] = useState(false)
+    const activeEditing = Boolean(isEditing && canEdit && collabDoc)
+
     return (
         <div className="space-y-8 px-4 sm:px-6 pb-10">
-            <div className="flex items-center gap-2">
-                <span className="text-xs font-mono px-2 py-0.5 rounded-full border border-foreground/10 text-muted-foreground">{spec.name}</span>
+            <div className="flex items-center justify-between gap-2 pt-2">
+                <span className="text-xs font-mono px-2 py-0.5 rounded-full border border-foreground/10 text-muted-foreground">
+                    {spec.name}
+                </span>
+                {canEdit && collabDoc && (
+                    <Button
+                        type="button"
+                        variant={activeEditing ? "default" : "outline"}
+                        size="sm"
+                        className="h-7 text-xs gap-1.5 rounded-full"
+                        onClick={() => {
+                            const next = !isEditing
+                            setIsEditing(next)
+                            if (!next) onFocusSection?.(null, null)
+                        }}
+                    >
+                        {activeEditing ? (
+                            <>
+                                <Check className="h-3.5 w-3.5" />
+                                Done editing
+                            </>
+                        ) : (
+                            <>
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit live
+                            </>
+                        )}
+                    </Button>
+                )}
             </div>
-            {spec.sections.map((section) => (
-                <section key={section.id} className="space-y-3">
-                    <h3 className="text-lg font-semibold border-l-4 border-primary pl-3">
-                        {section.appendix ? `Appendix ${section.number}` : section.number}. {section.title}
-                    </h3>
-                    <div className="pl-3">
-                        <SectionBody section={section} data={data} />
-                    </div>
-                </section>
-            ))}
+
+            {spec.sections.map((section) => {
+                const sectionPeers = peers.filter(
+                    (p) => p.activeSectionId === section.id && p.status === "editing",
+                )
+                return (
+                    <section key={section.id} className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-l-4 border-primary pl-3">
+                            <h3 className="text-lg font-semibold">
+                                {section.appendix ? `Appendix ${section.number}` : section.number}. {section.title}
+                            </h3>
+                            {sectionPeers.length > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                    {sectionPeers.map((peer) => (
+                                        <span
+                                            key={`${peer.userId}:${peer.tabId}`}
+                                            style={{ borderColor: peer.color, color: peer.color }}
+                                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                                        >
+                                            <span
+                                                style={{ backgroundColor: peer.color }}
+                                                className="h-1.5 w-1.5 rounded-full animate-pulse"
+                                            />
+                                            {peer.name} editing
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        <div className="pl-3">
+                            {activeEditing && section.kind !== "diagrams" && collabDoc ? (
+                                <LiveSectionEditor
+                                    section={section}
+                                    doc={collabDoc}
+                                    onFocusSection={onFocusSection}
+                                />
+                            ) : (
+                                <SectionBody section={section} data={data} />
+                            )}
+                        </div>
+                    </section>
+                )
+            })}
         </div>
     )
 })
