@@ -493,15 +493,15 @@ jobs:
             PROD_FLAG="--prod"
           fi
 
-          vercel pull --cwd frontend --yes --environment="$VERCEL_ENV" --token="$VERCEL_TOKEN"
-          vercel build --cwd frontend $PROD_FLAG --token="$VERCEL_TOKEN"
-          DEPLOY_URL=$(vercel deploy --cwd frontend --prebuilt $PROD_FLAG --yes \
+          vercel pull --yes --environment="$VERCEL_ENV" --token="$VERCEL_TOKEN"
+          vercel build $PROD_FLAG --token="$VERCEL_TOKEN"
+          DEPLOY_URL=$(vercel deploy --prebuilt $PROD_FLAG --yes \
             --token="$VERCEL_TOKEN" \
             --meta "githubCommitSha=$COMMIT_SHA" \
             --meta "githubCommitRef=$COMMIT_REF" \
             --meta "githubRepo=$REPO" | tr -d '\r' | tail -n 1)
 
-          rm -rf frontend/.vercel
+          rm -rf .vercel
 
           if [[ ! "$DEPLOY_URL" =~ ^https:// ]]; then
             echo "::error::Unexpected Vercel deploy URL output: $DEPLOY_URL"
