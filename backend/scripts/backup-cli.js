@@ -87,6 +87,8 @@ program
     .command('restore <filename>')
     .description('Restore database from backup file')
     .option('-y, --yes', 'Skip confirmation prompt')
+    .option('--schema <schema>', 'Restore only a specific schema (e.g. public)')
+    .option('--no-owner', 'Do not restore object ownership or privileges')
     .action(async (filename, options) => {
         if (!options.yes) {
             console.log(chalk.yellow('\n⚠️  WARNING: This will overwrite the current database!'));
@@ -100,7 +102,10 @@ program
         const spinner = ora(`Restoring from ${filename}...`).start();
 
         try {
-            await backupService.restoreBackup(filename);
+            await backupService.restoreBackup(filename, {
+                schema: options.schema,
+                noOwner: options.owner === false
+            });
             spinner.succeed(chalk.green('Database restored successfully!'));
         } catch (error) {
             spinner.fail(chalk.red('Restoration failed'));

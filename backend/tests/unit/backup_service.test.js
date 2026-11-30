@@ -20,6 +20,7 @@ jest.unstable_mockModule('child_process', () => ({
 
 jest.unstable_mockModule('fs/promises', () => {
     const mockFs = {
+        access: jest.fn(() => Promise.resolve()),
         mkdir: jest.fn(() => Promise.resolve()),
         writeFile: jest.fn(() => Promise.resolve()),
         unlink: jest.fn(() => Promise.resolve()),
@@ -242,5 +243,33 @@ describe('BackupService: failure reporting', () => {
         // that belonged to a different target entirely.
         await expect(backupService.createBackup()).rejects.toThrow(/aws-1\.supabase\.com:5432/);
         await expect(backupService.createBackup()).rejects.toThrow(/server version mismatch/);
+    });
+
+    it('passes --if-exists, --no-owner, --no-privileges, and --schema to pg_restore when requested', async () => {
+        process.env.DIRECT_URL = 'postgresql://postgres:secret@localhost:5433/sra_restore_drill';
+        delete process.env.DATABASE_URL;
+        execFile.mockImplementation((cmd, args, options, cb) => {
+            if (typeof args === 'function') cb = args;
+            else if (typeof options === 'function') cb = options;
+            cb(null, { stdout: '', stderr: '' });
+        });
+
+        await backupService.restoreBackup('sample.sql', { schema: 'public', noOwner: true });
+
+        expect(execFile).toHaveBeenCalledWith(
+            'pg_restore',
+            [
+                '-h', 'localhost',
+                '-p', '5433',
+                '-U', 'postgres',
+                '-d', 'sra_restore_drill',
+                '-c', '--if-exists',
+                '--no-owner', '--no-privileges',
+                '--schema', 'public',
+                'backups/sample.sql'
+            ],
+            expect.any(Object),
+            expect.any(Function)
+        );
     });
 });

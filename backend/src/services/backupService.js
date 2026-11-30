@@ -339,24 +339,27 @@ class BackupService {
 
     /**
      * Restore database from backup
+     * @param {string} backupFileName
+     * @param {{ schema?: string, noOwner?: boolean }} [options]
      */
-    async restoreBackup(backupFileName) {
-        try {
-            const backupPath = path.join(this.backupDir, backupFileName);
+    async restoreBackup(backupFileName, options = {}) {
+        const backupPath = path.join(this.backupDir, backupFileName);
+        let restorePath = backupPath;
+        const isEncrypted = backupFileName.endsWith('.enc');
 
+        try {
             // Check if backup exists
             await fs.access(backupPath);
 
             // Decrypt if needed
-            let restorePath = backupPath;
-            if (backupFileName.endsWith('.enc')) {
+            if (isEncrypted) {
                 const decryptedPath = backupPath.replace('.enc', '');
                 await this.decryptBackup(backupPath, decryptedPath);
                 restorePath = decryptedPath;
             }
 
             // Restore database (Windows-compatible)
-            logger.info({ backupFileName }, 'Restoring backup');
+            logger.info({ backupFileName, schema: options.schema || null }, 'Restoring backup');
             const connectionStrings = [...new Set([process.env.DIRECT_URL, process.env.DATABASE_URL].filter(Boolean))];
             if (connectionStrings.length === 0) {
                 throw new Error('Neither DIRECT_URL nor DATABASE_URL is configured');
@@ -384,11 +387,12 @@ class BackupService {
                     }
 
                     const execOptions = isWindows ? undefined : { env: { ...process.env, PGPASSWORD: password } };
-                    await execFileAsync(
-                        'pg_restore',
-                        ['-h', host, '-p', port, '-U', user, '-d', database, '-c', restorePath],
-                        execOptions
-                    );
+                    const restoreArgs = ['-h', host, '-p', port, '-U', user, '-d', database, '-c', '--if-exists'];
+                    if (options.noOwner) restoreArgs.push('--no-owner', '--no-privileges');
+                    if (options.schema) restoreArgs.push('--schema', options.schema);
+                    restoreArgs.push(restorePath);
+
+                    await execFileAsync('pg_restore', restoreArgs, execOptions);
                     restoreSuccessful = true;
                     break;
                 } catch (error) {
@@ -408,16 +412,15 @@ class BackupService {
 
             if (!restoreSuccessful) throw lastError;
 
-            // Clean up decrypted file if it was encrypted
-            if (backupFileName.endsWith('.enc')) {
-                await fs.unlink(restorePath);
-            }
-
             logger.info('Backup restored successfully');
             return { success: true };
         } catch (error) {
             logger.error({ err: error }, 'Restore failed');
             throw error;
+        } finally {
+            if (isEncrypted && restorePath !== backupPath) {
+                await fs.unlink(restorePath).catch(() => {});
+            }
         }
     }
 

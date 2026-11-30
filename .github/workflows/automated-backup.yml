@@ -131,9 +131,19 @@ jobs:
         run: |
           LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
-          psql "$DIRECT_URL" -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\" SCHEMA extensions;"
-          node scripts/backup-cli.js restore "$(basename "$LATEST_BACKUP")" --yes
-          psql "$DIRECT_URL" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c "
+            CREATE SCHEMA IF NOT EXISTS extensions;
+            CREATE EXTENSION IF NOT EXISTS vector;
+            CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\" SCHEMA extensions;
+            DO \$\$ BEGIN
+              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_api_role') THEN CREATE ROLE sra_api_role NOLOGIN; END IF;
+              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_worker_role') THEN CREATE ROLE sra_worker_role NOLOGIN; END IF;
+            END \$\$;
+          "
+          node scripts/backup-cli.js restore "$(basename "$LATEST_BACKUP")" --yes --schema public --no-owner
+          TABLE_COUNT=$(psql "$DIRECT_URL" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
+          echo "Restored public tables: $TABLE_COUNT"
+          [ "${TABLE_COUNT:-0}" -ge 15 ] || { echo "Expected >= 15 restored tables, got $TABLE_COUNT"; exit 1; }
           rm -f backups/*.sql
 
       - name: Upload verified backup to artifact storage
