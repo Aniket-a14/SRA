@@ -133,8 +133,10 @@ jobs:
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
           psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c "
             CREATE SCHEMA IF NOT EXISTS extensions;
-            CREATE EXTENSION IF NOT EXISTS vector;
+            GRANT USAGE ON SCHEMA extensions TO PUBLIC;
+            CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;
             CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\" SCHEMA extensions;
+            ALTER DATABASE sra_restore_drill SET search_path TO public, extensions;
             DO \$\$ BEGIN
               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_api_role') THEN CREATE ROLE sra_api_role NOLOGIN; END IF;
               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_worker_role') THEN CREATE ROLE sra_worker_role NOLOGIN; END IF;
