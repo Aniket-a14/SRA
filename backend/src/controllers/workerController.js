@@ -5,6 +5,7 @@ import { extractGraph } from '../services/knowledge/graphService.js';
 import { resolveProviderForUser } from '../services/providers/providerKeyService.js';
 import { createStageBudget } from '../services/pipelineBudget.js';
 import { withWorkerBudget } from '../utils/providerDeadline.js';
+import { withSpan } from '../telemetry/otel.js';
 import { log } from '../middleware/logger.js';
 import {
     ACTIVE_ANALYSIS_STATES, JOB_INTERRUPTED, STALE_IN_PROGRESS_THRESHOLD_MS, failInterruptedJob
@@ -76,7 +77,14 @@ export const processJob = async (req, res, next) => {
         claimed = { analysisId, userId, dispatchId };
 
         try {
-            const result = await performAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, { budget });
+            const originTraceparent = body.traceparent || null;
+            const spanOptions = continuation && originTraceparent
+                ? { links: [originTraceparent], attributes: { 'sra.analysis.id': analysisId, 'sra.continuation': true } }
+                : { parentTraceparent: originTraceparent || undefined, attributes: { 'sra.analysis.id': analysisId, 'sra.continuation': false } };
+
+            const result = await withSpan('worker.process_job', spanOptions, () =>
+                performAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, { budget })
+            );
             log.info({ msg: "Worker finished job", projectId });
             return res.status(200).json({ success: true, result });
         } catch (error) {
@@ -153,7 +161,10 @@ export const extractGraphJob = async (req, res, next) => {
             ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
             : await resolveProviderForUser(userId, analysis.metadata?.promptSettings);
 
-        await withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig));
+        await withSpan('worker.extract_graph', {
+            links: req.body?.traceparent ? [req.body.traceparent] : [],
+            attributes: { 'sra.analysis.id': analysisId, 'sra.project.id': projectId }
+        }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig)));
         log.info({ msg: 'Graph extraction worker complete', analysisId, projectId, traceId });
         return res.status(200).json({ success: true, analysisId, projectId });
     } catch (error) {

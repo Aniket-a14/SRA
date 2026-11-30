@@ -2,7 +2,12 @@ import pinoHttp from 'pino-http';
 import pino from 'pino';
 
 import { randomUUID } from 'node:crypto';
-import appLogger, { REDACTED_PATHS } from '../config/logger.js';
+import appLogger from '../config/logger.js';
+
+const FALLBACK_REDACTED_PATHS = [
+    'req.headers.authorization', 'req.headers.cookie', 'headers.authorization', 'headers.cookie',
+    'password', '*.password', 'apiKey', '*.apiKey', 'token', '*.token'
+];
 
 // Reuse the single configured Pino logger in runtime; fall back to a fresh Pino
 // instance only when unit tests stub config/logger.js without `.child()`.
@@ -10,7 +15,7 @@ const pinoLogger = typeof appLogger?.child === 'function'
     ? appLogger
     : pino({
         level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
-        redact: { paths: REDACTED_PATHS || [], censor: '[Redacted]' },
+        redact: { paths: appLogger?.REDACTED_PATHS || FALLBACK_REDACTED_PATHS, censor: '[Redacted]' },
     });
 
 // Query parameters that are credentials rather than parameters. The OAuth callbacks are the

@@ -2,7 +2,7 @@ import express from 'express';
 import prisma from '../config/prisma.js';
 import { getRedisClient } from '../config/redis.js';
 import { authenticate } from '../middleware/authMiddleware.js';
-import { getTelemetrySnapshot } from '../utils/telemetry.js';
+import { getClusterTelemetrySnapshot, renderPrometheusMetrics } from '../utils/telemetry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 const router = express.Router();
@@ -127,10 +127,16 @@ router.get('/', async (req, res) => {
 });
 
 /**
- * 4. Authenticated Runtime Telemetry Snapshot (latency percentiles, AI tokens, cache stats).
+ * 4. Authenticated Runtime Telemetry Snapshot (cluster-aggregated quantiles or Prometheus text).
  */
-router.get('/metrics', authenticate, (req, res) => {
-    return successResponse(res, getTelemetrySnapshot(), 'Telemetry snapshot retrieved');
+router.get('/metrics', authenticate, async (req, res) => {
+    if (req.query?.format === 'prometheus' || req.accepts(['json', 'text']) === 'text') {
+        const body = await renderPrometheusMetrics();
+        res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+        return res.status(200).send(body);
+    }
+    const snapshot = await getClusterTelemetrySnapshot();
+    return successResponse(res, snapshot, 'Telemetry snapshot retrieved');
 });
 
 export default router;

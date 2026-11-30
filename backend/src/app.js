@@ -44,9 +44,12 @@ import { corsOriginCallback } from './config/allowedOrigins.js';
 import { auditLogger } from './middleware/auditLogger.js';
 
 
-const app = express();
+export function createApp({ serviceRole = process.env.SERVICE_ROLE || 'all' } = {}) {
+    const app = express();
+    const mountApi = serviceRole === 'all' || serviceRole === 'api';
+    const mountWorker = serviceRole === 'all' || serviceRole === 'worker';
 
-if (process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV !== 'production') {
     // DEBUG: Log raw request URL as early as possible (dev only — this previously ran
     // unconditionally and captured OAuth `code`/`state` query params to stdout in prod).
     app.use((req, res, next) => {
@@ -103,45 +106,52 @@ app.use(logger);
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json');
 
-app.get('/', (req, res) => {
-    res.json({
-        message: 'Smart Requirements Analyzer Backend Running',
-        version: pkg.version,
-        environment: process.env.NODE_ENV || 'development'
+    app.get('/', (req, res) => {
+        res.json({
+            message: 'Smart Requirements Analyzer Backend Running',
+            version: pkg.version,
+            role: serviceRole,
+            environment: process.env.NODE_ENV || 'development'
+        });
     });
-});
 
 
-app.get('/favicon.ico', (req, res) => res.status(204).end());
+    app.get('/favicon.ico', (req, res) => res.status(204).end());
 
-// Swagger API Documentation
-if (swaggerDocument) {
-    const swaggerOptions = {
-        explorer: false,
-        customCss: '.swagger-ui .topbar { display: none }',
-        customCssUrl: 'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.11.0/swagger-ui.css',
-        customJs: [
-            'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.11.0/swagger-ui-bundle.js',
-            'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.11.0/swagger-ui-standalone-preset.js'
-        ],
-        customSiteTitle: "SRA API Documentation"
-    };
-    app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
+    // Swagger API Documentation
+    if (swaggerDocument && mountApi) {
+        const swaggerOptions = {
+            explorer: false,
+            customCss: '.swagger-ui .topbar { display: none }',
+            customCssUrl: 'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.11.0/swagger-ui.css',
+            customJs: [
+                'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.11.0/swagger-ui-bundle.js',
+                'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.11.0/swagger-ui-standalone-preset.js'
+            ],
+            customSiteTitle: "SRA API Documentation"
+        };
+        app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
+    }
+
+    // Public/Protected Routes scoped by serviceRole (api | worker | all)
+    if (mountApi) {
+        app.use(['/auth', '/api/auth', '/api/v1/auth'], authLimiter, authRoutes);
+        app.use(['/analyze', '/api/analyze', '/api/v1/analyze'], aiLimiter, analysisRoutes);
+        app.use(['/projects', '/api/projects', '/api/v1/projects'], projectRoutes);
+        app.use(['/validation', '/api/validation', '/api/v1/validation'], validationRoutes);
+        app.use(['/reuse', '/api/reuse', '/api/v1/reuse'], reuseRoutes);
+        app.use(['/settings', '/api/settings', '/api/v1/settings'], settingsRoutes);
+        app.use(['/formats', '/api/formats', '/api/v1/formats'], formatRoutes);
+        app.use(['/search', '/api/search', '/api/v1/search'], searchRoutes);
+    }
+    if (mountWorker) {
+        app.use(['/worker', '/api/worker', '/api/v1/worker'], workerRoutes);
+    }
+
+    // Error Handler
+    app.use(errorHandler);
+    return app;
 }
 
-// Public/Protected Routes (canonical /api/v1/* aliases + legacy /api/* and root mounts)
-app.use(['/auth', '/api/auth', '/api/v1/auth'], authLimiter, authRoutes);
-app.use(['/analyze', '/api/analyze', '/api/v1/analyze'], aiLimiter, analysisRoutes);
-app.use(['/projects', '/api/projects', '/api/v1/projects'], projectRoutes);
-app.use(['/validation', '/api/validation', '/api/v1/validation'], validationRoutes);
-app.use(['/worker', '/api/worker', '/api/v1/worker'], workerRoutes);
-app.use(['/reuse', '/api/reuse', '/api/v1/reuse'], reuseRoutes);
-app.use(['/settings', '/api/settings', '/api/v1/settings'], settingsRoutes);
-app.use(['/formats', '/api/formats', '/api/v1/formats'], formatRoutes);
-app.use(['/search', '/api/search', '/api/v1/search'], searchRoutes);
-
-
-// Error Handler
-app.use(errorHandler);
-
+const app = createApp();
 export default app;

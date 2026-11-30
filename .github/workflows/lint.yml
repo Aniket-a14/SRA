@@ -98,3 +98,16 @@ jobs:
         with:
           node-version: '26'
       - run: pnpm run contracts:check
+
+  lint-pdf-renderer:
+    name: Lint & Test PDF Renderer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - run: pnpm install
+      - run: pnpm --filter @sra/pdf-renderer run lint
+      - run: pnpm --filter @sra/pdf-renderer test

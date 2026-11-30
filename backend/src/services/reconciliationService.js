@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
 import { purgeExpiredDeletions } from './auth/accountDeletionService.js';
+import { reconcileOutboxEvents } from './outboxRelayService.js';
 
 import {
     ACTIVE_ANALYSIS_STATES, STALE_IN_PROGRESS_THRESHOLD_MS, JOB_INTERRUPTED, failInterruptedJob
@@ -89,6 +90,11 @@ export const pruneSemanticCache = async () => {
 export const runReconciliation = async () => {
     // Run retention work first. A slow batch of stale workers must not postpone it.
     const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
+    let outbox;
+    if (prisma.outboxEvent?.findMany || prisma.outboxEvent?.deleteMany) {
+        const { publishQStashMessage } = await import('./queueService.js');
+        outbox = await reconcileOutboxEvents(publishQStashMessage).catch(() => ({ claimed: 0, published: 0, pruned: 0 }));
+    }
     const auditPruned = await pruneAuditLog();
     const semanticCachePruned = await pruneSemanticCache();
     const [failedCount, prunedCount] = await Promise.all([
@@ -96,5 +102,13 @@ export const runReconciliation = async () => {
         pruneOrphanedDrafts()
     ]);
 
-    return { failedCount, prunedCount, auditPruned, semanticCachePruned, deletionsDue, accountsPurged };
+    return {
+        failedCount,
+        prunedCount,
+        auditPruned,
+        semanticCachePruned,
+        deletionsDue,
+        accountsPurged,
+        ...(outbox ? { outbox } : {})
+    };
 };

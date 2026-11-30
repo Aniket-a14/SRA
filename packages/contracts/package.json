@@ -8,6 +8,8 @@
     "exports": {
         ".": "./src/index.js",
         "./formats": "./src/formats.js",
-        "./providers": "./src/providers.js"
+        "./providers": "./src/providers.js",
+        "./events": "./src/events.js",
+        "./pdf": "./src/pdf.js"
     }
 }

@@ -1,4 +1,5 @@
 import pino from 'pino';
+import { getActiveTraceContext } from '../telemetry/otel.js';
 
 /**
  * Centralized logger for backend observability.
@@ -50,7 +51,11 @@ const logger = pino({
     redact: { paths: REDACTED_PATHS, censor: '[Redacted]' },
     base: {
         env: process.env.NODE_ENV,
-        service: 'sra-backend'
+        service: process.env.SERVICE_ROLE ? `sra-${process.env.SERVICE_ROLE}` : 'sra-backend'
+    },
+    mixin() {
+        const ctx = getActiveTraceContext();
+        return ctx ? { trace_id: ctx.traceId, span_id: ctx.spanId } : {};
     },
     transport: process.env.NODE_ENV === 'development' ? {
         target: 'pino-pretty',

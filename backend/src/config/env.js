@@ -80,6 +80,19 @@ const envSchema = z.object({
     GROQ_MODEL_NAME: z.string().optional(),
     MOCK_AI: z.string().optional(),
     MOCK_QSTASH: z.string().optional(),
+
+    // Microservice split, remote PDF renderer, transactional outbox & zero-cost OTel
+    SERVICE_ROLE: z.enum(['all', 'api', 'worker', 'relay']).default('all'),
+    DB_POOL_MAX: z.string().optional(),
+    PDF_WORKER_URL: z.string().url().optional(),
+    PDF_WORKER_SECRET: z.string().optional(),
+    PDF_WORKER_BYPASS_SECRET: z.string().optional(),
+    PDF_ALLOW_LOCAL_FALLBACK: z.string().optional(),
+    OUTBOX_AUTHORITATIVE: z.string().optional(),
+    OUTBOX_RELAY_ENABLED: z.string().optional(),
+    OUTBOX_POLL_INTERVAL_MS: z.string().optional(),
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().optional(),
+    OTEL_EXPORTER_OTLP_HEADERS: z.string().optional(),
 });
 
 /**

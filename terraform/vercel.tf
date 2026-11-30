@@ -17,7 +17,7 @@ resource "vercel_project" "sra_frontend" {
   # to avoid storing secrets in Terraform state
 }
 
-# Backend Project
+# Backend API / Combined Control-Plane Project (set SERVICE_ROLE=api when dedicated worker enabled)
 resource "vercel_project" "sra_backend" {
   name = var.backend_project_name
 
@@ -30,7 +30,35 @@ resource "vercel_project" "sra_backend" {
   framework       = null
   build_command   = "pnpm run build"
   install_command = "pnpm install"
+}
 
-  # Note: Environment variables are managed directly in Vercel dashboard
-  # to avoid storing secrets in Terraform state
+# Standalone PDF Renderer Project (Vercel Hobby compatible; no DB credentials)
+resource "vercel_project" "sra_pdf_renderer" {
+  name = var.pdf_renderer_project_name
+
+  git_repository = {
+    type = "github"
+    repo = var.github_repo
+  }
+
+  root_directory  = "services/pdf-renderer"
+  framework       = null
+  build_command   = "pnpm run build"
+  install_command = "pnpm install"
+}
+
+# Optional dedicated Vercel worker deployment for QStash callbacks (SERVICE_ROLE=worker)
+resource "vercel_project" "sra_worker" {
+  count = var.enable_dedicated_worker_project ? 1 : 0
+  name  = var.worker_project_name
+
+  git_repository = {
+    type = "github"
+    repo = var.github_repo
+  }
+
+  root_directory  = "backend"
+  framework       = null
+  build_command   = "pnpm run build"
+  install_command = "pnpm install"
 }

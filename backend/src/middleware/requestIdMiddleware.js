@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { runWithHttpTrace } from '../telemetry/otel.js';
 
 const VALID_REQUEST_ID = /^[\w.-]{1,128}$/;
 
 /**
- * Middleware to attach a sanitized Request ID / trace correlation ID to each request.
- * The ID is added to req.id and sent back in the X-Request-Id response header.
+ * Middleware to attach a sanitized Request ID and W3C TraceContext span to each request.
+ * Sets X-Request-Id and traceparent response headers and seeds AsyncLocalStorage context.
  */
 export const requestIdMiddleware = (req, res, next) => {
     const supplied = req.get?.('X-Request-Id') ?? req.headers?.['x-request-id'];
@@ -13,5 +14,5 @@ export const requestIdMiddleware = (req, res, next) => {
         : randomUUID();
     req.id = requestId;
     res.setHeader('X-Request-Id', requestId);
-    next();
+    return runWithHttpTrace(req, res, next);
 };

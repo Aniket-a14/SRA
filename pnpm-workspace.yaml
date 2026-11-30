@@ -3,6 +3,7 @@ packages:
   - 'backend'
   - 'cli'
   - 'packages/*'
+  - 'services/*'
 allowBuilds:
   '@prisma/engines': false
   '@scarf/scarf': false

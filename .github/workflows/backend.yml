@@ -78,6 +78,14 @@ jobs:
       # Jest received a literal `--` as a test path filter, matched nothing, and exited 1
       # with "No tests found". The step never surfaced it because Security Scan failed first.
       run: pnpm --filter backend run test:coverage
+
+    - name: Run PDF Renderer Microservice Tests
+      run: pnpm --filter @sra/pdf-renderer test
+
+    - name: Verify Backend & PDF Renderer Production Builds
+      run: |
+        pnpm --filter backend run build
+        SKIP_TECTONIC_PREWARM=true pnpm --filter @sra/pdf-renderer run build
       working-directory: ./backend
       env:
         CI: true

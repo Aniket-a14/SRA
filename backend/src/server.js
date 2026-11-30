@@ -4,46 +4,67 @@ import prisma from './config/prisma.js';
 import { getRedisClient } from './config/redis.js';
 import { runReconciliation } from './services/reconciliationService.js';
 import { maybeReconcile } from './services/opportunisticReconcile.js';
-import { drainLocalWorkerJobs } from './services/queueService.js';
-
+import { drainLocalWorkerJobs, runOutboxRelayCycle } from './services/queueService.js';
+import { flushSpans } from './telemetry/otel.js';
+import { validateEnv } from './config/env.js';
+import { markShuttingDown } from './routes/healthRoutes.js';
 
 const PORT = process.env.PORT || 3000;
-
-import { validateEnv } from './config/env.js';
+const SERVICE_ROLE = process.env.SERVICE_ROLE || 'all';
 
 // Startup Validation (Hardening)
 validateEnv();
 
 const server = app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
+    console.log(`Server running on port ${PORT} (role=${SERVICE_ROLE})`);
 });
 
-// Coordinate in-process reconciliation when Redis is present so multi-replica Compose stacks
-// run only one sweep per interval via Redis NX lock; allow opt-in via ENABLE_LOCAL_CRON.
-const RECONCILIATION_INTERVAL_MS = 15 * 60 * 1000;
-const enableLocalSweep = process.env.ENABLE_LOCAL_CRON === 'true'
-    || ((process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development') && !process.env.REDIS_URL);
-if (enableLocalSweep || process.env.REDIS_URL) {
-    const reconciliationInterval = setInterval(() => {
-        const job = process.env.REDIS_URL && process.env.ENABLE_LOCAL_CRON !== 'true'
-            ? maybeReconcile()
-            : runReconciliation();
-        job.catch(err => console.error('[Reconciliation] Sweep failed:', err.message));
-    }, RECONCILIATION_INTERVAL_MS);
-    reconciliationInterval.unref();
-}
+let outboxTimer;
+let reconciliationTimer;
+let drainingOutbox = false;
 
-import { markShuttingDown } from './routes/healthRoutes.js';
+// Run background sweeps & outbox relay only in worker / combined instances — never inside pure API instances.
+if (SERVICE_ROLE !== 'api') {
+    const RECONCILIATION_INTERVAL_MS = 15 * 60 * 1000;
+    const enableLocalSweep = process.env.ENABLE_LOCAL_CRON === 'true'
+        || ((process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development') && !process.env.REDIS_URL);
+    if (enableLocalSweep || process.env.REDIS_URL) {
+        reconciliationTimer = setInterval(() => {
+            const job = process.env.REDIS_URL && process.env.ENABLE_LOCAL_CRON !== 'true'
+                ? maybeReconcile()
+                : runReconciliation();
+            job.catch(err => console.error('[Reconciliation] Sweep failed:', err.message));
+        }, RECONCILIATION_INTERVAL_MS);
+        reconciliationTimer.unref();
+    }
+
+    const enableOutboxLoop = process.env.OUTBOX_RELAY_ENABLED === 'true'
+        || (SERVICE_ROLE === 'worker' && process.env.MOCK_QSTASH !== 'true' && Boolean(process.env.BACKEND_URL));
+    if (enableOutboxLoop) {
+        const pollMs = Math.max(1000, Number(process.env.OUTBOX_POLL_INTERVAL_MS) || 5000);
+        outboxTimer = setInterval(() => {
+            if (drainingOutbox) return;
+            drainingOutbox = true;
+            runOutboxRelayCycle()
+                .catch(err => console.error('[OutboxRelay] Cycle failed:', err.message))
+                .finally(() => { drainingOutbox = false; });
+        }, pollMs);
+        outboxTimer.unref();
+    }
+}
 
 // Graceful Shutdown — cleanly close all connections with load balancer draining
 const gracefulShutdown = async (signal) => {
     console.log(`${signal} signal received: initiating graceful shutdown`);
     markShuttingDown();
+    if (outboxTimer) clearInterval(outboxTimer);
+    if (reconciliationTimer) clearInterval(reconciliationTimer);
 
-    // 1. Drain window (2s) + await any in-process MOCK_QSTASH jobs before shutting backing stores down
+    // 1. Drain window (2s) + await any in-process MOCK_QSTASH jobs + flush OTel spans
     await Promise.all([
         new Promise(resolve => setTimeout(resolve, 2000)),
-        drainLocalWorkerJobs(25000)
+        drainLocalWorkerJobs(25000),
+        flushSpans()
     ]);
 
     server.close(async () => {

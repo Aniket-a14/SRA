@@ -97,3 +97,21 @@ variable "backup_encryption_key" {
   sensitive   = true
   default     = ""
 }
+
+variable "pdf_renderer_project_name" {
+  description = "Vercel project name for the standalone Tectonic PDF renderer microservice"
+  type        = string
+  default     = "sra-pdf-renderer"
+}
+
+variable "worker_project_name" {
+  description = "Optional dedicated Vercel project name for the QStash worker runtime"
+  type        = string
+  default     = "sra-worker"
+}
+
+variable "enable_dedicated_worker_project" {
+  description = "Set true to provision a separate Vercel worker deployment (SERVICE_ROLE=worker)"
+  type        = bool
+  default     = false
+}

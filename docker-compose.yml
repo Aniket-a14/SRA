@@ -9,41 +9,52 @@ services:
       timeout: 5s
       retries: 3
 
-  nginx:
-    image: nginx:alpine
-    container_name: sra-nginx
+  pdf-renderer:
+    build:
+      context: .
+      dockerfile: services/pdf-renderer/Dockerfile
     restart: always
-    ports:
-      - "8080:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    depends_on:
-      - backend
+    environment:
+      - NODE_ENV=${NODE_ENV:-development}
+      - PORT=3010
+      - PDF_WORKER_SECRETS=${PDF_WORKER_SECRET:-}
+      - PDF_MAX_CONCURRENCY=${PDF_MAX_CONCURRENCY:-2}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: [ "CMD", "node", "-e", "fetch('http://localhost:3010/health/ready').then(r => r.ok ? process.exit(0) : process.exit(1))" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
-  backend:
+  api:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    # container_name: sra-backend  <-- Removed to allow scaling
+    command: [ "node", "backend/src/entrypoints/api.js" ]
     restart: always
     env_file:
       - ./backend/.env
-    # ports:
-    #   - "3000:3000" # Commented out to force traffic through Nginx (Load Balancer)
     environment:
-      # This compose file is a local/self-hosted profile: nginx here has no TLS, and the
-      # frontend below points at it over plain http://localhost:8080. Production mode's CSP
-      # forbids localhost and forces upgrade-insecure-requests, which breaks exactly that
-      # setup — so the default here is development, with production available for anyone
-      # who has actually put TLS in front of this stack.
       - NODE_ENV=${NODE_ENV:-development}
       - AI_NAME=SRA
+      - SERVICE_ROLE=api
+      - DB_POOL_MAX=${API_DB_POOL_MAX:-8}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - PDF_WORKER_URL=http://pdf-renderer:3010
+      - PDF_WORKER_SECRET=${PDF_WORKER_SECRET:-}
+      - PDF_ALLOW_LOCAL_FALLBACK=false
+      - OUTBOX_AUTHORITATIVE=${OUTBOX_AUTHORITATIVE:-true}
     depends_on:
       redis:
         condition: service_healthy
+      pdf-renderer:
+        condition: service_healthy
     deploy:
-      replicas: 2 # Simulate Load Balancing with 2 instances
+      replicas: 2
       resources:
         limits:
           memory: 512M
@@ -54,6 +65,49 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: [ "node", "backend/src/entrypoints/worker.js" ]
+    restart: always
+    env_file:
+      - ./backend/.env
+    environment:
+      - NODE_ENV=${NODE_ENV:-development}
+      - AI_NAME=SRA
+      - SERVICE_ROLE=worker
+      - DB_POOL_MAX=${WORKER_DB_POOL_MAX:-5}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - OUTBOX_RELAY_ENABLED=${OUTBOX_RELAY_ENABLED:-true}
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 512M
+    stop_grace_period: 40s
+    healthcheck:
+      test: [ "CMD", "node", "-e", "fetch('http://localhost:3000/api/health/live').then(r => r.ok ? process.exit(0) : process.exit(1))" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  nginx:
+    image: nginx:alpine
+    container_name: sra-nginx
+    restart: always
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - worker
 
   frontend:
     build:
@@ -69,7 +123,6 @@ services:
       - "3001:3001"
     environment:
       - NODE_ENV=${NODE_ENV:-development}
-      # Browser requests go to the Nginx host port; SSR BFF proxy calls Nginx inside Compose.
       - NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL:-http://localhost:8080}
       - INTERNAL_BACKEND_URL=http://nginx:80
     deploy:
@@ -81,7 +134,7 @@ services:
     depends_on:
       nginx:
         condition: service_started
-      backend:
+      api:
         condition: service_healthy
     healthcheck:
       test: [ "CMD", "node", "-e", "fetch('http://localhost:3001').then(r => r.ok ? process.exit(0) : process.exit(1))" ]
@@ -90,18 +143,25 @@ services:
       retries: 3
       start_period: 30s
 
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: sra-jaeger
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    profiles: [ "observability" ]
+
   cli:
     build:
       context: .
       dockerfile: cli/Dockerfile
     container_name: sra-cli
     volumes:
-      # Scoped to a dedicated subdirectory rather than the repo root: the root also holds
-      # backend/.env, frontend/.env and terraform/ secrets the CLI container has no reason
-      # to see. Point this at whichever project the CLI should scan.
       - ./workspace:/app/workspace
     environment:
       - SRA_API_KEY=${SRA_API_KEY}
       - SRA_BACKEND_URL=${SRA_BACKEND_URL:-http://nginx:80}
       - SRA_TRUSTED_HOSTS=${SRA_TRUSTED_HOSTS:-nginx,localhost,127.0.0.1}
-    profiles: [ "tools" ] # Prevent it from starting by default during up
+    profiles: [ "tools" ]

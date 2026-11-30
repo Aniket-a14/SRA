@@ -75,3 +75,18 @@ jobs:
           push: true
           tags: ${{ steps.meta-cli.outputs.tags }}
           labels: ${{ steps.meta-cli.outputs.labels }}
+
+      - name: Extract metadata (tags, labels) for PDF Renderer
+        id: meta-pdf-renderer
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-pdf-renderer
+
+      - name: Build and push PDF Renderer image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./services/pdf-renderer/Dockerfile
+          push: true
+          tags: ${{ steps.meta-pdf-renderer.outputs.tags }}
+          labels: ${{ steps.meta-pdf-renderer.outputs.labels }}

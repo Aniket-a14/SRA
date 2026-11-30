@@ -442,3 +442,35 @@ model QualityMetricRecord {
   @@index([promptVersion])
   @@index([createdAt])
 }
+
+enum OutboxStatus {
+  PENDING
+  RETRY
+  PUBLISHED
+  DEAD
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid())
+  eventType     String
+  aggregateType String       @default("analysis")
+  aggregateId   String
+  dispatchId    String       @unique
+  schemaVersion Int          @default(1)
+  payload       Json
+  traceparent   String?
+  tracestate    String?
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now())
+  lockedBy      String?
+  lockedUntil   DateTime?
+  publishedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status, availableAt, createdAt])
+  @@index([aggregateId])
+  @@map("outbox_events")
+}

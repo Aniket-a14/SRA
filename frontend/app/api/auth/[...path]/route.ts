@@ -29,7 +29,25 @@ const getBackendUrl = () => (process.env.INTERNAL_BACKEND_URL || process.env.NEX
 const PROXIED = new Set(["login", "signup", "refresh", "logout", "exchange"])
 
 /** Headers worth carrying upstream. The rest are the platform's and belong to this hop. */
-const FORWARDED = ["content-type", "authorization", "cookie", "origin", "referer", "user-agent"]
+const FORWARDED = ["content-type", "authorization", "cookie", "origin", "referer", "user-agent", "traceparent", "tracestate", "x-request-id"]
+
+const randomHex = (bytes: number) => {
+    const arr = new Uint8Array(bytes)
+    crypto.getRandomValues(arr)
+    return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+const ensureTraceHeaders = (request: NextRequest, headers: Headers) => {
+    const traceparent = request.headers.get("traceparent")
+    if (traceparent && /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i.test(traceparent)) {
+        headers.set("traceparent", traceparent.toLowerCase())
+    } else {
+        headers.set("traceparent", `00-${randomHex(16)}-${randomHex(8)}-01`)
+    }
+    if (!headers.get("x-request-id")) {
+        headers.set("x-request-id", crypto.randomUUID())
+    }
+}
 
 /**
  * The cookie is same-site now, so None is both unnecessary and the attribute browsers treat
@@ -61,6 +79,7 @@ async function proxy(request: NextRequest, path: string[]) {
         const value = request.headers.get(name)
         if (value) headers.set(name, value)
     }
+    ensureTraceHeaders(request, headers)
     // The backend derives req.ip from this for rate limiting and session geolocation; without
     // it every request would look like it came from this function.
     const forwardedFor = request.headers.get("x-forwarded-for")
@@ -87,6 +106,10 @@ async function proxy(request: NextRequest, path: string[]) {
 
     const contentType = upstream.headers.get("content-type")
     if (contentType) response.headers.set("content-type", contentType)
+    const upstreamTraceparent = upstream.headers.get("traceparent") || headers.get("traceparent")
+    if (upstreamTraceparent) response.headers.set("traceparent", upstreamTraceparent)
+    const upstreamRequestId = upstream.headers.get("x-request-id") || headers.get("x-request-id")
+    if (upstreamRequestId) response.headers.set("x-request-id", upstreamRequestId)
 
     const proto = request.headers.get("x-forwarded-proto") || request.nextUrl.protocol.replace(":", "")
     const isPlainHttp = proto === "http"

@@ -7,6 +7,13 @@ import { assertWithinQuota } from './quotaService.js';
 import { resolveProviderKey } from './providers/providerKeyService.js';
 import { isModelExhausted } from './providers/modelQuotaService.js';
 import { assertOwned } from '../utils/ownership.js';
+import { OUTBOX_EVENT_TYPES, buildWorkerEnvelope } from '../contracts/events.js';
+import { getActiveTraceContext, formatTraceparent, injectTraceHeaders } from '../telemetry/otel.js';
+import {
+    recordOutboxEvent,
+    markOutboxEventPublishedByDispatch,
+    drainOutboxEvents
+} from './outboxRelayService.js';
 
 import { withProviderDeadline, withWorkerBudget } from '../utils/providerDeadline.js';
 import {
@@ -16,6 +23,9 @@ import {
 const qstashClient = new Client({
     token: process.env.QSTASH_TOKEN,
 });
+
+export const publishQStashMessage = (message) => qstashClient.publishJSON(message);
+export const runOutboxRelayCycle = (limit = 20) => drainOutboxEvents(publishQStashMessage, limit);
 
 // Which QStash endpoint this actually resolved to.
 //
@@ -187,6 +197,16 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     const newId = crypto.randomUUID();
     const initialDispatchId = crypto.randomUUID();
 
+    const traceCtx = getActiveTraceContext();
+    const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
+    const envelope = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED, {
+        dispatchId: initialDispatchId,
+        analysisId: newId,
+        userId,
+        ...(traceId && { traceId }),
+        ...(activeTraceparent && { traceparent: activeTraceparent })
+    });
+
     const created = await prisma.$transaction(async (tx) => {
         // Serialize identical submissions across tabs before rechecking the row.
         // The lock is transaction scoped and released before the queue publish.
@@ -195,9 +215,11 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))::text AS locked`;
         const duplicate = await findMatchingActiveJob(tx, lookup, inputHash, settingsHash);
         if (duplicate) return duplicate;
+
+        let createdRow;
         if (!finalRootId) {
             finalRootId = newId;
-            return await tx.analysis.create({
+            createdRow = await tx.analysis.create({
                 data: {
                     id: newId,
                     userId,
@@ -219,28 +241,40 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                     }
                 }
             });
+        } else {
+            createdRow = await createNextVersion(tx, finalRootId, (version) => ({
+                id: newId,
+                userId,
+                inputText: text,
+                resultJson: {},
+                version,
+                title: `Analysis in Progress (v${version})`,
+                rootId: finalRootId,
+                parentId: normalizedParentId,
+                projectId: normalizedProjectId,
+                status: 'PENDING',
+                resultQuality: 'NONE',
+                metadata: {
+                    trigger: 'initial',
+                    source: 'ai',
+                    promptSettings: settings,
+                    inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false,
+                    ...(traceId && { traceId })
+                }
+            }));
         }
 
-        return await createNextVersion(tx, finalRootId, (version) => ({
-            id: newId,
-            userId,
-            inputText: text,
-            resultJson: {},
-            version,
-            title: `Analysis in Progress (v${version})`,
-            rootId: finalRootId,
-            parentId: normalizedParentId,
-            projectId: normalizedProjectId,
-            status: 'PENDING',
-            resultQuality: 'NONE',
-            metadata: {
-                trigger: 'initial',
-                source: 'ai',
-                promptSettings: settings,
-                inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false,
-                ...(traceId && { traceId })
-            }
-        }));
+        if (!useMockQueue) {
+            await recordOutboxEvent(tx, {
+                eventType: OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED,
+                aggregateId: newId,
+                dispatchId: initialDispatchId,
+                payload: envelope,
+                traceContext: traceCtx
+            });
+        }
+
+        return createdRow;
     });
 
     if (created.id !== newId) return { id: created.id, status: created.status };
@@ -253,12 +287,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     await invalidateUserAnalysesCache(userId);
 
     // Thin queue message: heavy inputText and promptSettings live in Postgres and are read by processJob.
-    const payload = {
-        dispatchId: initialDispatchId,
-        analysisId: newId,
-        userId,
-        ...(traceId && { traceId })
-    };
+    const payload = envelope;
 
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH enabled: Skipping QStash publish and processing locally", analysisId: newId });
@@ -286,14 +315,20 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         const result = await qstashClient.publishJSON({
             url: `${baseUrl}/api/worker/process`,
             failureCallback: `${baseUrl}/api/worker/dlq`,
+            headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': initialDispatchId }),
             body: payload,
             retries: 3,
         });
+        await markOutboxEventPublishedByDispatch(initialDispatchId);
 
         log.info({ msg: "Job sent to QStash", jobId: result.messageId, analysisId: newId, traceId });
         return { id: newId, status: 'PENDING' };
     } catch (error) {
         log.error({ msg: "Failed to send job to QStash", error: error.message, analysisId: newId });
+        if (process.env.OUTBOX_AUTHORITATIVE === 'true') {
+            // Transactional outbox relay owns retries and eventual delivery when authoritative.
+            return { id: newId, status: 'PENDING', queuedViaOutbox: true };
+        }
         const queued = await prisma.analysis.findUnique({ where: { id: newId } });
         // A late publish error cannot fail work that QStash already delivered.
         if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === initialDispatchId && !queued.metadata?.workerDispatchClaimed) {
@@ -339,29 +374,48 @@ export const enqueueContinuation = async (payload, stage) => {
     if (!row || row.userId !== payload.userId || row.status !== 'IN_PROGRESS') {
         throw new Error('Analysis is no longer active.');
     }
-    const hasStateVersion = typeof row.stateVersion === 'number';
-    const { count } = await prisma.analysis.updateMany({
-        where: {
-            id: row.id,
-            userId: row.userId,
-            status: row.status,
-            ...(hasStateVersion ? { stateVersion: row.stateVersion } : { updatedAt: row.updatedAt })
-        },
-        data: {
-            ...(hasStateVersion && { stateVersion: { increment: 1 } }),
-            metadata: { ...row.metadata, workerDispatchId: dispatchId, workerDispatchClaimed: false }
-        }
-    });
-    if (!count) throw new Error('Analysis changed while preparing a continuation.');
-
-    const thinContinuationBody = {
+    const traceCtx = getActiveTraceContext();
+    const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
+    const thinContinuationBody = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.ANALYSIS_CONTINUATION, {
         analysisId: payload.analysisId,
         userId: payload.userId,
         dispatchId,
         continuation: true,
         resumedAfter: stage,
-        ...(payload.traceId && { traceId: payload.traceId })
+        stage,
+        ...(payload.traceId && { traceId: payload.traceId }),
+        ...(activeTraceparent && { traceparent: activeTraceparent })
+    });
+
+    const hasStateVersion = typeof row.stateVersion === 'number';
+    const persistContinuation = async (client) => {
+        const { count } = await client.analysis.updateMany({
+            where: {
+                id: row.id,
+                userId: row.userId,
+                status: row.status,
+                ...(hasStateVersion ? { stateVersion: row.stateVersion } : { updatedAt: row.updatedAt })
+            },
+            data: {
+                ...(hasStateVersion && { stateVersion: { increment: 1 } }),
+                metadata: { ...row.metadata, workerDispatchId: dispatchId, workerDispatchClaimed: false }
+            }
+        });
+        if (!count) throw new Error('Analysis changed while preparing a continuation.');
+        await recordOutboxEvent(client, {
+            eventType: OUTBOX_EVENT_TYPES.ANALYSIS_CONTINUATION,
+            aggregateId: row.id,
+            dispatchId,
+            payload: thinContinuationBody,
+            traceContext: traceCtx
+        });
     };
+
+    if (typeof prisma.$transaction === 'function') {
+        await prisma.$transaction((tx) => persistContinuation(tx));
+    } else {
+        await persistContinuation(prisma);
+    }
 
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
     let result;
@@ -370,9 +424,11 @@ export const enqueueContinuation = async (payload, stage) => {
         result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
             url: `${baseUrl}/api/worker/process`,
             failureCallback: `${baseUrl}/api/worker/dlq`,
+            headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': dispatchId }),
             body: thinContinuationBody,
             retries: 3
         }), 15000));
+        await markOutboxEventPublishedByDispatch(dispatchId);
     } catch (error) {
         try {
             const queued = await prisma.analysis.findUnique({ where: { id: row.id } });
@@ -473,39 +529,59 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     const inputHash = analysis.metadata?.inputHash || crypto.createHash('sha256').update(analysis.inputText || '').digest('hex');
     const settingsHash = computeSettingsHash(settings, createRootId);
     const traceId = modelOverride?.traceId || analysis.metadata?.traceId || null;
-    const hasStateVersion = typeof analysis.stateVersion === 'number';
-    const { count } = await prisma.analysis.updateMany({
-        where: {
-            id: analysisId,
-            userId,
-            status: analysis.status,
-            ...(hasStateVersion ? { stateVersion: analysis.stateVersion } : { updatedAt: analysis.updatedAt })
-        },
-        data: {
-            status: 'PENDING',
-            ...(hasStateVersion && { stateVersion: { increment: 1 } }),
-            title: 'Resuming analysis…',
-            metadata: {
-                ...resumeMeta,
-                checkpointRetryUsed: false,
-                promptSettings: settings,
-                inputHash,
-                settingsHash,
-                workerDispatchId: dispatchId,
-                workerDispatchClaimed: false,
-                ...(traceId && { traceId })
-            }
-        }
-    });
-    if (!count) throw Object.assign(new Error('Analysis state changed. Refresh and try again.'), { statusCode: 409 });
-    await invalidateUserAnalysesCache(userId);
-
-    const payload = {
+    const traceCtx = getActiveTraceContext();
+    const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
+    const payload = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED, {
         analysisId,
         dispatchId,
         userId,
-        ...(traceId && { traceId })
+        ...(traceId && { traceId }),
+        ...(activeTraceparent && { traceparent: activeTraceparent })
+    });
+
+    const hasStateVersion = typeof analysis.stateVersion === 'number';
+    const persistResume = async (client) => {
+        const { count } = await client.analysis.updateMany({
+            where: {
+                id: analysisId,
+                userId,
+                status: analysis.status,
+                ...(hasStateVersion ? { stateVersion: analysis.stateVersion } : { updatedAt: analysis.updatedAt })
+            },
+            data: {
+                status: 'PENDING',
+                ...(hasStateVersion && { stateVersion: { increment: 1 } }),
+                title: 'Resuming analysis…',
+                metadata: {
+                    ...resumeMeta,
+                    checkpointRetryUsed: false,
+                    promptSettings: settings,
+                    inputHash,
+                    settingsHash,
+                    workerDispatchId: dispatchId,
+                    workerDispatchClaimed: false,
+                    ...(traceId && { traceId })
+                }
+            }
+        });
+        if (!count) throw Object.assign(new Error('Analysis state changed. Refresh and try again.'), { statusCode: 409 });
+        if (!useMockQueue) {
+            await recordOutboxEvent(client, {
+                eventType: OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED,
+                aggregateId: analysisId,
+                dispatchId,
+                payload,
+                traceContext: traceCtx
+            });
+        }
     };
+
+    if (typeof prisma.$transaction === 'function' && Boolean(prisma.outboxEvent?.create)) {
+        await prisma.$transaction((tx) => persistResume(tx));
+    } else {
+        await persistResume(prisma);
+    }
+    await invalidateUserAnalysesCache(userId);
 
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: Resuming analysis locally", analysisId });
@@ -529,11 +605,19 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
     try {
         const result = await qstashClient.publishJSON({
-            url: `${baseUrl}/api/worker/process`, failureCallback: `${baseUrl}/api/worker/dlq`, body: payload, retries: 3
+            url: `${baseUrl}/api/worker/process`,
+            failureCallback: `${baseUrl}/api/worker/dlq`,
+            headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': dispatchId }),
+            body: payload,
+            retries: 3
         });
+        await markOutboxEventPublishedByDispatch(dispatchId);
         log.info({ msg: "Resume job sent to QStash", jobId: result.messageId, analysisId, traceId });
     } catch (error) {
         log.error({ msg: "Failed to send resume job to QStash", error: error.message, analysisId });
+        if (process.env.OUTBOX_AUTHORITATIVE === 'true') {
+            return { id: analysisId, status: 'PENDING', queuedViaOutbox: true };
+        }
         const queued = await prisma.analysis.findUnique({ where: { id: analysisId } });
         if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === dispatchId) {
             const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
@@ -581,12 +665,36 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
         return { queued: true, inProcess: true };
     }
 
+    const traceCtx = getActiveTraceContext();
+    const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
+    const graphDispatchId = crypto.randomUUID();
+    const graphEnvelope = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.GRAPH_EXTRACT, {
+        analysisId,
+        projectId,
+        userId,
+        dispatchId: graphDispatchId,
+        ...(traceId && { traceId }),
+        ...(activeTraceparent && { traceparent: activeTraceparent })
+    });
+
+    if (prisma.outboxEvent?.create) {
+        await recordOutboxEvent(prisma, {
+            eventType: OUTBOX_EVENT_TYPES.GRAPH_EXTRACT,
+            aggregateId: analysisId,
+            dispatchId: graphDispatchId,
+            payload: graphEnvelope,
+            traceContext: traceCtx
+        });
+    }
+
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
     const result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
         url: `${baseUrl}/api/worker/extract-graph`,
-        body: { analysisId, projectId, userId, ...(traceId && { traceId }) },
+        headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': graphDispatchId }),
+        body: graphEnvelope,
         retries: 2
     }), 10000));
+    await markOutboxEventPublishedByDispatch(graphDispatchId);
     log.info({ msg: 'Graph extraction job sent to QStash', jobId: result.messageId, analysisId, projectId, traceId });
     return { queued: true, messageId: result.messageId };
 };

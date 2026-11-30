@@ -86,6 +86,9 @@ function serializeFrontendSpec(spec) {
     return `{\n${topLines.join('\n')}\n}`;
 }
 
+const eventsContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/events.js'), 'utf8')}`;
+const pdfContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/pdf.js'), 'utf8')}`;
+
 const TARGETS = [
     {
         file: path.join(ROOT, 'backend/src/formats/specs/ieee830.js'),
@@ -118,6 +121,18 @@ const TARGETS = [
     {
         file: path.join(ROOT, 'cli/src/lib/fallbackProviders.js'),
         content: providersModuleContent
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/events.js'),
+        content: eventsContractSource
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/pdf.js'),
+        content: pdfContractSource
+    },
+    {
+        file: path.join(ROOT, 'services/pdf-renderer/src/contracts/pdf.js'),
+        content: pdfContractSource
     }
 ];
 
