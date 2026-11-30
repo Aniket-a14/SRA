@@ -161,6 +161,9 @@ jobs:
       - name: Run Unit & Component Tests
         run: pnpm --filter frontend run test
 
+      - name: Run Production Build Check
+        run: pnpm --filter frontend run build
+
   verify-frontend-e2e:
     name: Gate - Frontend E2E
     needs: [changes]
@@ -450,26 +453,10 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v6
-        name: Setup pnpm cache
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
       - name: Install Vercel CLI
         run: npm install --global "vercel@${VERCEL_CLI_VERSION}"
 
-      - name: Pull, Build & Deploy Prebuilt sra-frontend to Vercel
+      - name: Deploy sra-frontend to Vercel
         id: deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -486,22 +473,16 @@ jobs:
             exit 1
           fi
 
-          VERCEL_ENV="preview"
           PROD_FLAG=""
           if [ "$IS_PROD" = "true" ]; then
-            VERCEL_ENV="production"
             PROD_FLAG="--prod"
           fi
 
-          vercel pull --yes --environment="$VERCEL_ENV" --token="$VERCEL_TOKEN"
-          vercel build $PROD_FLAG --token="$VERCEL_TOKEN"
-          DEPLOY_URL=$(vercel deploy --prebuilt $PROD_FLAG --yes \
+          DEPLOY_URL=$(vercel deploy --archive=tgz --yes $PROD_FLAG \
             --token="$VERCEL_TOKEN" \
             --meta "githubCommitSha=$COMMIT_SHA" \
             --meta "githubCommitRef=$COMMIT_REF" \
             --meta "githubRepo=$REPO" | tr -d '\r' | tail -n 1)
-
-          rm -rf .vercel
 
           if [[ ! "$DEPLOY_URL" =~ ^https:// ]]; then
             echo "::error::Unexpected Vercel deploy URL output: $DEPLOY_URL"
