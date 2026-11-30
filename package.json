@@ -19,7 +19,7 @@
         "contracts:check": "node scripts/sync-contracts.mjs --check"
     },
     "engines": {
-        "node": ">=24.0.0"
+        "node": ">=26.0.0"
     },
     "author": "SRA Team",
     "license": "ISC"

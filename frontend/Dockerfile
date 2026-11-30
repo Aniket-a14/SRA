@@ -1,5 +1,5 @@
 # Base Stage
-FROM node:24.22.1-alpine AS base
+FROM node:26.13.1-alpine AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN npm install -g pnpm@10.34.8
@@ -27,7 +27,7 @@ ENV NEXT_PRIVATE_STANDALONE=true
 RUN pnpm --filter frontend run build
 
 # Stage 3: Runner
-FROM node:24.22.1-alpine AS runner
+FROM node:26.13.1-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production

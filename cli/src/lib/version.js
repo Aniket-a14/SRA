@@ -18,7 +18,7 @@ export const MIN_NODE_VERSION = (String(pkg.engines?.node || '').match(/>=\s*(\d
 
 const parts = (v) => String(v).replace(/^v/, '').split('.').map((n) => Number(n) || 0);
 
-/** True when `version` (e.g. process.version) satisfies `minimum` (e.g. "22.12.0"). */
+/** True when `version` (e.g. process.version) satisfies `minimum` (e.g. "26.0.0"). */
 export function satisfiesMinimum(version, minimum = MIN_NODE_VERSION) {
     const a = parts(version);
     const b = parts(minimum);

@@ -427,12 +427,12 @@ Ensure no Pull Request merges without verifying that modified code complies with
                                 {
                                     label: "GitHub Actions",
                                     language: "yaml",
-                                    code: `name: Requirements Compliance Check\non: [pull_request]\n\njobs:\n  verify-traceability:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n      - run: npm install -g @sra-srs/sra-cli\n      - name: Verify Requirements Traceability\n        env:\n          SRA_API_KEY: \${{ secrets.SRA_API_KEY }}\n        run: |\n          sra check --deep\n          sra push`
+                                    code: `name: Requirements Compliance Check\non: [pull_request]\n\njobs:\n  verify-traceability:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 26\n      - run: npm install -g @sra-srs/sra-cli\n      - name: Verify Requirements Traceability\n        env:\n          SRA_API_KEY: \${{ secrets.SRA_API_KEY }}\n        run: |\n          sra check --deep\n          sra push`
                                 },
                                 {
                                     label: "GitLab CI",
                                     language: "yaml",
-                                    code: `stages:\n  - compliance\n\nrequirements_verification:\n  stage: compliance\n  image: node:20\n  script:\n    - npm install -g @sra-srs/sra-cli\n    - sra check --deep\n  only:\n    - merge_requests`
+                                    code: `stages:\n  - compliance\n\nrequirements_verification:\n  stage: compliance\n  image: node:26\n  script:\n    - npm install -g @sra-srs/sra-cli\n    - sra check --deep\n  only:\n    - merge_requests`
                                 }
                             ]
                         }

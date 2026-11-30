@@ -12,7 +12,7 @@ const dockerIgnore = readFileSync(
 
 describe('backend Docker image packaging', () => {
     test('runner stage copies backend workspace dependencies alongside the root pnpm store', () => {
-        const runnerStage = dockerfile.split(/^FROM /m).find(section => section.startsWith('node:24.22.1-alpine AS runner'));
+        const runnerStage = dockerfile.split(/^FROM /m).find(section => section.startsWith('node:26.13.1-alpine AS runner'));
         expect(runnerStage).toBeDefined();
         expect(runnerStage).toMatch(/^COPY --from=build --chown=nodejs:nodejs \/app\/node_modules \.\/node_modules$/m);
         expect(runnerStage).toMatch(/^COPY --from=build --chown=nodejs:nodejs \/app\/backend\/node_modules \.\/backend\/node_modules$/m);

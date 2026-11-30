@@ -1,5 +1,5 @@
 # Base Stage
-FROM node:24.22.1-alpine AS base
+FROM node:26.13.1-alpine AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN npm install -g pnpm@10.34.8
