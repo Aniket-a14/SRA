@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest"
 import { readSSEStream } from "./sse"
 import { extractErrorMessage } from "./api-response"
 import { resolveDefaultProviderSettings } from "./default-provider"
+import { fetchProjects, createProject } from "./projects-api"
 
 describe("Frontend cross-service contracts", () => {
     it("readSSEStream propagates application errors thrown by onEvent instead of swallowing them", async () => {
@@ -49,5 +50,24 @@ describe("Frontend cross-service contracts", () => {
             if (prev === undefined) delete process.env.NEXT_PUBLIC_BACKEND_URL
             else process.env.NEXT_PUBLIC_BACKEND_URL = prev
         }
+    })
+
+    it("projects-api delegates calls through custom authFetch with credentials included", async () => {
+        const authFetch = vi.fn()
+            .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ id: "p1", name: "Core" }] }), { status: 200 }))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: "p2", name: "Created" } }), { status: 201 }))
+
+        const list = await fetchProjects("tok-1", authFetch)
+        expect(list).toHaveLength(1)
+        expect(authFetch).toHaveBeenNthCalledWith(1, expect.stringContaining("/projects"), expect.objectContaining({
+            credentials: "include",
+        }))
+
+        const created = await createProject("tok-1", { name: "Created" }, authFetch)
+        expect(created.id).toBe("p2")
+        expect(authFetch).toHaveBeenNthCalledWith(2, expect.stringContaining("/projects"), expect.objectContaining({
+            method: "POST",
+            credentials: "include",
+        }))
     })
 })

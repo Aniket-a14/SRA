@@ -62,7 +62,7 @@ export default function ProjectDetailPage() {
             const updated = await updateProject(token!, project!.id, {
                 name: editName,
                 description: editDesc
-            });
+            }, authFetch);
             await mutate(current => current ? { ...current, ...updated } : updated, { revalidate: true });
             setIsEditing(false);
             toast.success("Project updated");
@@ -73,7 +73,7 @@ export default function ProjectDetailPage() {
 
     const handleDelete = async () => {
         try {
-            await deleteProject(token!, project!.id);
+            await deleteProject(token!, project!.id, authFetch);
             toast.success("Project deleted");
             router.push("/projects");
         } catch (e) {

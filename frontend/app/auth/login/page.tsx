@@ -15,6 +15,7 @@ export default function LoginPage() {
     const [email, setEmail] = useState("")
     const [password, setPassword] = useState("")
     const [isLoading, setIsLoading] = useState(false)
+    const [pendingDeletion, setPendingDeletion] = useState(false)
     const { login } = useAuth()
 
     useEffect(() => {
@@ -29,6 +30,7 @@ export default function LoginPage() {
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault()
         setIsLoading(true)
+        setPendingDeletion(false)
 
         try {
             const res = await fetch(authEndpoint("login"), {
@@ -43,6 +45,9 @@ export default function LoginPage() {
             const data = await res.json()
 
             if (!res.ok) {
+                if (res.status === 410) {
+                    setPendingDeletion(true)
+                }
                 throw new Error(extractErrorMessage(data, "Login failed"))
             }
 
@@ -115,6 +120,17 @@ export default function LoginPage() {
                             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                             Sign in
                         </Button>
+                        {pendingDeletion && (
+                            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
+                                Your account is scheduled for deletion.{" "}
+                                <Link
+                                    href={`/auth/restore${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+                                    className="font-medium underline underline-offset-4"
+                                >
+                                    Restore your account
+                                </Link>
+                            </div>
+                        )}
                     </form>
 
                     <div className="relative my-8">
@@ -158,6 +174,12 @@ export default function LoginPage() {
                     Don&apos;t have an account?{" "}
                     <Link href="/auth/signup" className="text-foreground hover:underline underline-offset-4 font-medium">
                         Sign up
+                    </Link>
+                </p>
+                <p className="text-center text-xs text-muted-foreground mt-2">
+                    Scheduled an account deletion?{" "}
+                    <Link href="/auth/restore" className="text-foreground hover:underline underline-offset-4 font-medium">
+                        Restore account
                     </Link>
                 </p>
             </div>

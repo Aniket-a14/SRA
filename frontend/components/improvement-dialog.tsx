@@ -10,6 +10,8 @@ import { AlertTriangle, Loader2, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
+import { extractErrorMessage } from "@/lib/api-response"
 
 interface ImprovementDialogProps {
     open: boolean
@@ -30,6 +32,7 @@ const SECTIONS = [
 export function ImprovementDialog({ open, onOpenChange, analysisId, version }: ImprovementDialogProps) {
     const router = useRouter()
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
     const [selectedSections, setSelectedSections] = useState<string[]>([])
     const [notes, setNotes] = useState("")
     const [isSubmitting, setIsSubmitting] = useState(false)
@@ -50,7 +53,7 @@ export function ImprovementDialog({ open, onOpenChange, analysisId, version }: I
 
         setIsSubmitting(true)
         try {
-            const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}/regenerate`, {
+            const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}/regenerate`, {
                 method: "POST",
                 credentials: "include",
                 headers: {
@@ -65,7 +68,7 @@ export function ImprovementDialog({ open, onOpenChange, analysisId, version }: I
 
             if (!response.ok) {
                 const err = await response.json()
-                throw new Error(err.message || err.error || "Failed to apply changes")
+                throw new Error(extractErrorMessage(err, "Failed to apply changes"))
             }
 
             const json = await response.json()

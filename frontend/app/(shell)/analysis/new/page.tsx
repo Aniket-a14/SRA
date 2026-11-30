@@ -19,6 +19,7 @@ import { buildModelOptions, type AiProviderEnum, type ModelOption } from "@/lib/
 import { listFormatSpecs } from "@/lib/formats"
 import { runValidation } from "@/lib/analysis-api"
 import { requestNotificationPermission } from "@/lib/notifications"
+import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 import { extractErrorMessage } from "@/lib/api-response"
 
@@ -82,6 +83,7 @@ function NewAnalysisContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const { token, user } = useAuth()
+    const authFetch = useAuthFetch()
     const projectId = searchParams.get("projectId")
     const initialTemplate = searchParams.get("template")
     const initialTitle = searchParams.get("title")
@@ -120,7 +122,7 @@ function NewAnalysisContent() {
     useEffect(() => {
         let active = true
         if (projectId && token) {
-            fetchProject(token, projectId).then(p => {
+            fetchProject(token, projectId, authFetch).then(p => {
                 if (!active) return
                 setContextProject({ id: projectId, name: p.name })
                 if (p.settings) {
@@ -135,12 +137,12 @@ function NewAnalysisContent() {
             })
         }
         return () => { active = false }
-    }, [projectId, token, initialFormat])
+    }, [projectId, token, authFetch, initialFormat])
 
     useEffect(() => {
         if (!token) return
         const request = new AbortController()
-        fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`, {
+        authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`, {
             headers: { Authorization: `Bearer ${token}` },
             signal: request.signal,
         })
@@ -163,7 +165,7 @@ function NewAnalysisContent() {
                 if (!request.signal.aborted) setKeysLoaded(true)
             })
         return () => request.abort()
-    }, [token, keyLoadAttempt])
+    }, [token, authFetch, keyLoadAttempt])
 
     // Models the user can actually generate with — driven entirely by their own keys.
     const modelOptions = useMemo(() => buildModelOptions(providerKeys), [providerKeys])
@@ -245,7 +247,7 @@ function NewAnalysisContent() {
         void requestNotificationPermission()
 
         try {
-            const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, {
+            const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, {
                 method: "POST",
                 credentials: "include",
                 headers: {
@@ -291,7 +293,7 @@ function NewAnalysisContent() {
                 // no second form re-asking for name + description.
                 toast.loading("Checking your brief for gaps...", { id: loadingToast })
                 try {
-                    const validation = await runValidation(data.id, token)
+                    const validation = await runValidation(data.id, token, authFetch)
                     // A check that cannot run comes back 200 with SERVICE_ERROR in the body,
                     // not as a thrown error. Reporting that as success sent the user to a
                     // review screen whose findings were missing with no reason given.

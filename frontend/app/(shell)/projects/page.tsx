@@ -65,7 +65,7 @@ export default function ProjectsPage() {
 
         const loadProjects = async () => {
             try {
-                const data = await fetchProjects(token!);
+                const data = await fetchProjects(token!, authFetch);
                 setProjects(data);
             } catch (e) {
                 toast.error(e instanceof Error ? e.message : "Failed to load projects");
@@ -80,12 +80,12 @@ export default function ProjectsPage() {
             Promise.resolve().then(() => setIsLoading(false));
             router.push("/");
         }
-    }, [token, isAuthLoading, router]);
+    }, [token, authFetch, isAuthLoading, router]);
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            const project = await createProject(token!, { name: newProjectName });
+            const project = await createProject(token!, { name: newProjectName }, authFetch);
             setProjects([project, ...projects]);
             setNewProjectName("");
             setIsCreating(false);

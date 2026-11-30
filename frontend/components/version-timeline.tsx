@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { formatAbsolute } from "@/lib/format-date"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
@@ -49,14 +50,18 @@ function formatModelLabel(modelName?: string): string {
 export function VersionTimeline({ rootId, currentId, className, hideHeader = false }: VersionTimelineProps) {
     const router = useRouter()
     const { token } = useAuth()
+    const authFetch = useAuthFetch()
     const [history, setHistory] = useState<Version[]>([])
     const [isLoading, setIsLoading] = useState(true)
 
     useEffect(() => {
         const fetchHistory = async () => {
-            if (!rootId) return
+            if (!rootId || !token) {
+                Promise.resolve().then(() => setIsLoading(false))
+                return
+            }
             try {
-                const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/history/${rootId}`, {
+                const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/history/${rootId}`, {
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -75,7 +80,7 @@ export function VersionTimeline({ rootId, currentId, className, hideHeader = fal
             }
         }
         fetchHistory()
-    }, [rootId, token])
+    }, [rootId, token, authFetch])
 
     if (isLoading) {
         return <div className="p-4 flex justify-center"><Loader2 className="h-4 w-4 animate-spin" /></div>

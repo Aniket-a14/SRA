@@ -2,9 +2,11 @@ import { Project, PromptSettings } from "@/types/project";
 import { handleResponse } from "@/lib/api-response";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL;
+type AuthFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-export async function fetchProjects(token: string): Promise<Project[]> {
-    const res = await fetch(`${BACKEND_URL}/projects`, {
+export async function fetchProjects(token: string, authFetch: AuthFetch = fetch): Promise<Project[]> {
+    const res = await authFetch(`${BACKEND_URL}/projects`, {
+        credentials: "include",
         headers: { Authorization: `Bearer ${token}` }
     });
     await handleResponse(res);
@@ -14,8 +16,9 @@ export async function fetchProjects(token: string): Promise<Project[]> {
     return Array.isArray(data) ? data : [];
 }
 
-export async function fetchProject(token: string, id: string): Promise<Project> {
-    const res = await fetch(`${BACKEND_URL}/projects/${id}`, {
+export async function fetchProject(token: string, id: string, authFetch: AuthFetch = fetch): Promise<Project> {
+    const res = await authFetch(`${BACKEND_URL}/projects/${id}`, {
+        credentials: "include",
         headers: { Authorization: `Bearer ${token}` }
     });
     await handleResponse(res);
@@ -23,8 +26,8 @@ export async function fetchProject(token: string, id: string): Promise<Project> 
     return json.data || json;
 }
 
-export async function createProject(token: string, data: { name: string; description?: string }): Promise<Project> {
-    const res = await fetch(`${BACKEND_URL}/projects`, {
+export async function createProject(token: string, data: { name: string; description?: string }, authFetch: AuthFetch = fetch): Promise<Project> {
+    const res = await authFetch(`${BACKEND_URL}/projects`, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -38,8 +41,8 @@ export async function createProject(token: string, data: { name: string; descrip
     return json.data || json;
 }
 
-export async function updateProject(token: string, id: string, data: { name?: string; description?: string; settings?: PromptSettings }): Promise<Project> {
-    const res = await fetch(`${BACKEND_URL}/projects/${id}`, {
+export async function updateProject(token: string, id: string, data: { name?: string; description?: string; settings?: PromptSettings }, authFetch: AuthFetch = fetch): Promise<Project> {
+    const res = await authFetch(`${BACKEND_URL}/projects/${id}`, {
         method: "PUT",
         credentials: "include",
         headers: {
@@ -53,8 +56,8 @@ export async function updateProject(token: string, id: string, data: { name?: st
     return json.data || json;
 }
 
-export async function deleteProject(token: string, id: string): Promise<void> {
-    const res = await fetch(`${BACKEND_URL}/projects/${id}`, {
+export async function deleteProject(token: string, id: string, authFetch: AuthFetch = fetch): Promise<void> {
+    const res = await authFetch(`${BACKEND_URL}/projects/${id}`, {
         method: "DELETE",
         credentials: "include",
         headers: {

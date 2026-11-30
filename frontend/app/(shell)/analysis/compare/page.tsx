@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
 import { VersionDiffViewer, type AnalysisDiff } from "@/components/version-diff-viewer"
 import { Button } from "@/components/ui/button"
 import { ArrowLeft } from "lucide-react"
@@ -40,6 +41,7 @@ function CompareContent() {
     const v1 = searchParams.get("v1")
     const v2 = searchParams.get("v2")
     const { token, isLoading: authLoading } = useAuth()
+    const authFetch = useAuthFetch()
 
     const [diff, setDiff] = useState<AnalysisDiff | null>(null)
     const [isLoading, setIsLoading] = useState(true)
@@ -49,7 +51,7 @@ function CompareContent() {
         const fetchDiff = async () => {
             if (!v1 || !v2 || !token) return
             try {
-                const response = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/diff/${v1}/${v2}`, {
+                const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/diff/${v1}/${v2}`, {
                     headers: {
                         Authorization: `Bearer ${token}`
                     }
@@ -88,7 +90,7 @@ function CompareContent() {
                 setIsLoading(false)
             });
         }
-    }, [v1, v2, token, authLoading, router])
+    }, [v1, v2, token, authFetch, authLoading, router])
 
     if (authLoading || isLoading) {
         return <CompareSkeleton />

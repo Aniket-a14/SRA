@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, Search, Zap, CheckCircle2, Database } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
+import { useAuthFetch } from "@/lib/hooks";
 
 interface RequirementContent {
     description?: string;
@@ -29,6 +30,7 @@ interface RecyclingPanelProps {
 
 export function RecyclingPanel({ onApply }: RecyclingPanelProps) {
     const { token } = useAuth();
+    const authFetch = useAuthFetch();
     const [query, setQuery] = useState("");
     const [results, setResults] = useState<RecyclingCandidate[]>([]);
     const [isSearching, setIsSearching] = useState(false);
@@ -39,7 +41,7 @@ export function RecyclingPanel({ onApply }: RecyclingPanelProps) {
 
         setIsSearching(true);
         try {
-            const res = await fetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/reuse/suggest`, {
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/reuse/suggest`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
