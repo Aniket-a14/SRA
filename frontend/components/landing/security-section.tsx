@@ -11,22 +11,22 @@ const securityFeatures = [
   },
   {
     icon: Shield,
-    title: "OAuth + JWT sessions",
-    description: "Sign in with Google or GitHub through a CSRF-protected, one-time exchange-code flow — no tokens ever land in a redirect URL.",
+    title: "Project RBAC & OAuth",
+    description: "Enforce OWNER, EDITOR, and VIEWER permissions across shared projects with hashed URL-fragment team invites, Google/GitHub OAuth, and non-disclosing 404 outsider isolation.",
   },
   {
     icon: Eye,
     title: "Distributed rate limiting",
-    description: "A Redis-backed sliding-window limiter protects auth and AI endpoints across every backend replica.",
+    description: "A Redis-backed sliding-window limiter protects auth, collaboration sync, and AI endpoints across every backend replica.",
   },
   {
     icon: FileCheck,
     title: "Full audit trail",
-    description: "Sensitive actions are recorded through dedicated audit-logging middleware for traceability.",
+    description: "Sensitive actions, invites, and role changes are recorded through dedicated audit-logging middleware for traceability.",
   },
 ];
 
-const certifications = ["JWT", "OAuth 2.0", "AES-256-GCM", "CSRF Protected", "Rate Limited"];
+const certifications = ["JWT", "OAuth 2.0", "Project RBAC", "AES-256-GCM", "CSRF Protected", "Rate Limited"];
 
 export function SecuritySection() {
   const [isVisible, setIsVisible] = useState(false);

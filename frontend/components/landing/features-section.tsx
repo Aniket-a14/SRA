@@ -33,6 +33,12 @@ const features = [
     description: "The sra CLI pulls your finalized spec, checks which functional requirements have real files backing them in your source tree, and pushes verification results back to the platform.",
     visual: "cli",
   },
+  {
+    number: "06",
+    title: "Real-Time Team Co-Editing",
+    description: "Invite teammates as Owners, Editors, or Viewers via secure fragment links and co-edit IEEE 830, ISO 29148, Volere, or Agile PRD specifications concurrently with Yjs CRDT conflict-free merge, live presence avatars, and session undo/redo.",
+    visual: "collab",
+  },
 ];
 
 function DeployVisual() {

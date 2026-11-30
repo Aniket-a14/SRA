@@ -12,6 +12,7 @@ const integrations = [
   { name: "GitHub", category: "OAuth" },
   { name: "PostgreSQL", category: "Database + pgvector" },
   { name: "Redis", category: "Rate Limiting + Pub/Sub" },
+  { name: "Yjs", category: "CRDT Real-Time Sync" },
   { name: "QStash", category: "Job Queue" },
 ];
 

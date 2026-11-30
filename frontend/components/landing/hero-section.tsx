@@ -109,8 +109,8 @@ export function HeroSection() {
             }`}
           >
             Turn raw stakeholder text into a complete requirements specification —
-            in IEEE 830, ISO 29148, Volere, or Agile PRD format — drafted, reviewed,
-            and refined by a provider-agnostic multi-agent AI pipeline, then verified against your real codebase.
+            in IEEE 830, ISO 29148, Volere, or Agile PRD format — drafted and
+            refined by a provider-agnostic multi-agent AI pipeline, co-edited with your team in real time, and verified against your real codebase.
           </p>
 
           {/* CTAs */}

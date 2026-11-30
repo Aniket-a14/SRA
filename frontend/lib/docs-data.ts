@@ -62,6 +62,7 @@ graph LR
 
 #### Key Enterprise Capabilities:
 - **Multi-Standard Synthesis**: Generates specifications formatted strictly according to IEEE 830-1998, ISO/IEC/IEEE 29148:2018, Volere, or Agile PRD.
+- **Real-Time Team Collaboration (v4.3)**: Co-edit any format concurrently with **Yjs CRDT** sync, active collaborator presence avatars, session undo/redo, and Project RBAC (\`OWNER\` / \`EDITOR\` / \`VIEWER\`).
 - **Bi-Directional Code Traceability**: The SRA CLI bridges cloud specifications and local Git repositories, verifying that requirements are implemented without link rot.
 - **Granular RAG & Knowledge Recycling**: Historical requirements are shredded into semantic vectors and indexed via Supabase \`pgvector\` to accelerate new projects.
 - **Zero-Trust BYOK Security**: User provider API keys are encrypted at rest with AES-256-GCM and never retained in server logs.`,
@@ -73,7 +74,7 @@ graph LR
 
 1. **Immutability & Recursive Version Trees**: Every modification or chat refinement branches a new analysis node (\`rootId\` and \`parentId\`). Prior versions are preserved forever for regulatory auditability.
 2. **Deterministic Quality Gates**: No specification is marked complete without undergoing a reflection loop scoring Clarity, Completeness, Conciseness, Consistency, Correctness, and Context (6Cs score ≥ 85/100).
-3. **Multi-Tenant Scoping**: All database reads, RAG context queries, and session management are isolated strictly by \`userId\` at the query layer.
+3. **RBAC & Multi-Tenant Scoping**: Private analyses stay isolated by \`userId\`, while shared projects enforce \`OWNER\`, \`EDITOR\`, and \`VIEWER\` roles via \`projectAccessWhere\` / \`analysisAccessWhere\` with non-disclosing \`404\` responses for outsiders.
 4. **Resilient Serverless Checkpointing**: Asynchronous jobs execute through Upstash QStash with self-checkpointing budgets (\`pipelineBudget.js\`), preventing serverless timeout drops.`
                     }
                 ]
@@ -298,13 +299,13 @@ Scenario: Successful multi-factor authentication
                 summary: "Download your completed specifications in Microsoft Word, Markdown, LaTeX, Typst, or Executive Print PDF.",
                 content: `### Production Document Compilation
 
-SRA includes an enterprise-grade document compilation engine that transforms the in-memory specification JSON into polished, publication-ready files:
+SRA includes an enterprise-grade document compilation engine that locks exports to each analysis's native specification standard (and automatically flushes pending live Yjs edits first):
 
-1. **Microsoft Word (.docx)**: Generated via \`docx\` library with custom IEEE typography, executive headers, callout boxes, and formatted requirement tables.
-2. **GitHub-Flavored Markdown (.md)**: Clean Markdown with embedded Mermaid diagrams, badges, and code blocks.
-3. **LaTeX (.tex) & Overleaf Integration**: Formal academic/engineering LaTeX documents with \`hyperref\`, \`booktabs\`, and one-click export to Overleaf Cloud.
-4. **Typst (.typ)**: Modern, blazing-fast typesetting for technical specifications.
-5. **Executive Print PDF**: High-resolution print styling with automatic page-break management and cover page rendering.`,
+1. **Compiled Publication PDF (.pdf)**: Renders standard-specific LaTeX through the standalone **Tectonic** \`sra-pdf-renderer\` service for crisp academic/enterprise typography across IEEE 830, ISO 29148, Volere, and Agile PRD.
+2. **Microsoft Word (.docx)**: Generated via \`docx\` library with structured headings, executive cover sheets, callout boxes, and formatted requirement tables.
+3. **GitHub-Flavored Markdown (.md)**: Clean Markdown with embedded Mermaid diagrams, badges, and code blocks.
+4. **LaTeX (.tex) & Overleaf Integration**: Formal \`hyperref\` + \`booktabs\` LaTeX sources with one-click export to Overleaf Cloud.
+5. **Typst (.typ) & Complete Bundle (.zip)**: Fast Rust-based Typst output plus full multi-asset bundles packaging all document formats and vector diagrams.`,
                 subsections: []
             }
         ]
@@ -534,12 +535,21 @@ data: {"status":"COMPLETED","analysisId":"dc71920c-14e2-4bf0-ab7c-211818f3206a"}
 \`\`\`json
 {
   "status": "healthy",
-  "timestamp": "2026-08-30T12:00:00.000Z",
+  "timestamp": "2026-11-30T12:00:00.000Z",
   "database": { "status": "connected", "latencyMs": 4 },
   "redis": { "status": "connected" },
   "embeddings": { "configured": true }
 }
 \`\`\``
+                    },
+                    {
+                        id: "collab-and-sharing",
+                        title: "4. Collaborative Editing & Invites — /api/collab/:id/* & /api/projects/:id/*",
+                        content: `Real-time CRDT document synchronization and role-based team invites:
+- \`GET /api/collab/:id/state\`: Hydrate current Yjs state snapshot, \`docEpoch\`, \`contentRevision\`, active peers, and caller role.
+- \`POST /api/collab/:id/sync\`: Transactional binary Yjs update merge (\`SELECT ... FOR UPDATE\`) with idempotent \`clientRequestId\` and \`EPOCH_MISMATCH\` / \`ANALYSIS_FINALIZED\` \`409\` protection.
+- \`GET /api/collab/:id/stream\` & \`POST /api/collab/:id/presence\`: Authenticated SSE revision/presence/revocation stream and per-tab presence heartbeats.
+- \`POST /api/projects/:id/invites\` & \`POST /api/projects/invites/accept\`: Owner-only invite issuance returning URL-fragment (\`#token\`) links backed by SHA-256 token hashes.`
                     }
                 ]
             }
@@ -563,8 +573,8 @@ data: {"status":"COMPLETED","analysisId":"dc71920c-14e2-4bf0-ab7c-211818f3206a"}
 SRA enforces defense-in-depth across all system layers:
 
 1. **Field-Level Encryption**: All customer provider API keys are encrypted with AES-256-GCM using unique initialization vectors. The master encryption key is managed via environment variables and never checked into source control.
-2. **Multi-Tenant Row-Level Isolation**: Every Prisma query enforces \`where: { id, userId }\`. A request referencing another tenant's ID receives a 404 response without leaking resource existence.
-3. **RAG Corpus Tenant Scoping**: Vector similarity searches explicitly filter by \`userId\`. No customer's requirement chunks or project titles can ever appear in another organization's RAG context.
+2. **Project RBAC & Non-Disclosing Isolation**: Private analyses enforce owner-only \`userId\` checks, while project-backed specifications enforce hierarchical \`OWNER\`, \`EDITOR\`, and \`VIEWER\` access (\`assertProjectAccess\` / \`assertAnalysisAccess\`). Outsiders receive \`404\`, low-privilege write attempts receive \`403 FORBIDDEN\`, and team invites store only SHA-256 hashes of URL-fragment tokens.
+3. **RAG Corpus Tenant Scoping**: Vector similarity searches scope private chunks to \`userId\` and project chunks exclusively to verified collaborators of that \`projectId\`.
 4. **Anti-Prompt Injection Sanitization**: All user inputs entering system prompts pass through choke-point sanitizers (\`constructMasterPrompt\`) in \`utils/promptSanitizer.js\`.`,
                 subsections: [
                     {
