@@ -52,6 +52,15 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
  */
 let inFlightRefresh: Promise<RefreshResult> | null = null
 
+function resolvePostAuthDestination(): string {
+    if (typeof window === "undefined") return "/projects"
+    const next = new URLSearchParams(window.location.search).get("next")
+    if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
+        return next
+    }
+    return "/projects"
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [token, setToken] = useState<string | null>(null)
     const [user, setUser] = useState<User | null>(null)
@@ -292,14 +301,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setToken(newToken)
         setUser(newUser)
         broadcastTokenRefreshed(newToken)
-        router.push("/projects")
+        router.push(resolvePostAuthDestination())
     }, [router])
 
     const authenticateWithToken = React.useCallback(async (newToken: string) => {
         sessionGenRef.current += 1
         setToken(newToken)
         await fetchUser(newToken)
-        router.push("/projects")
+        router.push(resolvePostAuthDestination())
     }, [fetchUser, router])
 
     const value = React.useMemo(() => ({

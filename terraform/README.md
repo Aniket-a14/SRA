@@ -53,10 +53,11 @@ Edit `terraform.tfvars` with your actual values:
 
 ```bash
 cd terraform
-terraform init
+cp -n backend-remote.hcl.example backend-remote.hcl
+terraform init -backend-config=backend-remote.hcl
 ```
 
-This downloads the Vercel provider and sets up the backend.
+This downloads the Vercel provider and connects to the encrypted remote state backend (see `backend-remote.hcl.example`). For offline syntax checks only, pass `-backend=false`.
 
 ### Plan Changes
 
@@ -238,6 +239,21 @@ terraform import vercel_project.sra_frontend <project-id>
 2. Update `terraform.tfvars` or environment variable
 3. Test with `terraform plan`
 4. Document rotation in `OPERATIONS.md`
+
+### 2. Initialize Encrypted Remote State
+
+Copy `backend-remote.hcl.example` (never commit secrets or real buckets if private) and initialize remote locking:
+
+```bash
+cp backend-remote.hcl.example backend-remote.hcl
+terraform init -backend-config=backend-remote.hcl
+```
+
+If migrating from an older local `terraform.tfstate`:
+
+```bash
+terraform init -migrate-state -backend-config=backend-remote.hcl
+```
 
 ### State Backup
 

@@ -20,20 +20,34 @@ export const getCSP = (isDev = false) => {
     return {
         directives: {
             defaultSrc: ["'self'"],
-            scriptSrc: [
-                "'self'",
-                "'unsafe-inline'",
-                "https://cdnjs.cloudflare.com",
-                "https://vercel.live",
-                "https://cdn.jsdelivr.net"
-            ],
-            styleSrc: [
-                "'self'",
-                "'unsafe-inline'",
-                "https://fonts.googleapis.com",
-                "https://cdnjs.cloudflare.com",
-                "https://cdn.jsdelivr.net"
-            ],
+            scriptSrc: isDev
+                ? [
+                    "'self'",
+                    "'unsafe-inline'",
+                    "https://cdnjs.cloudflare.com",
+                    "https://vercel.live",
+                    "https://cdn.jsdelivr.net"
+                ]
+                : [
+                    "'self'",
+                    "https://cdnjs.cloudflare.com",
+                    "https://vercel.live",
+                    "https://cdn.jsdelivr.net"
+                ],
+            styleSrc: isDev
+                ? [
+                    "'self'",
+                    "'unsafe-inline'",
+                    "https://fonts.googleapis.com",
+                    "https://cdnjs.cloudflare.com",
+                    "https://cdn.jsdelivr.net"
+                ]
+                : [
+                    "'self'",
+                    "https://fonts.googleapis.com",
+                    "https://cdnjs.cloudflare.com",
+                    "https://cdn.jsdelivr.net"
+                ],
             fontSrc: ["'self'", "https://fonts.gstatic.com"],
             imgSrc: [
                 "'self'",

@@ -24,10 +24,13 @@ export const getState = async (req, res, next) => {
 
 export const getDelta = async (req, res, next) => {
     try {
-        const { docEpoch, stateVectorBase64 } = req.query;
+        const { docEpoch, stateVectorBase64, stateVector } = req.query;
+        const encodedVector = typeof stateVectorBase64 === 'string'
+            ? stateVectorBase64
+            : (typeof stateVector === 'string' ? stateVector : undefined);
         const delta = await getCollabDelta(req.user.userId, req.params.id, {
             docEpoch: typeof docEpoch === 'string' ? docEpoch : undefined,
-            stateVectorBase64: typeof stateVectorBase64 === 'string' ? stateVectorBase64 : undefined
+            stateVectorBase64: encodedVector
         });
         return successResponse(res, delta);
     } catch (error) {
@@ -139,7 +142,7 @@ export const streamRoom = async (req, res, next) => {
     const rotateMs = COLLAB_LIMITS.STREAM_ROTATE_MIN_MS +
         Math.floor(Math.random() * (COLLAB_LIMITS.STREAM_ROTATE_MAX_MS - COLLAB_LIMITS.STREAM_ROTATE_MIN_MS));
     rotationTimer = setTimeout(async () => {
-        await sse.writeEvent({ type: 'rotate' }).catch(() => {});
+        await sse.writeEvent({ type: 'stream_rotate' }).catch(() => {});
         cleanup();
     }, rotateMs);
     if (rotationTimer.unref) rotationTimer.unref();

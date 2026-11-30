@@ -42,6 +42,13 @@ export function yDocToResultJson<T extends Record<string, unknown> = Record<stri
     baseResultJson?: T,
     explicitFormatId?: string | null,
 ): T;
+export function applyChangedResultSectionsToYDoc(
+    doc: Y.Doc,
+    baselineJson?: Record<string, unknown>,
+    updatedJson?: Record<string, unknown>,
+    explicitFormatId?: string | null,
+    origin?: unknown,
+): boolean;
 export function addCollectionRecord(
     doc: Y.Doc,
     collectionMap: Y.Map<unknown>,

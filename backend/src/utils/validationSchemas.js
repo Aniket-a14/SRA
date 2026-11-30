@@ -421,6 +421,9 @@ export const collabPresenceSchema = z.object({
         tabId: z.string().min(4).max(64).regex(/^[a-zA-Z0-9_-]+$/),
         activeSectionId: z.string().max(64).regex(/^[a-zA-Z0-9._-]*$/).nullable().optional(),
         editingLabel: z.string().max(80).nullable().optional(),
+        fieldPath: z.string().max(160).regex(/^[a-zA-Z0-9._:-]*$/).nullable().optional(),
+        selectionStartRelBase64: z.string().max(1024).nullable().optional(),
+        selectionEndRelBase64: z.string().max(1024).nullable().optional(),
         status: z.enum(['viewing', 'editing', 'away']).optional()
     })
 });

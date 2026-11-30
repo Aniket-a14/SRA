@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { DEFAULT_FORMAT_ID, getFormatSpec, resolveFormatId } from './formats.js';
 
-export const COLLAB_CONTRACT_VERSION = 1;
+export const COLLAB_CONTRACT_VERSION = 2;
 
 export const PROJECT_ROLES = Object.freeze(['OWNER', 'EDITOR', 'VIEWER']);
 
@@ -428,7 +428,7 @@ function hydrateDiagramsSection(srsMap, sectionId, sectionVal, topAppendices) {
         hydrateStructuredRows(modelsMap, 'additionalDiagrams', rawModels.additionalDiagrams, STRUCTURED_SCHEMAS.additionalDiagrams, 'diag');
     }
     if (rawModels.dataFlowDiagram !== undefined) {
-        modelsMap.set('dataFlowDiagramJson', JSON.stringify(rawModels.dataFlowDiagram));
+        modelsMap.set('dataFlowDiagramJson', new Y.Text(JSON.stringify(rawModels.dataFlowDiagram)));
     }
 
     const tbd = topAppendices?.tbdList || sectionVal?.tbdList;
@@ -467,7 +467,8 @@ function decodeDiagramsSection(diagRoot, fallbackRaw) {
         if (modelsMap.get('additionalDiagrams') instanceof Y.Map) {
             modelsOut.additionalDiagrams = decodeStructuredRows(modelsMap.get('additionalDiagrams'), STRUCTURED_SCHEMAS.additionalDiagrams);
         }
-        const dfdRaw = modelsMap.get('dataFlowDiagramJson');
+        const dfdVal = modelsMap.get('dataFlowDiagramJson');
+        const dfdRaw = dfdVal instanceof Y.Text ? dfdVal.toString() : dfdVal;
         if (typeof dfdRaw === 'string' && dfdRaw) {
             try { modelsOut.dataFlowDiagram = JSON.parse(dfdRaw); } catch { /* ignore */ }
         }
@@ -630,6 +631,137 @@ export function yDocToResultJson(doc, baseResultJson = {}, explicitFormatId = nu
         out.revisionHistory = decodeStructuredRows(srs.get('revisionHistory'), STRUCTURED_SCHEMAS.revisionHistory);
     }
     return out;
+}
+
+function replaceCollectionFromArray(doc, parentMap, key, itemType, items, origin) {
+    let map = parentMap.get(key);
+    if (!(map instanceof Y.Map)) {
+        map = new Y.Map();
+        parentMap.set(key, map);
+    }
+    for (const entry of sortCollectionEntries(map)) {
+        entry.record.set('deleted', true);
+    }
+    for (const item of Array.isArray(items) ? items : []) {
+        addCollectionRecord(doc, map, itemType, itemType === 'string' ? { text: coercePlainString(item) } : item, origin);
+    }
+}
+
+/**
+ * Re-apply ONLY the sections that differ between `baselineJson` and `updatedJson`
+ * onto an active `doc`, preserving untouched sections during cross-epoch recovery.
+ */
+export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updatedJson = {}, explicitFormatId = null, origin = LOCAL_ORIGIN) {
+    const base = baselineJson && typeof baselineJson === 'object' ? baselineJson : {};
+    const next = updatedJson && typeof updatedJson === 'object' ? updatedJson : {};
+    const formatId = explicitFormatId || resolveFormatId(next) || resolveFormatId(base) || DEFAULT_FORMAT_ID;
+    const spec = getFormatSpec(formatId);
+    let touched = false;
+
+    doc.transact(() => {
+        const meta = doc.getMap('meta');
+        const srs = doc.getMap('srs');
+        if (coercePlainString(base.projectTitle) !== coercePlainString(next.projectTitle)) {
+            const titleText = ensureYText(meta, 'projectTitle', '');
+            if (applyTextDiffToYText(doc, titleText, coercePlainString(next.projectTitle), origin)) touched = true;
+        }
+
+        for (const section of spec.sections) {
+            const prevVal = base[section.id];
+            const nextVal = next[section.id];
+            if (JSON.stringify(prevVal ?? null) === JSON.stringify(nextVal ?? null)) continue;
+
+            touched = true;
+            switch (section.kind) {
+                case 'prose': {
+                    const text = ensureYText(srs, section.id, '');
+                    applyTextDiffToYText(doc, text, coercePlainString(nextVal), origin);
+                    break;
+                }
+                case 'list':
+                    replaceCollectionFromArray(doc, srs, section.id, 'string', nextVal, origin);
+                    break;
+                case 'group': {
+                    const grpMap = srs.get(section.id) instanceof Y.Map ? srs.get(section.id) : new Y.Map();
+                    if (!(srs.get(section.id) instanceof Y.Map)) srs.set(section.id, grpMap);
+                    const prevObj = prevVal && typeof prevVal === 'object' ? prevVal : {};
+                    const nextObj = nextVal && typeof nextVal === 'object' ? nextVal : {};
+                    for (const field of section.fields || []) {
+                        if (JSON.stringify(prevObj[field.id] ?? null) === JSON.stringify(nextObj[field.id] ?? null)) continue;
+                        if (field.kind === 'prose') {
+                            applyTextDiffToYText(doc, ensureYText(grpMap, field.id, ''), coercePlainString(nextObj[field.id]), origin);
+                        } else if (field.kind === 'list') {
+                            replaceCollectionFromArray(doc, grpMap, field.id, 'string', nextObj[field.id], origin);
+                        } else if (field.kind === 'shell-list') {
+                            replaceCollectionFromArray(doc, grpMap, field.id, 'requirement', nextObj[field.id], origin);
+                        } else if (field.kind === 'user-classes') {
+                            replaceCollectionFromArray(doc, grpMap, field.id, 'user-classes', nextObj[field.id], origin);
+                        }
+                    }
+                    break;
+                }
+                case 'feature-list':
+                    replaceCollectionFromArray(doc, srs, section.id, 'feature', nextVal, origin);
+                    break;
+                case 'requirement-group':
+                    replaceCollectionFromArray(doc, srs, section.id, 'requirement', nextVal, origin);
+                    break;
+                case 'user-classes':
+                case 'stakeholders':
+                case 'personas':
+                case 'user-stories':
+                case 'issues':
+                case 'glossary':
+                    replaceCollectionFromArray(doc, srs, section.id, section.kind, nextVal, origin);
+                    break;
+                case 'diagrams': {
+                    let diagRoot = srs.get(section.id);
+                    if (!(diagRoot instanceof Y.Map)) {
+                        diagRoot = new Y.Map();
+                        srs.set(section.id, diagRoot);
+                    }
+                    let modelsMap = diagRoot.get('analysisModels');
+                    if (!(modelsMap instanceof Y.Map)) {
+                        modelsMap = new Y.Map();
+                        diagRoot.set('analysisModels', modelsMap);
+                    }
+                    const nextModels = (nextVal && typeof nextVal === 'object' && nextVal.analysisModels) || {};
+                    for (const slot of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
+                        const raw = nextModels[slot];
+                        if (!raw) continue;
+                        let slotMap = modelsMap.get(slot);
+                        if (!(slotMap instanceof Y.Map)) {
+                            slotMap = new Y.Map();
+                            modelsMap.set(slot, slotMap);
+                        }
+                        if (typeof raw === 'string') {
+                            slotMap.set('shape', 'string');
+                            applyTextDiffToYText(doc, ensureYText(slotMap, 'code', ''), raw, origin);
+                        } else if (typeof raw === 'object') {
+                            slotMap.set('shape', 'object');
+                            applyTextDiffToYText(doc, ensureYText(slotMap, 'code', ''), coercePlainString(raw.code), origin);
+                            applyTextDiffToYText(doc, ensureYText(slotMap, 'caption', ''), coercePlainString(raw.caption), origin);
+                        }
+                    }
+                    if (Array.isArray(nextModels.additionalDiagrams)) {
+                        replaceCollectionFromArray(doc, modelsMap, 'additionalDiagrams', 'additionalDiagrams', nextModels.additionalDiagrams, origin);
+                    }
+                    if (nextModels.dataFlowDiagram !== undefined) {
+                        const dfdStr = JSON.stringify(nextModels.dataFlowDiagram);
+                        const existingDfd = modelsMap.get('dataFlowDiagramJson');
+                        if (existingDfd instanceof Y.Text) {
+                            applyTextDiffToYText(doc, existingDfd, dfdStr, origin);
+                        } else {
+                            modelsMap.set('dataFlowDiagramJson', new Y.Text(dfdStr));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }, origin);
+
+    return touched;
 }
 
 export function addCollectionRecord(doc, collectionMap, itemType, initialFields = {}, origin = LOCAL_ORIGIN) {

@@ -4,8 +4,9 @@ import React, { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { applyTextDiffToYText } from "@/lib/contracts/collab";
-import { COLLAB_LOCAL_ORIGIN } from "@/lib/collab/use-collab-document";
+import { applyTextDiffToYText, base64ToUint8, uint8ToBase64 } from "@/lib/contracts/collab";
+import { COLLAB_LOCAL_ORIGIN, type CollabCursorSelection } from "@/lib/collab/use-collab-document";
+import type { CollabPeer } from "@/lib/collab/collab-api";
 
 interface BaseCollabFieldProps {
     yText?: Y.Text | null;
@@ -14,6 +15,9 @@ interface BaseCollabFieldProps {
     disabled?: boolean;
     placeholder?: string;
     className?: string;
+    fieldPath?: string;
+    remotePeers?: CollabPeer[];
+    onCursorChange?: (cursor: CollabCursorSelection | null) => void;
     onFocus?: () => void;
     onBlur?: () => void;
     "aria-label"?: string;
@@ -27,6 +31,9 @@ function CollabField({
     disabled,
     placeholder,
     className,
+    fieldPath,
+    remotePeers,
+    onCursorChange,
     onFocus,
     onBlur,
     rows = 3,
@@ -91,8 +98,17 @@ function CollabField({
         const start = el.selectionStart ?? 0;
         const end = el.selectionEnd ?? start;
         const len = yText.length;
-        relStartRef.current = Y.createRelativePositionFromTypeIndex(yText, Math.max(0, Math.min(start, len)));
-        relEndRef.current = Y.createRelativePositionFromTypeIndex(yText, Math.max(0, Math.min(end, len)));
+        const relStart = Y.createRelativePositionFromTypeIndex(yText, Math.max(0, Math.min(start, len)));
+        const relEnd = Y.createRelativePositionFromTypeIndex(yText, Math.max(0, Math.min(end, len)));
+        relStartRef.current = relStart;
+        relEndRef.current = relEnd;
+        if (fieldPath && onCursorChange) {
+            onCursorChange({
+                fieldPath,
+                selectionStartRelBase64: uint8ToBase64(Y.encodeRelativePosition(relStart)),
+                selectionEndRelBase64: uint8ToBase64(Y.encodeRelativePosition(relEnd)),
+            });
+        }
     };
 
     const commitText = (next: string) => {
@@ -135,10 +151,48 @@ function CollabField({
         onBlur,
     };
 
-    if (as === "input") {
-        return <Input ref={inputRef} {...sharedEvents} />;
+    const activeFieldPeers = (fieldPath && remotePeers)
+        ? remotePeers.filter((p) => p.fieldPath === fieldPath && p.status === "editing")
+        : [];
+
+    const renderFieldElement = () =>
+        as === "input"
+            ? <Input ref={inputRef} {...sharedEvents} />
+            : <Textarea ref={textareaRef} rows={rows} {...sharedEvents} />;
+
+    if (activeFieldPeers.length === 0) {
+        return renderFieldElement();
     }
-    return <Textarea ref={textareaRef} rows={rows} {...sharedEvents} />;
+
+    return (
+        <div className="relative space-y-1">
+            <div className="flex flex-wrap items-center gap-1 justify-end">
+                {activeFieldPeers.map((peer) => {
+                    let caretHint = "";
+                    if (peer.selectionStartRelBase64 && yText?.doc) {
+                        try {
+                            const rel = Y.decodeRelativePosition(base64ToUint8(peer.selectionStartRelBase64));
+                            const abs = Y.createAbsolutePositionFromRelativePosition(rel, yText.doc);
+                            if (abs) caretHint = ` :${abs.index + 1}`;
+                        } catch {
+                            // Ignore malformed remote cursor encoding
+                        }
+                    }
+                    return (
+                        <span
+                            key={`${peer.userId}:${peer.tabId}`}
+                            style={{ borderColor: peer.color, color: peer.color }}
+                            className="inline-flex items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium"
+                        >
+                            <span style={{ backgroundColor: peer.color }} className="h-1.5 w-1.5 rounded-full animate-pulse" />
+                            {peer.name}{caretHint}
+                        </span>
+                    );
+                })}
+            </div>
+            {renderFieldElement()}
+        </div>
+    );
 }
 
 export function CollabInput(props: BaseCollabFieldProps) {

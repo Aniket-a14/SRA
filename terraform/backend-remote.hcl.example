@@ -1,0 +1,13 @@
+# Example S3 / Cloudflare R2 remote backend configuration for CI or shared operators.
+# Initialize with: terraform init -backend-config=backend-remote.hcl
+
+bucket         = "sra-terraform-state"
+key            = "vercel/terraform.tfstate"
+region         = "auto"
+encrypt        = true
+# Optional S3-compatible endpoint (e.g. Cloudflare R2):
+# endpoint                    = "https://<account-id>.r2.cloudflarestorage.com"
+# skip_credentials_validation = true
+# skip_metadata_api_check     = true
+# skip_region_validation      = true
+# use_lockfile                = true

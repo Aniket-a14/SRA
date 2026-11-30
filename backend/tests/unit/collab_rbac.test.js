@@ -39,6 +39,10 @@ const mockPrisma = {
         create: jest.fn(),
         update: jest.fn()
     },
+    collabSyncReceipt: {
+        findUnique: jest.fn(),
+        create: jest.fn()
+    },
     user: { findUnique: jest.fn() },
     auditLog: { create: jest.fn() },
     $queryRaw: jest.fn(),
@@ -72,7 +76,7 @@ const {
     updateProjectMemberRole,
     removeProjectMember
 } = await import('../../src/services/projectMemberService.js');
-const { applyCollabSync } = await import('../../src/services/collabService.js');
+const { applyCollabSync, getCollabDelta, updateTabPresence } = await import('../../src/services/collabService.js');
 const { updateAnalysis, finalizeAnalysis } = await import('../../src/controllers/analysisController.js');
 
 const makeRes = () => {
@@ -299,10 +303,78 @@ describe('v4.5 Collaborative RBAC, Invites, and Yjs Sync', () => {
                 expect.stringContaining('"contentRevision":3')
             );
         });
+
+        it('returns duplicate receipt on replayed older clientRequestId without advancing contentRevision', async () => {
+            const { bytes } = makeSyncedDocBytes();
+            mockPrisma.$queryRaw.mockResolvedValueOnce([{
+                id: 'a-1',
+                userId: 'owner-1',
+                projectId: 'p-1',
+                status: 'COMPLETED',
+                isFinalized: false,
+                resultJson: { formatId: 'ieee830', projectTitle: 'Collaborative Title', systemFeatures: [] }
+            }]);
+            mockPrisma.analysis.findUnique.mockResolvedValueOnce({
+                id: 'a-1', userId: 'owner-1', projectId: 'p-1',
+                project: { id: 'p-1', userId: 'owner-1', members: [{ id: 'pm', role: 'EDITOR' }] }
+            });
+            mockPrisma.analysisCollabDoc.findUnique.mockResolvedValueOnce({
+                id: 'cd-1',
+                docEpoch: epochId,
+                contentRevision: 5,
+                lastSyncedReqId: 'req-newer',
+                yjsState: bytes
+            });
+            mockPrisma.collabSyncReceipt.findUnique.mockResolvedValueOnce({
+                docEpoch: epochId,
+                contentRevision: 3
+            });
+
+            const res = await applyCollabSync('editor-1', 'a-1', {
+                docEpoch: epochId,
+                clientRequestId: 'req-older-retry',
+                updateBase64: uint8ToBase64(new Uint8Array([0, 0]))
+            });
+
+            expect(res.duplicate).toBe(true);
+            expect(res.contentRevision).toBe(3);
+            expect(mockPrisma.analysisCollabDoc.update).not.toHaveBeenCalled();
+            expect(mockPublish).not.toHaveBeenCalled();
+        });
+
+        it('returns updateBase64 from getCollabDelta and filters VIEWER cursor fields in updateTabPresence', async () => {
+            const { doc, bytes } = makeSyncedDocBytes();
+            mockPrisma.analysis.findUnique.mockResolvedValue({
+                id: 'a-1', userId: 'owner-1', projectId: 'p-1', status: 'COMPLETED', isFinalized: false,
+                project: { id: 'p-1', userId: 'owner-1', members: [{ id: 'pm', role: 'VIEWER' }] }
+            });
+            mockPrisma.analysisCollabDoc.findUnique.mockResolvedValueOnce({
+                id: 'cd-1', docEpoch: epochId, contentRevision: 2, yjsState: bytes
+            });
+
+            const delta = await getCollabDelta('viewer-1', 'a-1', {
+                stateVectorBase64: uint8ToBase64(Y.encodeStateVector(doc))
+            });
+            expect(typeof delta.updateBase64).toBe('string');
+
+            mockPrisma.user.findUnique.mockResolvedValueOnce({ id: 'viewer-1', name: 'Read Only' });
+            await updateTabPresence('viewer-1', 'a-1', {
+                tabId: 'tab-1',
+                activeSectionId: 'intro',
+                fieldPath: 'srs:intro',
+                status: 'editing'
+            });
+            expect(mockRedisSet).toHaveBeenCalledWith(
+                'collab:presence:a-1:viewer-1:tab-1',
+                expect.stringContaining('"fieldPath":null'),
+                'EX',
+                COLLAB_LIMITS.PRESENCE_TTL_SEC
+            );
+        });
     });
 
     describe('controller RBAC & revision fencing on update/finalize', () => {
-        it('forbids EDITOR from finalizing and returns 409 REVISION_CONFLICT on stale expectedContentRevision', async () => {
+        it('forbids EDITOR from finalizing and returns 409 REVISION_CONFLICT on stale expectedContentRevision inside TX', async () => {
             const next = jest.fn();
             mockPrisma.analysis.findUnique.mockResolvedValueOnce({
                 id: 'a-1', userId: 'owner-1', projectId: 'p-1', isFinalized: false,
@@ -322,6 +394,7 @@ describe('v4.5 Collaborative RBAC, Invites, and Yjs Sync', () => {
                 resultJson: {},
                 project: { id: 'p-1', userId: 'owner-1', members: [] }
             });
+            mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: 'a-1', isFinalized: false }]);
             mockPrisma.analysisCollabDoc.findUnique.mockResolvedValueOnce({ contentRevision: 5 });
 
             await updateAnalysis({
@@ -330,6 +403,38 @@ describe('v4.5 Collaborative RBAC, Invites, and Yjs Sync', () => {
                 body: { inPlace: true, expectedContentRevision: 3, projectTitle: 'Stale' }
             }, makeRes(), next);
             expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 409, code: 'REVISION_CONFLICT' });
+        });
+
+        it('preserves docEpoch and skips epoch_reset on metadata-only in-place updates (CLI sra push)', async () => {
+            mockPrisma.analysis.findUnique.mockResolvedValueOnce({
+                id: 'a-1',
+                userId: 'owner-1',
+                projectId: 'p-1',
+                version: 1,
+                isFinalized: false,
+                metadata: {},
+                resultJson: { formatId: 'ieee830', projectTitle: 'Live Spec' },
+                project: { id: 'p-1', userId: 'owner-1', members: [] }
+            });
+            mockPrisma.analysis.update.mockResolvedValueOnce({
+                id: 'a-1',
+                version: 1,
+                metadata: { cliTraceability: { summary: { verified: 2 } } },
+                resultJson: { formatId: 'ieee830', projectTitle: 'Live Spec' }
+            });
+
+            const res = makeRes();
+            const next = jest.fn();
+            await updateAnalysis({
+                params: { id: 'a-1' },
+                user: { userId: 'owner-1' },
+                body: { inPlace: true, skipAlignment: true, metadata: { cliTraceability: { summary: { verified: 2 } } } }
+            }, res, next);
+
+            expect(next).not.toHaveBeenCalled();
+            expect(mockPrisma.analysisCollabDoc.update).not.toHaveBeenCalled();
+            expect(mockPublish).not.toHaveBeenCalled();
+            expect(res.body.data.docEpoch).toBeUndefined();
         });
     });
 });

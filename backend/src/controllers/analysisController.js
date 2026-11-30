@@ -330,21 +330,7 @@ export const updateAnalysis = async (req, res, next) => {
             throw error;
         }
 
-        if (expectedContentRevision !== undefined && typeof prisma.analysisCollabDoc?.findUnique === 'function') {
-            const collabState = await prisma.analysisCollabDoc.findUnique({
-                where: { analysisId: id },
-                select: { contentRevision: true }
-            });
-            const actualRevision = collabState?.contentRevision ?? 0;
-            if (actualRevision !== expectedContentRevision) {
-                const error = new Error(
-                    `Collaborative content conflict: expected rev ${expectedContentRevision}, current is rev ${actualRevision}.`
-                );
-                error.statusCode = 409;
-                error.code = 'REVISION_CONFLICT';
-                throw error;
-            }
-        }
+        const hasContentChanges = Object.keys(resultUpdates).length > 0;
 
         // 2. Determine merge logic
         const existingMetadata = (currentAnalysis.metadata && typeof currentAnalysis.metadata === 'object' && !Array.isArray(currentAnalysis.metadata))
@@ -359,30 +345,64 @@ export const updateAnalysis = async (req, res, next) => {
         const isDraft = newMetadata.status === 'DRAFT';
         const applyInPlace = inPlace || isDraft;
 
+        const assertExpectedCollabRevisionTx = async (tx) => {
+            if (expectedContentRevision === undefined || typeof tx?.analysisCollabDoc?.findUnique !== 'function') {
+                return;
+            }
+            if (typeof tx.$queryRaw === 'function') {
+                const rows = await tx.$queryRaw`
+                    SELECT id, "isFinalized" FROM "Analysis" WHERE id = ${id} FOR UPDATE
+                `;
+                if (rows?.[0]?.isFinalized) {
+                    const error = new Error('Finalized analyses cannot be edited');
+                    error.statusCode = 409;
+                    error.code = 'ANALYSIS_FINALIZED';
+                    throw error;
+                }
+            }
+            const collabState = await tx.analysisCollabDoc.findUnique({
+                where: { analysisId: id },
+                select: { contentRevision: true }
+            });
+            const actualRevision = collabState?.contentRevision ?? 0;
+            if (actualRevision !== expectedContentRevision) {
+                const error = new Error(
+                    `Collaborative content conflict: expected rev ${expectedContentRevision}, current is rev ${actualRevision}.`
+                );
+                error.statusCode = 409;
+                error.code = 'REVISION_CONFLICT';
+                throw error;
+            }
+        };
+
         if (applyInPlace) {
-            const nextResultJson = Object.keys(resultUpdates).length > 0
+            const nextResultJson = hasContentChanges
                 ? { ...currentAnalysis.resultJson, ...resultUpdates }
                 : currentAnalysis.resultJson;
             let resetCollab = null;
             const useCollabTx = typeof prisma.$transaction === 'function'
-                && typeof prisma.analysisCollabDoc?.findUnique === 'function';
+                && typeof prisma.analysisCollabDoc?.findUnique === 'function'
+                && (hasContentChanges || expectedContentRevision !== undefined);
             const updated = await (useCollabTx
                 ? prisma.$transaction(async (tx) => {
+                    await assertExpectedCollabRevisionTx(tx);
                     const row = await tx.analysis.update({
                         where: { id },
                         data: {
                             metadata: newMetadata,
-                            resultJson: nextResultJson
+                            ...(hasContentChanges ? { resultJson: nextResultJson } : {})
                         }
                     });
-                    resetCollab = await resetCollabEpochTx(tx, id, nextResultJson, req.user.userId);
+                    if (hasContentChanges) {
+                        resetCollab = await resetCollabEpochTx(tx, id, nextResultJson, req.user.userId);
+                    }
                     return row;
                 })
                 : prisma.analysis.update({
                     where: { id },
                     data: {
                         metadata: newMetadata,
-                        resultJson: nextResultJson
+                        ...(hasContentChanges ? { resultJson: nextResultJson } : {})
                     }
                 }));
             await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
@@ -459,9 +479,10 @@ export const updateAnalysis = async (req, res, next) => {
         const diff = compareAnalyses(currentAnalysis, { inputText: currentAnalysis.inputText, resultJson: newResultJson });
         newResultJson.diff = diff;
 
-        // Create NEW Analysis Version
+        // Create NEW Analysis Version (re-checking expectedContentRevision under row lock)
         const rootId = currentAnalysis.rootId || currentAnalysis.id;
         const newAnalysis = await prisma.$transaction(async (tx) => {
+            await assertExpectedCollabRevisionTx(tx);
             return await createNextVersion(tx, rootId, (nextVersion) => ({
                 userId: req.user.userId,
                 inputText: currentAnalysis.inputText,

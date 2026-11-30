@@ -7,6 +7,8 @@ import { DEFAULT_MODELS } from './providers/index.js';
 import { sanitizePromptBlock } from '../utils/promptSanitizer.js';
 import { analysisAccessWhere, assertAnalysisAccess, invalidateProjectMembersCaches } from '../utils/ownership.js';
 import { publishRoomEvent } from './collabService.js';
+import { getFormat } from '../formats/index.js';
+import { toLayer3Status } from '../utils/layer3Status.js';
 import logger from '../config/logger.js';
 
 /**
@@ -229,6 +231,42 @@ async function finalizeChatTurn(userId, currentAnalysis, userMessage, clientMess
     const mergedResult = mergeChatEdit(currentAnalysis.resultJson, editPayload);
 
     if (mergedResult) {
+        const prevResult = currentAnalysis.resultJson && typeof currentAnalysis.resultJson === 'object'
+            ? currentAnalysis.resultJson
+            : {};
+        if (prevResult.formatId || prevResult.qualityAudit || prevResult.layer3Status || prevResult.alignmentResult) {
+            const docSpec = getFormat(mergedResult.formatId);
+            if (docSpec.legacyPipeline) {
+                try {
+                    const { lintRequirements } = await import('./qualityService.js');
+                    const lintAudit = lintRequirements({ ...mergedResult });
+                    mergedResult.qualityAudit = {
+                        ...lintAudit,
+                        evaluatedBy: 'chat_linter',
+                        stale: false
+                    };
+                } catch (lintErr) {
+                    logger.warn({ msg: 'Chat linter failed; marking qualityAudit stale', error: lintErr.message });
+                    if (mergedResult.qualityAudit && typeof mergedResult.qualityAudit === 'object') {
+                        mergedResult.qualityAudit = {
+                            ...mergedResult.qualityAudit,
+                            stale: true,
+                            staleReason: 'Modified via chat edit; re-validate to refresh audit'
+                        };
+                    }
+                }
+            } else if (mergedResult.qualityAudit && typeof mergedResult.qualityAudit === 'object') {
+                mergedResult.qualityAudit = {
+                    ...mergedResult.qualityAudit,
+                    stale: true,
+                    staleReason: 'Modified via chat edit; re-validate to refresh audit'
+                };
+            }
+            // Invalidate pre-edit semantic alignment so stale PASS badges do not persist across mutated text
+            mergedResult.layer3Status = toLayer3Status(null);
+            delete mergedResult.alignmentResult;
+        }
+
         const effectiveRootId = currentAnalysis.rootId || currentAnalysis.id;
 
         await prisma.$transaction(async (tx) => {

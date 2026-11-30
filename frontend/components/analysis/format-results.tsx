@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { CollabInput, CollabTextarea } from "@/components/collab/collab-text-field"
-import { COLLAB_LOCAL_ORIGIN } from "@/lib/collab/use-collab-document"
+import { COLLAB_LOCAL_ORIGIN, type CollabCursorSelection } from "@/lib/collab/use-collab-document"
 import type { CollabPeer } from "@/lib/collab/collab-api"
 import {
     addCollectionRecord,
@@ -126,7 +126,7 @@ function getOrCreateYText(doc: Y.Doc, map: Y.Map<unknown>, key: string): Y.Text 
         } else {
             map.set(key, created)
         }
-    }, COLLAB_LOCAL_ORIGIN)
+    })
     return created
 }
 
@@ -141,7 +141,7 @@ function getOrCreateYMap(doc: Y.Doc, parent: Y.Map<unknown>, key: string): Y.Map
         } else {
             parent.set(key, created)
         }
-    }, COLLAB_LOCAL_ORIGIN)
+    })
     return created
 }
 
@@ -156,7 +156,7 @@ function LiveStringListEditor({
     collectionMap: Y.Map<unknown>
     label: string
     sectionId: string
-    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
     useYMapVersion(collectionMap)
     const entries = sortCollectionEntries(collectionMap)
@@ -213,7 +213,7 @@ function LiveRequirementListEditor({
     collectionMap: Y.Map<unknown>
     prefix: string
     sectionId: string
-    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
     useYMapVersion(collectionMap)
     const entries = sortCollectionEntries(collectionMap)
@@ -330,7 +330,7 @@ function LiveStructuredRowsEditor({
     kind: string
     sectionId: string
     sectionTitle: string
-    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
     useYMapVersion(collectionMap)
     const entries = sortCollectionEntries(collectionMap)
@@ -447,7 +447,7 @@ function LiveFeatureListEditor({
     collectionMap: Y.Map<unknown>
     sectionNumber: string | number
     sectionId: string
-    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
     useYMapVersion(collectionMap)
     const entries = sortCollectionEntries(collectionMap)
@@ -527,26 +527,274 @@ function LiveFeatureListEditor({
 
 // ---- per-kind section renderer -------------------------------------------
 
+const CANONICAL_DIAGRAM_SLOTS: { key: string; title: string }[] = [
+    { key: "flowchartDiagram", title: "Flowchart" },
+    { key: "sequenceDiagram", title: "Sequence Diagram" },
+    { key: "entityRelationshipDiagram", title: "Entity Relationship Diagram" },
+]
+
+function useYTextValue(yText?: Y.Text | null): string {
+    const [val, setVal] = useState(() => (yText ? yText.toString() : ""))
+    useEffect(() => {
+        if (!yText) return
+        Promise.resolve().then(() => setVal(yText.toString()))
+        const onChange = () => setVal(yText.toString())
+        yText.observe(onChange)
+        return () => yText.unobserve(onChange)
+    }, [yText])
+    return val
+}
+
+function LiveCanonicalDiagramCard({
+    doc,
+    slotVal,
+    title,
+    sectionId,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    slotVal: Y.Map<unknown>
+    title: string
+    sectionId: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
+}) {
+    const codeText = getOrCreateYText(doc, slotVal, "code")
+    const captionText = slotVal.get("shape") === "object" ? getOrCreateYText(doc, slotVal, "caption") : null
+    const liveCode = useYTextValue(codeText)
+    return (
+        <div className="rounded-md border border-foreground/15 p-3 space-y-2.5 bg-muted/10">
+            <h4 className="text-sm font-semibold">{title}</h4>
+            <CollabTextarea
+                yText={codeText}
+                rows={4}
+                className="font-mono text-xs"
+                placeholder={`Mermaid code for ${title}...`}
+                aria-label={`${title} Mermaid code`}
+                onFocus={() => onFocusSection?.(sectionId, `${title} Mermaid`)}
+            />
+            {captionText && (
+                <CollabInput
+                    yText={captionText}
+                    className="text-xs"
+                    placeholder={`${title} caption...`}
+                    aria-label={`${title} caption`}
+                    onFocus={() => onFocusSection?.(sectionId, `${title} caption`)}
+                />
+            )}
+            {liveCode.trim() && (
+                <ErrorBoundary name={title}>
+                    <MermaidRenderer chart={liveCode} title={title} />
+                </ErrorBoundary>
+            )}
+        </div>
+    )
+}
+
+function LiveAdditionalDiagramCard({
+    doc,
+    additionalMap,
+    entryId,
+    record,
+    index,
+    sectionId,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    additionalMap: Y.Map<unknown>
+    entryId: string
+    record: Y.Map<unknown>
+    index: number
+    sectionId: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
+}) {
+    const titleText = getOrCreateYText(doc, record, "title")
+    const appliesToText = getOrCreateYText(doc, record, "appliesTo")
+    const codeText = getOrCreateYText(doc, record, "code")
+    const captionText = getOrCreateYText(doc, record, "caption")
+    const liveCode = useYTextValue(codeText)
+    const liveTitle = useYTextValue(titleText) || `Additional Diagram ${index + 1}`
+
+    return (
+        <div className="rounded-md border border-foreground/15 p-3 space-y-2.5 bg-muted/10">
+            <div className="flex items-center gap-2">
+                <CollabInput
+                    yText={titleText}
+                    className="font-semibold text-sm flex-1"
+                    placeholder="Diagram title"
+                    aria-label={`Additional diagram ${index + 1} title`}
+                    onFocus={() => onFocusSection?.(sectionId, liveTitle)}
+                />
+                <CollabInput
+                    yText={appliesToText}
+                    className="text-xs w-44"
+                    placeholder="Applies to (optional)"
+                    aria-label={`Additional diagram ${index + 1} scope`}
+                    onFocus={() => onFocusSection?.(sectionId, liveTitle)}
+                />
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-destructive shrink-0"
+                    onClick={() => deleteCollectionRecord(doc, additionalMap, entryId, COLLAB_LOCAL_ORIGIN)}
+                    aria-label={`Delete additional diagram ${index + 1}`}
+                >
+                    <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+            </div>
+            <CollabTextarea
+                yText={codeText}
+                rows={4}
+                className="font-mono text-xs"
+                placeholder="Mermaid diagram definition..."
+                aria-label={`Additional diagram ${index + 1} code`}
+                onFocus={() => onFocusSection?.(sectionId, liveTitle)}
+            />
+            <CollabInput
+                yText={captionText}
+                className="text-xs"
+                placeholder="Diagram caption..."
+                aria-label={`Additional diagram ${index + 1} caption`}
+                onFocus={() => onFocusSection?.(sectionId, liveTitle)}
+            />
+            {liveCode.trim() && (
+                <ErrorBoundary name={liveTitle}>
+                    <MermaidRenderer chart={liveCode} title={liveTitle} />
+                </ErrorBoundary>
+            )}
+        </div>
+    )
+}
+
+function LiveDiagramsEditor({
+    doc,
+    diagMap,
+    sectionId,
+    onFocusSection,
+}: {
+    doc: Y.Doc
+    diagMap: Y.Map<unknown>
+    sectionId: string
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
+}) {
+    const modelsMap = getOrCreateYMap(doc, diagMap, "analysisModels")
+    const additionalMap = getOrCreateYMap(doc, modelsMap, "additionalDiagrams")
+    useYMapVersion(diagMap)
+    useYMapVersion(modelsMap)
+    useYMapVersion(additionalMap)
+    const additionalEntries = sortCollectionEntries(additionalMap)
+
+    const ensureCanonicalSlot = (key: string) => {
+        const existing = modelsMap.get(key)
+        if (existing instanceof Y.Map) return existing
+        let slot = new Y.Map<unknown>()
+        doc.transact(() => {
+            const again = modelsMap.get(key)
+            if (again instanceof Y.Map) {
+                slot = again
+            } else {
+                slot.set("shape", "object")
+                slot.set("code", new Y.Text(""))
+                slot.set("caption", new Y.Text(""))
+                modelsMap.set(key, slot)
+            }
+        }, COLLAB_LOCAL_ORIGIN)
+        return slot
+    }
+
+    return (
+        <div className="space-y-5">
+            {CANONICAL_DIAGRAM_SLOTS.map(({ key, title }) => {
+                const slotVal = modelsMap.get(key)
+                if (!(slotVal instanceof Y.Map)) {
+                    return (
+                        <div key={key} className="flex items-center justify-between rounded-md border border-dashed border-foreground/15 px-3 py-2">
+                            <span className="text-xs text-muted-foreground">{title} not yet added</span>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => ensureCanonicalSlot(key)}
+                            >
+                                <Plus className="h-3 w-3 mr-1" /> Add {title}
+                            </Button>
+                        </div>
+                    )
+                }
+                return (
+                    <LiveCanonicalDiagramCard
+                        key={key}
+                        doc={doc}
+                        slotVal={slotVal}
+                        title={title}
+                        sectionId={sectionId}
+                        onFocusSection={onFocusSection}
+                    />
+                )
+            })}
+
+            <div className="space-y-3">
+                {additionalEntries.map((entry, idx) => (
+                    <LiveAdditionalDiagramCard
+                        key={entry.id}
+                        doc={doc}
+                        additionalMap={additionalMap}
+                        entryId={entry.id}
+                        record={entry.record}
+                        index={idx}
+                        sectionId={sectionId}
+                        onFocusSection={onFocusSection}
+                    />
+                ))}
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full border-dashed text-xs"
+                    onClick={() =>
+                        addCollectionRecord(
+                            doc,
+                            additionalMap,
+                            "additionalDiagrams",
+                            { type: "flowchart", title: "New Model", code: "graph TD;\n  Start --> End;" },
+                            COLLAB_LOCAL_ORIGIN,
+                        )
+                    }
+                >
+                    <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Analysis Model Diagram
+                </Button>
+            </div>
+        </div>
+    )
+}
+
 function LiveSectionEditor({
     section,
     doc,
+    peers = [],
     onFocusSection,
 }: {
     section: FormatSection
     doc: Y.Doc
-    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+    peers?: CollabPeer[]
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
     const srs = doc.getMap("srs")
 
     switch (section.kind) {
         case "prose": {
             const yText = getOrCreateYText(doc, srs, section.id)
+            const path = `srs:${section.id}`
             return (
                 <CollabTextarea
                     yText={yText}
                     rows={4}
                     className="text-sm"
-                    onFocus={() => onFocusSection?.(section.id, section.title)}
+                    fieldPath={path}
+                    remotePeers={peers}
+                    onCursorChange={(c) => onFocusSection?.(section.id, section.title, c)}
+                    onFocus={() => onFocusSection?.(section.id, section.title, { fieldPath: path })}
                 />
             )
         }
@@ -576,6 +824,9 @@ function LiveSectionEditor({
                                         yText={getOrCreateYText(doc, grpMap, f.id)}
                                         rows={3}
                                         className="text-sm"
+                                        fieldPath={`srs:${section.id}.${f.id}`}
+                                        remotePeers={peers}
+                                        onCursorChange={(c) => onFocusSection?.(section.id, f.label, c)}
                                         onFocus={() => onFocusSection?.(section.id, f.label)}
                                     />
                                 )}
@@ -651,6 +902,17 @@ function LiveSectionEditor({
                     kind={section.kind}
                     sectionId={section.id}
                     sectionTitle={section.title}
+                    onFocusSection={onFocusSection}
+                />
+            )
+        }
+        case "diagrams": {
+            const diagMap = getOrCreateYMap(doc, srs, section.id)
+            return (
+                <LiveDiagramsEditor
+                    doc={doc}
+                    diagMap={diagMap}
+                    sectionId={section.id}
                     onFocusSection={onFocusSection}
                 />
             )
@@ -852,7 +1114,7 @@ export const FormatResults = memo(function FormatResults({
     collabDoc?: Y.Doc | null
     canEdit?: boolean
     peers?: CollabPeer[]
-    onFocusSection?: (sectionId: string | null, editingLabel?: string | null) => void
+    onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
     const [isEditing, setIsEditing] = useState(false)
     const activeEditing = Boolean(isEditing && canEdit && collabDoc)
@@ -919,10 +1181,11 @@ export const FormatResults = memo(function FormatResults({
                             )}
                         </div>
                         <div className="pl-3">
-                            {activeEditing && section.kind !== "diagrams" && collabDoc ? (
+                            {activeEditing && collabDoc ? (
                                 <LiveSectionEditor
                                     section={section}
                                     doc={collabDoc}
+                                    peers={peers}
                                     onFocusSection={onFocusSection}
                                 />
                             ) : (

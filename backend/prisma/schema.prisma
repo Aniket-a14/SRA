@@ -277,9 +277,27 @@ model AnalysisCollabDoc {
   lastEditedById  String?
   updatedAt       DateTime @updatedAt
 
-  analysis Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  analysis Analysis            @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  receipts CollabSyncReceipt[]
 
   @@map("analysis_collab_docs")
+}
+
+/// Bounded idempotency receipt log per collaborative document so retried sync requests
+/// older than the latest request remain replay-safe without advancing contentRevision.
+model CollabSyncReceipt {
+  id              String   @id @default(uuid())
+  collabDocId     String
+  docEpoch        String
+  clientRequestId String
+  contentRevision Int
+  createdAt       DateTime @default(now())
+
+  collabDoc AnalysisCollabDoc @relation(fields: [collabDocId], references: [id], onDelete: Cascade)
+
+  @@unique([collabDocId, clientRequestId])
+  @@index([createdAt])
+  @@map("collab_sync_receipts")
 }
 
 model KnowledgeChunk {

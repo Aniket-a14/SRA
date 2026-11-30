@@ -12,6 +12,9 @@ export interface CollabPeer {
     tabId: string;
     activeSectionId?: string | null;
     editingLabel?: string | null;
+    fieldPath?: string | null;
+    selectionStartRelBase64?: string | null;
+    selectionEndRelBase64?: string | null;
     status: "viewing" | "editing" | "away";
     updatedAt: number;
 }
@@ -89,12 +92,19 @@ export async function fetchCollabDelta(
     token: string,
     authFetch: AuthFetch = fetch,
 ): Promise<CollabDeltaPayload> {
-    const qs = new URLSearchParams({ stateVector: stateVectorBase64 });
+    const qs = new URLSearchParams({ stateVectorBase64 });
     const res = await authFetch(`${BACKEND_URL}/collab/${analysisId}/delta?${qs.toString()}`, {
         credentials: "include",
         headers: { Authorization: `Bearer ${token}` },
     });
-    return parseCollabJson<CollabDeltaPayload>(res, "Failed to fetch collaborative updates");
+    const payload = await parseCollabJson<CollabDeltaPayload & { deltaBase64?: string; stateBase64?: string }>(
+        res,
+        "Failed to fetch collaborative updates",
+    );
+    return {
+        ...payload,
+        updateBase64: payload.updateBase64 ?? payload.deltaBase64 ?? payload.stateBase64 ?? "",
+    };
 }
 
 export async function syncCollabUpdate(
@@ -126,6 +136,9 @@ export async function sendCollabPresence(
         tabId: string;
         activeSectionId?: string | null;
         editingLabel?: string | null;
+        fieldPath?: string | null;
+        selectionStartRelBase64?: string | null;
+        selectionEndRelBase64?: string | null;
         status?: "viewing" | "editing" | "away";
     },
     token: string,

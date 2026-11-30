@@ -87,6 +87,21 @@ export const pruneSemanticCache = async () => {
     return count;
 };
 
+export const COLLAB_RECEIPT_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+/** Drops expired collaborative sync idempotency receipts past the 24h retry window. */
+export const pruneCollabSyncReceipts = async () => {
+    if (!prisma.collabSyncReceipt?.deleteMany) return 0;
+    const cutoff = new Date(Date.now() - COLLAB_RECEIPT_RETENTION_MS);
+    const { count } = await prisma.collabSyncReceipt.deleteMany({
+        where: { createdAt: { lt: cutoff } }
+    });
+    if (count > 0) {
+        logger.info({ msg: '[Reconciliation] Pruned expired collab sync receipts', count, cutoff });
+    }
+    return count;
+};
+
 export const runReconciliation = async () => {
     // Run retention work first. A slow batch of stale workers must not postpone it.
     const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
@@ -97,6 +112,7 @@ export const runReconciliation = async () => {
     }
     const auditPruned = await pruneAuditLog();
     const semanticCachePruned = await pruneSemanticCache();
+    await pruneCollabSyncReceipts().catch(() => 0);
     const [failedCount, prunedCount] = await Promise.all([
         reconcileStaleInProgress(),
         pruneOrphanedDrafts()

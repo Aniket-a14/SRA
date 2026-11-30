@@ -1,5 +1,5 @@
 import { describe, it, expect, jest } from '@jest/globals';
-import { reciprocalRankFusion } from '../../src/services/knowledge/rerankService.js';
+import { reciprocalRankFusion, normalizeQualityScore } from '../../src/services/knowledge/rerankService.js';
 import { createReviewSnapshot, stringifyForPrompt } from '../../src/utils/promptCompaction.js';
 import { normalizeScore, isApprovedStatus } from '../../src/services/pipeline/reflectionStage.js';
 import { recordStreamMetrics, getTelemetrySnapshot } from '../../src/utils/telemetry.js';
@@ -27,7 +27,66 @@ describe('SRA 29-Parameter Architecture Verification Suite', () => {
             expect(reranked.length).toBe(3);
             // chunk-2 appears in both dense and sparse, so its combined RRF reciprocal rank should be highest
             expect(reranked[0].id).toBe('chunk-2');
+            expect(reranked[0].lexicalRank).toBe(0.99);
             expect(reranked[0].finalScore).toBeGreaterThan(reranked[1].finalScore);
+        });
+
+        it('normalizes invalid/percentage qualityScores, handles sparse-only items, and breaks ties deterministically', () => {
+            expect(normalizeQualityScore(-5)).toBe(0);
+            expect(normalizeQualityScore(Number.NaN)).toBe(0);
+            expect(normalizeQualityScore(92)).toBe(0.92);
+            expect(normalizeQualityScore(250)).toBe(1);
+
+            const ranked = reciprocalRankFusion(
+                [{ id: 'b-item', similarity: 0.8, qualityScore: -10 }],
+                [
+                    { id: 'a-item', lexicalRank: 0.9, qualityScore: 95 },
+                    { id: 'b-item', lexicalRank: 0.9, content: { text: 'sparse metadata' } }
+                ]
+            );
+            expect(ranked.find((r) => r.id === 'b-item').content).toEqual({ text: 'sparse metadata' });
+            expect(ranked.find((r) => r.id === 'a-item').normalizedQualityScore).toBe(0.95);
+
+            // Exact score & similarity tie (equal dense/sparse weights) breaks deterministically by ID ascending
+            const tied = reciprocalRankFusion(
+                [{ id: 'chunk-z', similarity: 0.9 }, { id: 'chunk-a', similarity: 0.9 }],
+                [{ id: 'chunk-a', lexicalRank: 0.9 }, { id: 'chunk-z', lexicalRank: 0.9 }],
+                { dense: 1.0, sparse: 1.0 }
+            );
+            expect(tied.map((x) => x.id)).toEqual(['chunk-a', 'chunk-z']);
+        });
+
+        it('achieves >= 0.85 MRR@3 across a labeled hybrid-search technical acronym eval set', () => {
+            const evalCases = [
+                {
+                    query: 'SAML 2.0 SSO IdP assertion',
+                    expectedId: 'auth-saml',
+                    dense: [{ id: 'auth-oauth', similarity: 0.88 }, { id: 'auth-saml', similarity: 0.84 }],
+                    sparse: [{ id: 'auth-saml', lexicalRank: 0.96 }, { id: 'auth-ldap', lexicalRank: 0.62 }]
+                },
+                {
+                    query: 'mTLS X.509 certificate rotation',
+                    expectedId: 'sec-mtls',
+                    dense: [{ id: 'sec-tls', similarity: 0.89 }, { id: 'sec-mtls', similarity: 0.82 }],
+                    sparse: [{ id: 'sec-mtls', lexicalRank: 0.94 }]
+                },
+                {
+                    query: 'PCI-DSS tokenization webhook',
+                    expectedId: 'pay-pci',
+                    dense: [{ id: 'pay-pci', similarity: 0.91 }, { id: 'pay-stripe', similarity: 0.85 }],
+                    sparse: [{ id: 'pay-pci', lexicalRank: 0.93 }]
+                }
+            ];
+
+            let reciprocalRankSum = 0;
+            for (const c of evalCases) {
+                const top3 = reciprocalRankFusion(c.dense, c.sparse).slice(0, 3);
+                const rankIndex = top3.findIndex((item) => item.id === c.expectedId);
+                expect(rankIndex).toBeGreaterThanOrEqual(0);
+                reciprocalRankSum += 1 / (rankIndex + 1);
+            }
+            const mrr = reciprocalRankSum / evalCases.length;
+            expect(mrr).toBeGreaterThanOrEqual(0.85);
         });
     });
 

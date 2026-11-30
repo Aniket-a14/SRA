@@ -9,6 +9,7 @@ import { ShareProjectDialog } from "@/components/collab/share-project-dialog";
 import { getFormatSpec } from "@/lib/formats";
 
 const agileSpec = getFormatSpec("agile-prd");
+const volereSpec = getFormatSpec("volere");
 
 describe("v4.5 Collaborative Frontend UI", () => {
     beforeEach(() => {
@@ -165,5 +166,51 @@ describe("v4.5 Collaborative Frontend UI", () => {
         await waitFor(() =>
             expect(screen.getByText("https://app.example.com/projects/invite#secretToken123")).toBeInTheDocument(),
         );
+    });
+
+    it("supports live Yjs editing of Mermaid diagrams and additionalDiagrams in non-IEEE formats", () => {
+        const doc = hydrateYDocFromResultJson(
+            new Y.Doc(),
+            {
+                formatId: "volere",
+                projectTitle: "Wallet Diagrams",
+                appendices: {
+                    analysisModels: {
+                        flowchartDiagram: { code: "graph TD; A-->B;", caption: "Checkout Flow" },
+                    },
+                },
+            },
+            "volere",
+        );
+
+        render(
+            <FormatResults
+                spec={volereSpec}
+                data={{
+                    appendices: {
+                        analysisModels: {
+                            flowchartDiagram: { code: "graph TD; A-->B;", caption: "Checkout Flow" },
+                        },
+                    },
+                }}
+                collabDoc={doc}
+                canEdit={true}
+                peers={[]}
+                onFocusSection={vi.fn()}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: /Edit live/i }));
+        const flowchartInput = screen.getByLabelText("Flowchart Mermaid code") as HTMLTextAreaElement;
+        fireEvent.change(flowchartInput, { target: { value: "graph TD; Start-->Pay-->Receipt;" } });
+
+        const flowMap = ((doc.getMap("srs").get("appendices") as Y.Map<unknown>)
+            .get("analysisModels") as Y.Map<unknown>)
+            .get("flowchartDiagram") as Y.Map<unknown>;
+        expect((flowMap.get("code") as Y.Text).toString()).toBe("graph TD; Start-->Pay-->Receipt;");
+
+        fireEvent.click(screen.getByRole("button", { name: /Add Analysis Model Diagram/i }));
+        const addTitleInput = screen.getByLabelText("Additional diagram 1 title") as HTMLInputElement;
+        expect(addTitleInput.value).toBe("New Model");
     });
 });

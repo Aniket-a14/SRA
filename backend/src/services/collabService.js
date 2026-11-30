@@ -124,17 +124,24 @@ export async function getCollabState(userId, analysisId) {
         return await createInitialCollabRecordTx(tx, analysis, userId);
     });
 
+    const stateBytes = new Uint8Array(collab.yjsState);
+    const stateDoc = new Y.Doc();
+    Y.applyUpdate(stateDoc, stateBytes);
+    const stateVectorBase64 = uint8ToBase64(Y.encodeStateVector(stateDoc));
     const presence = await listRoomPresence(analysisId);
 
     return {
         analysisId,
         projectId: analysis.projectId || null,
         role,
+        status: analysis.status,
+        formatId: analysis.resultJson?.formatId || null,
         isFinalized: Boolean(analysis.isFinalized),
         editable: analysis.status === 'COMPLETED' && !analysis.isFinalized,
         docEpoch: collab.docEpoch,
         contentRevision: collab.contentRevision,
-        stateBase64: uint8ToBase64(new Uint8Array(collab.yjsState)),
+        stateBase64: uint8ToBase64(stateBytes),
+        stateVectorBase64,
         projectedResultJson: analysis.resultJson || {},
         presence
     };
@@ -155,6 +162,7 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
     Y.applyUpdate(doc, new Uint8Array(collab.yjsState));
 
     if (!stateVectorBase64 || (docEpoch && docEpoch !== collab.docEpoch)) {
+        const stateBase64 = uint8ToBase64(new Uint8Array(collab.yjsState));
         return {
             fullSync: true,
             role,
@@ -162,13 +170,15 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
             editable: analysis.status === 'COMPLETED' && !analysis.isFinalized,
             docEpoch: collab.docEpoch,
             contentRevision: collab.contentRevision,
-            stateBase64: uint8ToBase64(new Uint8Array(collab.yjsState)),
+            stateBase64,
+            updateBase64: stateBase64,
             serverStateVectorBase64: uint8ToBase64(Y.encodeStateVector(doc))
         };
     }
 
     const clientVector = base64ToUint8(stateVectorBase64);
     const diff = Y.encodeStateAsUpdate(doc, clientVector);
+    const deltaBase64 = uint8ToBase64(diff);
     return {
         fullSync: false,
         role,
@@ -176,7 +186,8 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
         editable: analysis.status === 'COMPLETED' && !analysis.isFinalized,
         docEpoch: collab.docEpoch,
         contentRevision: collab.contentRevision,
-        deltaBase64: uint8ToBase64(diff),
+        deltaBase64,
+        updateBase64: deltaBase64,
         serverStateVectorBase64: uint8ToBase64(Y.encodeStateVector(doc))
     };
 }
@@ -241,7 +252,18 @@ export async function applyCollabSync(userId, analysisId, { docEpoch, clientRequ
             throw err;
         }
 
-        if (collab.lastSyncedReqId === clientRequestId) {
+        const existingReceipt = typeof tx?.collabSyncReceipt?.findUnique === 'function'
+            ? await tx.collabSyncReceipt.findUnique({
+                where: {
+                    collabDocId_clientRequestId: {
+                        collabDocId: collab.id,
+                        clientRequestId
+                    }
+                }
+            })
+            : null;
+
+        if (existingReceipt || collab.lastSyncedReqId === clientRequestId) {
             const currentDoc = new Y.Doc();
             Y.applyUpdate(currentDoc, new Uint8Array(collab.yjsState));
             const serverVector = Y.encodeStateVector(currentDoc);
@@ -250,8 +272,8 @@ export async function applyCollabSync(userId, analysisId, { docEpoch, clientRequ
                 : null;
             return {
                 duplicate: true,
-                docEpoch: collab.docEpoch,
-                contentRevision: collab.contentRevision,
+                docEpoch: existingReceipt?.docEpoch || collab.docEpoch,
+                contentRevision: existingReceipt?.contentRevision ?? collab.contentRevision,
                 serverStateVectorBase64: uint8ToBase64(serverVector),
                 missingUpdateBase64
             };
@@ -274,6 +296,17 @@ export async function applyCollabSync(userId, analysisId, { docEpoch, clientRequ
                 lastEditedById: userId
             }
         });
+
+        if (typeof tx?.collabSyncReceipt?.create === 'function') {
+            await tx.collabSyncReceipt.create({
+                data: {
+                    collabDocId: collab.id,
+                    docEpoch: collab.docEpoch,
+                    clientRequestId,
+                    contentRevision: nextRevision
+                }
+            });
+        }
 
         await tx.analysis.update({
             where: { id: analysisId },
@@ -308,7 +341,19 @@ export async function applyCollabSync(userId, analysisId, { docEpoch, clientRequ
     return txResult;
 }
 
-export async function updateTabPresence(userId, analysisId, { tabId, activeSectionId = null, editingLabel = null, status = 'viewing' }) {
+export async function updateTabPresence(
+    userId,
+    analysisId,
+    {
+        tabId,
+        activeSectionId = null,
+        editingLabel = null,
+        fieldPath = null,
+        selectionStartRelBase64 = null,
+        selectionEndRelBase64 = null,
+        status = 'viewing'
+    }
+) {
     const { role } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
     const redis = getRedisClient();
     if (!redis) return { peers: [] };
@@ -318,6 +363,7 @@ export async function updateTabPresence(userId, analysisId, { tabId, activeSecti
         select: { id: true, name: true }
     });
 
+    const isViewer = role === 'VIEWER';
     const payload = {
         userId,
         name: user?.name || 'Collaborator',
@@ -327,7 +373,10 @@ export async function updateTabPresence(userId, analysisId, { tabId, activeSecti
         tabId,
         activeSectionId: activeSectionId || null,
         editingLabel: editingLabel || null,
-        status: role === 'VIEWER' ? 'viewing' : status,
+        fieldPath: isViewer ? null : (fieldPath || null),
+        selectionStartRelBase64: isViewer ? null : (selectionStartRelBase64 || null),
+        selectionEndRelBase64: isViewer ? null : (selectionEndRelBase64 || null),
+        status: isViewer ? 'viewing' : status,
         updatedAt: Date.now()
     };
 

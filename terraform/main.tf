@@ -8,10 +8,10 @@ terraform {
     }
   }
 
-  # Local state storage (for development)
-  # For production, consider using remote backend (S3, Terraform Cloud, etc.)
-  backend "local" {
-    path = "terraform.tfstate"
+  # Remote encrypted state (configure via `terraform init -backend-config=backend-remote.hcl`).
+  # Avoid committing or relying on local terraform.tfstate across team machines.
+  backend "s3" {
+    encrypt = true
   }
 }
 

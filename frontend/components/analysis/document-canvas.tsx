@@ -461,6 +461,33 @@ export function DocumentCanvas({
 
             <div className="flex-1 overflow-y-auto">
                 <div className="flex flex-col gap-2 w-full max-w-5xl mx-auto">
+                    {collab.hasRecoveryDraft && (
+                        <div className="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
+                            <span>
+                                You have unsynced local edits from an earlier document baseline.
+                            </span>
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    className="h-7 px-2.5 text-xs"
+                                    onClick={collab.reapplyRecoveryDraft}
+                                >
+                                    Reapply local edits
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2.5 text-xs"
+                                    onClick={collab.discardRecoveryDraft}
+                                >
+                                    Discard
+                                </Button>
+                            </div>
+                        </div>
+                    )}
                     {/* Print-only executive cover page */}
                     <PrintCoverPage analysis={liveAnalysis} title={projectTitle} />
 

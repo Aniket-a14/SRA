@@ -4,6 +4,7 @@ import * as Y from 'yjs';
 import {
     hydrateYDocFromResultJson,
     yDocToResultJson,
+    applyChangedResultSectionsToYDoc,
     applyTextDiffToYText,
     addCollectionRecord,
     deleteCollectionRecord,
@@ -209,5 +210,47 @@ describe('@sra/contracts collaborative Yjs codec', () => {
             () => validateAndApplyUntrustedUpdate(baseBytes, oversized, FIXTURES.ieee830, 'ieee830'),
             (err) => err.statusCode === 413
         );
+    });
+
+    it('re-applies only locally modified sections across docEpoch baselines and decodes legacy DFD strings', () => {
+        const baseSnap = {
+            formatId: 'iso29148',
+            projectTitle: 'Edge System',
+            introduction: {
+                purpose: 'Original purpose',
+                scope: 'Original scope'
+            },
+            appendices: {
+                analysisModels: {
+                    flowchartDiagram: { code: 'graph TD; A-->B;', caption: 'Flow' },
+                    dataFlowDiagram: { dfd_level_0: 'graph LR; U-->S;' }
+                }
+            }
+        };
+        const legacyDoc = hydrateYDocFromResultJson(new Y.Doc(), baseSnap, 'iso29148');
+        // Simulate v1 legacy plain string in dataFlowDiagramJson
+        legacyDoc.transact(() => {
+            legacyDoc.getMap('srs').get('appendices').get('analysisModels').set('dataFlowDiagramJson', '{"dfd_level_0":"graph LR; Legacy-->S;"}');
+        });
+        const decodedLegacy = yDocToResultJson(legacyDoc, baseSnap, 'iso29148');
+        assert.equal(decodedLegacy.appendices.analysisModels.dataFlowDiagram.dfd_level_0, 'graph LR; Legacy-->S;');
+
+        // User A edited `introduction.purpose` offline; meanwhile server epoch moved `introduction.scope`
+        const newServerBaseline = {
+            ...baseSnap,
+            introduction: { ...baseSnap.introduction, scope: 'Updated Remote Scope' }
+        };
+        const serverDoc = hydrateYDocFromResultJson(new Y.Doc(), newServerBaseline, 'iso29148');
+        const userEditedSnap = {
+            ...baseSnap,
+            introduction: { ...baseSnap.introduction, purpose: 'My Recovered Offline Purpose' }
+        };
+
+        const changed = applyChangedResultSectionsToYDoc(serverDoc, baseSnap, userEditedSnap, 'iso29148');
+        assert.equal(changed, true);
+
+        const merged = yDocToResultJson(serverDoc, newServerBaseline, 'iso29148');
+        assert.equal(merged.introduction.purpose, 'My Recovered Offline Purpose');
+        assert.equal(merged.introduction.scope, 'Updated Remote Scope');
     });
 });

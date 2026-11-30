@@ -2,14 +2,29 @@ name: Automated Database Backup
 
 on:
   schedule:
-    # Run every Sunday at 2 AM UTC
-    - cron: '0 2 * * 0'
+    # Run daily at 2 AM UTC for <= 24h RPO
+    - cron: '0 2 * * *'
   workflow_dispatch: # Allow manual trigger
 
 jobs:
   backup:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    # Ephemeral Postgres 17 + pgvector container for post-backup restore verification drills
+    services:
+      restore_drill_db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sra_restore_drill
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout repository
@@ -92,7 +107,36 @@ jobs:
         run: |
           node scripts/backup-cli.js create
 
-      - name: Upload backup to artifact storage
+      - name: Verify backup integrity before upload
+        working-directory: ./backend
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_ENCRYPTION_SALT: ${{ secrets.BACKUP_ENCRYPTION_SALT }}
+          BACKUP_DIR: ./backups
+        run: |
+          # Newest by mtime; find (not ls) so unusual filenames survive.
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          [ -n "$LATEST_BACKUP" ] || { echo "No backup file found to verify"; exit 1; }
+          node scripts/backup-cli.js verify "$(basename "$LATEST_BACKUP")"
+
+      - name: Restore drill against ephemeral Postgres 17 database
+        working-directory: ./backend
+        env:
+          # Strictly isolated to ephemeral CI service container — never points to production
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/sra_restore_drill
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5433/sra_restore_drill
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_ENCRYPTION_SALT: ${{ secrets.BACKUP_ENCRYPTION_SALT }}
+          BACKUP_DIR: ./backups
+        run: |
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
+          psql "$DIRECT_URL" -c "CREATE SCHEMA IF NOT EXISTS extensions; CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\" SCHEMA extensions;"
+          node scripts/backup-cli.js restore "$(basename "$LATEST_BACKUP")" --yes
+          psql "$DIRECT_URL" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
+          rm -f backups/*.sql
+
+      - name: Upload verified backup to artifact storage
         uses: actions/upload-artifact@v7
         with:
           name: database-backup-${{ github.run_number }}
@@ -103,7 +147,7 @@ jobs:
           # run would report success having stored no backup at all.
           if-no-files-found: error
 
-      - name: Upload encrypted backup to S3/R2 object storage (optional)
+      - name: Upload verified backup to S3/R2 object storage (optional)
         working-directory: ./backend
         env:
           BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
@@ -121,18 +165,6 @@ jobs:
           ENDPOINT_ARG=""
           [ -n "$BACKUP_S3_ENDPOINT" ] && ENDPOINT_ARG="--endpoint-url ${BACKUP_S3_ENDPOINT}"
           aws s3 cp "$LATEST_BACKUP" "s3://${BACKUP_S3_BUCKET%/}/sra-backups/$(basename "$LATEST_BACKUP")" $ENDPOINT_ARG --only-show-errors
-
-      - name: Verify backup integrity
-        working-directory: ./backend
-        env:
-          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
-          BACKUP_ENCRYPTION_SALT: ${{ secrets.BACKUP_ENCRYPTION_SALT }}
-          BACKUP_DIR: ./backups
-        run: |
-          # Newest by mtime; find (not ls) so unusual filenames survive.
-          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
-          [ -n "$LATEST_BACKUP" ] || { echo "No backup file found to verify"; exit 1; }
-          node scripts/backup-cli.js verify "$(basename "$LATEST_BACKUP")"
 
       - name: Cleanup old backups
         working-directory: ./backend
