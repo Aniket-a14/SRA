@@ -431,7 +431,6 @@ SRA/
 - [x] **v4.0**: **Full CLI Toolkit & Spec-to-Code Traceability**.
 - [x] **v4.1**: **Multi-Provider BYOK Architecture**, SSE-based live pipeline/chat streaming, and a ChatGPT-style frontend rehaul (unified landing + product app).
 - [x] **v4.3**: **Collaborative Real-Time Multi-User Editing** (Yjs CRDT live co-editing across all 4 SRS standards, Project RBAC, URL-fragment team invites, and live collaborator presence).
-- [ ] **v5.0**: Custom Model Fine-tuning (MLOps integration).
 
 ### Contributing
 We welcome contributions from the community. Please review our [Contribution Guidelines](CONTRIBUTING.md) and [Governance Policy](GOVERNANCE.md) for architectural context and coding standards.
