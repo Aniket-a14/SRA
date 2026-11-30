@@ -29,7 +29,10 @@ jest.unstable_mockModule('../../src/services/aiService.js', () => ({
     analyzeText: jest.fn(),
     repairDiagram: jest.fn()
 }));
-jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({ embedText: jest.fn() }));
+jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
+    embedText: jest.fn(),
+    embedBatch: jest.fn()
+}));
 jest.unstable_mockModule('../../src/services/knowledge/reuseService.js', () => ({ findReuseCandidate: jest.fn() }));
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: {} }));
 jest.unstable_mockModule('../../src/utils/response.js', () => ({ successResponse: (res, data, message, status = 200) => res.status(status).json({ success: true, message, data }) }));

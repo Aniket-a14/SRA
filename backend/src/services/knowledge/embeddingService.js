@@ -22,15 +22,19 @@ function base64ToFloats(base64Str) {
     return Array.from(floatArray);
 }
 
+function buildEmbedCacheKey(text) {
+    const hash = createHash("sha256").update(text).digest("hex");
+    return `cache:embed:bin:${getEmbeddingModel()}:${getEmbeddingDimensions()}:${hash}`;
+}
+
 export async function embedText(text, retries = 3, initialDelay = 2000) {
     const redis = getRedisClient();
     let cacheKey = null;
 
-    // 1. Try to fetch from Semantic Cache
+    // 1. Try to fetch from Semantic Cache (namespaced by embedding model & dimensionality)
     if (redis) {
         try {
-            const hash = createHash("sha256").update(text).digest("hex");
-            cacheKey = `cache:embed:bin:${hash}`;
+            cacheKey = buildEmbedCacheKey(text);
             const cachedValue = await redis.get(cacheKey);
             if (cachedValue) {
                 return base64ToFloats(cachedValue);
@@ -99,8 +103,7 @@ export async function embedBatch(texts, retries = 3) {
     if (redis) {
         for (let i = 0; i < texts.length; i++) {
             try {
-                const hash = createHash("sha256").update(texts[i]).digest("hex");
-                const cached = await redis.get(`cache:embed:bin:${hash}`);
+                const cached = await redis.get(buildEmbedCacheKey(texts[i]));
                 if (cached) {
                     results[i] = base64ToFloats(cached);
                 } else {
@@ -139,8 +142,7 @@ export async function embedBatch(texts, retries = 3) {
             results[originalIndex] = emb;
 
             if (redis && emb.length > 0) {
-                const hash = createHash("sha256").update(missingTexts[j]).digest("hex");
-                redis.set(`cache:embed:bin:${hash}`, floatsToBase64(emb), "EX", 604800).catch(() => {});
+                redis.set(buildEmbedCacheKey(missingTexts[j]), floatsToBase64(emb), "EX", 604800).catch(() => {});
             }
         }
     } catch (batchErr) {

@@ -123,6 +123,7 @@ export const isApprovedStatus = (status) => {
 export async function runReflectionLoop({
     text, poOutput, archOutput, projectName,
     sections, agents, sleep, emitProgress, reflectionCooldownMs, userId,
+    promptVersion = null,
     resumeFrom = null, onPassComplete = null, resumeStep = {}, beforeStep, onStepComplete
 }) {
     let { srsShell, allFeatures, srsRequirements, srsAppendices, srsDraft } = sections;
@@ -268,10 +269,17 @@ export async function runReflectionLoop({
         // SURGICAL REFINEMENT: Developer only touches what's broken. Checked against the
         // semantic cache first — a near-duplicate (section, draft, feedback) triple has
         // already paid for this exact refinement once.
+        const cacheScope = {
+            userId,
+            sectionName: targetSectionName,
+            targetDraft,
+            feedback: reflectionFeedback,
+            modelProvider: devAgent?.provider || null,
+            modelName: devAgent?.modelName || null,
+            promptVersion
+        };
         beforeStep?.('reflection_refine');
-        const cached = await lookupRefinement({
-            userId, sectionName: targetSectionName, targetDraft, feedback: reflectionFeedback
-        });
+        const cached = await lookupRefinement(cacheScope);
         const refinedSection = cached ?? await devAgent.refineSRS(
             text,
             poOutput,
@@ -282,10 +290,7 @@ export async function runReflectionLoop({
             { projectName }
         );
         if (!cached) {
-            await storeRefinement({
-                userId, sectionName: targetSectionName, targetDraft,
-                feedback: reflectionFeedback, output: refinedSection
-            });
+            await storeRefinement({ ...cacheScope, output: refinedSection });
         }
 
         // Re-stitch based on which section was refined

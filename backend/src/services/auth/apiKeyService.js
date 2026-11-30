@@ -85,8 +85,11 @@ export const verifyApiKey = async (rawKey) => {
     // A key belonging to an account being erased stops working with the account.
     if (apiKey.user?.deletedAt) return null;
 
-    // Update last used (fire-and-forget, don't block auth flow)
-    prisma.apiKey.update({ where: { id: apiKey.id }, data: { lastUsed: new Date() } }).catch(() => {});
+    // Debounce lastUsed writes to at most once every 5 minutes per key to cut DB write amplification
+    const LAST_USED_DEBOUNCE_MS = 5 * 60 * 1000;
+    if (!apiKey.lastUsed || Date.now() - new Date(apiKey.lastUsed).getTime() >= LAST_USED_DEBOUNCE_MS) {
+        prisma.apiKey.update({ where: { id: apiKey.id }, data: { lastUsed: new Date() } }).catch(() => {});
+    }
 
     return {
         user: apiKey.user,

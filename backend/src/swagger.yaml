@@ -1,12 +1,12 @@
 openapi: 3.0.0
 info:
   title: Smart Requirements Analyzer API
-  description: API for automating IEEE-830 SRS generation.
-  version: 1.0.0
+  description: API for multi-format Software Requirements Specification generation (IEEE 830, ISO 29148, Volere, Agile PRD).
+  version: 1.1.0
 servers:
   - url: http://localhost:3000
     description: Local server
-  - url: https://sra-backend-six.vercel.app/
+  - url: https://sra-backend-six.vercel.app
     description: Production server
 components:
   securitySchemes:
@@ -17,11 +17,11 @@ components:
 security:
   - bearerAuth: []
 paths:
-  /health:
+  /api/v1/health:
     get:
       operationId: getHealth
       summary: System health check
-      description: Returns the current health status of the system including database and AI provider connectivity
+      description: Returns the current health status of the system including database and embedding connectivity
       tags: [System]
       responses:
         '200':
@@ -46,7 +46,25 @@ paths:
                     type: boolean
                   message:
                     type: string
-  /auth/register:
+  /api/v1/health/metrics:
+    get:
+      operationId: getHealthMetrics
+      summary: Runtime telemetry snapshot
+      description: Returns authenticated request latency percentiles, AI token usage, and cache hit metrics
+      tags: [System]
+      responses:
+        '200':
+          description: Telemetry snapshot
+  /api/v1/formats:
+    get:
+      operationId: listFormats
+      summary: List supported specification formats
+      description: Returns canonical format descriptors for IEEE 830, ISO 29148, Volere, and Agile PRD
+      tags: [Formats]
+      responses:
+        '200':
+          description: Format descriptors list
+  /api/v1/auth/register:
     post:
       operationId: registerUser
       summary: Register a new user
@@ -78,9 +96,7 @@ paths:
                 properties:
                   success:
                     type: boolean
-                  message:
-                    type: string
-  /auth/login:
+  /api/v1/auth/login:
     post:
       operationId: loginUser
       summary: Login user
@@ -113,7 +129,7 @@ paths:
                     properties:
                       token:
                         type: string
-  /analyze/start:
+  /api/v1/analyze/start:
     post:
       operationId: startAnalysis
       summary: Start a new analysis job
@@ -150,11 +166,11 @@ paths:
                         type: string
                       status:
                         type: string
-  /analyze/{id}:
+  /api/v1/analyze/{id}:
     get:
       operationId: getAnalysis
       summary: Get analysis results
-      description: Retrieves the results of a completed analysis job
+      description: Retrieves the results of a completed or checkpointed analysis job
       tags: [Analysis]
       parameters:
         - in: path
@@ -175,3 +191,29 @@ paths:
                     type: boolean
                   data:
                     type: object
+  /api/v1/analyze/{id}/resume:
+    post:
+      operationId: resumeAnalysis
+      summary: Resume an interrupted analysis job
+      description: Re-queues a failed or stalled analysis from its latest persisted stage checkpoint
+      tags: [Analysis]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Analysis resume queued
+  /api/v1/analyze/export-pdf:
+    post:
+      operationId: exportAnalysisPdf
+      summary: Export specification document to PDF
+      description: Renders LaTeX specification output via Tectonic with concurrency-bounded worker control
+      tags: [Analysis]
+      responses:
+        '200':
+          description: Compiled PDF binary stream
+        '503':
+          description: PDF worker busy or unavailable

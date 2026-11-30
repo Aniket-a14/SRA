@@ -17,6 +17,12 @@ const MAX_RETRIES = 3;
  *   `tx.analysis.create`, given the version number to use for this attempt.
  */
 export async function createNextVersion(tx, rootId, buildData) {
+    // Serialize version allocation per rootId inside the caller transaction so concurrent
+    // writers do not collide on (rootId, version) and abort the Postgres transaction (25P02).
+    if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${rootId}, 0))::text AS locked`;
+    }
+
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
         const maxVersionAgg = await tx.analysis.findFirst({
             where: { rootId },
@@ -25,12 +31,26 @@ export async function createNextVersion(tx, rootId, buildData) {
         });
         const version = (maxVersionAgg?.version || 0) + 1;
 
+        const savepointName = `create_next_version_${attempt}`;
+        const hasSavepoint = typeof tx.$executeRawUnsafe === 'function';
+        if (hasSavepoint) {
+            await tx.$executeRawUnsafe(`SAVEPOINT ${savepointName}`);
+        }
+
         try {
-            return await tx.analysis.create({ data: buildData(version) });
+            const created = await tx.analysis.create({ data: buildData(version) });
+            if (hasSavepoint) {
+                await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepointName}`);
+            }
+            return created;
         } catch (error) {
             const isVersionCollision = error instanceof Prisma.PrismaClientKnownRequestError
                 && error.code === 'P2002'
                 && error.meta?.target?.includes?.('rootId');
+
+            if (hasSavepoint) {
+                await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepointName}`).catch(() => {});
+            }
 
             if (!isVersionCollision || attempt === MAX_RETRIES - 1) {
                 throw error;

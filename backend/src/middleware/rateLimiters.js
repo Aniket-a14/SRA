@@ -26,6 +26,7 @@ export const authLimiter = rateLimit({
     limit: 100,
     standardHeaders: true,
     legacyHeaders: false,
+    passOnStoreError: true,
     store: createStore('rl:auth:'),
     message: {
         error: "Too many authentication requests, please try again after 15 minutes",
@@ -40,6 +41,7 @@ export const loginLimiter = rateLimit({
     limit: Number(process.env.LOGIN_RATE_LIMIT) || 10,
     standardHeaders: true,
     legacyHeaders: false,
+    passOnStoreError: true,
     // Only failed attempts count toward the limit — a user who logs in successfully
     // isn't penalized, but repeated wrong-password attempts are throttled quickly.
     skipSuccessfulRequests: true,
@@ -55,9 +57,23 @@ export const aiLimiter = rateLimit({
     limit: 500, // Increased to support polling and active generation
     standardHeaders: true,
     legacyHeaders: false,
+    passOnStoreError: true,
     store: createStore('rl:ai:'), // Unique store with prefix
     message: {
         error: "AI generation limit reached. Please wait a few minutes before generating more requirements.",
+    },
+});
+
+// Strict limiter for CPU/memory-heavy PDF compilation via node-tectonic
+export const pdfLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    passOnStoreError: true,
+    store: createStore('rl:pdf:'),
+    message: {
+        error: "Too many PDF export requests, please try again shortly.",
     },
 });
 
@@ -67,6 +83,7 @@ export const apiLimiter = rateLimit({
     limit: 1000, // Higher limit for general API usage
     standardHeaders: true,
     legacyHeaders: false,
+    passOnStoreError: true,
     store: createStore('rl:api:'), // Unique store with prefix
     message: {
         error: "Too many requests, please try again later.",

@@ -83,7 +83,7 @@ async function verifyMock() {
 
         // 4. Verify Traversal
         console.log("\nTesting Traversal for 'MockAdmin'...");
-        const context = await traverseGraph(["MockAdmin"], project.id, 1, prisma);
+        const context = await traverseGraph(["MockAdmin"], project.id, 1, prisma, user.id);
         console.log("Traversal Context:\n", context);
 
         if (context.includes("MockAdmin") && context.includes("MockLogin")) {

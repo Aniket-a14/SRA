@@ -87,3 +87,14 @@ jobs:
         working-directory: .
       - run: pnpm --filter @sra-srs/sra-cli run lint
         working-directory: .
+
+  contracts-check:
+    name: Verify Shared Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: pnpm run contracts:check

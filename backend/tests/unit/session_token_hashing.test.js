@@ -228,3 +228,17 @@ describe('rotateSession', () => {
         expect(data.prevTokenHash).toBe('still-held');
     });
 });
+
+describe('isSessionActive', () => {
+    it('returns false when the owning user is marked deletedAt', async () => {
+        const { isSessionActive } = await import('../../src/services/auth/sessionService.js');
+        mockSessionFindUnique.mockResolvedValue({
+            userId: 'u1',
+            revoked: false,
+            expiresAt: new Date(Date.now() + 60000),
+            user: { deletedAt: new Date() }
+        });
+
+        await expect(isSessionActive('sid', 'u1')).resolves.toBe(false);
+    });
+});

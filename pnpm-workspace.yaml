@@ -2,6 +2,7 @@ packages:
   - 'frontend'
   - 'backend'
   - 'cli'
+  - 'packages/*'
 allowBuilds:
   '@prisma/engines': false
   '@scarf/scarf': false

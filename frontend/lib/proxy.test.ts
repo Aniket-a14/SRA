@@ -31,4 +31,11 @@ describe("Next.js proxy CSP", () => {
             else process.env.NEXT_PUBLIC_BACKEND_URL = prev
         }
     })
+
+    it("omits per-request nonces on static public routes so prerendered pages stay cacheable", () => {
+        const res = proxy(new NextRequest("http://localhost/docs/getting-started"))
+        const policy = res.headers.get("Content-Security-Policy") || ""
+        expect(policy).not.toContain("'nonce-")
+        expect(policy).toContain("script-src 'self' 'unsafe-inline'")
+    })
 })

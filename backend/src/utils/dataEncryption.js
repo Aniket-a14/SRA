@@ -11,12 +11,26 @@ const KEY_LENGTH = 32;
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 const SALT = process.env.ENCRYPTION_SALT;
+const DERIVED_KEY_CACHE_MAX = 16;
+const derivedKeyCache = new Map();
 
 /**
- * Derive encryption key from master secret
+ * Derive encryption key from master secret (cached per secret+salt to avoid
+ * running synchronous scrypt on every encrypt/decrypt call in hot paths).
  */
 function deriveKey(masterSecret) {
-    return crypto.scryptSync(masterSecret, SALT, KEY_LENGTH);
+    const activeSalt = process.env.ENCRYPTION_SALT ?? SALT;
+    const cacheKey = `${masterSecret}:${activeSalt ?? ''}`;
+    const cached = derivedKeyCache.get(cacheKey);
+    if (cached) return cached;
+
+    const derived = crypto.scryptSync(masterSecret, activeSalt, KEY_LENGTH);
+    if (derivedKeyCache.size >= DERIVED_KEY_CACHE_MAX) {
+        const firstKey = derivedKeyCache.keys().next().value;
+        derivedKeyCache.delete(firstKey);
+    }
+    derivedKeyCache.set(cacheKey, derived);
+    return derived;
 }
 
 /**

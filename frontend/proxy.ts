@@ -39,8 +39,21 @@ function resolveBackendOrigin(): string | null {
     }
 }
 
+function isStaticPublicPath(pathname: string): boolean {
+    return (
+        pathname === "/" ||
+        pathname === "/privacy" ||
+        pathname === "/terms" ||
+        pathname === "/changelog" ||
+        pathname === "/docs" ||
+        pathname.startsWith("/docs/")
+    );
+}
+
 export function proxy(request: NextRequest) {
-    const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+    const pathname = request.nextUrl.pathname;
+    const isStaticRoute = isStaticPublicPath(pathname);
+    const nonce = isStaticRoute ? null : Buffer.from(crypto.randomUUID()).toString("base64");
     const backendOrigin = resolveBackendOrigin();
     const isHttpsRequest = request.nextUrl.protocol === "https:"
         || request.headers.get("x-forwarded-proto") === "https";
@@ -53,10 +66,16 @@ export function proxy(request: NextRequest) {
     const upgradeDirective = (isProd && !backendIsHttp && (isHttpsRequest || !backendOrigin))
         ? ["upgrade-insecure-requests"]
         : [];
+    // Public marketing and docs pages prerender statically at build time, so per-request
+    // nonces cannot be stamped into their HTML; dynamic app and auth routes retain strict
+    // cryptographic nonces via headers().
+    const scriptPolicy = nonce
+        ? `'self' 'nonce-${nonce}' 'strict-dynamic'${devOnlyScript} https://vercel.live https://*.vercel.live`
+        : `'self' 'unsafe-inline'${devOnlyScript} https://vercel.live https://*.vercel.live`;
 
     const csp = [
         `default-src 'self'`,
-        `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${devOnlyScript} https://vercel.live https://*.vercel.live`,
+        `script-src ${scriptPolicy}`,
         `style-src 'self' 'unsafe-inline'`,
         `img-src 'self' data: https:`,
         `font-src 'self'`,
@@ -69,10 +88,10 @@ export function proxy(request: NextRequest) {
         ...upgradeDirective,
     ].join("; ");
 
-    // The nonce goes back on the *request* headers so the App Router can read it during
-    // render (via headers().get('x-nonce')) and hand it to any inline script of our own.
     const requestHeaders = new Headers(request.headers);
-    requestHeaders.set("x-nonce", nonce);
+    if (nonce) {
+        requestHeaders.set("x-nonce", nonce);
+    }
     requestHeaders.set("Content-Security-Policy", csp);
 
     const response = NextResponse.next({ request: { headers: requestHeaders } });

@@ -168,15 +168,18 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma) =>
 /**
  * Traverses the graph to find connected entities.
  * Returns a text summary of neighbors for RAG context.
+ * Scoped strictly to `userId` via the owning Project so cross-tenant entities are never disclosed.
  */
-export const traverseGraph = async (nodeNames, projectId, depth, prismaClient = prisma) => {
-    if (!nodeNames || nodeNames.length === 0) return "";
+export const traverseGraph = async (nodeNames, projectId, depth, prismaClient = prisma, userId = null) => {
+    if (!nodeNames || nodeNames.length === 0 || !projectId) return "";
+    if (!userId) throw new Error('traverseGraph requires a userId');
 
     try {
-        // 1. Find start nodes
+        // 1. Find start nodes owned by the requesting user
         const nodes = await prismaClient.graphNode.findMany({
             where: {
                 projectId,
+                project: { userId },
                 name: { in: nodeNames }
             }
         });

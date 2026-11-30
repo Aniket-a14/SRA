@@ -1,8 +1,16 @@
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
+import { assertOwned } from '../utils/ownership.js';
 
 export const ensureProjectExists = async (userId, projectId, srsData, text) => {
-    if (projectId) return projectId;
+    if (projectId) {
+        const project = await prisma.project.findFirst({
+            where: { id: projectId, userId },
+            select: { id: true, userId: true }
+        });
+        assertOwned(project, userId, 'Project');
+        return project.id;
+    }
 
     logger.info("Analysis started without Project ID. Auto-creating...");
     let projectName = "New Project";

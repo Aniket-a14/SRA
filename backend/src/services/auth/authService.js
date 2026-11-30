@@ -37,6 +37,17 @@ const badCredentials = () => {
     return error;
 };
 
+/**
+ * Reject accounts with a pending deletion timestamp across both password and OAuth login paths.
+ */
+export const assertNotPendingDeletion = (user) => {
+    if (user?.deletedAt) {
+        const error = new Error('This account is scheduled for deletion. Restore it first if you did not mean to delete it.');
+        error.statusCode = 410;
+        throw error;
+    }
+};
+
 export const registerUser = async (email, password, name, userAgent = null, ip = null) => {
     const existingUser = await prisma.user.findUnique({ where: { email } });
     if (existingUser) {
@@ -117,11 +128,7 @@ export const loginUser = async (email, password, userAgent = null, ip = null) =>
         throw lockoutError(user.lockedUntil);
     }
 
-    if (user.deletedAt) {
-        const error = new Error('This account is scheduled for deletion. Restore it first if you did not mean to delete it.');
-        error.statusCode = 410;
-        throw error;
-    }
+    assertNotPendingDeletion(user);
 
     const isMatch = await comparePassword(password, user.password);
     if (!isMatch) {
@@ -208,8 +215,8 @@ export const handleGoogleAuth = async (googleUser, tokens, userAgent, ip) => {
             },
         });
     } else {
-        // User exists - ensure Account link exists
-        // (Optional: update image/name)
+        // User exists - block soft-deleted accounts before linking or issuing sessions
+        assertNotPendingDeletion(user);
         const existingAccount = await prisma.account.findUnique({
             where: {
                 provider_providerAccountId: {
@@ -277,7 +284,8 @@ export const handleGithubAuth = async (githubUser, tokens, userAgent, ip) => {
             },
         });
     } else {
-        // User exists - ensure Account link exists
+        // User exists - block soft-deleted accounts before linking or issuing sessions
+        assertNotPendingDeletion(user);
         const existingAccount = await prisma.account.findUnique({
             where: {
                 provider_providerAccountId: {

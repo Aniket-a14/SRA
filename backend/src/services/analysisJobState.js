@@ -29,14 +29,20 @@ export async function failInterruptedJob(row, message) {
     const resultQuality = row.resultQuality === 'PARTIAL' ? 'PARTIAL' : 'NONE';
     // Even before the first checkpoint, a failed dispatch can retry the same record.
     const resumable = true;
+    const hasStateVersion = typeof row.stateVersion === 'number';
     const { count } = await prisma.analysis.updateMany({
         where: {
-            id: row.id, userId: row.userId, status: row.status, updatedAt: row.updatedAt,
-            ...(row.metadata && { metadata: { equals: row.metadata } })
+            id: row.id,
+            userId: row.userId,
+            status: row.status,
+            ...(hasStateVersion
+                ? { stateVersion: row.stateVersion }
+                : { updatedAt: row.updatedAt, ...(row.metadata && { metadata: { equals: row.metadata } }) })
         },
         data: {
             status: 'FAILED',
             resultQuality,
+            ...(hasStateVersion && { stateVersion: { increment: 1 } }),
             title: 'Analysis interrupted',
             metadata: {
                 ...metadata, resumable, retryable: true, failureReason: message,

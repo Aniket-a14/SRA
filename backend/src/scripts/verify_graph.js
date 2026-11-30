@@ -67,7 +67,7 @@ async function verify() {
 
         if (firstNode) {
             console.log(`Traversing from '${firstNode.name}'...`);
-            const context = await traverseGraph([firstNode.name], project.id, 1, prisma);
+            const context = await traverseGraph([firstNode.name], project.id, 1, prisma, user.id);
             console.log("Context:\n", context);
         } else {
             console.warn("No nodes found to traverse.");

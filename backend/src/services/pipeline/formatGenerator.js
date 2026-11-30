@@ -1,6 +1,7 @@
 import logger from '../../config/logger.js';
 import { getGenerationChunks } from '../../formats/index.js';
 import { normalizeFormatDoc } from '../../formats/normalize.js';
+import { compactFormatPriorSections } from '../../utils/promptCompaction.js';
 import { createTokenBroadcaster } from './tokenStream.js';
 import { normalizeScore } from './reflectionStage.js';
 
@@ -49,7 +50,7 @@ export async function generateFormatDoc({
                 sectionIds,
                 poOutput,
                 architecture: archOutput,
-                priorSections: doc,
+                priorSections: compactFormatPriorSections(doc, spec),
                 settings: { projectName, version: promptVersion, profile, depth, strictness, ragContext, onStream: tokens.onStream }
             });
 

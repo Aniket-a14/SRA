@@ -40,6 +40,10 @@ jest.unstable_mockModule('../../src/agents/ChatAgent.js', () => ({
     ChatAgent: jest.fn().mockImplementation(() => ({ chat: mockChatAgentChat }))
 }));
 
+jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', () => ({
+    resolveProviderKey: jest.fn().mockResolvedValue({ provider: 'GEMINI', apiKey: 'test-key', modelName: 'gemini-2.5-flash' })
+}));
+
 jest.unstable_mockModule('../../src/utils/promptCompaction.js', () => ({
     createChatSnapshot: jest.fn(() => ({}))
 }));
@@ -114,5 +118,45 @@ describe('processChat dedup via clientMessageId', () => {
         expect(mockChatMessageCreate).toHaveBeenCalledWith({
             data: { analysisId: 'analysis-1', userId: 'user-1', role: 'user', content: 'hello' }
         });
+    });
+
+    it('merges sparse sectionPatches onto existing resultJson and preserves projectId', async () => {
+        process.env.MOCK_AI = 'false';
+        mockChatMessageFindUnique.mockResolvedValue(null);
+        mockFindUnique.mockResolvedValue({
+            id: 'analysis-1',
+            userId: 'user-1',
+            rootId: null,
+            projectId: 'proj-99',
+            resultJson: {
+                formatId: 'volere',
+                projectTitle: 'Old Title',
+                purpose: { businessProblem: 'Preserved', goals: ['G1'] }
+            },
+            metadata: { heuristicSignature: { domainTag: 'FinTech' } }
+        });
+        mockChatAgentChat.mockResolvedValue({
+            reply: 'Updated project title.',
+            sectionPatches: { projectTitle: 'New Title' }
+        });
+
+        await processChat('user-1', 'analysis-1', 'Rename to New Title');
+
+        const created = mockAnalysisCreate.mock.calls[0][0].data;
+        expect(created.projectId).toBe('proj-99');
+        expect(created.resultJson.projectTitle).toBe('New Title');
+        expect(created.resultJson.purpose.businessProblem).toBe('Preserved');
+        expect(created.metadata.heuristicSignature).toEqual({ domainTag: 'FinTech' });
+    });
+
+    it('fails closed with 409 when the same clientMessageId is still in flight without a reply', async () => {
+        mockChatMessageFindUnique.mockResolvedValue({
+            analysisId: 'analysis-1',
+            createdAt: new Date()
+        });
+        mockChatMessageFindFirst.mockResolvedValue(null);
+
+        await expect(processChat('user-1', 'analysis-1', 'hello', 'in-flight-id'))
+            .rejects.toMatchObject({ statusCode: 409 });
     });
 });

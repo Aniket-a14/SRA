@@ -128,3 +128,26 @@ jobs:
           fi
           pnpm --filter backend exec prisma migrate deploy
           pnpm --filter backend exec prisma migrate status
+
+      - name: Trigger post-migration backend/frontend deploy hooks (optional)
+        if: ${{ secrets.VERCEL_BACKEND_DEPLOY_HOOK_URL != '' || secrets.VERCEL_FRONTEND_DEPLOY_HOOK_URL != '' }}
+        env:
+          VERCEL_BACKEND_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_BACKEND_DEPLOY_HOOK_URL }}
+          VERCEL_FRONTEND_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_FRONTEND_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -n "$VERCEL_BACKEND_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$VERCEL_BACKEND_DEPLOY_HOOK_URL" >/dev/null
+          fi
+          if [ -n "$VERCEL_FRONTEND_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$VERCEL_FRONTEND_DEPLOY_HOOK_URL" >/dev/null
+          fi
+
+      - name: Sync QStash reconciliation schedule (optional)
+        if: ${{ secrets.QSTASH_TOKEN != '' && secrets.BACKEND_PUBLIC_URL != '' }}
+        env:
+          QSTASH_TOKEN: ${{ secrets.QSTASH_TOKEN }}
+          BACKEND_PUBLIC_URL: ${{ secrets.BACKEND_PUBLIC_URL }}
+        run: |
+          curl -fsS -X POST "https://qstash.upstash.io/v2/schedules/${BACKEND_PUBLIC_URL%/}/api/v1/worker/reconcile" \
+            -H "Authorization: Bearer ${QSTASH_TOKEN}" \
+            -H "Upstash-Cron: */15 * * * *" >/dev/null

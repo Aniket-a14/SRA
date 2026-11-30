@@ -8,7 +8,8 @@ export class OpenAIAdapter extends OpenAICompatibleAdapter {
             apiKey,
             providerLabel: 'OpenAI',
             defaultModel: () => getDefaultModel('OPENAI'),
-            missingKeyMessage: 'OpenAI API key is required — add one in Settings before selecting OpenAI as the provider.'
+            missingKeyMessage: 'OpenAI API key is required — add one in Settings before selecting OpenAI as the provider.',
+            supportsJsonSchema: true
         });
     }
 }

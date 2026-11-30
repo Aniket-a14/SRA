@@ -163,4 +163,17 @@ describe('OAuth sign-in requires a verified email', () => {
             handleGoogleAuth({ id: 'g1', verified_email: true }, {}, 'ua', '1.2.3.4')
         ).rejects.toMatchObject({ statusCode: 400 });
     });
+
+    it('blocks OAuth sign-in with HTTP 410 when the account has a pending deletion', async () => {
+        mockUserFindUnique.mockResolvedValue({ id: 'del-1', email: 'del@example.com', deletedAt: new Date() });
+        const { handleGoogleAuth, handleGithubAuth } = await import('../../src/services/auth/authService.js');
+
+        await expect(
+            handleGoogleAuth({ email: 'del@example.com', id: 'g1', verified_email: true }, { access_token: 'x' }, 'ua', '1.2.3.4')
+        ).rejects.toMatchObject({ statusCode: 410 });
+
+        await expect(
+            handleGithubAuth({ email: 'del@example.com', id: 42, login: 'del' }, { access_token: 'x' }, 'ua', '1.2.3.4')
+        ).rejects.toMatchObject({ statusCode: 410 });
+    });
 });

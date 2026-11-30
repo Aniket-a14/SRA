@@ -2,20 +2,16 @@ import pinoHttp from 'pino-http';
 import pino from 'pino';
 
 import { randomUUID } from 'node:crypto';
-import { REDACTED_PATHS } from '../config/logger.js';
+import appLogger, { REDACTED_PATHS } from '../config/logger.js';
 
-const pinoLogger = pino({
-    level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
-    // Same scrub list as the application logger. This instance is the one every request
-    // passes through, so it is the one most likely to be handed an object it did not expect.
-    redact: { paths: REDACTED_PATHS, censor: '[Redacted]' },
-    transport: process.env.NODE_ENV !== 'production' ? {
-        target: 'pino-pretty',
-        options: {
-            colorize: true,
-        },
-    } : undefined,
-});
+// Reuse the single configured Pino logger in runtime; fall back to a fresh Pino
+// instance only when unit tests stub config/logger.js without `.child()`.
+const pinoLogger = typeof appLogger?.child === 'function'
+    ? appLogger
+    : pino({
+        level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+        redact: { paths: REDACTED_PATHS || [], censor: '[Redacted]' },
+    });
 
 // Query parameters that are credentials rather than parameters. The OAuth callbacks are the
 // reason this exists: every request line was logged as `req.url` verbatim, so

@@ -1,5 +1,6 @@
 import prisma from '../../config/prisma.js';
 import logger from '../../config/logger.js';
+import crypto from 'crypto';
 import { normalizeProvider } from './index.js';
 
 /**
@@ -90,50 +91,66 @@ export function condenseProviderError(message) {
  *          tokensRemaining: number|null, resetsAt: Date|null}|null} [args.rateLimit]
  *        parsed response headers, or null when the provider sent none
  */
-export async function recordUsage({ userId, provider, modelName, rateLimit = null }) {
+export async function recordUsage({ userId, provider, modelName, rateLimit = null, callStartedAt = null }) {
     if (!userId || !modelName) return;
-    const today = pacificDateString();
+    const now = new Date();
+    const startedAt = callStartedAt instanceof Date ? callStartedAt : now;
+    const today = pacificDateString(now);
     const normalized = normalizeProvider(provider);
+    const rowId = crypto.randomUUID();
+    const hasHeaders = Boolean(rateLimit);
+    const source = hasHeaders ? 'PROVIDER' : 'COUNTED';
+    const requestLimit = rateLimit?.requestLimit ?? null;
+    const requestsRemaining = rateLimit?.requestsRemaining ?? null;
+    const tokensRemaining = rateLimit?.tokensRemaining ?? null;
+    const tokensLimit = rateLimit?.tokensLimit ?? null;
+    const resetsAt = rateLimit?.resetsAt ?? null;
+    const tokenResetsAt = rateLimit?.tokenResetsAt ?? null;
 
     try {
-        const existing = await prisma.modelQuotaState.findUnique({ where: key(userId, normalized, modelName) });
-        const sameDay = existing?.usageDate === today;
-
-        // A successful call proves the allowance is back, so any recorded exhaustion is stale.
-        const cleared = { exhaustedAt: null, lastErrorText: null };
-
-        const fromHeaders = rateLimit
-            ? {
-                source: 'PROVIDER',
-                requestLimit: rateLimit.requestLimit ?? existing?.requestLimit ?? null,
-                requestsRemaining: rateLimit.requestsRemaining,
-                tokensRemaining: rateLimit.tokensRemaining,
-                resetsAt: rateLimit.resetsAt
-            }
-            : {
-                source: existing?.source === 'PROVIDER' ? 'PROVIDER' : 'COUNTED',
-                // Keep the learned ceiling; only a 429 or a header can change it.
-                requestLimit: existing?.requestLimit ?? null
-            };
-
-        await prisma.modelQuotaState.upsert({
-            where: key(userId, normalized, modelName),
-            create: {
-                userId, provider: normalized, modelName,
-                usageDate: today, requestsUsed: 1,
-                source: fromHeaders.source,
-                requestLimit: fromHeaders.requestLimit ?? null,
-                requestsRemaining: fromHeaders.requestsRemaining ?? null,
-                tokensRemaining: fromHeaders.tokensRemaining ?? null,
-                resetsAt: fromHeaders.resetsAt ?? null
-            },
-            update: {
-                ...fromHeaders,
-                usageDate: today,
-                requestsUsed: sameDay ? { increment: 1 } : 1,
-                ...cleared
-            }
-        });
+        await prisma.$executeRaw`
+            INSERT INTO "ModelQuotaState" (
+                "id", "userId", "provider", "modelName", "source",
+                "requestLimit", "requestsRemaining", "tokensRemaining", "tokensLimit", "tokenResetsAt",
+                "requestsUsed", "usageDate", "resetsAt", "exhaustedAt", "exhaustionKind", "lastErrorText",
+                "createdAt", "updatedAt"
+            ) VALUES (
+                ${rowId}, ${userId}, ${normalized}::"AiProvider", ${modelName}, ${source}::"QuotaSource",
+                ${requestLimit}, ${requestsRemaining}, ${tokensRemaining}, ${tokensLimit}, ${tokenResetsAt},
+                1, ${today}, ${resetsAt}, NULL, NULL, NULL,
+                ${now}, ${now}
+            )
+            ON CONFLICT ("userId", "provider", "modelName") DO UPDATE SET
+                "source" = CASE
+                    WHEN ${hasHeaders} THEN 'PROVIDER'::"QuotaSource"
+                    WHEN "ModelQuotaState"."source" = 'PROVIDER'::"QuotaSource" THEN 'PROVIDER'::"QuotaSource"
+                    ELSE 'COUNTED'::"QuotaSource"
+                END,
+                "requestLimit" = COALESCE(${requestLimit}, "ModelQuotaState"."requestLimit"),
+                "requestsRemaining" = CASE WHEN ${hasHeaders} THEN ${requestsRemaining} ELSE "ModelQuotaState"."requestsRemaining" END,
+                "tokensRemaining" = CASE WHEN ${hasHeaders} THEN ${tokensRemaining} ELSE "ModelQuotaState"."tokensRemaining" END,
+                "tokensLimit" = COALESCE(${tokensLimit}, "ModelQuotaState"."tokensLimit"),
+                "tokenResetsAt" = COALESCE(${tokenResetsAt}, "ModelQuotaState"."tokenResetsAt"),
+                "resetsAt" = CASE WHEN ${hasHeaders} THEN COALESCE(${resetsAt}, "ModelQuotaState"."resetsAt") ELSE "ModelQuotaState"."resetsAt" END,
+                "requestsUsed" = CASE
+                    WHEN "ModelQuotaState"."usageDate" = ${today} THEN "ModelQuotaState"."requestsUsed" + 1
+                    ELSE 1
+                END,
+                "usageDate" = ${today},
+                "exhaustedAt" = CASE
+                    WHEN "ModelQuotaState"."exhaustedAt" IS NULL OR "ModelQuotaState"."exhaustedAt" <= ${startedAt} THEN NULL
+                    ELSE "ModelQuotaState"."exhaustedAt"
+                END,
+                "exhaustionKind" = CASE
+                    WHEN "ModelQuotaState"."exhaustedAt" IS NULL OR "ModelQuotaState"."exhaustedAt" <= ${startedAt} THEN NULL
+                    ELSE "ModelQuotaState"."exhaustionKind"
+                END,
+                "lastErrorText" = CASE
+                    WHEN "ModelQuotaState"."exhaustedAt" IS NULL OR "ModelQuotaState"."exhaustedAt" <= ${startedAt} THEN NULL
+                    ELSE "ModelQuotaState"."lastErrorText"
+                END,
+                "updatedAt" = ${now};
+        `;
     } catch (err) {
         logger.debug({ msg: '[ModelQuota] usage write failed (non-fatal)', error: err.message });
     }
@@ -149,37 +166,45 @@ export async function recordUsage({ userId, provider, modelName, rateLimit = nul
  *        the short `retryDelay` Gemini also sends for its per-minute bucket
  * @param {string} [args.message] the provider's own wording, kept for display
  */
-export async function recordExhausted({ userId, provider, modelName, limit = null, retryAfterMs = null, perDay = true, message = null }) {
+export async function recordExhausted({ userId, provider, modelName, limit = null, retryAfterMs = null, perDay = true, message = null, exhaustionKind = null }) {
     if (!userId || !modelName) return;
     const normalized = normalizeProvider(provider);
     const now = new Date();
+    const today = pacificDateString(now);
+    const rowId = crypto.randomUUID();
+    const condensed = condenseProviderError(message);
+    const kind = exhaustionKind || (
+        /insufficient_quota|credit balance|billing|exceeded your current quota/i.test(String(message || '')) && !perDay
+            ? 'BILLING'
+            : (perDay ? 'DAILY' : 'WINDOW')
+    );
 
     const resetsAt = perDay
         ? nextPacificMidnight(now)
         : new Date(now.getTime() + (retryAfterMs ?? 60000));
 
     try {
-        await prisma.modelQuotaState.upsert({
-            where: key(userId, normalized, modelName),
-            create: {
-                userId, provider: normalized, modelName,
-                source: 'COUNTED',
-                usageDate: pacificDateString(now),
-                requestsUsed: limit ?? 0,
-                requestLimit: limit,
-                requestsRemaining: 0,
-                exhaustedAt: now,
-                resetsAt,
-                lastErrorText: condenseProviderError(message)
-            },
-            update: {
-                requestLimit: limit ?? undefined,
-                requestsRemaining: 0,
-                exhaustedAt: now,
-                resetsAt,
-                lastErrorText: condenseProviderError(message)
-            }
-        });
+        await prisma.$executeRaw`
+            INSERT INTO "ModelQuotaState" (
+                "id", "userId", "provider", "modelName", "source",
+                "usageDate", "requestsUsed", "requestLimit", "requestsRemaining",
+                "exhaustedAt", "exhaustionKind", "resetsAt", "lastErrorText",
+                "createdAt", "updatedAt"
+            ) VALUES (
+                ${rowId}, ${userId}, ${normalized}::"AiProvider", ${modelName}, 'COUNTED'::"QuotaSource",
+                ${today}, ${limit ?? 0}, ${limit}, 0,
+                ${now}, ${kind}, ${resetsAt}, ${condensed},
+                ${now}, ${now}
+            )
+            ON CONFLICT ("userId", "provider", "modelName") DO UPDATE SET
+                "requestLimit" = COALESCE(${limit}, "ModelQuotaState"."requestLimit"),
+                "requestsRemaining" = 0,
+                "exhaustedAt" = GREATEST(COALESCE("ModelQuotaState"."exhaustedAt", ${now}), ${now}),
+                "exhaustionKind" = COALESCE(${kind}, "ModelQuotaState"."exhaustionKind"),
+                "resetsAt" = GREATEST(COALESCE("ModelQuotaState"."resetsAt", ${resetsAt}), ${resetsAt}),
+                "lastErrorText" = COALESCE(${condensed}, "ModelQuotaState"."lastErrorText"),
+                "updatedAt" = ${now};
+        `;
     } catch (err) {
         logger.debug({ msg: '[ModelQuota] exhaustion write failed (non-fatal)', error: err.message });
     }

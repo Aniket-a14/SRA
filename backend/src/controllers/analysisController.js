@@ -8,8 +8,9 @@ import { lintRequirements, checkAlignment } from '../services/qualityService.js'
 import { toLayer3Status } from '../utils/layer3Status.js';
 import { validateRequirements, autoFixRequirements } from '../services/validationService.js';
 import { repairDiagram as aiRepairDiagram } from '../services/aiService.js';
-import { embedText } from '../services/knowledge/embeddingService.js';
+import { embedText, embedBatch } from '../services/knowledge/embeddingService.js';
 import { findReuseCandidate } from '../services/knowledge/reuseService.js';
+import { assertWithinQuota } from '../services/quotaService.js';
 import { expandFeatureContent, generateDfdStructure } from '../services/featureService.js';
 import { compileLatexToPdf } from '../services/pdfExportService.js';
 import prisma from '../config/prisma.js';
@@ -22,6 +23,7 @@ import { sanitizeError } from '../utils/errorSanitizer.js';
 import { ErrorCodes } from '../utils/errorCodes.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import { ensureProjectExists } from '../services/projectService.js';
+import { getFormat } from '../formats/index.js';
 
 export const analyze = async (req, res, next) => {
     try {
@@ -115,6 +117,10 @@ export const analyze = async (req, res, next) => {
         // For actual analysis (Layer 2+), we usually queue it because Layer 3/4 AI is slow.
         // But if optimization found, we skip queue.
 
+        // Quota gate BEFORE platform embedding calls so throttled callers cannot burn
+        // shared GEMINI_API_KEY embedding credits on findReuseCandidate.
+        await assertWithinQuota(req.user.userId);
+
         // LAYER 5: Reuse Strategy (Vector Search) — Non-blocking
         let reuseMetadata = { found: false };
         try {
@@ -127,7 +133,7 @@ export const analyze = async (req, res, next) => {
             ...req.body.settings,
             projectName, // Force extraction/propagation
             reuseMetadata // Pass tiered reuse info to worker
-        }, req.body.parentId, req.body.rootId);
+        }, req.body.parentId, req.body.rootId, { traceId: req.id });
 
         // Auto-delete Draft if converting - DEFERRED to Worker Service (performAnalysis)
         // We only delete the draft if the analysis SUCCEEDS.
@@ -189,7 +195,7 @@ export const resumeAnalysis = async (req, res, next) => {
         // An optional model switch: the usual reason a run died is that the selected model
         // ran out of daily quota, and the checkpoint is provider-agnostic.
         const { modelProvider, modelName } = req.body || {};
-        const result = await resumeAnalysisJob(req.user.userId, id, { modelProvider, modelName });
+        const result = await resumeAnalysisJob(req.user.userId, id, { modelProvider, modelName, traceId: req.id });
         return successResponse(res, result, 'Analysis resuming');
     } catch (error) {
         next(error);
@@ -283,13 +289,22 @@ export const updateAnalysis = async (req, res, next) => {
         // part of the document. Left in the rest object they were merged straight into
         // resultJson, so every in-place save (the web editor's, and `sra push`'s) wrote two
         // stray control flags into the stored SRS and they persisted from then on.
-        const { metadata, inPlace, skipAlignment, ...resultUpdates } = req.body;
+        const { metadata, inPlace, skipAlignment, expectedVersion, ...resultUpdates } = req.body;
 
         // 1. Fetch existing analysis
         const currentAnalysis = await getAnalysisById(req.user.userId, id);
         if (!currentAnalysis) {
             const error = new Error('Analysis not found');
             error.statusCode = 404;
+            throw error;
+        }
+
+        if (expectedVersion !== undefined && currentAnalysis.version !== expectedVersion) {
+            const error = new Error(
+                `Version conflict: expected v${expectedVersion}, current is v${currentAnalysis.version}. Refresh or re-sync before saving.`
+            );
+            error.statusCode = 409;
+            error.code = 'VERSION_CONFLICT';
             throw error;
         }
 
@@ -332,8 +347,11 @@ export const updateAnalysis = async (req, res, next) => {
             ...resultUpdates
         };
 
-        // Re-run Quality Check
-        const qualityAudit = lintRequirements({ ...newResultJson });
+        // Re-run Quality Check (IEEE linter is structural to legacy IEEE-830; preserve/pass audit on non-legacy formats)
+        const docSpec = getFormat(newResultJson.formatId);
+        const qualityAudit = docSpec.legacyPipeline
+            ? lintRequirements({ ...newResultJson })
+            : (currentAnalysis.resultJson?.qualityAudit || { score: 0, issues: [] });
         newResultJson.qualityAudit = qualityAudit;
 
         // LAYER 3: Alignment Check
@@ -551,8 +569,11 @@ export const regenerate = async (req, res, next) => {
             layer3Status: 'REFINED' // Mark as refined, not re-aligned
         };
 
-        // 5. Run lightweight quality lint (no AI call)
-        const qualityAudit = lintRequirements({ ...mergedResultJson });
+        // 5. Run lightweight quality lint (no AI call) when using IEEE-830
+        const regenSpec = getFormat(mergedResultJson.formatId);
+        const qualityAudit = regenSpec.legacyPipeline
+            ? lintRequirements({ ...mergedResultJson })
+            : (currentAnalysis.resultJson?.qualityAudit || { score: 0, issues: [] });
         mergedResultJson.qualityAudit = qualityAudit;
 
         // 6. Diff
@@ -584,6 +605,7 @@ export const regenerate = async (req, res, next) => {
             }));
         });
 
+        await invalidateAnalysisList(req.user.userId);
         logger.info({ msg: "[Layer 4] Surgical refinement complete", newId: newAnalysis.id, version: newAnalysis.version, modifiedSections: Object.keys(partialUpdate) });
 
         return successResponse(res, {
@@ -622,9 +644,40 @@ export const finalizeAnalysis = async (req, res, next) => {
             logger.error({ err: e }, "Embedding generation failed, proceeding with finalization without vector");
         }
 
+        const result = analysis.resultJson || {};
+        const reqItemText = (item) => {
+            if (typeof item === 'string') return item;
+            if (item && typeof item === 'object') {
+                return [item.id, item.description, item.rationale, item.fitCriterion, item.verificationMethod]
+                    .filter(Boolean)
+                    .join(' ');
+            }
+            return '';
+        };
+
+        const rawFeatures = Array.isArray(result.systemFeatures)
+            ? result.systemFeatures
+            : Array.isArray(result.systemFunctions)
+                ? result.systemFunctions
+                : Array.isArray(result.functionalRequirements)
+                    ? result.functionalRequirements
+                    : Array.isArray(result.userStories)
+                        ? result.userStories.map((story) => ({
+                            name: story.epic || story.action || story.id || 'User Story',
+                            description: `As a ${story.role || 'user'}, I want ${story.action || ''}, so that ${story.benefit || ''}`.trim(),
+                            functionalRequirements: Array.isArray(story.acceptanceCriteria) ? story.acceptanceCriteria : []
+                        }))
+                        : [];
+
         const heuristicSignature = {
-            domainTag: analysis.resultJson?.introduction?.scope?.slice(0, 50) || "General",
-            featuresTag: analysis.resultJson?.systemFeatures?.map(f => f.name.slice(0, 30)) || [],
+            domainTag: (
+                result?.introduction?.productScope
+                || result?.introduction?.scope
+                || result?.purpose?.businessProblem
+                || result?.overview?.vision
+                || "General"
+            ).slice(0, 50),
+            featuresTag: rawFeatures.map(f => String(f?.name || 'Feature').slice(0, 30)),
             textHash: crypto.createHash('sha256').update(analysis.inputText.trim()).digest('hex')
         };
 
@@ -634,70 +687,80 @@ export const finalizeAnalysis = async (req, res, next) => {
         };
 
         const chunks = [];
-        const result = analysis.resultJson;
-
         const overallScore = result.benchmarks?.qualityAudit?.overallScore ||
             (result.qualityAudit?.score ? result.qualityAudit.score / 10 : null);
 
-        if (result.systemFeatures && Array.isArray(result.systemFeatures)) {
-            // Prepare all feature chunks first, then batch embed
-            const featureChunkTexts = result.systemFeatures.map(feature => {
-                return `${feature.name}: ${feature.description}\n${feature.functionalRequirements?.join(' ')}`;
-            });
+        const chunkDefs = [];
 
-            // Batch embed all features in parallel
-            const featureEmbeddings = await Promise.all(
-                featureChunkTexts.map(async (chunkText) => {
-                    try {
-                        return process.env.MOCK_AI === 'true' ? Array(768).fill(0.01) : await embedText(chunkText);
-                    } catch (err) {
-                        logger.warn({ err }, `[Finalize] Failed to embed feature chunk`);
-                        return null;
-                    }
-                })
-            );
-
-            result.systemFeatures.forEach((feature, idx) => {
+        if (rawFeatures.length > 0) {
+            rawFeatures.forEach((feature) => {
+                const reqSummary = Array.isArray(feature.functionalRequirements)
+                    ? feature.functionalRequirements.map(reqItemText).join(' ')
+                    : '';
                 const contentStr = JSON.stringify(feature);
-                chunks.push({
+                const reqTags = Array.isArray(feature.functionalRequirements)
+                    ? feature.functionalRequirements.map(r => reqItemText(r).slice(0, 20)).filter(Boolean)
+                    : [];
+                chunkDefs.push({
                     id: crypto.randomUUID(),
                     type: 'FEATURE',
                     content: feature,
                     hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
-                    tags: [feature.name, ...(feature.functionalRequirements?.map(f => f.slice(0, 20)) || [])],
+                    tags: [String(feature.name || 'Feature'), ...reqTags],
                     sourceAnalysisId: id,
-                    embedding: featureEmbeddings[idx],
+                    chunkText: `${feature.name}: ${feature.description || ''}\n${reqSummary}`,
                     qualityScore: overallScore
                 });
             });
         }
 
-        if (result.nonFunctionalRequirements) {
-            for (const [category, reqs] of Object.entries(result.nonFunctionalRequirements)) {
+        const nfrSource = Array.isArray(result.nonFunctionalRequirements)
+            ? { GENERAL: result.nonFunctionalRequirements }
+            : (result.nonFunctionalRequirements || result.systemAttributes || null);
+
+        if (nfrSource && typeof nfrSource === 'object') {
+            for (const [category, reqs] of Object.entries(nfrSource)) {
                 if (Array.isArray(reqs) && reqs.length > 0) {
                     const contentStr = JSON.stringify(reqs);
-                    const chunkText = `Non-Functional Requirement - ${category}: ${reqs.join(' ')}`;
-
-                    let embedding = null;
-                    try {
-                        embedding = process.env.MOCK_AI === 'true' ? Array(768).fill(0.02) : await embedText(chunkText);
-                    } catch (err) {
-                        logger.warn({ err }, `[Finalize] Failed to embed NFR chunk: ${category}`);
-                    }
-
-                    chunks.push({
+                    chunkDefs.push({
                         id: crypto.randomUUID(),
                         type: `NFR_${category.toUpperCase()}`,
                         content: reqs,
                         hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
                         tags: [category],
                         sourceAnalysisId: id,
-                        embedding: embedding,
+                        chunkText: `Non-Functional Requirement - ${category}: ${reqs.map(reqItemText).join(' ')}`,
                         qualityScore: overallScore
                     });
                 }
             }
         }
+
+        let batchEmbeddings = [];
+        if (chunkDefs.length > 0) {
+            if (process.env.MOCK_AI === 'true') {
+                batchEmbeddings = chunkDefs.map(() => Array(768).fill(0.01));
+            } else {
+                try {
+                    batchEmbeddings = await embedBatch(chunkDefs.map((c) => c.chunkText));
+                } catch (err) {
+                    logger.warn({ err }, '[Finalize] Batch chunk embedding failed, continuing without chunk vectors');
+                }
+            }
+        }
+
+        chunkDefs.forEach((def, idx) => {
+            chunks.push({
+                id: def.id,
+                type: def.type,
+                content: def.content,
+                hash: def.hash,
+                tags: def.tags,
+                sourceAnalysisId: def.sourceAnalysisId,
+                embedding: Array.isArray(batchEmbeddings[idx]) && batchEmbeddings[idx].length > 0 ? batchEmbeddings[idx] : null,
+                qualityScore: def.qualityScore
+            });
+        });
 
         await prisma.$transaction(async (tx) => {
             await tx.analysis.update({

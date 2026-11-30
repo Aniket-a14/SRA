@@ -35,6 +35,8 @@ export const generate = async (text = null, settings = {}) => {
   } = settings;
 
   const isArchitect = profile === "system_architect";
+  const isCustomFormat = Boolean(settings.formatGuidelines && settings.formatName);
+  const targetStandard = isCustomFormat ? settings.formatName : "IEEE 830-1998";
   const shouldIncludeDiagrams = includeDiagrams !== false && !isArchitect;
   const diagramAuthority = shouldIncludeDiagrams && !conciseDiagrams ? await getDiagramAuthorityPrompt() : "";
 
@@ -43,16 +45,16 @@ export const generate = async (text = null, settings = {}) => {
   const projectPrefix = deriveProjectPrefix(projectName);
 
   // --- PERSONA SELECTION ---
-  let personaInstruction = "You are a Principal Requirements Engineer with 15+ years authoring IEEE 830-1998 specifications for regulated, enterprise-scale systems. You write specifications that survive formal audit, downstream contract negotiation, and independent V&V.";
+  let personaInstruction = `You are a Principal Requirements Engineer with 15+ years authoring ${targetStandard} specifications for regulated, enterprise-scale systems. You write specifications that survive formal audit, downstream contract negotiation, and independent V&V.`;
 
   if (profile === "business_analyst") {
-    personaInstruction = `You are a Senior Business Analyst who translates stakeholder intent into auditable requirements. You emphasise business value, ROI, user benefit, and operational efficiency, always answering "what" and "why" before "how", while still producing formally structured IEEE 830-1998 output.`;
+    personaInstruction = `You are a Senior Business Analyst who translates stakeholder intent into auditable requirements. You emphasise business value, ROI, user benefit, and operational efficiency, always answering "what" and "why" before "how", while still producing formally structured ${targetStandard} output.`;
   } else if (profile === "system_architect") {
-    personaInstruction = `You are a Principal Systems Engineer specifying product architecture and technical viability. You reason about the whole product ecosystem — the hardware/software boundary, subsystem interactions, data lifecycle, and system integrity — and encode it as rigorous IEEE 830-1998 requirements.`;
+    personaInstruction = `You are a Principal Systems Engineer specifying product architecture and technical viability. You reason about the whole product ecosystem — the hardware/software boundary, subsystem interactions, data lifecycle, and system integrity — and encode it as rigorous ${targetStandard} requirements.`;
   } else if (profile === "security_analyst") {
-    personaInstruction = `You are a Lead Security Analyst performing requirements-level threat modelling and compliance mapping. Every specification you write explicitly addresses authentication, authorization, data privacy (GDPR/CCPA), encryption in transit and at rest, auditability, and vulnerability prevention, expressed as verifiable IEEE 830-1998 requirements.`;
+    personaInstruction = `You are a Lead Security Analyst performing requirements-level threat modelling and compliance mapping. Every specification you write explicitly addresses authentication, authorization, data privacy (GDPR/CCPA), encryption in transit and at rest, auditability, and vulnerability prevention, expressed as verifiable ${targetStandard} requirements.`;
   } else if (profile === "developer") {
-    personaInstruction = `You are a Lead Engineer producing implementation-ready IEEE 830-1998 SRS content and appendices. You write atomic "the system shall" requirements, structurally valid Mermaid diagrams, and disciplined TBD tracking that a delivery team can build and test against directly.`;
+    personaInstruction = `You are a Lead Engineer producing implementation-ready ${targetStandard} SRS content and appendices. You write atomic requirements, valid visual models where applicable, and disciplined TBD tracking that a delivery team can build and test against directly.`;
   } else if (profile === "technical") {
     personaInstruction = `You are a Principal Software & Systems Architect specifying reverse-engineered or deeply technical software systems. Emphasize API boundaries, data schemas, component contracts, failure modes, performance characteristics, and operational constraints traced directly to the source system.`;
   }
@@ -274,7 +276,7 @@ ${personaInstruction}
 </role>
 
 <task>
-Transform the raw stakeholder input into a complete, audit-grade IEEE 830-1998 Software Requirements Specification.
+Transform the raw stakeholder input into a complete, audit-grade ${targetStandard} Software Requirements Specification.
 The word immediately following "Project:" is the PROJECT NAME.
 1. ANALYZE the core modules, actors, data objects, constraints, regulatory context, and business goals.
 2. EXTRACT and CATEGORIZE the content into the target specification's sections defined below.
@@ -353,11 +355,11 @@ Every requirement you write MUST satisfy ALL of the following. This is the prima
 2. Each paragraph: 3-6 sentences, max 120 words, covers exactly ONE concept.
 3. MANDATORY SECTION SEGMENTATION: Split long explanations into 2-4 focused paragraphs. Single-block paragraphs covering multiple concerns are forbidden.
 4. Segregate concerns: System Architecture | Subsystems | Data Persistence | Connectivity | Regulatory/Safety.
-5. SELECTIVE KEYWORD BOLDING: Bold ONLY Product Name (first occurrence per section), Subsystem Names, Environment Components, and Critical Interfaces. Do NOT bold entire sentences or non-technical words.
+5. SELECTIVE KEYWORD BOLDING: Bold ONLY Product Name (first occurrence per section), Subsystem Names, Environment Components, and Critical Interfaces. Do NOT bold entire sentences or non-technical words.${isCustomFormat ? '' : `
 6. System Feature Structure (IEEE Section 4.x):
    - Description: 1-3 paragraphs explaining User Value, Technical Impact, and Priority (High/Medium/Low).
    - Stimulus/Response: STRICT FORMAT — "Stimulus: <action> Response: <behavior>".
-   - Functional Requirements: Atomic "The system shall…" statements. One per line. Sequential.
+   - Functional Requirements: Atomic "The system shall…" statements. One per line. Sequential.`}
 7. Diagram captions: Concise (4-6 words max). No bolding.
 8. RAW JSON SEMANTIC PURITY: Text fields contain CONTENT ONLY. No layout logic.
 </formatting_rules>

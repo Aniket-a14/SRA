@@ -2,6 +2,7 @@ import { ChatAgent } from '../agents/ChatAgent.js';
 import prisma from '../config/prisma.js';
 import { createChatSnapshot } from '../utils/promptCompaction.js';
 import { createNextVersion } from './versioning.js';
+import { invalidateAnalysisList } from './analysisJobState.js';
 import { resolveProviderKey } from './providers/providerKeyService.js';
 import { DEFAULT_MODELS } from './providers/index.js';
 import { sanitizePromptBlock } from '../utils/promptSanitizer.js';
@@ -58,13 +59,25 @@ async function loadChatContext(userId, analysisId, clientMessageId) {
                 where: { analysisId: existingTurn.analysisId, role: 'assistant', createdAt: { gte: existingTurn.createdAt } },
                 orderBy: { createdAt: 'asc' }
             });
-            return { dedupedReply: { reply: existingReply?.content || '', newAnalysisId: null } };
+            if (existingReply) {
+                return { dedupedReply: { reply: existingReply.content || '', newAnalysisId: null } };
+            }
+            if (Date.now() - new Date(existingTurn.createdAt).getTime() < CHAT_LOCK_TTL_MS) {
+                const inFlightErr = new Error('This message is still being processed. Wait a moment and retry.');
+                inFlightErr.statusCode = 409;
+                inFlightErr.code = 'CHAT_IN_FLIGHT';
+                throw inFlightErr;
+            }
+            return { dedupedReply: { reply: '', newAnalysisId: null } };
         }
     }
 
     const rootId = currentAnalysis.rootId || currentAnalysis.id;
     const chainAnalyses = await prisma.analysis.findMany({
-        where: { OR: [{ id: rootId }, { rootId: rootId }] },
+        where: {
+            userId,
+            OR: [{ id: rootId }, { rootId: rootId }]
+        },
         select: { id: true }
     });
     const chainIds = chainAnalyses.map(a => a.id);
@@ -107,30 +120,63 @@ function configuredGeminiModel() {
 import { getRedisClient } from '../config/redis.js';
 import { publishProgress } from './progressService.js';
 
+const CHAT_LOCK_TTL_MS = 45000;
+const inProcessChatLocks = new Set();
+
 /**
- * Acquire distributed single-flight mutex for chat turns
+ * Acquire single-flight mutex for chat turns across distributed Redis or intra-process memory.
+ * Fails closed (`acquired: false`) when an identical `clientMessageId` is already in flight.
  */
 export async function acquireChatLock(clientMessageId) {
-    if (!clientMessageId) return null;
-    const redis = getRedisClient();
-    if (!redis) return null;
-    try {
-        const lockKey = `lock:chat:${clientMessageId}`;
-        const acquired = await redis.set(lockKey, 'in_flight', 'PX', 45000, 'NX');
-        return acquired ? lockKey : null;
-    } catch {
-        return null;
+    if (!clientMessageId) {
+        return { acquired: true, backend: 'none', lockKey: null, release: async () => {} };
     }
+
+    const redis = getRedisClient();
+    const lockKey = `lock:chat:${clientMessageId}`;
+    if (redis) {
+        try {
+            const acquired = await redis.set(lockKey, 'in_flight', 'PX', CHAT_LOCK_TTL_MS, 'NX');
+            if (!acquired) {
+                return { acquired: false, backend: 'redis', lockKey, release: async () => {} };
+            }
+            return {
+                acquired: true,
+                backend: 'redis',
+                lockKey,
+                release: async () => { await redis.del(lockKey).catch(() => {}); }
+            };
+        } catch (err) {
+            logger.warn({ msg: '[Chat Service] Redis lock failed; falling back to in-process + DB lock guard', error: err.message });
+        }
+    }
+
+    if (inProcessChatLocks.has(clientMessageId)) {
+        return { acquired: false, backend: 'memory', lockKey, release: async () => {} };
+    }
+    inProcessChatLocks.add(clientMessageId);
+    return {
+        acquired: true,
+        backend: 'memory',
+        lockKey,
+        release: async () => { inProcessChatLocks.delete(clientMessageId); }
+    };
 }
 
-export async function releaseChatLock(lockKey) {
-    if (!lockKey) return;
-    const redis = getRedisClient();
-    if (!redis) return;
-    try {
-        await redis.del(lockKey);
-    } catch (_err) {
-        // Ignore lock release error on teardown
+export async function releaseChatLock(lock) {
+    if (!lock) return;
+    if (typeof lock === 'object' && typeof lock.release === 'function') {
+        await lock.release();
+        return;
+    }
+    if (typeof lock === 'string') {
+        const redis = getRedisClient();
+        if (!redis) return;
+        try {
+            await redis.del(lock);
+        } catch (_err) {
+            // Ignore lock release error on teardown
+        }
     }
 }
 
@@ -151,30 +197,49 @@ async function persistUserMessage(userId, analysisId, userMessage, clientMessage
 }
 
 /**
+ * Extracts sparse section patches (preferred) or legacy updatedAnalysis objects and merges
+ * them non-destructively onto `currentResult` so untouched sections across all formats stay intact.
+ */
+function mergeChatEdit(currentResult = {}, editCandidate = null) {
+    if (!editCandidate || typeof editCandidate !== 'object' || Array.isArray(editCandidate)) {
+        return null;
+    }
+    const entries = Object.entries(editCandidate).filter(([, value]) => value !== undefined);
+    if (entries.length === 0) return null;
+    return {
+        ...(currentResult && typeof currentResult === 'object' ? currentResult : {}),
+        ...Object.fromEntries(entries)
+    };
+}
+
+/**
  * Persists the assistant reply and, if an edit was produced, creates a new
  * versioned analysis record. Emits real-time progress to synchronize all devices.
  */
-async function finalizeChatTurn(userId, currentAnalysis, userMessage, clientMessageId, replyText, updatedAnalysis) {
+async function finalizeChatTurn(userId, currentAnalysis, userMessage, clientMessageId, replyText, editPayload) {
     // User message was already created up front; create assistant reply
     await prisma.chatMessage.create({
         data: { analysisId: currentAnalysis.id, userId, role: 'assistant', content: replyText }
     });
 
     let newAnalysisId = null;
+    const mergedResult = mergeChatEdit(currentAnalysis.resultJson, editPayload);
 
-    if (updatedAnalysis) {
+    if (mergedResult) {
         const effectiveRootId = currentAnalysis.rootId || currentAnalysis.id;
 
         await prisma.$transaction(async (tx) => {
             const newAnalysis = await createNextVersion(tx, effectiveRootId, (version) => ({
                 userId,
                 inputText: currentAnalysis.inputText,
-                resultJson: updatedAnalysis,
+                resultJson: mergedResult,
                 version,
-                title: updatedAnalysis.projectTitle || `Version ${version}`,
+                title: mergedResult.projectTitle || currentAnalysis.title || `Version ${version}`,
                 rootId: effectiveRootId,
                 parentId: currentAnalysis.id,
+                projectId: currentAnalysis.projectId ?? null,
                 metadata: {
+                    ...(currentAnalysis.metadata && typeof currentAnalysis.metadata === 'object' ? currentAnalysis.metadata : {}),
                     trigger: 'chat',
                     source: 'ai',
                     promptSettings: {
@@ -188,6 +253,7 @@ async function finalizeChatTurn(userId, currentAnalysis, userMessage, clientMess
             newAnalysisId = newAnalysis.id;
         });
 
+        await invalidateAnalysisList(userId);
         logger.info(`[Chat Service] Created new analysis version ${newAnalysisId} from chat edit.`);
     }
 
@@ -201,11 +267,23 @@ async function finalizeChatTurn(userId, currentAnalysis, userMessage, clientMess
     return newAnalysisId;
 }
 
+function createChatConflictError() {
+    const err = new Error('A response for this message is already in progress. Please wait a moment.');
+    err.statusCode = 409;
+    err.code = 'CHAT_IN_FLIGHT';
+    return err;
+}
+
 /**
  * Processes a single chat turn for an analysis session.
  */
 export async function processChat(userId, analysisId, userMessage, clientMessageId = null) {
-    const lockKey = await acquireChatLock(clientMessageId);
+    const lock = await acquireChatLock(clientMessageId);
+    if (!lock.acquired) {
+        const context = await loadChatContext(userId, analysisId, clientMessageId);
+        if (context.dedupedReply) return context.dedupedReply;
+        throw createChatConflictError();
+    }
     try {
         const context = await loadChatContext(userId, analysisId, clientMessageId);
         if (context.dedupedReply) return context.dedupedReply;
@@ -233,14 +311,15 @@ export async function processChat(userId, analysisId, userMessage, clientMessage
             parsedResponse = await chatAgent.chat(srsSnapshot, historyText, sanitizePromptBlock(userMessage));
         }
 
-        const newAnalysisId = await finalizeChatTurn(userId, currentAnalysis, userMessage, clientMessageId, parsedResponse.reply, parsedResponse.updatedAnalysis);
+        const editPatch = parsedResponse?.sectionPatches ?? parsedResponse?.updatedAnalysis ?? null;
+        const newAnalysisId = await finalizeChatTurn(userId, currentAnalysis, userMessage, clientMessageId, parsedResponse.reply, editPatch);
 
         return {
             reply: parsedResponse.reply,
             newAnalysisId
         };
     } finally {
-        await releaseChatLock(lockKey);
+        await releaseChatLock(lock);
     }
 }
 
@@ -250,7 +329,15 @@ export async function processChat(userId, analysisId, userMessage, clientMessage
  * persists the complete assistant response and versioned document to PostgreSQL.
  */
 export async function processChatStream(userId, analysisId, userMessage, clientMessageId = null, onChunk = () => {}, _signal = null) {
-    const lockKey = await acquireChatLock(clientMessageId);
+    const lock = await acquireChatLock(clientMessageId);
+    if (!lock.acquired) {
+        const context = await loadChatContext(userId, analysisId, clientMessageId);
+        if (context.dedupedReply) {
+            if (context.dedupedReply.reply) onChunk(context.dedupedReply.reply);
+            return context.dedupedReply;
+        }
+        throw createChatConflictError();
+    }
     try {
         const context = await loadChatContext(userId, analysisId, clientMessageId);
         if (context.dedupedReply) {
@@ -306,11 +393,12 @@ export async function processChatStream(userId, analysisId, userMessage, clientM
             throw streamErr;
         }
 
-        const { updatedAnalysis } = await editPromise;
-        const newAnalysisId = await finalizeChatTurn(userId, currentAnalysis, userMessage, clientMessageId, fullReply, updatedAnalysis);
+        const editResult = await editPromise;
+        const editPatch = editResult?.sectionPatches ?? editResult?.updatedAnalysis ?? null;
+        const newAnalysisId = await finalizeChatTurn(userId, currentAnalysis, userMessage, clientMessageId, fullReply, editPatch);
 
         return { reply: fullReply, newAnalysisId };
     } finally {
-        await releaseChatLock(lockKey);
+        await releaseChatLock(lock);
     }
 }

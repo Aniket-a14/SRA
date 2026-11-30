@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { getRedisClient } from '../../config/redis.js';
 import logger from '../../config/logger.js';
 
 /**
@@ -43,10 +44,21 @@ export async function requestAccountDeletion(userId) {
     const deletedAt = new Date();
     const purgeAt = new Date(deletedAt.getTime() + DELETION_GRACE_DAYS * 24 * 60 * 60 * 1000);
 
+    const activeSessions = typeof prisma.session?.findMany === 'function'
+        ? await prisma.session.findMany({ where: { userId }, select: { id: true } })
+        : [];
+
     await prisma.$transaction([
         prisma.user.update({ where: { id: userId }, data: { deletedAt } }),
         prisma.session.deleteMany({ where: { userId } })
     ]);
+
+    const redis = getRedisClient();
+    if (redis && activeSessions.length > 0) {
+        await Promise.all(
+            activeSessions.map((s) => redis.del(`sess:live:${s.id}`).catch(() => {}))
+        );
+    }
 
     logger.info({ msg: 'Account deletion requested', userId, purgeAt: purgeAt.toISOString() });
 

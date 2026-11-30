@@ -1,3 +1,5 @@
+import { getFormat } from '../formats/index.js';
+
 const cleanTruncate = (value, maxChars = 1200) => {
     if (value === null || value === undefined) return value;
     const text = typeof value === 'string' ? value.trim() : JSON.stringify(value);
@@ -25,6 +27,24 @@ export const stringifyForPrompt = (value, maxChars = null) => {
     return maxChars ? cleanTruncate(text, maxChars) : text;
 };
 
+const compactRequirementItem = (item, maxChars = 220) => {
+    if (item === null || item === undefined) return item;
+    if (typeof item === 'string') return cleanTruncate(item, maxChars);
+    if (typeof item !== 'object') return cleanTruncate(String(item), maxChars);
+
+    const out = {};
+    if (item.id !== undefined) out.id = item.id;
+    if (item.name !== undefined) out.name = cleanTruncate(item.name, 120);
+    if (item.priority !== undefined) out.priority = item.priority;
+    if (item.verificationMethod !== undefined) out.verificationMethod = item.verificationMethod;
+    if (item.description !== undefined) out.description = cleanTruncate(item.description, maxChars);
+    if (item.rationale !== undefined) out.rationale = cleanTruncate(item.rationale, 180);
+    if (item.fitCriterion !== undefined) out.fitCriterion = cleanTruncate(item.fitCriterion, 180);
+    if (item.source !== undefined) out.source = cleanTruncate(item.source, 120);
+    if (Object.keys(out).length > 0) return out;
+    return cleanTruncate(item, maxChars);
+};
+
 const compactFeature = (feature) => {
     const rawReqs = Array.isArray(feature?.functionalRequirements) ? feature.functionalRequirements : [];
     return {
@@ -34,45 +54,133 @@ const compactFeature = (feature) => {
         stimulusResponseSequences: Array.isArray(feature?.stimulusResponseSequences)
             ? feature.stimulusResponseSequences.slice(0, 3).map(item => cleanTruncate(item, 160))
             : [],
-        functionalRequirements: rawReqs.map(item => cleanTruncate(item, 180)),
+        functionalRequirements: rawReqs.map(item => compactRequirementItem(item, 180)),
         functionalRequirementCount: rawReqs.length,
     };
 };
 
-const compactRequirementGroup = (requirements = {}) => Object.fromEntries(
+const compactRequirementGroup = (requirements = {}, maxChars = 220) => Object.fromEntries(
     Object.entries(requirements && typeof requirements === 'object' ? requirements : {}).map(([key, value]) => [
         key,
-        {
-            count: Array.isArray(value) ? value.length : (value ? 1 : 0),
-            items: Array.isArray(value) ? value.map(item => cleanTruncate(item, 180)) : cleanTruncate(value, 320),
-        }
+        Array.isArray(value)
+            ? {
+                count: value.length,
+                items: value.map(item => compactRequirementItem(item, maxChars)),
+            }
+            : cleanTruncate(value, 360)
     ])
 );
 
+const compactStoryItem = (story) => ({
+    ...(story?.id ? { id: story.id } : {}),
+    ...(story?.epic ? { epic: story.epic } : {}),
+    role: story?.role,
+    action: cleanTruncate(story?.action, 200),
+    benefit: cleanTruncate(story?.benefit, 200),
+    ...(story?.priority ? { priority: story.priority } : {}),
+    acceptanceCriteria: Array.isArray(story?.acceptanceCriteria)
+        ? story.acceptanceCriteria.slice(0, 5).map(item => cleanTruncate(item, 180))
+        : [],
+});
+
+const compactDynamicSection = (section, value, limitMultiplier = 1) => {
+    if (value === undefined || value === null) return value;
+    const scale = (n) => Math.round(n * limitMultiplier);
+
+    switch (section.kind) {
+        case 'prose':
+            return cleanTruncate(value, scale(500));
+        case 'list':
+        case 'shell-list':
+            return Array.isArray(value)
+                ? value.map(item => compactRequirementItem(item, scale(200)))
+                : cleanTruncate(value, scale(360));
+        case 'group':
+            return compactRequirementGroup(value, scale(220));
+        case 'feature-list':
+            return Array.isArray(value) ? value.map(compactFeature) : value;
+        case 'user-classes':
+        case 'stakeholders':
+        case 'personas':
+            return Array.isArray(value)
+                ? value.map(item => compactRequirementItem(item, scale(240)))
+                : value;
+        case 'user-stories':
+            return Array.isArray(value) ? value.map(compactStoryItem) : value;
+        case 'issues':
+            return Array.isArray(value)
+                ? value.map(item => compactRequirementItem(item, scale(220)))
+                : value;
+        case 'glossary':
+            return Array.isArray(value)
+                ? value.slice(0, 20).map(item => compactRequirementItem(item, scale(160)))
+                : value;
+        case 'diagrams':
+            return {
+                tbdList: Array.isArray(value?.tbdList)
+                    ? value.tbdList.map(item => cleanTruncate(item, scale(320)))
+                    : [],
+                diagramCaptions: Object.fromEntries(
+                    Object.entries(value?.analysisModels || {}).map(([k, v]) => [
+                        k,
+                        { caption: v?.caption, hasCode: Boolean(v?.code) },
+                    ])
+                ),
+            };
+        default:
+            return cleanTruncate(value, scale(360));
+    }
+};
+
+const compactFormatSections = (srsContent, spec, limitMultiplier = 1) => {
+    const out = {
+        formatId: spec.id,
+        formatName: spec.name,
+        projectTitle: srsContent?.projectTitle,
+    };
+    for (const section of spec.sections) {
+        if (srsContent?.[section.id] !== undefined) {
+            out[section.id] = compactDynamicSection(section, srsContent[section.id], limitMultiplier);
+        }
+    }
+    return out;
+};
+
 /**
  * Creates a comprehensive snapshot of original requirements & draft for Critic 6Cs audits.
- * Preserves ALL system feature keys and full requirements to eliminate Critic blindspots.
+ * Format-aware: preserves IEEE-830 fields cleanly and derives sections dynamically from
+ * `getFormat(srsContent.formatId)` for ISO 29148, Volere, and Agile PRD.
  */
 export const createReviewSnapshot = (originalRequirements, srsContent) => {
     const origFeatures = originalRequirements?.features || originalRequirements?.systemFeatures || [];
-    const draftFeatures = srsContent?.systemFeatures || [];
+    const spec = getFormat(srsContent?.formatId);
 
+    const originalIntent = {
+        projectTitle: originalRequirements?.projectTitle,
+        scopeSummary: cleanTruncate(originalRequirements?.scopeSummary, 500),
+        features: origFeatures.map(compactFeature),
+        userStories: Array.isArray(originalRequirements?.userStories)
+            ? originalRequirements.userStories.map(story => ({
+                role: story?.role,
+                action: story?.action,
+                benefit: story?.benefit,
+                acceptanceCriteria: Array.isArray(story?.acceptanceCriteria)
+                    ? story.acceptanceCriteria.slice(0, 3).map(item => cleanTruncate(item, 160))
+                    : [],
+            }))
+            : [],
+    };
+
+    if (!spec.legacyPipeline) {
+        return {
+            originalIntent,
+            srsDraft: compactFormatSections(srsContent, spec, 1),
+        };
+    }
+
+    const draftFeatures = srsContent?.systemFeatures || [];
     return {
-        originalIntent: {
-            projectTitle: originalRequirements?.projectTitle,
-            scopeSummary: cleanTruncate(originalRequirements?.scopeSummary, 500),
-            features: origFeatures.map(compactFeature),
-            userStories: Array.isArray(originalRequirements?.userStories)
-                ? originalRequirements.userStories.map(story => ({
-                    role: story?.role,
-                    action: story?.action,
-                    benefit: story?.benefit,
-                    acceptanceCriteria: Array.isArray(story?.acceptanceCriteria)
-                        ? story.acceptanceCriteria.slice(0, 3).map(item => cleanTruncate(item, 160))
-                        : [],
-                }))
-                : [],
-        },
+        originalIntent,
         srsDraft: {
             projectTitle: srsContent?.projectTitle,
             introduction: {
@@ -112,47 +220,63 @@ export const createReviewSnapshot = (originalRequirements, srsContent) => {
 
 /**
  * Creates a compact snapshot of the SRS optimised for chat prompt injection.
+ * Preserves format-specific top-level sections via `getFormat(srsContent?.formatId)`.
  */
-export const createChatSnapshot = (srsContent) => ({
-    projectTitle: srsContent?.projectTitle,
-    introduction: {
-        purpose: cleanTruncate(srsContent?.introduction?.purpose, 1200),
-        productScope: cleanTruncate(srsContent?.introduction?.productScope, 1200),
-        intendedAudience: cleanTruncate(srsContent?.introduction?.intendedAudience, 600),
-    },
-    overallDescription: {
-        productPerspective: cleanTruncate(srsContent?.overallDescription?.productPerspective, 1000),
-        productFunctions: Array.isArray(srsContent?.overallDescription?.productFunctions)
-            ? srsContent.overallDescription.productFunctions.map(item => cleanTruncate(item, 400))
-            : [],
-        userClassesAndCharacteristics: Array.isArray(srsContent?.overallDescription?.userClassesAndCharacteristics)
-            ? srsContent.overallDescription.userClassesAndCharacteristics.map(uc => ({
-                userClass: uc?.userClass,
-                characteristics: cleanTruncate(uc?.characteristics, 350)
+export const createChatSnapshot = (srsContent) => {
+    const spec = getFormat(srsContent?.formatId);
+    if (!spec.legacyPipeline) {
+        return compactFormatSections(srsContent, spec, 1.5);
+    }
+
+    return {
+        formatId: srsContent?.formatId || 'ieee830',
+        projectTitle: srsContent?.projectTitle,
+        introduction: {
+            purpose: cleanTruncate(srsContent?.introduction?.purpose, 1200),
+            productScope: cleanTruncate(srsContent?.introduction?.productScope, 1200),
+            intendedAudience: cleanTruncate(srsContent?.introduction?.intendedAudience, 600),
+        },
+        overallDescription: {
+            productPerspective: cleanTruncate(srsContent?.overallDescription?.productPerspective, 1000),
+            productFunctions: Array.isArray(srsContent?.overallDescription?.productFunctions)
+                ? srsContent.overallDescription.productFunctions.map(item => cleanTruncate(item, 400))
+                : [],
+            userClassesAndCharacteristics: Array.isArray(srsContent?.overallDescription?.userClassesAndCharacteristics)
+                ? srsContent.overallDescription.userClassesAndCharacteristics.map(uc => ({
+                    userClass: uc?.userClass,
+                    characteristics: cleanTruncate(uc?.characteristics, 350)
+                }))
+                : [],
+        },
+        systemFeatureCount: Array.isArray(srsContent?.systemFeatures) ? srsContent.systemFeatures.length : 0,
+        systemFeatures: Array.isArray(srsContent?.systemFeatures)
+            ? srsContent.systemFeatures.map(feature => ({
+                name: feature?.name || feature?.featureName || 'Unnamed',
+                priority: feature?.priority,
+                description: cleanTruncate(feature?.description, 800),
+                functionalRequirements: Array.isArray(feature?.functionalRequirements)
+                    ? feature.functionalRequirements.map(r => cleanTruncate(r, 350))
+                    : [],
+                functionalRequirementCount: Array.isArray(feature?.functionalRequirements) ? feature.functionalRequirements.length : 0,
             }))
             : [],
-    },
-    systemFeatureCount: Array.isArray(srsContent?.systemFeatures) ? srsContent.systemFeatures.length : 0,
-    systemFeatures: Array.isArray(srsContent?.systemFeatures)
-        ? srsContent.systemFeatures.map(feature => ({
-            name: feature?.name || feature?.featureName || 'Unnamed',
-            priority: feature?.priority,
-            description: cleanTruncate(feature?.description, 800),
-            functionalRequirements: Array.isArray(feature?.functionalRequirements)
-                ? feature.functionalRequirements.map(r => cleanTruncate(r, 350))
-                : [],
-            functionalRequirementCount: Array.isArray(feature?.functionalRequirements) ? feature.functionalRequirements.length : 0,
-        }))
-        : [],
-    nonFunctionalRequirements: compactRequirementGroup(srsContent?.nonFunctionalRequirements),
-    appendices: {
-        diagramCaptions: Object.fromEntries(
-            Object.entries(srsContent?.appendices?.analysisModels || {}).map(([key, value]) => [
-                key, { caption: value?.caption, hasCode: Boolean(value?.code) }
-            ])
-        ),
-    },
-});
+        nonFunctionalRequirements: compactRequirementGroup(srsContent?.nonFunctionalRequirements),
+        appendices: {
+            diagramCaptions: Object.fromEntries(
+                Object.entries(srsContent?.appendices?.analysisModels || {}).map(([key, value]) => [
+                    key, { caption: value?.caption, hasCode: Boolean(value?.code) }
+                ])
+            ),
+        },
+    };
+};
+
+/** Compact already-generated chunks passed forward inside generateFormatDoc once they grow large. */
+export const compactFormatPriorSections = (priorSections = {}, spec) => {
+    if (!priorSections || Object.keys(priorSections).length === 0) return {};
+    if (JSON.stringify(priorSections).length <= 6000) return priorSections;
+    return compactFormatSections(priorSections, spec, 0.8);
+};
 
 /**
  * Compact SRS shell passed to feature generation chunks — preserves scope,

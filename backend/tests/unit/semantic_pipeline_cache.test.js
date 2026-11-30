@@ -114,7 +114,12 @@ describe('semanticPipelineCache', () => {
             await storeRefinement(storeArgs);
 
             expect(mockCreate).toHaveBeenCalledWith({
-                data: { userId: 'u1', sectionName: 'Shell', output: { fixed: true } }
+                data: expect.objectContaining({
+                    userId: 'u1',
+                    sectionName: 'Shell',
+                    output: { fixed: true },
+                    draftHash: expect.any(String)
+                })
             });
             expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
         });

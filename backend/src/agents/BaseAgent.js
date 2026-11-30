@@ -86,6 +86,7 @@ export class BaseAgent {
         // Whose key is being spent. Quota is tracked per user per model, so a run that
         // cannot say who it is for is simply not counted rather than counted against someone.
         this.userId = userId || null;
+        this._providerContext = providerConfig && providerConfig._shared ? providerConfig : null;
         this.provider = normalizeProvider(provider);
         this._modelName = modelName || null;
         this._apiKey = apiKey;
@@ -102,6 +103,23 @@ export class BaseAgent {
         this.onModelFallback = onModelFallback;
         this._adapter = null; // lazily constructed — see getAdapter() below, so a missing
         // non-Gemini key only throws when a real (non-mocked) LLM call is actually made
+    }
+
+    /** Sync active provider/model/key from the shared run context when a sibling agent failed over. */
+    _syncFromProviderContext() {
+        const ctx = this._providerContext;
+        if (!ctx) return;
+        const nextProvider = normalizeProvider(ctx.provider);
+        const nextModel = ctx.modelName || null;
+        if (nextProvider !== this.provider || nextModel !== this._modelName || ctx.apiKey !== this._apiKey) {
+            this.provider = nextProvider;
+            this._modelName = nextModel;
+            this._apiKey = ctx.apiKey;
+            this.inputTokenLimit = ctx.inputTokenLimit;
+            this.outputTokenLimit = ctx.outputTokenLimit;
+            this.tokenLimits = resolveOutputTokenLimits(ctx.outputTokenLimit);
+            this._adapter = null;
+        }
     }
 
     /**
@@ -146,6 +164,7 @@ export class BaseAgent {
             return MOCK_TEXT_RESPONSE;
         }
 
+        this._syncFromProviderContext();
         logger.debug({ msg: `[${this.name}] Calling LLM`, model: this.modelName });
 
         let attempt = 0;
@@ -162,31 +181,27 @@ export class BaseAgent {
         // the model to fix a shape mismatch before this call gives up entirely.
         const zodSchema = jsonMode && responseSchema ? geminiSchemaToZod(responseSchema) : null;
         let zodRetried = false;
-
-        // Only Gemini enforces `responseSchema` natively. Inject a compact structural outline
-        // for all other providers when the prompt doesn't already declare an <output_format>
-        // block so OpenAI, Claude, Grok, and Groq match exact keys on the first attempt.
-        if (jsonMode && responseSchema && this.provider !== 'GEMINI' && !/<output_format>/i.test(prompt)) {
-            prompt = `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>`;
-        }
-
-        // Only Gemini enforces `responseSchema` natively. Inject a compact structural outline
-        // for all other providers when the prompt doesn't already declare an <output_format>
-        // block so OpenAI, Claude, Grok, and Groq match exact keys on the first attempt.
-        if (jsonMode && responseSchema && this.provider !== 'GEMINI' && !/<output_format>/i.test(prompt)) {
-            prompt = `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>`;
-        }
+        let correctionSuffix = '';
+        const hasDeclaredOutputFormat = /<output_format>/i.test(prompt);
 
         while (true) {
+            this._syncFromProviderContext();
             // Set when the timeout wins the race below, so an abandoned stream stops consuming.
             let streamAbandoned = false;
             const adapter = this.getAdapter();
+            const callStartedAt = new Date();
 
-            const windowKey = `${this.provider}:${this.modelName}`;
+            // Inject compact schema guidance dynamically per iteration so both initial non-Gemini
+            // calls AND mid-call fallbacks from Gemini receive the output contract cleanly.
+            const effectivePrompt = (jsonMode && responseSchema && this.provider !== 'GEMINI' && !hasDeclaredOutputFormat)
+                ? `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>${correctionSuffix}`
+                : `${prompt}${correctionSuffix}`;
+
+            const windowKey = `${this.userId || 'anon'}:${this.provider}:${this.modelName}`;
             const tokenWindow = recentTokenWindows.get(windowKey);
             if (tokenWindow && tokenWindow.tokenResetsAt > Date.now() && tokenWindow.tokensRemaining !== null) {
                 // JSON-heavy prompts tokenize ~3.2 chars/token; pad +800 for minor variance + output headroom.
-                const estimatedInputTokens = Math.ceil(((options.systemInstruction?.length || 0) + (prompt?.length || 0)) / 3.2);
+                const estimatedInputTokens = Math.ceil(((options.systemInstruction?.length || 0) + (effectivePrompt?.length || 0)) / 3.2);
                 if (estimatedInputTokens + 800 > tokenWindow.tokensRemaining) {
                     const waitMs = Math.min(65000, Math.max(1000, tokenWindow.tokenResetsAt - Date.now() + 500));
                     logger.info({
@@ -203,7 +218,7 @@ export class BaseAgent {
 
             try {
                 const request = {
-                    prompt,
+                    prompt: effectivePrompt,
                     modelName: this.modelName,
                     systemInstruction: options.systemInstruction,
                     temperature,
@@ -240,7 +255,8 @@ export class BaseAgent {
                     userId: this.userId,
                     provider: this.provider,
                     modelName: this.modelName,
-                    rateLimit: adapter.lastRateLimit
+                    rateLimit: adapter.lastRateLimit,
+                    callStartedAt
                 });
 
                 if (adapter.lastRateLimit?.tokensRemaining !== null && adapter.lastRateLimit?.tokensRemaining !== undefined) {
@@ -272,7 +288,7 @@ export class BaseAgent {
                     if (!zodRetried) {
                         zodRetried = true;
                         logger.warn({ msg: `[${this.name}] Structured output failed schema validation — retrying once with a correction`, issues });
-                        prompt = `${prompt}\n\n--- OUTPUT CORRECTION REQUIRED ---\nYour previous JSON response did not match the required shape. Problems found:\n${issues}\n\nReturn ONLY the corrected JSON object, matching the required schema exactly. Do not include any commentary.`;
+                        correctionSuffix = `\n\n--- OUTPUT CORRECTION REQUIRED ---\nYour previous JSON response did not match the required shape. Problems found:\n${issues}\n\nReturn ONLY the corrected JSON object, matching the required schema exactly. Do not include any commentary.`;
                         options.onStream?.({ type: 'reset' });
                         continue; // immediate retry — not a network failure, no backoff
                     }
@@ -388,6 +404,13 @@ export class BaseAgent {
                         this.outputTokenLimit = candidate.outputTokenLimit;
                         this.tokenLimits = resolveOutputTokenLimits(candidate.outputTokenLimit);
                         this._adapter = null; // rebuilt by getAdapter() at the top of the next iteration
+                        if (this._providerContext) {
+                            this._providerContext.provider = candidate.provider;
+                            this._providerContext.modelName = candidate.modelName;
+                            this._providerContext.apiKey = candidate.apiKey;
+                            this._providerContext.inputTokenLimit = candidate.inputTokenLimit;
+                            this._providerContext.outputTokenLimit = candidate.outputTokenLimit;
+                        }
                         try {
                             this.onModelFallback?.({ provider: candidate.provider, modelName: candidate.modelName, agent: this.name });
                         } catch (notificationError) {

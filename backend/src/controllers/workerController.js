@@ -1,7 +1,10 @@
 import { performAnalysis } from '../services/analysisService.js';
 import { runReconciliation } from '../services/reconciliationService.js';
 import { enqueueContinuation } from '../services/queueService.js';
+import { extractGraph } from '../services/knowledge/graphService.js';
+import { resolveProviderForUser } from '../services/providers/providerKeyService.js';
 import { createStageBudget } from '../services/pipelineBudget.js';
+import { withWorkerBudget } from '../utils/providerDeadline.js';
 import { log } from '../middleware/logger.js';
 import {
     ACTIVE_ANALYSIS_STATES, JOB_INTERRUPTED, STALE_IN_PROGRESS_THRESHOLD_MS, failInterruptedJob
@@ -14,19 +17,31 @@ export const processJob = async (req, res, next) => {
     const budget = createStageBudget();
     let claimed;
     try {
-        // QStash payload is in req.body
-        const { userId, text, projectId, settings, parentId, rootId, analysisId, continuation, dispatchId } = req.body || {};
+        // QStash payload may be thin ({ analysisId, userId, dispatchId }) or carry full fields
+        const body = req.body || {};
+        const { userId, analysisId, continuation, dispatchId, traceId: payloadTraceId } = body;
+        const qstashMessageId = req.get?.('Upstash-Message-Id') || req.headers?.['upstash-message-id'] || null;
+        const traceId = payloadTraceId || req.id || null;
 
-        log.info({ msg: "Worker received job", projectId, userId, analysisId, continuation: !!continuation });
-
-        if (!userId || !text) {
+        if (!userId || !analysisId) {
             return res.status(400).json({ error: "Missing required fields" });
         }
 
-        if (!analysisId) return res.status(400).json({ error: "Missing analysis ID" });
         const existing = await prisma.analysis.findUnique({ where: { id: analysisId } });
         if (!existing) return res.status(404).json({ error: "Analysis record not found" });
         if (existing.userId !== userId) return res.status(403).json({ error: "userId mismatch with analysis record" });
+
+        const text = body.text || existing.inputText;
+        const projectId = body.projectId ?? existing.projectId ?? null;
+        const parentId = body.parentId ?? existing.parentId ?? null;
+        const rootId = body.rootId ?? existing.rootId ?? null;
+        const settings = body.settings || existing.metadata?.promptSettings || {};
+
+        if (!text) {
+            return res.status(400).json({ error: "Missing analysis input text" });
+        }
+
+        log.info({ msg: "Worker received job", projectId, userId, analysisId, dispatchId, traceId, qstashMessageId, continuation: !!continuation });
 
         const expectedStatus = continuation ? 'IN_PROGRESS' : 'PENDING';
         const metadata = existing.metadata || {};
@@ -39,14 +54,23 @@ export const processJob = async (req, res, next) => {
         };
         if (existing.status !== expectedStatus || !matchingDelivery) return skip();
 
-        // Claim this delivery exactly once, including when two continuations are
-        // received at the same time. The metadata comparison also fences old payloads.
+        // Claim this delivery exactly once using integer stateVersion CAS (falling back
+        // to updatedAt+metadata only for mocked rows lacking stateVersion).
+        const hasStateVersion = typeof existing.stateVersion === 'number';
         const { count } = await prisma.analysis.updateMany({
             where: {
-                id: analysisId, userId, status: expectedStatus, updatedAt: existing.updatedAt,
-                ...(existing.metadata && { metadata: { equals: existing.metadata } })
+                id: analysisId,
+                userId,
+                status: expectedStatus,
+                ...(hasStateVersion
+                    ? { stateVersion: existing.stateVersion }
+                    : { updatedAt: existing.updatedAt, ...(existing.metadata && { metadata: { equals: existing.metadata } }) })
             },
-            data: { status: 'IN_PROGRESS', metadata: { ...metadata, workerDispatchClaimed: true } }
+            data: {
+                status: 'IN_PROGRESS',
+                ...(hasStateVersion && { stateVersion: { increment: 1 } }),
+                metadata: { ...metadata, workerDispatchClaimed: true }
+            }
         });
         if (!count) return skip();
         claimed = { analysisId, userId, dispatchId };
@@ -65,7 +89,7 @@ export const processJob = async (req, res, next) => {
             // Out of time with work left. The checkpoint is already durable, so hand the
             // rest to a new invocation and report success — QStash must not treat this as
             // a failed delivery and retry the whole payload on its own terms.
-            const handoff = await enqueueContinuation({ analysisId, userId, text, projectId, settings, parentId, rootId }, error.stage);
+            const handoff = await enqueueContinuation({ analysisId, userId, text, projectId, settings, parentId, rootId, ...(traceId && { traceId }) }, error.stage);
             if (handoff.failed) return res.status(200).json({ success: true, continued: false });
 
             log.info({ msg: "Worker yielded to continuation", analysisId, stage: error.stage });
@@ -102,6 +126,42 @@ export const reconcileJobs = async (req, res, next) => {
     }
 };
 
+export const extractGraphJob = async (req, res, next) => {
+    try {
+        const { analysisId, projectId, userId, traceId } = req.body || {};
+        if (!analysisId || !projectId || !userId) {
+            return res.status(400).json({ error: 'Missing required fields for graph extraction' });
+        }
+
+        const analysis = await prisma.analysis.findFirst({
+            where: { id: analysisId, userId },
+            select: { inputText: true, metadata: true }
+        });
+        if (!analysis) {
+            return res.status(404).json({ error: 'Analysis record not found' });
+        }
+
+        const project = await prisma.project.findFirst({
+            where: { id: projectId, userId },
+            select: { id: true }
+        });
+        if (!project) {
+            return res.status(404).json({ error: 'Project not found' });
+        }
+
+        const providerConfig = process.env.MOCK_AI === 'true'
+            ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
+            : await resolveProviderForUser(userId, analysis.metadata?.promptSettings);
+
+        await withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig));
+        log.info({ msg: 'Graph extraction worker complete', analysisId, projectId, traceId });
+        return res.status(200).json({ success: true, analysisId, projectId });
+    } catch (error) {
+        log.error({ msg: 'Graph extraction worker failed', error: error.message });
+        next(error);
+    }
+};
+
 export const handleDeadLetterJob = async (req, res, next) => {
     try {
         const source = req.body?.sourceBody;
@@ -112,8 +172,12 @@ export const handleDeadLetterJob = async (req, res, next) => {
         } catch {
             return res.status(400).json({ error: 'Invalid failure callback source body' });
         }
-        const { analysisId, userId, dispatchId } = payload || {};
+        const { analysisId, userId, dispatchId, traceId } = payload || {};
         if (!analysisId || !userId) return res.status(400).json({ error: 'Invalid failure callback payload' });
+
+        const qstashStatus = req.body?.status ?? null;
+        const qstashDlqId = req.body?.dlqId ?? null;
+        log.warn({ msg: "[QStash DLQ] Received failure callback", analysisId, userId, dispatchId, traceId, qstashStatus, qstashDlqId });
 
         const row = await prisma.analysis.findUnique({ where: { id: analysisId } });
         if (!row || row.userId !== userId || !ACTIVE_ANALYSIS_STATES.includes(row.status) ||
@@ -125,7 +189,10 @@ export const handleDeadLetterJob = async (req, res, next) => {
             Date.now() - row.updatedAt.getTime() < STALE_IN_PROGRESS_THRESHOLD_MS) {
             return res.status(200).json({ success: true, skipped: true });
         }
-        const count = await failInterruptedJob(row, JOB_INTERRUPTED);
+        const dlqContextReason = qstashStatus
+            ? `${JOB_INTERRUPTED} (Queue status ${qstashStatus})`
+            : JOB_INTERRUPTED;
+        const count = await failInterruptedJob(row, dlqContextReason);
         return res.status(200).json({ success: true, dlqRecorded: Boolean(count) });
     } catch (error) {
         log.error({ msg: "[QStash DLQ] Error processing dead letter webhook", error: error.message });

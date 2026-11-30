@@ -84,10 +84,17 @@ export const ResultsTabs = memo(function ResultsTabs({ data, onDiagramEditChange
         method: "PUT",
         body: JSON.stringify({
           ...editedData,
+          expectedVersion: data?.version,
           skipAlignment: true
         })
       })
 
+      if (res.status === 409) {
+        const conflictJson = await res.json().catch(() => ({}))
+        const message = conflictJson?.error?.message || conflictJson?.message || "Document was updated elsewhere. Refresh to load the latest version."
+        toast.error(message)
+        return
+      }
       if (!res.ok) throw new Error("Failed to save changes")
 
       const json = await res.json();
@@ -183,6 +190,7 @@ export const ResultsTabs = memo(function ResultsTabs({ data, onDiagramEditChange
                 <FeaturesTab
                   systemFeatures={currentData.systemFeatures}
                   projectTitle={data.projectTitle}
+                  cliTraceability={data.metadata?.cliTraceability}
                   isEditing={isEditing}
                   onUpdate={updateSection}
                 />

@@ -8,95 +8,81 @@ const reqText = (r) => (typeof r === 'string' ? r : String(r?.description || '')
 const reqId = (r) => (typeof r === 'string' ? null : r?.id || null);
 
 /**
- * Merge local verification state into the remote requirement list.
+ * Reconcile local verification state against the remote document without mutating `resultJson`.
  *
- * Ownership is split: the platform owns requirement *content* (it is where the document is
- * authored and edited), the CLI owns *verification state*. Push used to replace the whole
- * array with the local copy, so any edit made on the website after the last sync was silently
- * reverted by the next push.
- *
- * A requirement present remotely but not locally was added since the sync and is left alone.
- * One present locally but not remotely was deleted or renamed on the website and is not
- * resurrected.
- *
- * An approval is given to specific words. When a requirement is matched by id but its text has
- * changed since it was reviewed, the decision is deliberately NOT carried across — silently
- * moving an APPROVED_HUMAN stamp onto rewritten text would assert a human verified something
- * nobody has read.
+ * Ownership is strictly split: the platform owns requirement *content* (`resultJson`), while
+ * the CLI owns *verification state* (`metadata.cliTraceability`). Filtering out stale
+ * requirement decisions ensures an `APPROVED_HUMAN` stamp is never silently carried onto
+ * remotely edited wording, and deleted groups are warned rather than silently re-attached.
  */
-function mergeRequirements(remoteList, localList) {
-    const remote = Array.isArray(remoteList) ? remoteList : [];
-    const locals = Array.isArray(localList) ? localList : [];
-    const stale = [];
-
+function reconcileFeatureDecisions(remoteFeature, entry) {
+    const remoteReqs = Array.isArray(remoteFeature?.functionalRequirements)
+        ? remoteFeature.functionalRequirements
+        : [];
     const byId = new Map();
-    const byText = new Map();
-    for (const local of locals) {
-        const id = reqId(local);
-        if (id && !byId.has(id)) byId.set(id, local);
-        const text = reqText(local);
-        if (text && !byText.has(text)) byText.set(text, local);
-    }
-
-    const merged = remote.map((item) => {
+    const byText = new Set();
+    for (const item of remoteReqs) {
         const id = reqId(item);
         const text = reqText(item);
-        const local = (id && byId.get(id)) || byText.get(text);
+        if (id && !byId.has(id)) byId.set(id, text);
+        if (text) byText.add(text);
+    }
 
-        if (!local || !local.metadata) return item;
-
-        if (reqText(local) !== text) {
-            stale.push(id || text);
-            return item;
+    const stale = [];
+    const filteredReqs = (entry.functionalRequirements || []).filter((local) => {
+        const id = reqId(local);
+        const text = reqText(local);
+        if (id && byId.has(id)) {
+            if (byId.get(id) !== text) {
+                stale.push(id);
+                return false;
+            }
+            return true;
         }
-
-        // Promote a bare string only when there is state to record against it.
-        const base = typeof item === 'string' ? { description: item } : { ...item };
-        return { ...base, metadata: { ...(base.metadata || {}), ...local.metadata } };
+        return byText.has(text);
     });
 
-    return { merged, stale };
+    return { filteredReqs, stale };
 }
 
-/**
- * Patch verification state onto a feature-shaped section without disturbing the rest of
- * the document. Feature objects carry fields the CLI never sees (stimulus/response
- * sequences, priority), so the remote object is the base and only the CLI-owned fields are
- * written.
- */
-function patchFeatureSection(remoteSection, entries) {
-    const section = Array.isArray(remoteSection) ? [...remoteSection] : [];
+function reconcileSpecForTraceability(remoteJson, spec) {
     const skipped = [];
     const staleAll = [];
+    const features = [];
 
-    for (const entry of entries) {
-        let index = entry.source?.index;
-
-        // Index is only a hint: the document may have been edited on the website since the
-        // last sync. Fall back to the name, and skip rather than write to the wrong feature.
-        if (typeof index !== 'number' || section[index]?.name !== entry.name) {
-            index = section.findIndex(f => f?.name === entry.name);
-        }
-        if (index < 0 || !section[index]) {
-            skipped.push(entry.name);
+    for (const feature of spec.features || []) {
+        const sectionName = feature.source?.section;
+        const kind = feature.source?.kind;
+        if (!sectionName || kind !== 'feature-list') {
+            features.push(feature);
             continue;
         }
 
-        const { merged, stale } = mergeRequirements(
-            section[index].functionalRequirements,
-            entry.functionalRequirements
-        );
-        staleAll.push(...stale);
+        const remoteSection = Array.isArray(remoteJson[sectionName]) ? remoteJson[sectionName] : [];
+        let index = feature.source?.index;
+        if (typeof index !== 'number' || remoteSection[index]?.name !== feature.name) {
+            index = remoteSection.findIndex((f) => f?.name === feature.name);
+        }
+        if (index < 0 || !remoteSection[index]) {
+            skipped.push(feature.name);
+            continue;
+        }
 
-        section[index] = {
-            ...section[index],
-            status: entry.status,
-            verification_files: entry.verification_files || [],
-            functionalRequirements: merged
-        };
+        const { filteredReqs, stale } = reconcileFeatureDecisions(remoteSection[index], feature);
+        staleAll.push(...stale);
+        features.push({
+            ...feature,
+            source: { ...feature.source, index },
+            functionalRequirements: filteredReqs
+        });
     }
 
-    return { section, skipped, stale: staleAll };
+    return {
+        traceSpec: { ...spec, features },
+        skipped,
+        stale: staleAll,
+        featureSections: [...new Set(features.filter(f => f.source?.kind === 'feature-list' && f.source?.section).map(f => f.source.section))]
+    };
 }
 
 /**
@@ -151,37 +137,29 @@ export async function push(options = {}) {
         logger.warn(`Remote is at v${remote.version} but the local spec was synced from v${spec.version}. Verification will be matched by name where positions have moved.`);
     }
 
-    // Group by the section each entry was extracted from. Only feature-shaped sections are
-    // touched at all: `metadata.cliTraceability` is the format-independent channel for
-    // everything else, and writing into a flat section (Volere shells, Agile stories) would
-    // reshape content the CLI does not own.
-    const bySection = new Map();
-    for (const feature of spec.features || []) {
-        const section = feature.source?.section;
-        const kind = feature.source?.kind;
-        if (!section || kind !== 'feature-list') continue;
-        if (!bySection.has(section)) bySection.set(section, []);
-        bySection.get(section).push(feature);
-    }
+    const {
+        traceSpec,
+        skipped: skippedAll,
+        stale: staleAll,
+        featureSections
+    } = reconcileSpecForTraceability(remoteJson, spec);
 
+    const expectedVersion = Number.isInteger(remote?.version)
+        ? remote.version
+        : (Number.isInteger(spec.version) ? spec.version : undefined);
+
+    // Ownership split: verification state lives strictly in `metadata.cliTraceability`
+    // while `resultJson` stays untouched and owned by the platform.
     const payload = {
         inPlace: !options.newVersion,
         // Alignment re-runs a full LLM check on the user's own key. A verification push
         // changes no requirement *content*, so paying for that check would be pure waste.
         skipAlignment: true,
-        metadata: { cliTraceability: buildTraceability(spec) }
+        ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+        metadata: { cliTraceability: buildTraceability(traceSpec) }
     };
 
-    const skippedAll = [];
-    const staleAll = [];
-    for (const [section, entries] of bySection) {
-        const { section: patched, skipped, stale } = patchFeatureSection(remoteJson[section], entries);
-        payload[section] = patched;
-        skippedAll.push(...skipped);
-        staleAll.push(...stale);
-    }
-
-    logger.updateSpinner(`Pushing ${(spec.features || []).length} requirement group(s)...`);
+    logger.updateSpinner(`Pushing ${(traceSpec.features || []).length} requirement group(s)...`);
 
     let updated;
     try {
@@ -203,13 +181,12 @@ export async function push(options = {}) {
         await writeSpec(spec);
     }
 
-    const sections = [...bySection.keys()];
     logger.stopSpinner(true, updated?.id && updated.id !== analysisId
         ? `Verification results pushed as v${updated.version || spec.version || 'new'} (${updated.id}).`
         : 'Verification results pushed.');
 
-    if (sections.length > 0) {
-        logger.info(`Updated section(s): ${sections.join(', ')}`);
+    if (featureSections.length > 0) {
+        logger.info(`Recorded traceability for section(s): ${featureSections.join(', ')}`);
     } else {
         logger.info(`This ${spec.formatName || spec.formatId} document has no feature-shaped section — traceability was recorded against the document as a whole.`);
     }

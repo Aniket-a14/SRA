@@ -1,26 +1,18 @@
 import prisma from '../../config/prisma.js';
-import axios from 'axios';
+import { getRedisClient } from '../../config/redis.js';
 import crypto from 'crypto';
 
-// axios has no default timeout — an unreachable/slow ip-api.com would otherwise hang
-// login/session-rotation (a critical path) for as long as the TCP connection allows.
-const GEOLOCATION_TIMEOUT_MS = 3000;
+const SESSION_LIVE_CACHE_MAX_TTL_S = 60;
+const sessionCacheKey = (sessionId) => `sess:live:${sessionId}`;
 
-const getLocationFromIp = async (ip) => {
-    if (!ip || ip === '::1' || ip === '127.0.0.1') return 'Localhost';
-    try {
-        // `trust proxy` is on, so `ip` derives from X-Forwarded-For — a client-controlled
-        // header. Interpolated raw, a value like `1.2.3.4/../../some/other/path` reshapes the
-        // request path. Encoding pins it to a single path segment.
-        const response = await axios.get(`http://ip-api.com/json/${encodeURIComponent(ip)}`, { timeout: GEOLOCATION_TIMEOUT_MS });
-        if (response.data.status === 'success') {
-            return `${response.data.city}, ${response.data.country}`;
-        }
-    } catch (_error) {
-        // Silently fail - we don't want this error to crash the login.
-        // It's better to log in without a location than to fail entirely.
-        // In production, we might want to log this to Sentry/Datadog, but not here.
-    }
+const LOOPBACK_IPS = new Set(['::1', '127.0.0.1', '::ffff:127.0.0.1']);
+
+const getFastLocation = (ip, headers = {}) => {
+    if (!ip || LOOPBACK_IPS.has(ip)) return 'Localhost';
+    const city = headers['x-vercel-ip-city'] || headers['cf-ipcity'];
+    const country = headers['x-vercel-ip-country'] || headers['cf-ipcountry'];
+    if (city && country) return `${decodeURIComponent(String(city))}, ${String(country)}`;
+    if (country) return String(country);
     return 'Unknown Location';
 };
 
@@ -48,7 +40,7 @@ export const createSession = async (userId, userAgent, ipAddress) => {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7); // 7 day expiry
 
-    const location = await getLocationFromIp(ipAddress);
+    const location = getFastLocation(ipAddress);
 
     const session = await prisma.session.create({
         data: {
@@ -137,7 +129,7 @@ export const rotateSession = async (oldSession, newUserAgent, newIp) => {
     newExpiresAt.setDate(newExpiresAt.getDate() + 7);
 
     const location = (newIp && newIp !== oldSession.ipAddress)
-        ? await getLocationFromIp(newIp)
+        ? getFastLocation(newIp)
         : oldSession.location;
 
     // Which token stays valid alongside the new one. If the previous rotation was never
@@ -179,21 +171,58 @@ export const rotateSession = async (oldSession, newUserAgent, newIp) => {
 export const isSessionActive = async (sessionId, userId) => {
     if (!sessionId) return false;
 
+    const redis = getRedisClient();
+    if (redis) {
+        try {
+            const cached = await redis.get(sessionCacheKey(sessionId));
+            if (cached) {
+                const parsed = JSON.parse(cached);
+                if (parsed.userId === userId && new Date() <= new Date(parsed.expiresAt)) {
+                    return true;
+                }
+                return false;
+            }
+        } catch { /* Fall through to Postgres */ }
+    }
+
     const session = await prisma.session.findUnique({
         where: { id: sessionId },
-        select: { userId: true, revoked: true, expiresAt: true }
+        select: {
+            userId: true,
+            revoked: true,
+            expiresAt: true,
+            user: { select: { deletedAt: true } }
+        }
     });
 
     if (!session) return false;               // revoked sessions are deleted outright
     if (session.userId !== userId) return false;
     if (session.revoked) return false;
-    return new Date() <= session.expiresAt;
+    if (session.user?.deletedAt) return false;
+    const isLive = new Date() <= session.expiresAt;
+
+    if (isLive && redis) {
+        const remainingS = Math.floor((session.expiresAt.getTime() - Date.now()) / 1000);
+        const ttl = Math.min(SESSION_LIVE_CACHE_MAX_TTL_S, Math.max(1, remainingS));
+        redis.set(
+            sessionCacheKey(sessionId),
+            JSON.stringify({ userId: session.userId, expiresAt: session.expiresAt.toISOString() }),
+            'EX',
+            ttl
+        ).catch(() => {});
+    }
+
+    return isLive;
 };
 
 export const revokeSession = async (sessionId, userId) => {
     // Ensure ownership if userId provided
     const where = userId ? { id: sessionId, userId } : { id: sessionId };
     await prisma.session.deleteMany({ where }); // deleteMany works safe
+    const redis = getRedisClient();
+    if (redis && sessionId) {
+        await redis.del(sessionCacheKey(sessionId)).catch(() => {});
+    }
 };
 
 export const getUserSessions = async (userId) => {

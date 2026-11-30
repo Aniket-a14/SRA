@@ -25,18 +25,37 @@ import { z } from 'zod';
 export function geminiSchemaToZod(schema) {
     if (!schema || typeof schema !== 'object') return z.unknown();
 
+    if (Array.isArray(schema.enum) && schema.enum.length > 0 && (!schema.type || schema.type === 'string')) {
+        return z.enum(schema.enum);
+    }
+
     switch (schema.type) {
-        case 'string':
-            return z.string();
-        case 'number':
-            return z.number();
-        case 'integer':
-            return z.number().int();
+        case 'string': {
+            let s = z.string();
+            if (typeof schema.minLength === 'number') s = s.min(schema.minLength);
+            if (typeof schema.maxLength === 'number') s = s.max(schema.maxLength);
+            return s;
+        }
+        case 'number': {
+            let n = z.number();
+            if (typeof schema.minimum === 'number') n = n.min(schema.minimum);
+            if (typeof schema.maximum === 'number') n = n.max(schema.maximum);
+            return n;
+        }
+        case 'integer': {
+            let i = z.number().int();
+            if (typeof schema.minimum === 'number') i = i.min(schema.minimum);
+            if (typeof schema.maximum === 'number') i = i.max(schema.maximum);
+            return i;
+        }
         case 'boolean':
             return z.boolean();
         case 'array': {
             const itemSchema = schema.items ? geminiSchemaToZod(schema.items) : z.unknown();
-            return z.array(itemSchema);
+            let arr = z.array(itemSchema);
+            if (typeof schema.minItems === 'number') arr = arr.min(schema.minItems);
+            if (typeof schema.maxItems === 'number') arr = arr.max(schema.maxItems);
+            return arr;
         }
         case 'object': {
             const properties = schema.properties || {};

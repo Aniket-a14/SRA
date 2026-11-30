@@ -123,12 +123,25 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     let checkpoint = {};
     let lastSavedStage;
     let madeProgress = false;
+    const hasCheckpointTable = Boolean(
+        prisma.analysisCheckpoint
+        && typeof prisma.analysisCheckpoint.findUnique === 'function'
+        && typeof prisma.analysisCheckpoint.upsert === 'function'
+    );
     if (analysisId) {
         try {
-            const existingRow = await prisma.analysis.findUnique({ where: { id: analysisId }, select: { metadata: true } });
+            const [existingRow, checkpointRow] = await Promise.all([
+                prisma.analysis.findUnique({ where: { id: analysisId }, select: { metadata: true, stateVersion: true } }),
+                hasCheckpointTable
+                    ? prisma.analysisCheckpoint.findUnique({ where: { analysisId }, select: { payload: true, stage: true } })
+                    : Promise.resolve(null)
+            ]);
             persistedMeta = existingRow?.metadata || {};
-            checkpoint = persistedMeta.checkpoint || {};
+            checkpoint = checkpointRow?.payload || persistedMeta.checkpoint || {};
             runDispatchId = persistedMeta.workerDispatchId;
+            if (checkpointRow?.stage && !persistedMeta.checkpointStage) {
+                persistedMeta = { ...persistedMeta, checkpointStage: checkpointRow.stage };
+            }
         } catch (e) {
             if (budget) throw e;
             logger.warn({ msg: 'Could not load checkpoint (starting fresh)', error: e.message, analysisId });
@@ -140,13 +153,48 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     if (isResume) logger.info({ msg: '[Resume] Continuing analysis from checkpoint', analysisId, stages: Object.keys(checkpoint) });
     srsDraft = structuredClone(checkpoint.srsDraft ?? null);
 
+    const persistCheckpointState = async (durable, savedStage, nextMeta) => {
+        if (hasCheckpointTable) {
+            // Fence against stale workers: only persist if this worker's dispatchId is still active
+            if (runDispatchId && typeof prisma.analysis.updateMany === 'function') {
+                const { count } = await prisma.analysis.updateMany({
+                    where: {
+                        id: analysisId,
+                        userId,
+                        metadata: { path: ['workerDispatchId'], equals: runDispatchId }
+                    },
+                    data: { stateVersion: { increment: 1 }, metadata: nextMeta }
+                });
+                if (!count) {
+                    throw Object.assign(new Error('Analysis dispatch was superseded by a newer run'), { statusCode: 409 });
+                }
+            } else {
+                await prisma.analysis.update({
+                    where: { id: analysisId },
+                    data: { stateVersion: { increment: 1 }, metadata: nextMeta }
+                });
+            }
+            await prisma.analysisCheckpoint.upsert({
+                where: { analysisId },
+                create: { analysisId, stage: savedStage ?? null, dispatchId: runDispatchId ?? null, payload: durable },
+                update: { stage: savedStage ?? null, dispatchId: runDispatchId ?? null, payload: durable }
+            });
+            return;
+        }
+        await prisma.analysis.update({
+            where: { id: analysisId },
+            data: { metadata: { ...nextMeta, checkpoint: durable } }
+        });
+    };
+
     const saveCheckpoint = async (patch, stage) => {
         if (!analysisId) return;
         const next = { ...checkpoint, ...patch };
         const durable = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined));
         const savedStage = stage || lastSavedStage;
-        const nextMeta = { ...persistedMeta, checkpointStage: savedStage, checkpointRetryUsed: false };
-        await prisma.analysis.update({ where: { id: analysisId }, data: { metadata: { ...nextMeta, checkpoint: durable } } });
+        const { checkpoint: _dropLegacy, ...cleanMeta } = persistedMeta;
+        const nextMeta = { ...cleanMeta, checkpointStage: savedStage, checkpointRetryUsed: false };
+        await persistCheckpointState(durable, savedStage, nextMeta);
         persistedMeta = nextMeta;
         checkpoint = structuredClone(durable);
         lastSavedStage = savedStage;
@@ -201,6 +249,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // quota is tracked per user per model, which is what lets the picker say *which*
         // model is out and lets a failed run be resumed on a different one.
         providerConfig = {
+            _shared: true,
             provider, apiKey, modelName, inputTokenLimit, outputTokenLimit, userId,
             allowModelFallback: settings?.allowModelFallback === true,
             fallbackModels: settings?.fallbackModels,
@@ -365,6 +414,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             // 4. Pillar 1: Reflection Loop (Max 2 refinement passes)
             const reflection = await runReflectionLoop({
                 text, poOutput, archOutput, projectName, userId,
+                promptVersion: resolvePromptVersion(promptVersion),
                 sections: { ...legacySections, srsDraft },
                 agents: { devAgent, qaAgent, criticAgent },
                 sleep, emitProgress, reflectionCooldownMs: REFLECTION_LOOP_COOLDOWN_MS,
@@ -461,7 +511,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             );
         }
         emitProgress('final_evaluation', 'Running final RAG faithfulness evaluation...');
-        const contextString = typeof archOutput === 'string' ? archOutput : JSON.stringify(archOutput);
+        const contextString = archOutput == null
+            ? null
+            : (typeof archOutput === 'string' ? archOutput : JSON.stringify(archOutput));
         const evalSnapshot = createReviewSnapshot(poOutput, finalSRS);
         const ragEval = checkpoint.ragEvaluation ?? await new EvalService(providerConfig)
             .evaluateRAG(text, contextString, evalSnapshot, { required: Boolean(budget) });
@@ -502,11 +554,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         if (budgetStopped && isResume && !madeProgress && canRetryWithoutProgress) {
             // Allow one fresh invocation at this exact checkpoint, then require a new
             // durable write before another retry. Manual resumes reset the allowance.
-            persistedMeta = { ...persistedMeta, checkpointRetryUsed: true };
-            await prisma.analysis.update({
-                where: { id: analysisId },
-                data: { metadata: { ...persistedMeta, checkpoint } }
-            });
+            const { checkpoint: _dropLegacy, ...cleanMeta } = persistedMeta;
+            persistedMeta = { ...cleanMeta, checkpointRetryUsed: true };
+            await persistCheckpointState(checkpoint, lastSavedStage, persistedMeta);
         }
         if (budgetStopped && (madeProgress || (isResume && canRetryWithoutProgress))) {
             const pause = caught.paused ? caught : new PipelinePausedError(lastSavedStage);
@@ -586,20 +636,23 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     lastQuotaFallback: fallbackHistory[fallbackHistory.length - 1]
                 };
                 try {
+                    const { checkpoint: _dropLegacy, ...cleanFallbackMeta } = persistedMeta;
+                    const fallbackRowMeta = {
+                        ...cleanFallbackMeta,
+                        ...fallbackMeta,
+                        promptSettings: fallbackSettings,
+                        fallbackHistory,
+                        resumable: true,
+                        isPartial: false,
+                        ...(hasCheckpointTable ? {} : { checkpoint })
+                    };
                     await prisma.analysis.update({
                         where: { id: analysisId },
                         data: {
                             status: 'IN_PROGRESS',
+                            stateVersion: { increment: 1 },
                             title: `Switching to ${fallbackModel.modelName}…`,
-                            metadata: {
-                                ...persistedMeta,
-                                ...fallbackMeta,
-                                promptSettings: fallbackSettings,
-                                fallbackHistory,
-                                checkpoint,
-                                resumable: true,
-                                isPartial: false
-                            }
+                            metadata: fallbackRowMeta
                         }
                     });
                     await invalidateUserAnalysesCache(userId);
@@ -656,12 +709,20 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             const userFriendlyError = fallbackChainExhausted
                 ? 'Every approved fallback model was unavailable or out of quota. Add another approved model and resume.'
                 : failureReason;
-            const { checkpointStage: _clearedStage, ...cleanPersistedMeta } = persistedMeta;
+            const { checkpointStage: _clearedStage, checkpoint: _dropLegacy, ...cleanPersistedMeta } = persistedMeta;
+            if (hasCheckpointTable && Object.keys(checkpoint || {}).length > 0) {
+                await prisma.analysisCheckpoint.upsert({
+                    where: { analysisId },
+                    create: { analysisId, stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint },
+                    update: { stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint }
+                }).catch(() => {});
+            }
             await prisma.analysis.update({
                 where: { id: analysisId },
                 data: {
                     status: 'FAILED',
                     resultQuality,
+                    stateVersion: { increment: 1 },
                     title: failedDraft?.projectTitle || 'Analysis failed',
                     ...(failedDraft && {
                         resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
@@ -669,7 +730,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     metadata: {
                         ...cleanPersistedMeta,
                         ...analysisMeta,
-                        checkpoint,
+                        ...(hasCheckpointTable ? {} : { checkpoint }),
                         resumable,
                         ...(lastSavedStage && { failedStage: lastSavedStage }),
                         failureReason,
@@ -721,6 +782,10 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     domain: "inferred", // We could infer from draftData if needed
                     purpose: draftData.details?.fullDescription?.content || "Purpose"
                 };
+
+                if (budget) {
+                    budget.assertBudgetFor('final_evaluation', STAGE_COST_MS.final_evaluation);
+                }
 
                 const alignmentResult = await checkAlignment(layer1Intent, layer2Context, resultJson, providerConfig);
                 resultJson.alignmentResult = alignmentResult;
@@ -786,6 +851,10 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed, ...existingMeta
         } = existing.metadata || {};
 
+        if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
+            await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
+        }
+
         const result = await tx.analysis.update({
             where: { id: analysisId },
             data: {
@@ -793,6 +862,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 title,
                 status: 'COMPLETED',
                 resultQuality: 'FULL',
+                stateVersion: { increment: 1 },
                 isFinalized: false, // default
                 projectId: finalProjectId, // Link to the (potentially new) project
                 metadata: {
@@ -823,10 +893,23 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             ragFaithfulness: resultJson.benchmarks?.ragEvaluation?.faithfulness ?? null
         });
 
-        // Synchronize Knowledge Graph (Async)
+        // Synchronize Knowledge Graph cleanly via QStash worker job (serverless-safe)
         if (transactionResult.finalProjectId) {
             logger.info(`[Analysis Service] Triggering Graph Extraction for Project: ${transactionResult.finalProjectId}`);
-            withWorkerBudget(null, () => extractGraph(transactionResult.text, transactionResult.finalProjectId, undefined, providerConfig)).catch(e => logger.error({ msg: "Async Graph Extraction failed", error: e }));
+            import('./queueService.js')
+                .then((queueMod) => {
+                    if (typeof queueMod.enqueueGraphExtraction === 'function') {
+                        return queueMod.enqueueGraphExtraction({
+                            analysisId,
+                            projectId: transactionResult.finalProjectId,
+                            userId,
+                            traceId: persistedMeta.traceId || null,
+                            providerConfig
+                        });
+                    }
+                    return withWorkerBudget(null, () => extractGraph(transactionResult.text, transactionResult.finalProjectId, undefined, providerConfig));
+                })
+                .catch(e => logger.error({ msg: "Async Graph Extraction failed", error: e.message }));
         }
 
         return transactionResult.result;

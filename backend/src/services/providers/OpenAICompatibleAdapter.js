@@ -9,6 +9,26 @@ import { parseRateLimitHeaders } from '../../utils/rateLimitHeaders.js';
  * json_object calls with 400 unless "json" appears in `messages`), streaming completion
  * assembly, truncation guards, rate-limit header capture, and HTTP status classification.
  */
+/** Convert Gemini SchemaType descriptor into standard OpenAI JSON Schema. */
+function toStandardJsonSchema(schema) {
+    if (!schema || typeof schema !== 'object') return {};
+    const type = typeof schema.type === 'string' ? schema.type.toLowerCase() : undefined;
+    const out = {};
+    if (type) out.type = type;
+    if (schema.description) out.description = schema.description;
+    if (Array.isArray(schema.enum)) out.enum = schema.enum;
+    if (type === 'array' && schema.items) {
+        out.items = toStandardJsonSchema(schema.items);
+    }
+    if (type === 'object' && schema.properties) {
+        out.properties = Object.fromEntries(
+            Object.entries(schema.properties).map(([k, v]) => [k, toStandardJsonSchema(v)])
+        );
+        if (Array.isArray(schema.required)) out.required = schema.required;
+    }
+    return out;
+}
+
 export class OpenAICompatibleAdapter {
     /**
      * @param {object} config
@@ -17,14 +37,16 @@ export class OpenAICompatibleAdapter {
      * @param {string} config.providerLabel - human-readable label for truncation/error messages
      * @param {() => string} config.defaultModel - lazy resolver for fallback model name
      * @param {string} config.missingKeyMessage - error message when apiKey is empty
+     * @param {boolean} [config.supportsJsonSchema] - whether provider accepts OpenAI `json_schema` response_format
      */
-    constructor({ apiKey, baseURL, providerLabel, defaultModel, missingKeyMessage }) {
+    constructor({ apiKey, baseURL, providerLabel, defaultModel, missingKeyMessage, supportsJsonSchema = false }) {
         if (!apiKey) {
             throw new Error(missingKeyMessage);
         }
         this.client = new OpenAI(baseURL ? { apiKey, baseURL } : { apiKey });
         this.providerLabel = providerLabel;
         this.defaultModel = defaultModel;
+        this.supportsJsonSchema = supportsJsonSchema;
         /**
          * Rate-limit figures from the last response, for modelQuotaService to record.
          * Exposed as a property rather than folded into the return value because every caller
@@ -50,14 +72,29 @@ export class OpenAICompatibleAdapter {
         ];
     }
 
-    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName, signal }) {
+    _buildResponseFormat(jsonMode, responseSchema) {
+        if (!jsonMode) return undefined;
+        if (this.supportsJsonSchema && responseSchema && typeof responseSchema === 'object') {
+            return {
+                type: 'json_schema',
+                json_schema: {
+                    name: 'sra_structured_output',
+                    strict: false,
+                    schema: toStandardJsonSchema(responseSchema)
+                }
+            };
+        }
+        return { type: 'json_object' };
+    }
+
+    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal }) {
         const resolvedModel = modelName || this.defaultModel();
         const { data: completion, response } = await this.client.chat.completions.create({
             model: resolvedModel,
             messages: this._buildMessages({ prompt, systemInstruction, jsonMode }),
             temperature,
             max_tokens: maxOutputTokens,
-            response_format: jsonMode ? { type: 'json_object' } : undefined
+            response_format: this._buildResponseFormat(jsonMode, responseSchema)
         }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
@@ -72,7 +109,7 @@ export class OpenAICompatibleAdapter {
     }
 
     /** Token stream: plain text for chat replies, JSON for the live SRS drafting view. */
-    async *generateContentStream({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, modelName, signal }) {
+    async *generateContentStream({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal }) {
         const resolvedModel = modelName || this.defaultModel();
         // withResponse() so a streamed call still records rate-limit headers for the quota service.
         this.lastRateLimit = null;
@@ -81,7 +118,7 @@ export class OpenAICompatibleAdapter {
             messages: this._buildMessages({ prompt, systemInstruction, jsonMode }),
             temperature,
             max_tokens: maxOutputTokens,
-            response_format: jsonMode ? { type: 'json_object' } : undefined,
+            response_format: this._buildResponseFormat(jsonMode, responseSchema),
             stream: true
         }, signal ? { signal } : undefined).withResponse();
 

@@ -2,6 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import type { SystemFeature } from "@/types/analysis"
+import type { CliTraceability } from "@/components/analysis/cli-traceability-panel"
 import { getAcronym } from "@/lib/utils"
 // REMOVED: import { renderMarkdown } from "@/lib/render-markdown"
 import { MarkdownDisplay } from "@/components/markdown-display"
@@ -19,12 +20,19 @@ import { EditableSection } from "@/components/editable-section"
 interface FeatureDisplayProps {
     features: SystemFeature[]
     projectTitle?: string
+    cliTraceability?: CliTraceability | null
     isEditing?: boolean
     onUpdate?: (features: SystemFeature[]) => void
 }
 
-export function FeatureDisplay({ features, projectTitle = "SRA", isEditing, onUpdate }: FeatureDisplayProps) {
+export function FeatureDisplay({ features, projectTitle = "SRA", cliTraceability, isEditing, onUpdate }: FeatureDisplayProps) {
     const acronym = getAcronym(projectTitle);
+
+    const resolveTraceGroup = (feature: SystemFeature, index: number) => {
+        const groups = cliTraceability?.groups;
+        if (!groups?.length) return undefined;
+        return groups.find((g) => g.name && g.name === feature.name) || groups[index];
+    };
 
     if (!features || features.length === 0) {
         return (
@@ -230,6 +238,16 @@ export function FeatureDisplay({ features, projectTitle = "SRA", isEditing, onUp
                                             // Strip existing ID from content to avoid double labeling
                                             const cleanReq = content.replace(/^[A-Z]+-[A-Z]+-\d+(\.\d+)?\s*:?\s*/, '').trim();
 
+                                            const traceGroup = resolveTraceGroup(feature, index);
+                                            const traceReq = traceGroup?.requirements?.find(
+                                                (r) => (r.id && r.id === reqId)
+                                                    || (r.description && r.description.trim() === content.trim())
+                                                    || (r.description && r.description.trim() === cleanReq)
+                                            );
+                                            if (traceReq?.verification_status) {
+                                                status = traceReq.verification_status;
+                                            }
+
                                             return (
                                                 <div
                                                     key={idx}
@@ -270,7 +288,14 @@ export function FeatureDisplay({ features, projectTitle = "SRA", isEditing, onUp
                             )}
                         </div>
                         {/* Verification Files Section */}
-                        {!isEditing && feature.verification_files && feature.verification_files.length > 0 && (
+                        {(() => {
+                            if (isEditing) return null;
+                            const traceGroup = resolveTraceGroup(feature, index);
+                            const verificationFiles = traceGroup?.verification_files?.length
+                                ? traceGroup.verification_files
+                                : feature.verification_files;
+                            if (!verificationFiles || verificationFiles.length === 0) return null;
+                            return (
                             <div>
                                 <h4 className="text-sm font-medium mb-2 text-foreground/80 flex items-center gap-2">
                                     <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
@@ -278,7 +303,7 @@ export function FeatureDisplay({ features, projectTitle = "SRA", isEditing, onUp
                                 </h4>
                                 <div className="bg-muted/30 rounded-md border border-border/40 p-3">
                                     <ul className="space-y-1">
-                                        {feature.verification_files.map((file, fIdx) => (
+                                        {verificationFiles.map((file, fIdx) => (
                                             <li key={fIdx} className="text-xs font-mono text-muted-foreground flex items-center gap-2">
                                                 <svg className="w-3 h-3 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -289,7 +314,8 @@ export function FeatureDisplay({ features, projectTitle = "SRA", isEditing, onUp
                                     </ul>
                                 </div>
                             </div>
-                        )}
+                            );
+                        })()}
                     </CardContent>
                 </Card>
             ))

@@ -71,14 +71,30 @@ export const pruneAuditLog = async () => {
     return count;
 };
 
+export const SEMANTIC_CACHE_RETENTION_MS = 60 * 24 * 60 * 60 * 1000;
+
+/** Drops expired semantic refinement cache entries past retention window. */
+export const pruneSemanticCache = async () => {
+    if (!prisma.semanticPipelineCache?.deleteMany) return 0;
+    const cutoff = new Date(Date.now() - SEMANTIC_CACHE_RETENTION_MS);
+    const { count } = await prisma.semanticPipelineCache.deleteMany({
+        where: { lastHitAt: { lt: cutoff } }
+    });
+    if (count > 0) {
+        logger.info({ msg: '[Reconciliation] Pruned expired SemanticPipelineCache entries', count, cutoff });
+    }
+    return count;
+};
+
 export const runReconciliation = async () => {
     // Run retention work first. A slow batch of stale workers must not postpone it.
     const { due: deletionsDue, purged: accountsPurged } = await purgeExpiredDeletions();
     const auditPruned = await pruneAuditLog();
+    const semanticCachePruned = await pruneSemanticCache();
     const [failedCount, prunedCount] = await Promise.all([
         reconcileStaleInProgress(),
         pruneOrphanedDrafts()
     ]);
 
-    return { failedCount, prunedCount, auditPruned, deletionsDue, accountsPurged };
+    return { failedCount, prunedCount, auditPruned, semanticCachePruned, deletionsDue, accountsPurged };
 };

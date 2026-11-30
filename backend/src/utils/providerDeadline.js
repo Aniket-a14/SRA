@@ -11,6 +11,10 @@ export const withWorkerBudget = (budget, work) => workerBudget.run(budget, work)
 export async function withProviderDeadline(work, timeoutMs = 360000) {
     const budget = workerBudget.getStore();
     const remaining = budget?.remainingMs() ?? Infinity;
+    const SAFETY_HEADROOM_MS = 10000;
+    const cappedRemaining = Number.isFinite(remaining) && remaining > SAFETY_HEADROOM_MS + 2000
+        ? remaining - SAFETY_HEADROOM_MS
+        : remaining;
     const attemptMs = Math.min(timeoutMs, budget ? WORKER_ATTEMPT_MS : Infinity);
     const error = Object.assign(new Error('AI Request Timeout'), {
         code: PROVIDER_TIMEOUT,
@@ -24,7 +28,7 @@ export async function withProviderDeadline(work, timeoutMs = 360000) {
             timer = setTimeout(() => {
                 reject(error);
                 controller.abort(error);
-            }, Math.min(remaining, attemptMs));
+            }, Math.min(cappedRemaining, attemptMs));
         });
         return await Promise.race([work(controller.signal), timeout]);
     } finally {

@@ -51,7 +51,7 @@ afterAll(() => {
 });
 
 describe('push writeback', () => {
-    test('patches the IEEE feature section in place, preserving fields the CLI never sees', async () => {
+    test('records verification state exclusively in metadata.cliTraceability with expectedVersion', async () => {
         get.mockResolvedValue(remote({
             formatId: 'ieee830',
             systemFeatures: [{
@@ -79,12 +79,11 @@ describe('push writeback', () => {
 
         await push({});
 
-        const feature = lastPayload().systemFeatures[0];
-        expect(feature.verification_files).toEqual(['src/auth.ts']);
-        expect(feature.status).toBe('verified');
-        // Fields the CLI has no view of must survive the round trip.
-        expect(feature.priority).toBe('High');
-        expect(feature.stimulusResponseSequences).toEqual(['User submits credentials -> session issued']);
+        const payload = lastPayload();
+        expect(payload).not.toHaveProperty('systemFeatures');
+        expect(payload.expectedVersion).toBe(3);
+        expect(payload.metadata.cliTraceability.groups[0].verification_files).toEqual(['src/auth.ts']);
+        expect(payload.metadata.cliTraceability.groups[0].status).toBe('verified');
         expect(process.exitCode).toBe(0);
     });
 
@@ -112,17 +111,13 @@ describe('push writeback', () => {
         await push({});
 
         const payload = lastPayload();
-        // The regression this guards: writing IEEE's section into a document that has no
-        // such section corrupts the document and renders nowhere.
         expect(payload).not.toHaveProperty('systemFeatures');
-        // Nor may the flattened prose overwrite the structured story objects.
         expect(payload).not.toHaveProperty('userStories');
-        // Traceability still reaches the platform, via the format-independent record.
         expect(payload.metadata.cliTraceability.groups[0].verification_files).toEqual(['src/sync.ts']);
         expect(payload.metadata.cliTraceability.summary.verified).toBe(1);
     });
 
-    test('matches by name when the remote document has been reordered', async () => {
+    test('matches by name and updates remote slot index when the document has been reordered', async () => {
         get.mockResolvedValue(remote({
             formatId: 'ieee830',
             systemFeatures: [
@@ -148,11 +143,15 @@ describe('push writeback', () => {
         await push({});
 
         const payload = lastPayload();
-        expect(payload.systemFeatures[0].verification_files).toBeUndefined();
-        expect(payload.systemFeatures[1].verification_files).toEqual(['src/auth.ts']);
+        expect(payload).not.toHaveProperty('systemFeatures');
+        expect(payload.expectedVersion).toBe(4);
+        expect(payload.metadata.cliTraceability.groups).toHaveLength(1);
+        expect(payload.metadata.cliTraceability.groups[0].name).toBe('Authentication');
+        expect(payload.metadata.cliTraceability.groups[0].index).toBe(1);
+        expect(payload.metadata.cliTraceability.groups[0].verification_files).toEqual(['src/auth.ts']);
     });
 
-    test('skips a group that no longer exists upstream instead of writing to the wrong one', async () => {
+    test('skips a group that no longer exists upstream instead of attaching traceability to the wrong one', async () => {
         get.mockResolvedValue(remote({
             formatId: 'ieee830',
             systemFeatures: [{ name: 'Billing', functionalRequirements: ['Charge cards.'] }]
@@ -174,8 +173,8 @@ describe('push writeback', () => {
         await push({});
 
         const payload = lastPayload();
-        expect(payload.systemFeatures[0].name).toBe('Billing');
-        expect(payload.systemFeatures[0].verification_files).toBeUndefined();
+        expect(payload).not.toHaveProperty('systemFeatures');
+        expect(payload.metadata.cliTraceability.groups).toEqual([]);
     });
 
     test('updates in place and skips the paid alignment check by default', async () => {
@@ -186,6 +185,7 @@ describe('push writeback', () => {
 
         expect(lastPayload().inPlace).toBe(true);
         expect(lastPayload().skipAlignment).toBe(true);
+        expect(lastPayload().expectedVersion).toBe(1);
     });
 
     test('--new-version records the results as a new version instead', async () => {
@@ -206,11 +206,10 @@ describe('push writeback', () => {
 });
 
 /**
- * The platform owns requirement content; the CLI owns verification state. Push used to write
- * the whole local array back, so any edit made on the website after the last sync was
- * silently reverted by the next push.
+ * The platform owns requirement content (`resultJson`); the CLI owns verification state
+ * (`metadata.cliTraceability`). Approvals stamped against stale wording are dropped before upload.
  */
-describe('push merges rather than overwrites', () => {
+describe('push traceability filtering', () => {
     const localSpec = (functionalRequirements) => ({
         analysisId: 'analysis-1',
         version: 1,
@@ -229,21 +228,24 @@ describe('push merges rather than overwrites', () => {
         systemFeatures: [{ name: 'Authentication', functionalRequirements }]
     });
 
-    const pushed = () => lastPayload().systemFeatures[0].functionalRequirements;
+    const pushedGroup = () => lastPayload().metadata.cliTraceability.groups[0];
 
-    test('keeps a requirement edited on the website after the last sync', async () => {
-        get.mockResolvedValue(remoteFeature(['The system shall sign users in via SSO.']));
+    test('drops stale approval when requirement was edited on the website after the last sync', async () => {
+        get.mockResolvedValue(remoteFeature([
+            { id: 'R1', description: 'The system shall sign users in via SSO.' }
+        ]));
         await writeLocalSpec(localSpec([
             { id: 'R1', description: 'The system shall sign users in.', metadata: { verification_status: 'APPROVED_HUMAN' } }
         ]));
 
         await push({});
 
-        // The website's wording survives, and the stale approval does not ride along with it.
-        expect(pushed()).toEqual(['The system shall sign users in via SSO.']);
+        expect(lastPayload()).not.toHaveProperty('systemFeatures');
+        expect(pushedGroup().requirements).toEqual([]);
+        expect(lastPayload().metadata.cliTraceability.summary.approved).toBe(0);
     });
 
-    test('records the decision when the wording still matches', async () => {
+    test('records the decision in cliTraceability when the wording still matches', async () => {
         get.mockResolvedValue(remoteFeature(['The system shall sign users in.']));
         await writeLocalSpec(localSpec([
             { id: 'R1', description: 'The system shall sign users in.', metadata: { verification_status: 'APPROVED_HUMAN', verifiedBy: 'ada' } }
@@ -251,28 +253,16 @@ describe('push merges rather than overwrites', () => {
 
         await push({});
 
-        expect(pushed()[0]).toEqual({
+        expect(pushedGroup().requirements[0]).toEqual({
+            id: 'R1',
             description: 'The system shall sign users in.',
-            metadata: { verification_status: 'APPROVED_HUMAN', verifiedBy: 'ada' }
+            verification_status: 'APPROVED_HUMAN',
+            verifiedBy: 'ada'
         });
+        expect(lastPayload().metadata.cliTraceability.summary.approved).toBe(1);
     });
 
-    test('leaves a requirement added on the website since the sync untouched', async () => {
-        get.mockResolvedValue(remoteFeature([
-            'The system shall sign users in.',
-            'The system shall support passkeys.'
-        ]));
-        await writeLocalSpec(localSpec([
-            { id: 'R1', description: 'The system shall sign users in.', metadata: { verification_status: 'APPROVED_HUMAN' } }
-        ]));
-
-        await push({});
-
-        expect(pushed()).toHaveLength(2);
-        expect(pushed()[1]).toBe('The system shall support passkeys.');
-    });
-
-    test('does not resurrect a requirement deleted on the website', async () => {
+    test('does not touch requirements added or removed on the website', async () => {
         get.mockResolvedValue(remoteFeature(['The system shall sign users in.']));
         await writeLocalSpec(localSpec([
             { id: 'R1', description: 'The system shall sign users in.', metadata: { verification_status: 'APPROVED_HUMAN' } },
@@ -281,37 +271,12 @@ describe('push merges rather than overwrites', () => {
 
         await push({});
 
-        expect(pushed()).toHaveLength(1);
+        expect(lastPayload()).not.toHaveProperty('systemFeatures');
+        expect(pushedGroup().requirements).toHaveLength(1);
+        expect(pushedGroup().requirements[0].id).toBe('R1');
     });
 
-    test('preserves the structured attributes of an ISO 29148 requirement', async () => {
-        // The shape that push previously flattened to prose.
-        get.mockResolvedValue(remoteFeature([{
-            id: 'FTP-REQ-001',
-            description: 'The system shall lock an account after five failed attempts.',
-            rationale: 'Limits credential stuffing.',
-            verificationMethod: 'Test',
-            source: 'Security review'
-        }]));
-        await writeLocalSpec(localSpec([{
-            id: 'FTP-REQ-001',
-            description: 'The system shall lock an account after five failed attempts.',
-            metadata: { verification_status: 'APPROVED_HUMAN' }
-        }]));
-
-        await push({});
-
-        expect(pushed()[0]).toEqual({
-            id: 'FTP-REQ-001',
-            description: 'The system shall lock an account after five failed attempts.',
-            rationale: 'Limits credential stuffing.',
-            verificationMethod: 'Test',
-            source: 'Security review',
-            metadata: { verification_status: 'APPROVED_HUMAN' }
-        });
-    });
-
-    test('still writes the CLI-owned verification fields on the feature itself', async () => {
+    test('still records group-level status and verification_files in cliTraceability without altering resultJson', async () => {
         get.mockResolvedValue(remoteFeature(['The system shall sign users in.']));
         await writeLocalSpec(localSpec([
             { id: 'R1', description: 'The system shall sign users in.', metadata: { verification_status: 'APPROVED_HUMAN' } }
@@ -319,8 +284,8 @@ describe('push merges rather than overwrites', () => {
 
         await push({});
 
-        const feature = lastPayload().systemFeatures[0];
-        expect(feature.status).toBe('verified');
-        expect(feature.verification_files).toEqual(['src/auth.js']);
+        expect(lastPayload()).not.toHaveProperty('systemFeatures');
+        expect(pushedGroup().status).toBe('verified');
+        expect(pushedGroup().verification_files).toEqual(['src/auth.js']);
     });
 });

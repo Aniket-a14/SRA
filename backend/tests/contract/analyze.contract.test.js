@@ -51,6 +51,7 @@ jest.unstable_mockModule('../../src/services/queueService.js', () => ({
 // Mock AI Service/Embedding (prevent external calls)
 jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
     embedText: jest.fn().mockResolvedValue([]),
+    embedBatch: jest.fn().mockResolvedValue([]),
 }));
 
 

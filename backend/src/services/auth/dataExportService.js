@@ -33,7 +33,18 @@ export async function exportUserData(userId) {
         throw error;
     }
 
-    const [projects, analyses, sessions, accounts, apiKeys, providerKeys] = await Promise.all([
+    const [
+        projects,
+        analyses,
+        sessions,
+        accounts,
+        apiKeys,
+        providerKeys,
+        knowledgeChunks,
+        qualityMetrics,
+        modelQuotas,
+        auditLogs
+    ] = await Promise.all([
         prisma.project.findMany({
             where: { userId },
             select: { id: true, name: true, description: true, settings: true, createdAt: true, updatedAt: true }
@@ -49,8 +60,7 @@ export async function exportUserData(userId) {
         }),
         prisma.session.findMany({
             where: { userId },
-            // `token` is the live refresh credential for that session — the one field in this
-            // table that must not travel.
+            // `token` / `tokenHash` are never exported — session metadata only.
             select: { id: true, userAgent: true, ipAddress: true, location: true, createdAt: true, lastUsedAt: true, expiresAt: true }
         }),
         prisma.account.findMany({
@@ -59,13 +69,53 @@ export async function exportUserData(userId) {
         }),
         prisma.apiKey.findMany({
             where: { userId },
-            select: { id: true, name: true, createdAt: true, lastUsed: true, expiresAt: true }
+            select: { id: true, name: true, scopes: true, createdAt: true, lastUsed: true, expiresAt: true }
         }),
         prisma.userProviderKey.findMany({
             where: { userId },
             select: { id: true, provider: true, maskedKey: true, label: true, isActive: true, createdAt: true, updatedAt: true }
-        })
+        }),
+        prisma.knowledgeChunk?.findMany
+            ? prisma.knowledgeChunk.findMany({
+                where: { userId },
+                select: { id: true, type: true, content: true, hash: true, tags: true, qualityScore: true, sourceAnalysisId: true, createdAt: true }
+            })
+            : Promise.resolve([]),
+        prisma.qualityMetricRecord?.findMany
+            ? prisma.qualityMetricRecord.findMany({
+                where: { userId },
+                select: { id: true, analysisId: true, version: true, promptVersion: true, modelProvider: true, modelName: true, overallScore: true, clarity: true, completeness: true, conciseness: true, consistency: true, correctness: true, context: true, ragFaithfulness: true, createdAt: true }
+            })
+            : Promise.resolve([]),
+        prisma.modelQuotaState?.findMany
+            ? prisma.modelQuotaState.findMany({
+                where: { userId },
+                select: { provider: true, modelName: true, source: true, requestLimit: true, requestsRemaining: true, requestsUsed: true, usageDate: true, exhaustedAt: true, exhaustionKind: true, resetsAt: true }
+            })
+            : Promise.resolve([]),
+        prisma.auditLog?.findMany
+            ? prisma.auditLog.findMany({
+                where: { userId },
+                select: { id: true, action: true, resource: true, resourceId: true, status: true, metadata: true, createdAt: true },
+                orderBy: { createdAt: 'desc' }
+            })
+            : Promise.resolve([])
     ]);
+
+    const projectIds = projects.map(p => p.id);
+    const graphNodes = projectIds.length > 0 && prisma.graphNode?.findMany
+        ? await prisma.graphNode.findMany({
+            where: { projectId: { in: projectIds } },
+            select: { id: true, projectId: true, name: true, type: true, metadata: true, createdAt: true }
+        })
+        : [];
+    const graphNodeIds = graphNodes.map(n => n.id);
+    const graphEdges = graphNodeIds.length > 0 && prisma.graphEdge?.findMany
+        ? await prisma.graphEdge.findMany({
+            where: { sourceId: { in: graphNodeIds } },
+            select: { id: true, sourceId: true, targetId: true, relation: true, metadata: true, createdAt: true }
+        })
+        : [];
 
     const analysisIds = analyses.map(a => a.id);
     const chatMessages = analysisIds.length > 0
@@ -84,6 +134,12 @@ export async function exportUserData(userId) {
         projects,
         analyses,
         chatMessages,
+        knowledgeChunks,
+        graphNodes,
+        graphEdges,
+        qualityMetrics,
+        modelQuotas,
+        auditLogs,
         sessions,
         linkedAccounts: accounts,
         apiKeys,

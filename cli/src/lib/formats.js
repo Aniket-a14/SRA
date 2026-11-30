@@ -1,22 +1,9 @@
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 
-export const DEFAULT_FORMAT_ID = 'ieee830';
+import { DEFAULT_FORMAT_ID, FALLBACK_FORMATS } from './fallbackFormats.js';
 
-/**
- * Last-resort format list.
- *
- * The platform's registry at `GET /api/formats` is the source of truth — this exists only
- * so `sra formats` and `sra analyze --format` still work offline or against a backend that
- * predates that endpoint. Ids, not section layouts: a stale layout would silently produce
- * a wrong round-trip, whereas a stale id list just means a newer format isn't offered.
- */
-export const FALLBACK_FORMATS = Object.freeze([
-    { id: 'ieee830', name: 'IEEE 830-1998', description: 'Classic Software Requirements Specification.', tier: 'detailed' },
-    { id: 'iso29148', name: 'ISO/IEC/IEEE 29148:2018', description: 'Modern systems & software requirements engineering.', tier: 'detailed' },
-    { id: 'volere', name: 'Volere', description: 'Requirements shells with fit criteria.', tier: 'light' },
-    { id: 'agile-prd', name: 'Agile PRD', description: 'Product requirements doc with user stories.', tier: 'light' }
-]);
+export { DEFAULT_FORMAT_ID, FALLBACK_FORMATS };
 
 const unwrap = (response) => response?.data ?? response;
 

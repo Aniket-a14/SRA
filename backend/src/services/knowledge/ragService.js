@@ -34,30 +34,43 @@ export const retrieveContext = async (queryText, options = {}) => {
 
         const overfetchLimit = safeLimit * 3;
 
-        // 1. Dense Semantic Vector Search (Pure Index Scan)
+        // 1. Dense Semantic Vector Search + 2. Stored tsvector GIN Lexical Search
         const embedding = await embedText(queryText);
         const vectorStr = `[${embedding.join(',')}]`;
-
-        const denseMatchesPromise = prisma.$queryRaw`
-            SELECT
-                kc.id,
-                kc.type,
-                kc.content,
-                kc.tags,
-                kc."qualityScore",
-                1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
-                COALESCE(p.name, a.title, 'Historical Project') as source_title
-            FROM "KnowledgeChunk" kc
-            JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
-            LEFT JOIN "Project" p ON a."projectId" = p.id
-            WHERE kc.embedding IS NOT NULL
-            AND (kc."userId" = ${userId} OR a."userId" = ${userId})
-            ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
-            LIMIT ${overfetchLimit};
-        `;
-
-        // 2. Sparse Lexical Full-Text Search
         const cleanedQuery = queryText.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+
+        const runDenseSearch = async (db) => {
+            if (typeof db.$executeRawUnsafe === 'function') {
+                // Enable pgvector 0.8+ iterative HNSW scan inside a savepoint so global HNSW
+                // indexes do not drop filtered tenant matches; gracefully no-ops on older pgvector.
+                await db.$executeRawUnsafe('SAVEPOINT hnsw_iter_scan').catch(() => {});
+                await db.$executeRawUnsafe("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
+                    .then(() => db.$executeRawUnsafe('RELEASE SAVEPOINT hnsw_iter_scan').catch(() => {}))
+                    .catch(() => db.$executeRawUnsafe('ROLLBACK TO SAVEPOINT hnsw_iter_scan').catch(() => {}));
+            }
+            return db.$queryRaw`
+                SELECT
+                    kc.id,
+                    kc.type,
+                    kc.content,
+                    kc.tags,
+                    kc."qualityScore",
+                    1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
+                    COALESCE(p.name, a.title, 'Historical Project') as source_title
+                FROM "KnowledgeChunk" kc
+                JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+                LEFT JOIN "Project" p ON a."projectId" = p.id
+                WHERE kc.embedding IS NOT NULL
+                AND (kc."userId" = ${userId} OR a."userId" = ${userId})
+                ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
+                LIMIT ${overfetchLimit};
+            `;
+        };
+
+        const denseMatchesPromise = typeof prisma.$transaction === 'function'
+            ? prisma.$transaction((tx) => runDenseSearch(tx))
+            : runDenseSearch(prisma);
+
         const sparseMatchesPromise = cleanedQuery.length > 2
             ? prisma.$queryRaw`
                 SELECT
@@ -66,19 +79,44 @@ export const retrieveContext = async (queryText, options = {}) => {
                     kc.content,
                     kc.tags,
                     kc."qualityScore",
-                    ts_rank_cd(to_tsvector('english', kc.content::text), plainto_tsquery('english', ${cleanedQuery})) as "lexicalRank",
+                    ts_rank_cd(kc."contentSearch", plainto_tsquery('english', ${cleanedQuery})) as "lexicalRank",
                     COALESCE(p.name, a.title, 'Historical Project') as source_title
                 FROM "KnowledgeChunk" kc
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
-                WHERE to_tsvector('english', kc.content::text) @@ plainto_tsquery('english', ${cleanedQuery})
+                WHERE kc."contentSearch" @@ plainto_tsquery('english', ${cleanedQuery})
                 AND (kc."userId" = ${userId} OR a."userId" = ${userId})
                 ORDER BY "lexicalRank" DESC
                 LIMIT ${overfetchLimit};
             `.catch(() => [])
             : Promise.resolve([]);
 
-        const [denseMatches, sparseMatches] = await Promise.all([denseMatchesPromise, sparseMatchesPromise]);
+        let [denseMatches, sparseMatches] = await Promise.all([denseMatchesPromise, sparseMatchesPromise]);
+
+        // Exact-scan safety net when filtered HNSW on pre-0.8 pgvector returns 0 rows
+        // because global top-efSearch candidates all belonged to other tenants.
+        if (denseMatches.length === 0 && typeof prisma.$transaction === 'function') {
+            denseMatches = await prisma.$transaction(async (tx) => {
+                await tx.$executeRawUnsafe('SET LOCAL enable_indexscan = off').catch(() => {});
+                return tx.$queryRaw`
+                    SELECT
+                        kc.id,
+                        kc.type,
+                        kc.content,
+                        kc.tags,
+                        kc."qualityScore",
+                        1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
+                        COALESCE(p.name, a.title, 'Historical Project') as source_title
+                    FROM "KnowledgeChunk" kc
+                    JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+                    LEFT JOIN "Project" p ON a."projectId" = p.id
+                    WHERE kc.embedding IS NOT NULL
+                    AND (kc."userId" = ${userId} OR a."userId" = ${userId})
+                    ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
+                    LIMIT ${overfetchLimit};
+                `;
+            }).catch(() => denseMatches);
+        }
 
         // 3. Reciprocal Rank Fusion & Reranking
         const rankedResults = reciprocalRankFusion(denseMatches, sparseMatches);
@@ -103,7 +141,7 @@ export const retrieveContext = async (queryText, options = {}) => {
             const potentialEntities = matches.filter(word => !stopWords.has(word));
 
             if (potentialEntities.length > 0) {
-                const graphContext = await traverseGraph(potentialEntities, projectId);
+                const graphContext = await traverseGraph(potentialEntities, projectId, 1, prisma, userId);
                 if (graphContext) {
                     vectorResults.push({
                         type: 'GRAPH_RELATIONSHIPS',

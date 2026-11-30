@@ -71,6 +71,9 @@ app.use(helmet({
     crossOriginEmbedderPolicy: false,
 }));
 
+// Health & readiness probes bypass rate limiting and CORS so orchestrators never receive 429s
+app.use(['/api/health', '/api/v1/health'], healthRoutes);
+
 // Rate Limiter
 app.use(apiLimiter);
 
@@ -85,15 +88,13 @@ app.use(cors({
 // QStash signs the exact request bytes, so the worker's signature check (routes/workerRoutes.js)
 // must hash those, not JSON.stringify(req.body): re-serializing can change whitespace and
 // escapes and fail verification of a genuine delivery. Kept only for worker routes.
-const isWorkerPath = (url = '') => /^\/(api\/)?worker(\/|\?|$)/.test(url);
+const isWorkerPath = (url = '') => /^\/(api\/(v1\/)?)?worker(\/|\?|$)/.test(url);
 app.use(express.json({
     limit: '15mb',
     verify: (req, _res, buf) => {
         if (isWorkerPath(req.originalUrl || req.url)) req.rawBody = buf;
     }
 }));
-
-app.use('/api/health', healthRoutes);
 
 app.use(requestIdMiddleware);
 app.use(logger);
@@ -128,16 +129,16 @@ if (swaggerDocument) {
     app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument, swaggerOptions));
 }
 
-// Public/Protected Routes
-app.use(['/auth', '/api/auth'], authLimiter, authRoutes);
-app.use(['/analyze', '/api/analyze'], aiLimiter, analysisRoutes);
-app.use(['/projects', '/api/projects'], projectRoutes);
-app.use(['/validation', '/api/validation'], validationRoutes);
-app.use(['/worker', '/api/worker'], workerRoutes);
-app.use(['/reuse', '/api/reuse'], reuseRoutes);
-app.use(['/settings', '/api/settings'], settingsRoutes);
-app.use(['/formats', '/api/formats'], formatRoutes);
-app.use(['/search', '/api/search'], searchRoutes);
+// Public/Protected Routes (canonical /api/v1/* aliases + legacy /api/* and root mounts)
+app.use(['/auth', '/api/auth', '/api/v1/auth'], authLimiter, authRoutes);
+app.use(['/analyze', '/api/analyze', '/api/v1/analyze'], aiLimiter, analysisRoutes);
+app.use(['/projects', '/api/projects', '/api/v1/projects'], projectRoutes);
+app.use(['/validation', '/api/validation', '/api/v1/validation'], validationRoutes);
+app.use(['/worker', '/api/worker', '/api/v1/worker'], workerRoutes);
+app.use(['/reuse', '/api/reuse', '/api/v1/reuse'], reuseRoutes);
+app.use(['/settings', '/api/settings', '/api/v1/settings'], settingsRoutes);
+app.use(['/formats', '/api/formats', '/api/v1/formats'], formatRoutes);
+app.use(['/search', '/api/search', '/api/v1/search'], searchRoutes);
 
 
 // Error Handler

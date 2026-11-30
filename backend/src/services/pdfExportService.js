@@ -7,6 +7,49 @@ import logger from '../config/logger.js';
 const MAX_TEX_BYTES = 2 * 1024 * 1024;
 const MAX_ASSETS = 25;
 const MAX_TOTAL_ASSET_BYTES = 8 * 1024 * 1024;
+const MAX_CONCURRENT_PDF_JOBS = Number(process.env.PDF_MAX_CONCURRENCY) || 2;
+const MAX_QUEUED_PDF_JOBS = 10;
+let activePdfJobs = 0;
+const pdfWaitQueue = [];
+
+async function acquirePdfSlot() {
+    if (activePdfJobs < MAX_CONCURRENT_PDF_JOBS) {
+        activePdfJobs++;
+        return;
+    }
+    if (pdfWaitQueue.length >= MAX_QUEUED_PDF_JOBS) {
+        throw Object.assign(new Error('PDF compilation service busy. Try again shortly.'), { statusCode: 503 });
+    }
+    await new Promise((resolve) => pdfWaitQueue.push(resolve));
+    activePdfJobs++;
+}
+
+function releasePdfSlot() {
+    activePdfJobs = Math.max(0, activePdfJobs - 1);
+    const next = pdfWaitQueue.shift();
+    if (next) next();
+}
+
+async function compileViaRemoteWorker({ tex, assets }) {
+    const workerBase = process.env.PDF_WORKER_URL.replace(/\/$/, '');
+    const headers = { 'Content-Type': 'application/json' };
+    if (process.env.PDF_WORKER_SECRET) {
+        headers['x-worker-secret'] = process.env.PDF_WORKER_SECRET;
+    }
+    const response = await fetch(`${workerBase}/compile`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ tex, assets }),
+        signal: AbortSignal.timeout(180_000)
+    });
+    if (!response.ok) {
+        const msg = await response.text().catch(() => '');
+        throw Object.assign(new Error(`PDF worker compilation failed: ${msg || response.statusText}`), {
+            statusCode: response.status >= 400 && response.status < 500 ? response.status : 502
+        });
+    }
+    return Buffer.from(await response.arrayBuffer());
+}
 const SAFE_ASSET_PATH_RE = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:png|jpe?g)$/;
 const DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/;
 const TEX_HEX_ESCAPE_RE = /\^\^[0-9a-f]{2}/i;
@@ -159,6 +202,11 @@ export async function compileLatexToPdf({ tex, assets = {} } = {}) {
         throw Object.assign(new Error(`Too many diagram assets (max ${MAX_ASSETS})`), { statusCode: 400 });
     }
 
+    if (process.env.PDF_WORKER_URL) {
+        return compileViaRemoteWorker({ tex, assets: safeAssets });
+    }
+
+    await acquirePdfSlot();
     const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-pdf-'));
     try {
         const texFile = path.join(workDir, 'main.tex');
@@ -196,6 +244,7 @@ export async function compileLatexToPdf({ tex, assets = {} } = {}) {
 
         return result.pdfBuffer;
     } finally {
+        releasePdfSlot();
         await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
 }

@@ -43,6 +43,7 @@ jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
 
 jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
     embedText: jest.fn().mockResolvedValue([]),
+    embedBatch: jest.fn().mockResolvedValue([]),
 }));
 
 jest.unstable_mockModule('@upstash/qstash', () => ({

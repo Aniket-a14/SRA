@@ -42,6 +42,22 @@ log.info({
 
 const BACKEND_URL = process.env.BACKEND_URL;
 
+// Track in-process MOCK_QSTASH worker promises so gracefulShutdown can drain them on SIGTERM.
+const activeLocalJobs = new Set();
+const trackLocalJob = (promise) => {
+    activeLocalJobs.add(promise);
+    promise.finally(() => activeLocalJobs.delete(promise));
+    return promise;
+};
+
+export const drainLocalWorkerJobs = async (timeoutMs = 25000) => {
+    if (activeLocalJobs.size === 0) return;
+    await Promise.race([
+        Promise.allSettled([...activeLocalJobs]),
+        new Promise((resolve) => setTimeout(resolve, timeoutMs))
+    ]);
+};
+
 // Stable JSON keeps equivalent settings identical even when object keys arrive in a
 // different order. Reuse search results are transient and do not define the request.
 const stableSettings = value => {
@@ -89,15 +105,48 @@ const findMatchingActiveJob = async (client, baseLookup, inputHash, settingsHash
     return legacyMatch ? { id: legacyMatch.id, status: legacyMatch.status } : null;
 };
 
-export const addAnalysisJob = async (userId, text, projectId, settings, parentId = null, rootId = null) => {
+export const addAnalysisJob = async (userId, text, projectId, settings, parentId = null, rootId = null, options = {}) => {
     const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
     if (!useMockQueue && !BACKEND_URL) {
         throw new Error("BACKEND_URL is not defined");
     }
+    const traceId = options?.traceId || null;
 
     const normalizedProjectId = projectId ?? null;
     const normalizedParentId = parentId ?? null;
     const normalizedRootId = rootId ?? null;
+
+    if (normalizedProjectId) {
+        const ownedProject = await prisma.project.findFirst({
+            where: { id: normalizedProjectId, userId },
+            select: { id: true, userId: true }
+        });
+        assertOwned(ownedProject, userId, 'Project');
+    }
+
+    if (normalizedParentId) {
+        const ownedParent = await prisma.analysis.findFirst({
+            where: { id: normalizedParentId, userId },
+            select: { id: true, userId: true, rootId: true }
+        });
+        assertOwned(ownedParent, userId, 'Analysis');
+        if (normalizedRootId && ownedParent.rootId && ownedParent.rootId !== normalizedRootId) {
+            const mismatchError = new Error('Analysis not found');
+            mismatchError.statusCode = 404;
+            throw mismatchError;
+        }
+    }
+
+    if (normalizedRootId) {
+        const ownedRoot = await prisma.analysis.findFirst({
+            where: {
+                userId,
+                OR: [{ id: normalizedRootId }, { rootId: normalizedRootId }]
+            },
+            select: { id: true, userId: true }
+        });
+        assertOwned(ownedRoot, userId, 'Analysis');
+    }
 
     // 0. IDEMPOTENCY CHECK
     // Prevent duplicate submissions while an identical job is PENDING or IN_PROGRESS.
@@ -165,7 +214,8 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                         trigger: 'initial',
                         source: 'ai',
                         promptSettings: settings,
-                        inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
+                        inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false,
+                        ...(traceId && { traceId })
                     }
                 }
             });
@@ -187,7 +237,8 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 trigger: 'initial',
                 source: 'ai',
                 promptSettings: settings,
-                inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false
+                inputHash, settingsHash, workerDispatchId: initialDispatchId, workerDispatchClaimed: false,
+                ...(traceId && { traceId })
             }
         }));
     });
@@ -201,21 +252,17 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // site. It has to happen here, before dispatch, so the row is visible while it runs.
     await invalidateUserAnalysesCache(userId);
 
+    // Thin queue message: heavy inputText and promptSettings live in Postgres and are read by processJob.
     const payload = {
         dispatchId: initialDispatchId,
-        analysisId: newId, // Pass the ID we just created
+        analysisId: newId,
         userId,
-        text,
-        projectId,
-        settings,
-        parentId,
-        rootId: finalRootId
+        ...(traceId && { traceId })
     };
 
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH enabled: Skipping QStash publish and processing locally", analysisId: newId });
-        // Asynchronously invoke the analysis logic to simulate a worker
-        (async () => {
+        trackLocalJob((async () => {
             try {
                 const { performAnalysis } = await import('./analysisService.js');
                 await prisma.analysis.updateMany({
@@ -229,7 +276,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 const row = await prisma.analysis.findUnique({ where: { id: newId } }).catch(() => null);
                 if (row && row.metadata?.workerDispatchId === initialDispatchId && ['PENDING', 'IN_PROGRESS'].includes(row.status)) await failInterruptedJob(row, row.status === 'PENDING' ? HANDOFF_FAILED : 'The local analysis worker stopped. Resume the analysis to continue.').catch(() => {});
             }
-        })();
+        })());
 
         return { id: newId, status: 'PENDING' };
     }
@@ -243,7 +290,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
             retries: 3,
         });
 
-        log.info({ msg: "Job sent to QStash", jobId: result.messageId, analysisId: newId });
+        log.info({ msg: "Job sent to QStash", jobId: result.messageId, analysisId: newId, traceId });
         return { id: newId, status: 'PENDING' };
     } catch (error) {
         log.error({ msg: "Failed to send job to QStash", error: error.message, analysisId: newId });
@@ -292,11 +339,29 @@ export const enqueueContinuation = async (payload, stage) => {
     if (!row || row.userId !== payload.userId || row.status !== 'IN_PROGRESS') {
         throw new Error('Analysis is no longer active.');
     }
+    const hasStateVersion = typeof row.stateVersion === 'number';
     const { count } = await prisma.analysis.updateMany({
-        where: { id: row.id, userId: row.userId, status: row.status, updatedAt: row.updatedAt },
-        data: { metadata: { ...row.metadata, workerDispatchId: dispatchId, workerDispatchClaimed: false } }
+        where: {
+            id: row.id,
+            userId: row.userId,
+            status: row.status,
+            ...(hasStateVersion ? { stateVersion: row.stateVersion } : { updatedAt: row.updatedAt })
+        },
+        data: {
+            ...(hasStateVersion && { stateVersion: { increment: 1 } }),
+            metadata: { ...row.metadata, workerDispatchId: dispatchId, workerDispatchClaimed: false }
+        }
     });
     if (!count) throw new Error('Analysis changed while preparing a continuation.');
+
+    const thinContinuationBody = {
+        analysisId: payload.analysisId,
+        userId: payload.userId,
+        dispatchId,
+        continuation: true,
+        resumedAfter: stage,
+        ...(payload.traceId && { traceId: payload.traceId })
+    };
 
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
     let result;
@@ -305,7 +370,7 @@ export const enqueueContinuation = async (payload, stage) => {
         result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
             url: `${baseUrl}/api/worker/process`,
             failureCallback: `${baseUrl}/api/worker/dlq`,
-            body: { ...payload, continuation: true, resumedAfter: stage, dispatchId },
+            body: thinContinuationBody,
             retries: 3
         }), 15000));
     } catch (error) {
@@ -348,7 +413,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
 
     const analysis = await prisma.analysis.findUnique({
         where: { id: analysisId },
-        select: { id: true, userId: true, status: true, inputText: true, projectId: true, parentId: true, rootId: true, updatedAt: true, resultQuality: true, metadata: true }
+        select: { id: true, userId: true, status: true, stateVersion: true, inputText: true, projectId: true, parentId: true, rootId: true, updatedAt: true, resultQuality: true, metadata: true }
     });
 
     // Same 404 for "doesn't exist" and "not yours" — see utils/ownership.js.
@@ -407,10 +472,18 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     const createRootId = analysis.rootId === analysis.id ? null : (analysis.rootId ?? null);
     const inputHash = analysis.metadata?.inputHash || crypto.createHash('sha256').update(analysis.inputText || '').digest('hex');
     const settingsHash = computeSettingsHash(settings, createRootId);
+    const traceId = modelOverride?.traceId || analysis.metadata?.traceId || null;
+    const hasStateVersion = typeof analysis.stateVersion === 'number';
     const { count } = await prisma.analysis.updateMany({
-        where: { id: analysisId, userId, status: analysis.status, updatedAt: analysis.updatedAt },
+        where: {
+            id: analysisId,
+            userId,
+            status: analysis.status,
+            ...(hasStateVersion ? { stateVersion: analysis.stateVersion } : { updatedAt: analysis.updatedAt })
+        },
         data: {
             status: 'PENDING',
+            ...(hasStateVersion && { stateVersion: { increment: 1 } }),
             title: 'Resuming analysis…',
             metadata: {
                 ...resumeMeta,
@@ -419,7 +492,8 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
                 inputHash,
                 settingsHash,
                 workerDispatchId: dispatchId,
-                workerDispatchClaimed: false
+                workerDispatchClaimed: false,
+                ...(traceId && { traceId })
             }
         }
     });
@@ -430,16 +504,12 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         analysisId,
         dispatchId,
         userId,
-        text: analysis.inputText,
-        projectId: analysis.projectId,
-        settings,
-        parentId: analysis.parentId,
-        rootId: analysis.rootId
+        ...(traceId && { traceId })
     };
 
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: Resuming analysis locally", analysisId });
-        (async () => {
+        trackLocalJob((async () => {
             try {
                 const { performAnalysis } = await import('./analysisService.js');
                 // Worker normally does the PENDING → IN_PROGRESS flip; do it here for the mock path.
@@ -452,7 +522,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
                     await failInterruptedJob(row, row.status === 'PENDING' ? HANDOFF_FAILED : 'The local analysis worker stopped. Resume the analysis to continue.').catch(() => {});
                 }
             }
-        })();
+        })());
         return { id: analysisId, status: 'PENDING' };
     }
 
@@ -461,7 +531,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         const result = await qstashClient.publishJSON({
             url: `${baseUrl}/api/worker/process`, failureCallback: `${baseUrl}/api/worker/dlq`, body: payload, retries: 3
         });
-        log.info({ msg: "Resume job sent to QStash", jobId: result.messageId, analysisId });
+        log.info({ msg: "Resume job sent to QStash", jobId: result.messageId, analysisId, traceId });
     } catch (error) {
         log.error({ msg: "Failed to send resume job to QStash", error: error.message, analysisId });
         const queued = await prisma.analysis.findUnique({ where: { id: analysisId } });
@@ -477,6 +547,48 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         throw error;
     }
     return { id: analysisId, status: 'PENDING' };
+};
+
+/**
+ * Dispatch async knowledge-graph extraction as an explicit durable worker job instead of an
+ * un-awaited serverless tail promise that gets frozen/killed on 200 OK.
+ */
+export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, traceId = null, providerConfig = null }) => {
+    if (!projectId || !analysisId || !userId) return { queued: false };
+    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+    if (!useMockQueue && !BACKEND_URL) {
+        throw new Error('BACKEND_URL is not defined');
+    }
+
+    if (useMockQueue) {
+        trackLocalJob((async () => {
+            try {
+                const [{ extractGraph }, { resolveProviderForUser }] = await Promise.all([
+                    import('./knowledge/graphService.js'),
+                    import('./providers/providerKeyService.js')
+                ]);
+                const row = await prisma.analysis.findUnique({
+                    where: { id: analysisId },
+                    select: { inputText: true, metadata: true }
+                });
+                if (!row?.inputText) return;
+                const resolvedConfig = providerConfig || await resolveProviderForUser(userId, row.metadata?.promptSettings);
+                await withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, resolvedConfig));
+            } catch (err) {
+                log.error({ msg: 'Local graph extraction failed', analysisId, projectId, error: err.message });
+            }
+        })());
+        return { queued: true, inProcess: true };
+    }
+
+    const baseUrl = BACKEND_URL.replace(/\/$/, "");
+    const result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
+        url: `${baseUrl}/api/worker/extract-graph`,
+        body: { analysisId, projectId, userId, ...(traceId && { traceId }) },
+        retries: 2
+    }), 10000));
+    log.info({ msg: 'Graph extraction job sent to QStash', jobId: result.messageId, analysisId, projectId, traceId });
+    return { queued: true, messageId: result.messageId };
 };
 
 /** Invalidate the cached dashboard list (mirrors analysisService's helper). */

@@ -59,6 +59,30 @@ describe('createNextVersion', () => {
         expect(tx.analysis.create).toHaveBeenCalledTimes(1);
     });
 
+    it('uses advisory lock and SAVEPOINT/ROLLBACK TO SAVEPOINT when tx provides Postgres primitives', async () => {
+        const tx = {
+            $queryRaw: jest.fn().mockResolvedValue([{ locked: '' }]),
+            $executeRawUnsafe: jest.fn().mockResolvedValue(1),
+            analysis: {
+                findFirst: jest.fn()
+                    .mockResolvedValueOnce({ version: 1 })
+                    .mockResolvedValueOnce({ version: 2 }),
+                create: jest.fn()
+                    .mockRejectedValueOnce(versionCollisionError())
+                    .mockImplementationOnce(({ data }) => Promise.resolve({ id: 'v3', ...data }))
+            }
+        };
+
+        const result = await createNextVersion(tx, 'root-1', (version) => ({ version }));
+
+        expect(result.version).toBe(3);
+        expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SAVEPOINT create_next_version_0');
+        expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT create_next_version_0');
+        expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SAVEPOINT create_next_version_1');
+        expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('RELEASE SAVEPOINT create_next_version_1');
+    });
+
     it('gives up after exhausting retries on repeated collisions', async () => {
         const tx = {
             analysis: {

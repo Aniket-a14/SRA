@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { listAllSectionIds } from '../formats/index.js';
+import { CANONICAL_PROVIDERS, PROVIDER_INPUT_VALUES } from '../services/providers/constants.js';
 
 /**
  * The AI settings a client is allowed to choose, and nothing else.
@@ -21,11 +22,8 @@ import { listAllSectionIds } from '../formats/index.js';
 // platform default (see getDefaultModel in config/models.js), so a request naming one of
 // them without a modelName would otherwise reach the provider adapter and throw there —
 // this rejects it earlier, at the boundary, with a message that says what to fix.
-const CANONICAL_PROVIDERS = ['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'];
-const PROVIDER_INPUT_VALUES = [
-    'google', 'gemini', 'openai', 'claude', 'anthropic', 'grok', 'xai', 'groq',
-    ...CANONICAL_PROVIDERS
-];
+// CANONICAL_PROVIDERS and PROVIDER_INPUT_VALUES are imported from services/providers/constants.js
+// (synced from @sra/contracts).
 const NON_GEMINI_PROVIDERS = new Set(
     PROVIDER_INPUT_VALUES.filter((p) => p !== 'google' && p !== 'gemini' && p !== 'GEMINI')
 );
@@ -217,6 +215,7 @@ export const updateAnalysisSchema = z.object({
         metadata: z.record(z.string(), z.any()).optional(),
         inPlace: z.boolean().optional(),
         skipAlignment: z.boolean().optional(),
+        expectedVersion: z.number().int().min(1).optional(),
         ...writableResultKeys
     })
 });
@@ -339,10 +338,15 @@ export const verifyProviderKeySchema = z.object({
     })
 });
 
+const SAFE_PDF_ASSET_PATH = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:png|jpe?g)$/;
+
 export const exportPdfSchema = z.object({
     body: z.object({
         tex: z.string().min(1, "LaTeX source is required").max(2_000_000, "LaTeX source exceeds 2MB limit"),
         filename: z.string().max(180).optional(),
-        assets: z.record(z.string(), z.string().max(4_000_000)).optional()
+        assets: z.record(
+            z.string().regex(SAFE_PDF_ASSET_PATH, "Unsafe or unsupported asset path"),
+            z.string().max(4_000_000)
+        ).refine((obj) => Object.keys(obj).length <= 25, "Too many diagram assets (max 25)").optional()
     })
 });

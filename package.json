@@ -14,7 +14,9 @@
         "test:backend": "pnpm --filter backend test",
         "test:cli": "pnpm --filter @sra-srs/sra-cli test",
         "test:all": "pnpm --filter backend test && pnpm --filter @sra-srs/sra-cli test",
-        "lint:all": "pnpm -r lint"
+        "lint:all": "pnpm -r lint",
+        "contracts:sync": "node scripts/sync-contracts.mjs",
+        "contracts:check": "node scripts/sync-contracts.mjs --check"
     },
     "engines": {
         "node": ">=24.0.0"

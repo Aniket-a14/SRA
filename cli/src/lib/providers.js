@@ -3,19 +3,10 @@
  * shared by `sra analyze`, `sra reverse`, and `sra resume`.
  */
 
-const PROVIDER_ALIASES = Object.freeze({
-    gemini: 'GEMINI',
-    google: 'GEMINI',
-    openai: 'OPENAI',
-    claude: 'CLAUDE',
-    anthropic: 'CLAUDE',
-    grok: 'GROK',
-    xai: 'GROK',
-    groq: 'GROQ'
-});
+import { CANONICAL_PROVIDERS, PROVIDER_ALIASES } from './fallbackProviders.js';
 
-export const SUPPORTED_PROVIDERS = Object.freeze(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ']);
-export const SUPPORTED_PROVIDER_LIST = 'gemini | openai | claude | grok | groq';
+export const SUPPORTED_PROVIDERS = CANONICAL_PROVIDERS;
+export const SUPPORTED_PROVIDER_LIST = Object.freeze(CANONICAL_PROVIDERS.map(p => p.toLowerCase())).join(' | ');
 
 /**
  * Normalize a CLI `--provider` string into its canonical `AiProvider` name,

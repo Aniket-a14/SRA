@@ -1,6 +1,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 
 const mockPrisma = {
+    $executeRaw: jest.fn().mockResolvedValue(1),
     modelQuotaState: {
         findUnique: jest.fn(),
         findMany: jest.fn(),
@@ -36,59 +37,43 @@ describe('the usage day', () => {
 });
 
 describe('recordUsage', () => {
-    it('records provider headers as authoritative', async () => {
-        mockPrisma.modelQuotaState.findUnique.mockResolvedValue(null);
+    it('executes atomic SQL INSERT ... ON CONFLICT DO UPDATE with provider headers', async () => {
         await recordUsage({
             userId: 'u1', provider: 'OPENAI', modelName: 'gpt-x',
             rateLimit: { requestLimit: 500, requestsRemaining: 499, tokensRemaining: 10000, resetsAt: new Date() }
         });
 
-        const { create } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        expect(create.source).toBe('PROVIDER');
-        expect(create.requestsRemaining).toBe(499);
+        expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+        const call = mockPrisma.$executeRaw.mock.calls[0];
+        const sql = call[0].join('?');
+        expect(sql).toContain('ON CONFLICT ("userId", "provider", "modelName") DO UPDATE');
+        expect(call).toContain('PROVIDER');
+        expect(call).toContain(499);
+        expect(call).toContain(10000);
     });
 
-    it('falls back to counting when the provider reports nothing (Gemini)', async () => {
-        mockPrisma.modelQuotaState.findUnique.mockResolvedValue(null);
+    it('falls back to COUNTED source when the provider reports nothing (Gemini)', async () => {
         await recordUsage({ userId: 'u1', provider: 'GEMINI', modelName: 'gemini-x', rateLimit: null });
 
-        const { create } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        expect(create.source).toBe('COUNTED');
-        expect(create.requestsUsed).toBe(1);
+        expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+        const call = mockPrisma.$executeRaw.mock.calls[0];
+        const sql = call[0].join('?');
+        expect(sql).toContain('WHEN "ModelQuotaState"."usageDate" = ? THEN "ModelQuotaState"."requestsUsed" + 1');
+        expect(call).toContain('COUNTED');
     });
 
-    it('restarts the counter when the Pacific day rolls over', async () => {
-        mockPrisma.modelQuotaState.findUnique.mockResolvedValue({
-            usageDate: '1999-01-01', requestsUsed: 19, source: 'COUNTED'
-        });
-        await recordUsage({ userId: 'u1', provider: 'GEMINI', modelName: 'gemini-x' });
+    it('preserves exhaustedAt when exhausted after callStartedAt', async () => {
+        const callStartedAt = new Date('2026-07-27T10:00:00Z');
+        await recordUsage({ userId: 'u1', provider: 'GEMINI', modelName: 'gemini-x', callStartedAt });
 
-        const { update } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        expect(update.requestsUsed).toBe(1);
-    });
-
-    it('increments within the same day', async () => {
-        mockPrisma.modelQuotaState.findUnique.mockResolvedValue({
-            usageDate: pacificDateString(), requestsUsed: 3, source: 'COUNTED'
-        });
-        await recordUsage({ userId: 'u1', provider: 'GEMINI', modelName: 'gemini-x' });
-
-        const { update } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        expect(update.requestsUsed).toEqual({ increment: 1 });
-    });
-
-    it('clears a recorded exhaustion, since a call that succeeded proves it is over', async () => {
-        mockPrisma.modelQuotaState.findUnique.mockResolvedValue({
-            usageDate: pacificDateString(), requestsUsed: 1, source: 'COUNTED'
-        });
-        await recordUsage({ userId: 'u1', provider: 'GEMINI', modelName: 'gemini-x' });
-
-        const { update } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        expect(update.exhaustedAt).toBeNull();
+        const call = mockPrisma.$executeRaw.mock.calls[0];
+        const sql = call[0].join('?');
+        expect(sql).toContain('"ModelQuotaState"."exhaustedAt" <= ? THEN NULL');
+        expect(call).toContain(callStartedAt);
     });
 
     it('never lets a bookkeeping failure break the run it is observing', async () => {
-        mockPrisma.modelQuotaState.findUnique.mockRejectedValue(new Error('db down'));
+        mockPrisma.$executeRaw.mockRejectedValue(new Error('db down'));
         await expect(recordUsage({ userId: 'u1', provider: 'GEMINI', modelName: 'm' })).resolves.toBeUndefined();
     });
 });
@@ -100,20 +85,24 @@ describe('recordExhausted', () => {
             limit: 20, retryAfterMs: 54000, perDay: true, message: 'quota exceeded'
         });
 
-        const { create } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        // Matches the next Pacific midnight calculation
-        expect(Math.abs(create.resetsAt.getTime() - nextPacificMidnight().getTime())).toBeLessThan(5000);
-        expect(create.requestLimit).toBe(20);
-        expect(create.requestsRemaining).toBe(0);
+        expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+        const call = mockPrisma.$executeRaw.mock.calls[0];
+        const sql = call[0].join('?');
+        expect(sql).toContain('GREATEST(COALESCE("ModelQuotaState"."exhaustedAt"');
+        expect(call).toContain(20);
+        expect(call).toContain('DAILY');
     });
 
-    it('honours retry-after for a per-minute limit', async () => {
+    it('honours retry-after for a per-minute limit and distinguishes BILLING vs WINDOW', async () => {
         await recordExhausted({
             userId: 'u1', provider: 'OPENAI', modelName: 'gpt-x',
-            retryAfterMs: 30000, perDay: false
+            retryAfterMs: 30000, perDay: false, message: 'insufficient_quota'
         });
-        const { create } = mockPrisma.modelQuotaState.upsert.mock.calls[0][0];
-        expect(create.resetsAt.getTime() - Date.now()).toBeLessThan(60 * 1000);
+        const call = mockPrisma.$executeRaw.mock.calls[0];
+        const dates = call.filter(v => v instanceof Date);
+        const resetsAt = dates[dates.length - 2];
+        expect(resetsAt.getTime() - Date.now()).toBeLessThan(60 * 1000);
+        expect(call).toContain('BILLING');
     });
 });
 

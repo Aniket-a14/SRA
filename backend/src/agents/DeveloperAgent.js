@@ -402,7 +402,7 @@ ${draftingConventionFor(spec.id)}
 ${qualityAttributeRulesFor(spec.id)}
 ${identifierRules(projectName)}
 
-${MERMAID_RULES}
+${includeDiagrams ? MERMAID_RULES : ''}
 
 <context>
 <refined_intent>${stringifyForPrompt(poOutput)}</refined_intent>

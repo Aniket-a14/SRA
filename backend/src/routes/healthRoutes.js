@@ -1,6 +1,8 @@
 import express from 'express';
 import prisma from '../config/prisma.js';
 import { getRedisClient } from '../config/redis.js';
+import { authenticate } from '../middleware/authMiddleware.js';
+import { getTelemetrySnapshot } from '../utils/telemetry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 const router = express.Router();
@@ -122,6 +124,13 @@ router.get('/', async (req, res) => {
     }
 
     return successResponse(res, health, 'System operational');
+});
+
+/**
+ * 4. Authenticated Runtime Telemetry Snapshot (latency percentiles, AI tokens, cache stats).
+ */
+router.get('/metrics', authenticate, (req, res) => {
+    return successResponse(res, getTelemetrySnapshot(), 'Telemetry snapshot retrieved');
 });
 
 export default router;

@@ -3,10 +3,12 @@
 import React, { memo } from "react"
 import { FeatureDisplay } from "@/components/feature-display"
 import type { AnalysisResult } from "@/types/analysis"
+import type { CliTraceability } from "@/components/analysis/cli-traceability-panel"
 
 interface FeaturesTabProps {
     systemFeatures: AnalysisResult["systemFeatures"]
     projectTitle?: string
+    cliTraceability?: CliTraceability | null
     isEditing: boolean
     onUpdate: (section: keyof AnalysisResult, value: unknown) => void
 }
@@ -14,6 +16,7 @@ interface FeaturesTabProps {
 export const FeaturesTab = memo(function FeaturesTab({
     systemFeatures,
     projectTitle,
+    cliTraceability,
     isEditing,
     onUpdate,
 }: FeaturesTabProps) {
@@ -25,6 +28,7 @@ export const FeaturesTab = memo(function FeaturesTab({
             <FeatureDisplay
                 features={systemFeatures}
                 projectTitle={projectTitle}
+                cliTraceability={cliTraceability}
                 isEditing={isEditing}
                 onUpdate={(val) => onUpdate('systemFeatures', val)}
             />

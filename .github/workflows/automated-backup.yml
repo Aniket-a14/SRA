@@ -103,6 +103,22 @@ jobs:
           # run would report success having stored no backup at all.
           if-no-files-found: error
 
+      - name: Upload encrypted backup to S3/R2 object storage (optional)
+        if: ${{ secrets.BACKUP_S3_BUCKET != '' && secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+        working-directory: ./backend
+        env:
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'auto' }}
+        run: |
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for object store upload"; exit 1; }
+          ENDPOINT_ARG=""
+          [ -n "$BACKUP_S3_ENDPOINT" ] && ENDPOINT_ARG="--endpoint-url ${BACKUP_S3_ENDPOINT}"
+          aws s3 cp "$LATEST_BACKUP" "s3://${BACKUP_S3_BUCKET%/}/sra-backups/$(basename "$LATEST_BACKUP")" $ENDPOINT_ARG --only-show-errors
+
       - name: Verify backup integrity
         working-directory: ./backend
         env:

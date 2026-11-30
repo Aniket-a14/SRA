@@ -4,20 +4,7 @@ import { ClaudeAdapter } from './ClaudeAdapter.js';
 import { GrokAdapter } from './GrokAdapter.js';
 import { GroqAdapter } from './GroqAdapter.js';
 import { getDefaultModel } from '../../config/models.js';
-
-// Accepts both the Prisma AiProvider enum values (GEMINI/OPENAI/CLAUDE/GROK/GROQ) and
-// the legacy free-text strings already stored in Analysis.metadata.promptSettings
-// (e.g. "google" from before this registry existed) so old rows keep resolving.
-const PROVIDER_ALIASES = {
-    gemini: 'GEMINI',
-    google: 'GEMINI',
-    openai: 'OPENAI',
-    claude: 'CLAUDE',
-    anthropic: 'CLAUDE',
-    grok: 'GROK',
-    xai: 'GROK',
-    groq: 'GROQ'
-};
+import { PROVIDER_ALIASES } from './constants.js';
 
 /**
  * Per-provider default model. Lazy getters, not values: model ids live in the environment

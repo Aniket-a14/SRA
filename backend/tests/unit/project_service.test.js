@@ -18,10 +18,24 @@ describe('ensureProjectExists', () => {
         jest.clearAllMocks();
     });
 
-    it('returns an explicit project without querying or creating', async () => {
+    it('verifies ownership when an explicit projectId is provided', async () => {
+        findFirst.mockResolvedValue({ id: 'project-1', userId: 'user-1' });
+
         await expect(ensureProjectExists('user-1', 'project-1', {}, '')).resolves.toBe('project-1');
 
-        expect(findFirst).not.toHaveBeenCalled();
+        expect(findFirst).toHaveBeenCalledWith({
+            where: { id: 'project-1', userId: 'user-1' },
+            select: { id: true, userId: true }
+        });
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('throws 404 when an explicit projectId belongs to another user or does not exist', async () => {
+        findFirst.mockResolvedValue(null);
+
+        await expect(ensureProjectExists('user-1', 'foreign-project', {}, ''))
+            .rejects.toMatchObject({ statusCode: 404 });
+
         expect(create).not.toHaveBeenCalled();
     });
 

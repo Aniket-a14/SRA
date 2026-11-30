@@ -1,0 +1,13 @@
+{
+    "name": "@sra/contracts",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "description": "Canonical shared format specs, provider aliases, and API contract definitions for SRA.",
+    "main": "./src/index.js",
+    "exports": {
+        ".": "./src/index.js",
+        "./formats": "./src/formats.js",
+        "./providers": "./src/providers.js"
+    }
+}

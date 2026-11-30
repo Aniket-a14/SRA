@@ -109,6 +109,7 @@ describe('reconciliationService', () => {
                 failedCount: 1,
                 prunedCount: 4,
                 auditPruned: 0,
+                semanticCachePruned: 0,
                 deletionsDue: 0,
                 accountsPurged: 0
             });

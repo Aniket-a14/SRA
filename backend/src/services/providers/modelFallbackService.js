@@ -1,9 +1,10 @@
 import { normalizeProvider } from './index.js';
 import { listProviderKeys, resolveProviderKey } from './providerKeyService.js';
 import { isModelExhausted } from './modelQuotaService.js';
+import { CANONICAL_PROVIDERS } from './constants.js';
 import logger from '../../config/logger.js';
 
-const PROVIDER_VALUES = new Set(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ']);
+const PROVIDER_VALUES = new Set(CANONICAL_PROVIDERS);
 
 const candidateKey = (provider, modelName) => `${provider}:${modelName}`;
 

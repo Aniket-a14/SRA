@@ -1,37 +1,43 @@
 import prisma from '../../config/prisma.js';
 import { embedText } from './embeddingService.js';
+import { createHash } from 'crypto';
 import logger from '../../config/logger.js';
 
 /**
  * Caches DeveloperAgent.refineSRS's surgical section refinements across analyses. A hit
  * means the reflection loop can skip an LLM call outright and replay the earlier output —
  * unlike RAG retrieval, a false hit here doesn't just add irrelevant context, it silently
- * substitutes a different refinement, so the bar for reuse is a near-duplicate, not a
- * topical match. 0.25 (retrieveContext's threshold) would be reckless here; this asks for
- * essentially the same complaint about essentially the same draft.
+ * substitutes a different refinement, so lookups are scoped by user, section, draft hash,
+ * modelProvider, modelName, and promptVersion alongside near-duplicate vector similarity.
  */
 const SIMILARITY_THRESHOLD = 0.97;
+
+const computeDraftHash = (targetDraft) =>
+    createHash('sha256').update(JSON.stringify(targetDraft ?? null)).digest('hex');
 
 const cacheKeyText = (sectionName, targetDraft, feedback) =>
     JSON.stringify({ sectionName, targetDraft, feedback });
 
 /**
  * Looks up a prior refinement whose (section, draft, feedback) is a near-duplicate of the
- * one about to be requested, scoped to the calling user. Returns the cached output on a hit,
- * or null on a miss — callers fall through to a real refineSRS call either way.
- *
- * @param {{ userId: string, sectionName: string, targetDraft: object, feedback: unknown[] }} p
- * @returns {Promise<object|null>}
+ * one about to be requested, scoped to the calling user and generation parameters.
  */
-export async function lookupRefinement({ userId, sectionName, targetDraft, feedback }) {
+export async function lookupRefinement({
+    userId,
+    sectionName,
+    targetDraft,
+    feedback,
+    modelProvider = null,
+    modelName = null,
+    promptVersion = null
+}) {
     if (!userId) {
         throw new Error('lookupRefinement requires a userId — the cache is scoped to the requesting user');
     }
-    // MOCK_AI runs never call embedText for anything else either (see retrieveContext) — this
-    // keeps the reflection loop's test suite deterministic and network-free.
     if (process.env.MOCK_AI === 'true') return null;
 
     try {
+        const draftHash = computeDraftHash(targetDraft);
         const embedding = await embedText(cacheKeyText(sectionName, targetDraft, feedback));
         const vectorStr = `[${embedding.join(',')}]`;
 
@@ -40,6 +46,10 @@ export async function lookupRefinement({ userId, sectionName, targetDraft, feedb
             FROM "SemanticPipelineCache"
             WHERE "userId" = ${userId}
               AND "sectionName" = ${sectionName}
+              AND ("draftHash" IS NULL OR "draftHash" = ${draftHash})
+              AND (${modelProvider}::text IS NULL OR "modelProvider" IS NULL OR "modelProvider" = ${modelProvider})
+              AND (${modelName}::text IS NULL OR "modelName" IS NULL OR "modelName" = ${modelName})
+              AND (${promptVersion}::text IS NULL OR "promptVersion" IS NULL OR "promptVersion" = ${promptVersion})
               AND embedding IS NOT NULL
             ORDER BY embedding <=> ${vectorStr}::vector ASC
             LIMIT 1;
@@ -56,35 +66,56 @@ export async function lookupRefinement({ userId, sectionName, targetDraft, feedb
         logger.info({ msg: '[SemanticPipelineCache] Reusing prior refinement', sectionName, similarity: match.similarity });
         return match.output;
     } catch (err) {
-        // A cache miss and a cache error look identical from here: fall through to a real
-        // refinement rather than fail the pipeline over a caching layer.
         logger.warn({ msg: '[SemanticPipelineCache] Lookup failed, refining normally', error: err.message });
         return null;
     }
 }
 
 /**
- * Stores a freshly generated refinement for future reuse. Best-effort and non-throwing: a
- * write failure here must not fail the refinement that just succeeded.
- *
- * @param {{ userId: string, sectionName: string, targetDraft: object, feedback: unknown[], output: object }} p
+ * Stores a freshly generated refinement for future reuse. Best-effort and non-throwing.
  */
-export async function storeRefinement({ userId, sectionName, targetDraft, feedback, output }) {
+export async function storeRefinement({
+    userId,
+    sectionName,
+    targetDraft,
+    feedback,
+    output,
+    modelProvider = null,
+    modelName = null,
+    promptVersion = null
+}) {
     if (!userId) {
         throw new Error('storeRefinement requires a userId — the cache is scoped to the requesting user');
     }
     if (process.env.MOCK_AI === 'true') return;
 
     try {
+        const draftHash = computeDraftHash(targetDraft);
         const embedding = await embedText(cacheKeyText(sectionName, targetDraft, feedback));
         const vectorStr = `[${embedding.join(',')}]`;
 
-        const created = await prisma.semanticPipelineCache.create({
-            data: { userId, sectionName, output }
-        });
-        await prisma.$executeRaw`
-            UPDATE "SemanticPipelineCache" SET embedding = ${vectorStr}::vector WHERE id = ${created.id};
-        `;
+        const runWrite = async (db) => {
+            const created = await db.semanticPipelineCache.create({
+                data: {
+                    userId,
+                    sectionName,
+                    output,
+                    ...(modelProvider ? { modelProvider } : {}),
+                    ...(modelName ? { modelName } : {}),
+                    ...(promptVersion ? { promptVersion } : {}),
+                    draftHash
+                }
+            });
+            await db.$executeRaw`
+                UPDATE "SemanticPipelineCache" SET embedding = ${vectorStr}::vector WHERE id = ${created.id};
+            `;
+        };
+
+        if (typeof prisma.$transaction === 'function') {
+            await prisma.$transaction((tx) => runWrite(tx));
+        } else {
+            await runWrite(prisma);
+        }
     } catch (err) {
         logger.warn({ msg: '[SemanticPipelineCache] Store failed — refinement still applied, just not cached', error: err.message });
     }

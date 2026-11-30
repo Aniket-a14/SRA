@@ -20,6 +20,12 @@ const mockAccountFindMany = findMany();
 const mockApiKeyFindMany = findMany();
 const mockProviderKeyFindMany = findMany();
 const mockChatFindMany = findMany();
+const mockChunkFindMany = findMany();
+const mockQualityMetricFindMany = findMany();
+const mockQuotaFindMany = findMany();
+const mockAuditLogFindMany = findMany();
+const mockGraphNodeFindMany = findMany();
+const mockGraphEdgeFindMany = findMany();
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
@@ -30,7 +36,13 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
         account: { findMany: mockAccountFindMany },
         apiKey: { findMany: mockApiKeyFindMany },
         userProviderKey: { findMany: mockProviderKeyFindMany },
-        chatMessage: { findMany: mockChatFindMany }
+        chatMessage: { findMany: mockChatFindMany },
+        knowledgeChunk: { findMany: mockChunkFindMany },
+        qualityMetricRecord: { findMany: mockQualityMetricFindMany },
+        modelQuotaState: { findMany: mockQuotaFindMany },
+        auditLog: { findMany: mockAuditLogFindMany },
+        graphNode: { findMany: mockGraphNodeFindMany },
+        graphEdge: { findMany: mockGraphEdgeFindMany }
     }
 }));
 
@@ -40,7 +52,9 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockUserFindUnique.mockResolvedValue({ id: USER_ID, email: 'a@example.com', name: 'A', image: null, createdAt: new Date(0) });
     [mockProjectFindMany, mockAnalysisFindMany, mockSessionFindMany, mockAccountFindMany,
-        mockApiKeyFindMany, mockProviderKeyFindMany, mockChatFindMany].forEach(m => m.mockResolvedValue([]));
+        mockApiKeyFindMany, mockProviderKeyFindMany, mockChatFindMany,
+        mockChunkFindMany, mockQualityMetricFindMany, mockQuotaFindMany, mockAuditLogFindMany,
+        mockGraphNodeFindMany, mockGraphEdgeFindMany].forEach(m => m.mockResolvedValue([]));
 });
 
 const selectOf = (mock) => mock.mock.calls[0][0].select;
@@ -99,9 +113,11 @@ describe('exportUserData is self-service, not an admin tool', () => {
 
         expect(whereOf(mockUserFindUnique)).toEqual({ id: USER_ID });
         for (const mock of [mockProjectFindMany, mockAnalysisFindMany, mockSessionFindMany,
-            mockAccountFindMany, mockApiKeyFindMany, mockProviderKeyFindMany]) {
+            mockAccountFindMany, mockApiKeyFindMany, mockProviderKeyFindMany,
+            mockChunkFindMany, mockQualityMetricFindMany, mockQuotaFindMany, mockAuditLogFindMany]) {
             expect(whereOf(mock)).toEqual({ userId: USER_ID });
         }
+        expect(selectOf(mockChunkFindMany).embedding).toBeUndefined();
     });
 
     it('reaches chat messages only through the caller\'s own analyses', async () => {

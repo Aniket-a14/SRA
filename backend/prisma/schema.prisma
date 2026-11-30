@@ -138,31 +138,33 @@ model ChatMessage {
 }
 
 model Analysis {
-  id              String                  @id @default(uuid())
-  userId          String
-  inputText       String
-  resultJson      Json
-  createdAt       DateTime                @default(now())
-  updatedAt       DateTime                @updatedAt
-  parentId        String?
-  rootId          String?
-  title           String?
-  version         Int                     @default(1)
-  projectId       String?
-  isFinalized     Boolean                 @default(false)
-  metadata        Json?
-  vectorSignature Unsupported("vector")?
-  status          AnalysisLifecycleStatus @default(COMPLETED)
-  resultQuality   AnalysisResultQuality   @default(FULL)
-  parent          Analysis?               @relation("AnalysisHistory", fields: [parentId], references: [id])
-  children        Analysis[]              @relation("AnalysisHistory")
-  project         Project?                @relation(fields: [projectId], references: [id])
-  root            Analysis?               @relation("AnalysisRoot", fields: [rootId], references: [id])
-  descendants     Analysis[]              @relation("AnalysisRoot")
-  user            User                    @relation(fields: [userId], references: [id])
-  messages        ChatMessage[]
-  knowledgeChunks KnowledgeChunk[]
-  qualityMetrics  QualityMetricRecord[]
+  id               String                  @id @default(uuid())
+  userId           String
+  inputText        String
+  resultJson       Json
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  parentId         String?
+  rootId           String?
+  title            String?
+  version          Int                     @default(1)
+  stateVersion     Int                     @default(0)
+  projectId        String?
+  isFinalized      Boolean                 @default(false)
+  metadata         Json?
+  vectorSignature  Unsupported("vector")?
+  status           AnalysisLifecycleStatus @default(COMPLETED)
+  resultQuality    AnalysisResultQuality   @default(FULL)
+  parent           Analysis?               @relation("AnalysisHistory", fields: [parentId], references: [id])
+  children         Analysis[]              @relation("AnalysisHistory")
+  project          Project?                @relation(fields: [projectId], references: [id])
+  root             Analysis?               @relation("AnalysisRoot", fields: [rootId], references: [id])
+  descendants      Analysis[]              @relation("AnalysisRoot")
+  user             User                    @relation(fields: [userId], references: [id])
+  messages         ChatMessage[]
+  knowledgeChunks  KnowledgeChunk[]
+  qualityMetrics   QualityMetricRecord[]
+  checkpointRecord AnalysisCheckpoint?
 
   @@unique([rootId, version])
   @@index([userId])
@@ -170,6 +172,21 @@ model Analysis {
   @@index([parentId])
   @@index([projectId])
   @@index([status])
+}
+
+/// Heavyweight intermediate pipeline state isolated from Analysis.metadata to prevent
+/// 500KB+ JSONB TOAST rewrites on every stage checkpoint.
+model AnalysisCheckpoint {
+  id         String   @id @default(uuid())
+  analysisId String   @unique
+  stage      String?
+  dispatchId String?
+  payload    Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  analysis   Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  @@index([analysisId])
 }
 
 model Account {
@@ -211,12 +228,14 @@ model KnowledgeChunk {
   sourceAnalysisId String
   createdAt        DateTime               @default(now())
   embedding        Unsupported("vector")?
+  contentSearch    Unsupported("tsvector")?
   metadata         Json?
   qualityScore     Float?
   sourceAnalysis   Analysis               @relation(fields: [sourceAnalysisId], references: [id])
   user             User?                  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, createdAt])
   @@index([type])
   @@index([hash])
   @@index([sourceAnalysisId])
@@ -334,6 +353,8 @@ model ModelQuotaState {
   requestsRemaining Int?
   /// Tokens left in the window, where the provider reports them (Anthropic and OpenAI do).
   tokensRemaining  Int?
+  tokensLimit      Int?
+  tokenResetsAt    DateTime?
 
   /// Calls made through SRA during `usageDate`; the only signal available for COUNTED sources.
   requestsUsed   Int         @default(0)
@@ -343,6 +364,7 @@ model ModelQuotaState {
 
   /// Set when the provider said the allowance is spent; cleared once past `resetsAt`.
   exhaustedAt    DateTime?
+  exhaustionKind String?
   /// When the allowance returns: the provider's reset header, or next midnight Pacific for a
   /// per-day quota, or now + `retry-after`.
   resetsAt       DateTime?
@@ -367,7 +389,11 @@ model SemanticPipelineCache {
   /// One of DeveloperAgent's REFINEMENT_SCHEMAS keys ("Shell" | "Features" | "Requirements" |
   /// "Appendices"), kept as a plain string rather than a duplicated enum — that map is the
   /// single source of truth for which sections are refinable.
-  sectionName String
+  sectionName   String
+  modelProvider String?
+  modelName     String?
+  promptVersion String?
+  draftHash     String?
 
   /// Embeds the exact inputs the refinement was about to send (section content + feedback).
   /// Two entries match only if both agree, which is what makes replaying the cached output
@@ -384,6 +410,8 @@ model SemanticPipelineCache {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, sectionName])
+  @@index([userId, sectionName, modelProvider, modelName, draftHash])
+  @@index([lastHitAt])
 }
 
 /// Records multi-dimensional 6Cs quality metrics across analysis versions to track

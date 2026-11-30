@@ -5,6 +5,7 @@ import { getAdapter, normalizeProvider, DEFAULT_MODELS } from "./providers/index
 import { AnalysisResultSchema } from "../utils/schemas.js";
 import { sanitizePII } from "../utils/sanitizer.js";
 import { repairAndParseJSON } from "../utils/jsonRepair.js";
+import { summarizeZodIssues } from "../utils/geminiSchemaToZod.js";
 import { isExhaustedQuota, buildExhaustedQuotaError } from "../utils/quotaErrors.js";
 import { parseQuotaFailure, isPerDayQuota } from "../utils/rateLimitHeaders.js";
 import { recordUsage, recordExhausted } from "./providers/modelQuotaService.js";
@@ -112,6 +113,9 @@ ${text}
   // Only resolved on a real call (see the MOCK_AI early return inside the loop).
   let modelName = requestedModelName;
   const maxAttempts = 3;
+  let normalizedProvider;
+  let isGemini = true;
+  let adapter = null;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -139,21 +143,15 @@ ${text}
         };
       }
 
-      const normalizedProvider = normalizeProvider(modelProvider);
+      normalizedProvider = normalizeProvider(modelProvider);
       modelName ||= DEFAULT_MODELS[normalizedProvider];
       logger.info(`[AI Service] Using Provider: ${normalizedProvider}, Model: ${modelName} (Attempt ${attempt}/${maxAttempts})`);
 
       const targetSchema = settings.zodSchema === null ? null : (settings.zodSchema || AnalysisResultSchema);
+      const callStartedAt = new Date();
 
-      // UNIFIED PROVIDER PATH — every provider (incl. Gemini) now goes through the adapter
-      // registry, removing the second, divergent Gemini call stack this file used to keep
-      // (BE-16). Behavior is preserved per-provider: Gemini always ran in JSON mode with no
-      // extra system instruction beyond masterPrompt; the others keyed jsonMode off targetSchema
-      // and fell back to a generic "return valid JSON" instruction. OpenAI/Claude/Grok still
-      // require the caller's own key (settings.apiKey) — the adapter throws a clear
-      // "API key is required" error rather than silently mis-routing to Gemini.
-      const isGemini = normalizedProvider === "GEMINI";
-      const adapter = getAdapter(normalizedProvider, settings.apiKey);
+      isGemini = normalizedProvider === "GEMINI";
+      adapter = getAdapter(normalizedProvider, settings.apiKey);
       output = await withProviderDeadline(signal => adapter.generateContent({
         signal,
         prompt: systemPrompt ? text : finalPrompt,
@@ -173,7 +171,8 @@ ${text}
         userId: settings.userId,
         provider: normalizedProvider,
         modelName,
-        rateLimit: adapter.lastRateLimit
+        rateLimit: adapter.lastRateLimit,
+        callStartedAt
       });
       break;
     } catch (error) {
@@ -249,28 +248,62 @@ ${text}
     let validationErrors = null;
 
     if (targetSchema) {
-      const validation = targetSchema.safeParse(parsedSRS);
+      let validation = targetSchema.safeParse(parsedSRS);
       if (!validation.success) {
         if (isFullSRS) {
           logger.warn({ msg: "[AI Service] Zod Validation Issues", keys: Object.keys(parsedSRS) });
-          // logger.warn({ msg: "[AI Service] Full Validation Errors", errors: JSON.stringify(validation.error.format(), null, 2) });
         }
 
         // Attempt to look for a nested 'srs' or 'result' field if the AI wrapped it
+        let unwrapped = false;
         if (parsedSRS.srs && typeof parsedSRS.srs === 'object') {
           const nestedValidation = targetSchema.safeParse(parsedSRS.srs);
           if (nestedValidation.success) {
             logger.info("[AI Service] SUCCESS: Found valid object nested inside 'srs' key.");
             parsedSRS = parsedSRS.srs;
+            unwrapped = true;
           }
         } else if (parsedSRS.result && typeof parsedSRS.result === 'object') {
           const nestedValidation = targetSchema.safeParse(parsedSRS.result);
           if (nestedValidation.success) {
             logger.info("[AI Service] SUCCESS: Found valid object nested inside 'result' key.");
             parsedSRS = parsedSRS.result;
+            unwrapped = true;
           }
         }
-        validationErrors = validation.error.issues;
+
+        if (!unwrapped && adapter) {
+          try {
+            const issues = summarizeZodIssues(validation.error);
+            const repairOutput = await withProviderDeadline(signal => adapter.generateContent({
+              signal,
+              prompt: `${systemPrompt ? text : finalPrompt}\n\n--- OUTPUT CORRECTION REQUIRED ---\nYour previous JSON did not match the required schema:\n${issues}\nReturn ONLY valid corrected JSON.`,
+              systemInstruction: masterPrompt || (isGemini ? undefined : "Return valid JSON that satisfies the requested task."),
+              temperature: Math.min(0.2, settings.temperature ?? TEMPERATURES.developer),
+              maxOutputTokens: clampOutputTokens(
+                settings.maxOutputTokens || resolveOutputTokenLimits(settings.outputTokenLimit).mediumJson,
+                settings.outputTokenLimit
+              ),
+              jsonMode: true,
+              responseSchema: settings.responseSchema,
+              modelName
+            }));
+            const repaired = repairAndParseJSON(repairOutput, { label: 'AI Service Schema Repair' });
+            const repairedCheck = targetSchema.safeParse(repaired);
+            if (repairedCheck.success) {
+              parsedSRS = repairedCheck.data;
+              validation = repairedCheck;
+              unwrapped = true;
+            }
+          } catch (repairErr) {
+            if (repairErr.invocationDeadline) throw repairErr;
+            logger.warn({ msg: '[AI Service] Structured output repair retry failed', error: repairErr.message });
+          }
+        }
+
+        if (!unwrapped) {
+          validationErrors = validation.error.issues;
+        }
       }
     }
 
