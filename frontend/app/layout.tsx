@@ -6,6 +6,15 @@ import { SpeedInsights } from '@vercel/speed-insights/next'
 import { Providers } from "@/components/providers"
 import { Toaster } from "@/components/ui/sonner"
 import './globals.css'
+import {
+  DEFAULT_DESCRIPTION,
+  DEFAULT_ROBOTS,
+  DEFAULT_TITLE,
+  SEO_KEYWORDS,
+  SHORT_SITE_NAME,
+  SITE_NAME,
+  SITE_URL,
+} from "@/lib/seo"
 
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
@@ -26,19 +35,47 @@ const jetbrainsMono = JetBrains_Mono({
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fafafa" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
+  ],
 }
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://sra-xi.vercel.app"),
+  metadataBase: new URL(SITE_URL),
+  applicationName: SHORT_SITE_NAME,
   title: {
-    default: 'SRA - Smart Requirements Analyzer',
-    template: '%s | SRA',
+    default: DEFAULT_TITLE,
+    template: "%s | SRA",
   },
-  description: 'Turn raw stakeholder text into a verified IEEE-830 requirements specification with a multi-agent AI pipeline.',
-  keywords: ["SRS", "Requirements Engineering", "AI", "IEEE-830", "Software Architecture"],
-  // No `icons` key: app/favicon.ico is picked up by the App Router file convention
-  // and served at /favicon.ico, so declaring it here would only duplicate the tag.
+  description: DEFAULT_DESCRIPTION,
+  keywords: SEO_KEYWORDS,
+  authors: [{ name: SHORT_SITE_NAME, url: SITE_URL }],
+  creator: SHORT_SITE_NAME,
+  publisher: SHORT_SITE_NAME,
+  category: "Developer Tools",
+  referrer: "origin-when-cross-origin",
+  formatDetection: {
+    email: false,
+    address: false,
+    telephone: false,
+  },
+  robots: DEFAULT_ROBOTS,
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+  },
+  // No `icons` key: app/favicon.ico, app/icon.tsx, and app/apple-icon.tsx are
+  // picked up automatically by the Next.js App Router file conventions.
 }
 
 export default function RootLayout({

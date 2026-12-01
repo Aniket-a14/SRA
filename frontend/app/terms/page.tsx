@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalNotice } from "@/components/legal/legal-page";
+import { createPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
     title: "Terms of Service",
     description:
         "The terms you accept by using SRA — what the service does, what it does not promise, and who is responsible for what.",
-};
+    path: "/terms",
+});
 
 export default function TermsPage() {
     return (

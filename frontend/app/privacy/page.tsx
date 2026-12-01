@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { LegalPage, LegalNotice } from "@/components/legal/legal-page";
+import { createPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
     title: "Privacy Policy",
     description:
         "What SRA collects, why, who it is shared with, how long it is kept, and how to get it out or have it deleted.",
-};
+    path: "/privacy",
+});
 
 /**
  * Drafted against what the code actually does, not from a template. Every claim here is

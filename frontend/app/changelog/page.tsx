@@ -4,12 +4,15 @@ import { FooterSection } from "@/components/landing/footer-section";
 import { ChangelogTimeline } from "@/components/changelog/changelog-timeline";
 import { releases } from "@/content/changelog";
 import { formatChangelogDate } from "@/lib/changelog";
+import { JsonLd } from "@/components/seo/json-ld";
+import { buildChangelogJsonLd, createPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = createPageMetadata({
   title: "Changelog",
   description:
     "Release notes for the SRA platform — the multi-agent analysis pipeline, the multi-format specification engine, the CLI, and the infrastructure underneath them.",
-};
+  path: "/changelog",
+});
 
 export default function ChangelogPage() {
   const [latest] = releases;
@@ -19,6 +22,7 @@ export default function ChangelogPage() {
     // scroll container, which silently stops the sticky date rail from pinning.
     // Nothing on this page overflows horizontally to need clipping.
     <main className="relative min-h-screen noise-overlay">
+      <JsonLd id="sra-changelog-jsonld" data={buildChangelogJsonLd(latest)} />
       <Navigation />
 
       <div className="border-b border-foreground/10 pt-28 md:pt-36">

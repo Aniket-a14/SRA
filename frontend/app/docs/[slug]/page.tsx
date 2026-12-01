@@ -1,4 +1,5 @@
 import * as React from "react"
+import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import Link from "next/link"
 import {
@@ -10,6 +11,8 @@ import { DocsFeedback } from "@/components/docs/docs-feedback"
 import { ArrowLeft, ArrowRight, Clock } from "lucide-react"
 import { DocContentRenderer } from "@/components/docs/doc-content-renderer"
 import { DocsRightSidebar } from "@/components/docs/docs-right-sidebar"
+import { JsonLd } from "@/components/seo/json-ld"
+import { buildDocArticleJsonLd, createPageMetadata } from "@/lib/seo"
 
 interface DocsSlugPageProps {
     params: Promise<{
@@ -21,6 +24,27 @@ export async function generateStaticParams() {
     return getAllDocCategories().map((cat) => ({
         slug: cat.slug
     }))
+}
+
+export async function generateMetadata({ params }: DocsSlugPageProps): Promise<Metadata> {
+    const { slug } = await params
+    const category = getDocCategory(slug)
+    if (!category) {
+        return createPageMetadata({
+            title: "Documentation Not Found",
+            description: "The requested documentation section does not exist.",
+            path: `/docs/${slug}`,
+            noIndex: true,
+        })
+    }
+
+    return createPageMetadata({
+        title: category.shortTitle ? `${category.shortTitle} Docs` : category.title,
+        description: category.description,
+        path: `/docs/${category.slug}`,
+        type: "article",
+        keywords: ["SRA Documentation", category.shortTitle || category.title, "IEEE 830", "Requirements Engineering"],
+    })
 }
 
 export default async function DocsSlugPage({ params }: DocsSlugPageProps) {
@@ -39,6 +63,7 @@ export default async function DocsSlugPage({ params }: DocsSlugPageProps) {
 
     return (
         <div className="flex min-h-full">
+            <JsonLd id="sra-doc-article-jsonld" data={buildDocArticleJsonLd(category)} />
             {/* Center Content Column */}
             <div className="flex-1 min-w-0 max-w-4xl px-6 sm:px-10 py-10 sm:py-14 space-y-12">
                 {/* Header */}
