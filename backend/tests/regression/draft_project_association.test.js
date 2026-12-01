@@ -18,7 +18,8 @@ jest.unstable_mockModule('../../src/services/analysisService.js', () => ({
 jest.unstable_mockModule('../../src/services/queueService.js', () => ({
     addAnalysisJob: jest.fn(),
     getJobStatus: jest.fn(),
-    resumeAnalysisJob: jest.fn()
+    resumeAnalysisJob: jest.fn(),
+    enqueueGraphExtraction: jest.fn()
 }));
 
 jest.unstable_mockModule('../../src/services/surgicalRefineService.js', () => ({ surgicalRefine: jest.fn() }));

@@ -77,7 +77,8 @@ jest.unstable_mockModule('../../src/services/queueService.js', () => ({
     getJobStatus: jest.fn(),
     resumeAnalysisJob: jest.fn(),
     enqueueContinuation: jest.fn(),
-    enqueueKnowledgeBackfill: jest.fn().mockResolvedValue({ queued: true })
+    enqueueKnowledgeBackfill: jest.fn().mockResolvedValue({ queued: true }),
+    enqueueGraphExtraction: jest.fn().mockResolvedValue({ queued: true })
 }));
 jest.unstable_mockModule('../../src/services/chatService.js', () => ({ processChat: jest.fn(), processChatStream: jest.fn() }));
 jest.unstable_mockModule('../../src/services/surgicalRefineService.js', () => ({ surgicalRefine: jest.fn() }));

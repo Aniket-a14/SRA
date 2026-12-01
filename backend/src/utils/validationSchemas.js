@@ -166,6 +166,11 @@ export const idParamSchema = z.object({
     params: z.object({ id: z.guid("Invalid analysis ID") })
 });
 
+export const projectGraphQuerySchema = z.object({
+    params: z.object({ id: z.guid("Invalid project ID") }),
+    query: z.object({ analysisId: z.guid("Invalid analysis ID").optional() }).optional()
+});
+
 /**
  * Resume, optionally on a different model.
  *

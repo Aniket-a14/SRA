@@ -132,16 +132,24 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
             const existingEdges = nodeIds.length > 0
                 ? await tx.graphEdge.findMany({ where: { sourceId: { in: nodeIds } } })
                 : [];
-            const existingEdgeKeys = new Set(existingEdges.map(e => edgeKey(e.sourceId, e.targetId, e.relation)));
+            const existingEdgeMap = new Map(existingEdges.map(e => [edgeKey(e.sourceId, e.targetId, e.relation), e]));
 
             const edgesToCreateByKey = new Map();
+            const edgeIdsToReactivate = [];
             for (const edge of graphData.edges) {
                 const sourceId = nodeMap.get(edge.source);
                 const targetId = nodeMap.get(edge.target);
                 if (!sourceId || !targetId) continue;
 
                 const key = edgeKey(sourceId, targetId, edge.relation);
-                if (existingEdgeKeys.has(key) || edgesToCreateByKey.has(key)) continue;
+                const existing = existingEdgeMap.get(key);
+                if (existing) {
+                    if (existing.isActive === false || (sourceAnalysisId && existing.sourceAnalysisId !== sourceAnalysisId)) {
+                        edgeIdsToReactivate.push(existing.id);
+                    }
+                    continue;
+                }
+                if (edgesToCreateByKey.has(key)) continue;
 
                 edgesToCreateByKey.set(key, {
                     sourceId,
@@ -149,6 +157,16 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
                     relation: edge.relation,
                     metadata: edge.metadata || {},
                     ...(sourceAnalysisId ? { projectId, sourceAnalysisId, isActive: true } : {})
+                });
+            }
+
+            if (edgeIdsToReactivate.length > 0 && typeof tx.graphEdge?.updateMany === 'function') {
+                await tx.graphEdge.updateMany({
+                    where: { id: { in: edgeIdsToReactivate } },
+                    data: {
+                        isActive: true,
+                        ...(sourceAnalysisId ? { projectId, sourceAnalysisId } : {})
+                    }
                 });
             }
 
@@ -326,8 +344,9 @@ export const traverseGraph = async (nodeNames, projectId, depth = 2, prismaClien
  * project with no nodes yet must 404 the same way a project belonging to someone else
  * does; filtering alone would return an empty graph for both and quietly confirm nothing.
  */
-export const getFullProjectGraph = async (projectId, userId) => {
+export const getFullProjectGraph = async (projectId, userId, options = {}) => {
     if (!userId) throw new Error('getFullProjectGraph requires a userId');
+    const { analysisId = null } = options || {};
 
     await assertProjectAccess(projectId, userId, 'VIEWER');
 
@@ -338,17 +357,65 @@ export const getFullProjectGraph = async (projectId, userId) => {
 
         const nodeIds = nodes.map(n => n.id);
 
-        const edges = await prisma.graphEdge.findMany({
-            where: {
-                sourceId: { in: nodeIds }
-            },
-            include: {
-                source: { select: { name: true, type: true } },
-                target: { select: { name: true, type: true } }
-            }
+        const edges = nodeIds.length > 0
+            ? await prisma.graphEdge.findMany({
+                where: {
+                    sourceId: { in: nodeIds },
+                    isActive: true,
+                    ...(analysisId ? { sourceAnalysisId: analysisId } : {})
+                },
+                include: {
+                    source: { select: { name: true, type: true } },
+                    target: { select: { name: true, type: true } }
+                }
+            })
+            : [];
+
+        let scopedNodes = nodes;
+        if (analysisId) {
+            const connectedIds = new Set();
+            edges.forEach((edge) => {
+                connectedIds.add(edge.sourceId);
+                connectedIds.add(edge.targetId);
+            });
+            scopedNodes = nodes.filter((n) => connectedIds.has(n.id));
+        }
+
+        const degreeMap = new Map();
+        const byRelation = {};
+        edges.forEach((edge) => {
+            byRelation[edge.relation] = (byRelation[edge.relation] || 0) + 1;
+            const srcDeg = degreeMap.get(edge.sourceId) || { inDegree: 0, outDegree: 0 };
+            srcDeg.outDegree += 1;
+            degreeMap.set(edge.sourceId, srcDeg);
+
+            const tgtDeg = degreeMap.get(edge.targetId) || { inDegree: 0, outDegree: 0 };
+            tgtDeg.inDegree += 1;
+            degreeMap.set(edge.targetId, tgtDeg);
         });
 
-        return { nodes, edges };
+        const byType = {};
+        const enrichedNodes = scopedNodes.map((node) => {
+            byType[node.type] = (byType[node.type] || 0) + 1;
+            const deg = degreeMap.get(node.id) || { inDegree: 0, outDegree: 0 };
+            return {
+                ...node,
+                inDegree: deg.inDegree,
+                outDegree: deg.outDegree
+            };
+        });
+
+        return {
+            nodes: enrichedNodes,
+            edges,
+            stats: {
+                nodeCount: enrichedNodes.length,
+                edgeCount: edges.length,
+                byType,
+                byRelation,
+                scopedAnalysisId: analysisId || null
+            }
+        };
     } catch (error) {
         logger.error({ msg: "Error fetching project graph", error: error.message });
         throw error;

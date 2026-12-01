@@ -273,7 +273,11 @@ export const ResultsTabs = memo(function ResultsTabs({
 
             <TabsContent value="graph" className="outline-none">
               <ErrorBoundary name="Knowledge Graph Tab">
-                <KnowledgeGraphTab projectId={data.projectId || ""} />
+                <KnowledgeGraphTab
+                  projectId={data.projectId || ""}
+                  analysisId={analysisId}
+                  canEdit={canEdit}
+                />
               </ErrorBoundary>
             </TabsContent>
         </div>

@@ -47,6 +47,9 @@ import * as React from "react"
 const ResultsTabs = dynamic(() => import("@/components/results-tabs").then(mod => mod.ResultsTabs), {
     loading: () => <div className="h-[600px] w-full bg-muted/5 animate-pulse" />
 })
+const KnowledgeGraphTab = dynamic(() => import("@/components/analysis/tabs/knowledge-graph-tab").then(mod => mod.KnowledgeGraphTab), {
+    loading: () => <div className="h-[500px] w-full bg-muted/5 animate-pulse" />
+})
 const VersionTimeline = dynamic(() => import("@/components/version-timeline").then(mod => mod.VersionTimeline), {
     loading: () => <div className="h-20 w-full bg-muted/5 animate-pulse" />
 })
@@ -91,6 +94,7 @@ export function DocumentCanvas({
     const [isCommentsOpen, setIsCommentsOpen] = React.useState(false)
     const [openCommentsCount, setOpenCommentsCount] = React.useState(0)
     const [isPdfExporting, setIsPdfExporting] = React.useState(false)
+    const [formatSectionView, setFormatSectionView] = React.useState<"spec" | "graph">("spec")
     const isPdfExportingRef = React.useRef(false)
 
     const collab = useCollabDocument({
@@ -546,14 +550,60 @@ export function DocumentCanvas({
                                 onRefresh={onRefresh}
                             />
                         ) : (
-                            <FormatResults
-                                spec={nativeSpec}
-                                data={liveAnalysis as unknown as Record<string, unknown>}
-                                collabDoc={collab.doc}
-                                canEdit={collab.canEdit}
-                                peers={collab.peers}
-                                onFocusSection={collab.setActiveSection}
-                            />
+                            <div className="space-y-4">
+                                <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-foreground/10 px-4 sm:px-6 py-2 flex items-center justify-between gap-3">
+                                    <div className="inline-flex items-center gap-1 rounded-lg bg-muted/50 p-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormatSectionView("spec")}
+                                            aria-pressed={formatSectionView === "spec"}
+                                            className={cn(
+                                                "px-3 py-1 rounded-md text-xs font-medium transition-colors",
+                                                formatSectionView === "spec"
+                                                    ? "bg-background text-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
+                                            )}
+                                        >
+                                            Specification
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormatSectionView("graph")}
+                                            aria-pressed={formatSectionView === "graph"}
+                                            className={cn(
+                                                "px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5",
+                                                formatSectionView === "graph"
+                                                    ? "bg-background text-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
+                                            )}
+                                        >
+                                            <Network className="h-3.5 w-3.5" />
+                                            Knowledge Graph
+                                        </button>
+                                    </div>
+                                    <span className="hidden sm:inline font-mono text-[10px] text-muted-foreground/70 uppercase tracking-widest">
+                                        {nativeSpec.name}
+                                    </span>
+                                </div>
+                                {formatSectionView === "spec" ? (
+                                    <FormatResults
+                                        spec={nativeSpec}
+                                        data={liveAnalysis as unknown as Record<string, unknown>}
+                                        collabDoc={collab.doc}
+                                        canEdit={collab.canEdit}
+                                        peers={collab.peers}
+                                        onFocusSection={collab.setActiveSection}
+                                    />
+                                ) : (
+                                    <div className="px-4 sm:px-6 pb-10">
+                                        <KnowledgeGraphTab
+                                            projectId={analysis.projectId || ""}
+                                            analysisId={analysisId}
+                                            canEdit={collab.canEdit}
+                                        />
+                                    </div>
+                                )}
+                            </div>
                         )}
                     </ErrorBoundary>
                 </div>

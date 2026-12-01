@@ -19,6 +19,7 @@ import {
     inviteParamSchema,
     memberParamSchema,
     projectCreateSchema,
+    projectGraphQuerySchema,
     projectUpdateSchema,
     updateMemberRoleSchema
 } from '../utils/validationSchemas.js';
@@ -31,9 +32,10 @@ router.use(authenticate);
 router.post('/invites/accept', authLimiter, requireScope('write'), validate(acceptInviteSchema), acceptInvite);
 
 // Get the full Knowledge Graph for a project (accessible to owner & project members)
-router.get('/:id/graph', requireScope('read'), async (req, res, next) => {
+router.get('/:id/graph', requireScope('read'), validate(projectGraphQuerySchema), async (req, res, next) => {
     try {
-        const graph = await getFullProjectGraph(req.params.id, req.user.userId);
+        const analysisId = typeof req.query?.analysisId === 'string' ? req.query.analysisId : null;
+        const graph = await getFullProjectGraph(req.params.id, req.user.userId, { analysisId });
         return successResponse(res, graph, 'Knowledge Graph retrieved successfully');
     } catch (error) {
         next(error);

@@ -1,6 +1,6 @@
 import { getUserAnalyses, getAnalysisById, getAnalysisHistory, deleteAnalysis as deleteAnalysisService, createDraftAnalysis } from '../services/analysisService.js';
 import { processChat, processChatStream } from '../services/chatService.js';
-import { addAnalysisJob, getJobStatus, resumeAnalysisJob } from '../services/queueService.js';
+import { addAnalysisJob, enqueueGraphExtraction, getJobStatus, resumeAnalysisJob } from '../services/queueService.js';
 import { surgicalRefine } from '../services/surgicalRefineService.js';
 import { compareAnalyses } from '../services/diffService.js';
 import { lintRequirements, checkAlignment } from '../services/qualityService.js';
@@ -1293,6 +1293,39 @@ export const exportPdf = async (req, res, next) => {
         res.setHeader('Content-Disposition', `attachment; filename="${rawBase}.pdf"`);
         res.setHeader('Content-Length', String(pdfBuffer.length));
         return res.status(200).send(pdfBuffer);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const extractAnalysisGraph = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const analysis = await requireAnalysisRole(id, req.user.userId, 'EDITOR');
+        if (!analysis.projectId) {
+            const error = new Error('Analysis must belong to a project before extracting a knowledge graph.');
+            error.statusCode = 400;
+            throw error;
+        }
+        await assertWithinQuota(req.user.userId);
+        const providerConfig = process.env.MOCK_AI === 'true'
+            ? { provider: 'GEMINI', apiKey: null, modelName: null, userId: req.user.userId }
+            : await resolveProviderForUser(req.user.userId, analysis.metadata?.promptSettings);
+
+        const dispatch = await enqueueGraphExtraction({
+            analysisId: id,
+            projectId: analysis.projectId,
+            userId: req.user.userId,
+            traceId: req.id,
+            providerConfig
+        });
+
+        return successResponse(res, {
+            queued: Boolean(dispatch?.queued),
+            analysisId: id,
+            projectId: analysis.projectId,
+            messageId: dispatch?.messageId || null
+        }, 'Knowledge graph extraction queued', 202);
     } catch (error) {
         next(error);
     }

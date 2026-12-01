@@ -85,7 +85,8 @@ jest.unstable_mockModule('../../src/services/queueService.js', () => ({
     }),
     getJobStatus: jest.fn(),
     resumeAnalysisJob: jest.fn().mockResolvedValue({ id: 'generated-id', status: 'PENDING' }),
-    enqueueContinuation: jest.fn().mockResolvedValue({ continued: true })
+    enqueueContinuation: jest.fn().mockResolvedValue({ continued: true }),
+    enqueueGraphExtraction: jest.fn().mockResolvedValue({ queued: true })
 }));
 
 // process.env.MOCK_QSTASH = 'true'; // Not needed if we mock the service

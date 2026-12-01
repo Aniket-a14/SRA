@@ -46,6 +46,7 @@ jest.unstable_mockModule('../../src/services/queueService.js', () => ({
     getJobStatus: jest.fn(),
     resumeAnalysisJob: jest.fn().mockResolvedValue({ id: 'job-id', status: 'PENDING' }),
     enqueueContinuation: jest.fn().mockResolvedValue({ continued: true }),
+    enqueueGraphExtraction: jest.fn().mockResolvedValue({ queued: true }),
 }));
 
 // Mock AI Service/Embedding (prevent external calls)

@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyze, getHistory, getAnalysis, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf } from '../controllers/analysisController.js';
+import { analyze, getHistory, getAnalysis, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
 import { streamAnalysisProgress } from '../controllers/streamController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { pdfLimiter } from '../middleware/rateLimiters.js';
@@ -38,6 +38,7 @@ router.post('/:id/regenerate', requireScope('write'), validate(regenerateSchema)
 router.post('/:id/resume', requireScope('write'), validate(resumeAnalysisSchema), resumeAnalysis);
 router.post('/:id/validate', requireScope('write'), validate(idParamSchema), validateAnalysis);
 router.post('/:id/finalize', requireScope('write'), validate(finalizeAnalysisSchema), finalizeAnalysis);
+router.post('/:id/graph/extract', requireScope('write'), validate(idParamSchema), extractAnalysisGraph);
 router.post('/:id/auto-fix', requireScope('write'), validate(autoFixSchema), autoFixValidationIssue);
 router.post('/:id/chat', requireScope('write'), validate(chatSchema), chat);
 router.post('/:id/chat/stream', requireScope('write'), validate(chatSchema), chatStream);

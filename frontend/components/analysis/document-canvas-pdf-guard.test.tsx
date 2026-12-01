@@ -79,6 +79,16 @@ vi.mock("@/components/analysis/dfd-generation-dialog", () => ({
 vi.mock("@/components/analysis/print-cover-page", () => ({
     PrintCoverPage: () => null,
 }));
+vi.mock("@/components/analysis/tabs/knowledge-graph-tab", () => ({
+    KnowledgeGraphTab: ({ projectId, analysisId, canEdit }: { projectId: string; analysisId?: string; canEdit?: boolean }) => (
+        <div
+            data-testid="knowledge-graph-tab"
+            data-project-id={projectId}
+            data-analysis-id={analysisId || ""}
+            data-can-edit={String(Boolean(canEdit))}
+        />
+    ),
+}));
 
 describe("DocumentCanvas PDF export in-flight guard", () => {
     beforeEach(() => {
@@ -181,5 +191,31 @@ describe("DocumentCanvas PDF export in-flight guard", () => {
                 "volere"
             )
         );
+    });
+
+    it("switches between Specification and Knowledge Graph on non-IEEE formats", async () => {
+        render(
+            <DocumentCanvas
+                analysis={{ projectTitle: "Fleet Portal", formatId: "volere", projectId: "p1" } as unknown as Analysis}
+                analysisId="a1"
+                token="jwt-1"
+                onNavigate={vi.fn()}
+                isFinalizing={false}
+                onFinalize={vi.fn()}
+                onImproveClick={vi.fn()}
+            />
+        );
+
+        expect(screen.getByTestId("format-results")).toBeInTheDocument();
+        const graphToggle = screen.getByRole("button", { name: /Knowledge Graph/i });
+        fireEvent.click(graphToggle);
+
+        const graphView = await screen.findByTestId("knowledge-graph-tab");
+        expect(graphView).toHaveAttribute("data-project-id", "p1");
+        expect(graphView).toHaveAttribute("data-analysis-id", "a1");
+        expect(graphView).toHaveAttribute("data-can-edit", "false");
+
+        fireEvent.click(screen.getByRole("button", { name: /Specification/i }));
+        expect(screen.getByTestId("format-results")).toBeInTheDocument();
     });
 });
