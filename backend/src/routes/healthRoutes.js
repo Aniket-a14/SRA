@@ -2,6 +2,7 @@ import express from 'express';
 import prisma from '../config/prisma.js';
 import { getRedisClient } from '../config/redis.js';
 import { authenticate } from '../middleware/authMiddleware.js';
+import { healthLimiter } from '../middleware/rateLimiters.js';
 import { getClusterTelemetrySnapshot, renderPrometheusMetrics } from '../utils/telemetry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -29,7 +30,7 @@ router.get('/live', (req, res) => {
 /**
  * 2. Readiness Probe: Verifies backing dependencies (PostgreSQL, Redis, Credentials).
  */
-router.get('/ready', async (req, res) => {
+router.get('/ready', healthLimiter, async (req, res) => {
     if (isShuttingDown) {
         return errorResponse(res, 'Process is shutting down', 503, 'SHUTTING_DOWN', { ready: false });
     }
@@ -87,7 +88,7 @@ router.get('/ready', async (req, res) => {
 /**
  * 3. Root Health Check (Backward-compatible with readiness reflection).
  */
-router.get('/', async (req, res) => {
+router.get('/', healthLimiter, async (req, res) => {
     if (isShuttingDown) {
         return errorResponse(res, 'Process is shutting down', 503, 'SHUTTING_DOWN', { ready: false });
     }
@@ -129,7 +130,7 @@ router.get('/', async (req, res) => {
 /**
  * 4. Authenticated Runtime Telemetry Snapshot (cluster-aggregated quantiles or Prometheus text).
  */
-router.get('/metrics', authenticate, async (req, res) => {
+router.get('/metrics', healthLimiter, authenticate, async (req, res) => {
     if (req.query?.format === 'prometheus' || req.accepts(['json', 'text']) === 'text') {
         const body = await renderPrometheusMetrics();
         res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');

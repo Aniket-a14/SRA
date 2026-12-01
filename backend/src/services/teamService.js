@@ -26,11 +26,14 @@ const hashToken = (token) => crypto.createHash('sha256').update(String(token)).d
 
 function baseSlugFromName(name) {
     const cleaned = String(name || '')
+        .slice(0, 120)
         .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 40);
-    return cleaned || 'team';
+        .replace(/[^a-z0-9]+/g, '-');
+    let start = 0;
+    let end = cleaned.length;
+    while (start < end && cleaned[start] === '-') start++;
+    while (end > start && cleaned[end - 1] === '-') end--;
+    return cleaned.slice(start, end).slice(0, 40) || 'team';
 }
 
 async function publishTeamRoomSignals(teamId, eventForUser, db = prisma) {

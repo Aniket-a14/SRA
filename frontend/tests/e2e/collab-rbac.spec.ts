@@ -106,7 +106,7 @@ test.describe("v4.3 collaborative editing, RBAC & invites", () => {
                 },
             }))
         })
-        await page.route(`**/analyze/${analysisId}`, (route) => {
+        await page.route(new RegExp(`/analyze/${analysisId}(?:\\?.*)?$`), (route) => {
             if (route.request().method() === "GET") {
                 return route.fulfill(json({
                     success: true,

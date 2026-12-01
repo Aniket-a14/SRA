@@ -30,7 +30,7 @@ test("failed partial analysis resumes with its only replacement and opens the co
             ? { stage: "completed", status: "COMPLETED", terminal: true, resultQuality: "FULL" }
             : { stage: "developer_features", message: "Writing feature 9" })}\n\n`,
     }))
-    await page.route(`**/analyze/${id}`, route => route.fulfill(json({ success: true, data: {
+    await page.route(new RegExp(`/analyze/${id}(?:\\?.*)?$`), route => route.fulfill(json({ success: true, data: {
         id, title: "Work orders", userId: MOCK_USER.id, createdAt: "2026-11-29T00:00:00Z",
         rootId: id, parentId: null, version: 1, status: state,
         resultQuality: state === "COMPLETED" ? "FULL" : "PARTIAL", resultJson: srs,
@@ -66,7 +66,7 @@ test("recovers status after a temporary stream outage and failed poll", async ({
     await page.route(`**/analyze/${id}/stream`, route => route.fulfill({
         contentType: "text/event-stream", body: 'data: {"stage":"unavailable","terminal":true,"message":"Live progress is unavailable; the page will fall back to polling."}\n\n',
     }))
-    await page.route(`**/analyze/${id}`, route => {
+    await page.route(new RegExp(`/analyze/${id}(?:\\?.*)?$`), route => {
         requests++
         if (requests === 2) return route.fulfill({ status: 503, ...json({ message: "Temporary failure" }) })
         if (requests > 2) state = "COMPLETED"

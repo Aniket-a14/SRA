@@ -53,7 +53,7 @@ test.describe("v4.3 multi-format native LaTeX/PDF exports", () => {
                 },
             }))
         })
-        await page.route(`**/analyze/${analysisId}`, (route) =>
+        await page.route(new RegExp(`/analyze/${analysisId}(?:\\?.*)?$`), (route) =>
             route.fulfill(json({
                 success: true,
                 data: {

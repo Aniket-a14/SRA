@@ -174,7 +174,7 @@ test.describe("starting an analysis", () => {
         await page.route(`**/analyze/${analysisId}/auto-fix`, route =>
             route.fulfill(json({ fixedText: "Allow up to three reset emails per account per hour." }))
         )
-        await page.route(`**/analyze/${analysisId}`, (route) => {
+        await page.route(new RegExp(`/analyze/${analysisId}(?:\\?.*)?$`), (route) => {
             if (route.request().method() === "GET") {
                 return route.fulfill(json({
                     success: true,

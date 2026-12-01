@@ -90,3 +90,16 @@ export const apiLimiter = rateLimit({
         message: "Too many requests, please try again later.",
     },
 });
+
+// High-ceiling rate limiter for infrastructure readiness & metrics routes that touch DB/Redis/auth.
+export const healthLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: Number(process.env.HEALTH_RATE_LIMIT) || 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    passOnStoreError: true,
+    store: createStore('rl:health:'),
+    message: {
+        error: "Too many health probe requests, please slow down.",
+    },
+});

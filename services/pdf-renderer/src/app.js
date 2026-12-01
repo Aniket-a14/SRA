@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import {
     compileWithTectonic,
     ensureTlsCertEnv,
@@ -120,7 +121,14 @@ export function createApp({ compiler = compileWithTectonic } = {}) {
         });
     });
 
-    app.post('/compile', async (req, res) => {
+    const compileLimiter = rateLimit({
+        windowMs: 60 * 1000,
+        limit: Number(process.env.PDF_RATE_LIMIT) || 120,
+        standardHeaders: true,
+        legacyHeaders: false,
+    });
+
+    app.post('/compile', compileLimiter, async (req, res) => {
         const configuredSecrets = process.env.PDF_WORKER_SECRETS || process.env.PDF_WORKER_SECRET || '';
         if (process.env.NODE_ENV === 'production' && !configuredSecrets.trim()) {
             return res.status(503).json({ error: 'PDF renderer secret is not configured' });

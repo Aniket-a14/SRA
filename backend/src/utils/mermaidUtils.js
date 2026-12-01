@@ -37,11 +37,21 @@ const KNOWN_HEADER_RES = [
 
 function unwrapFencesAndControlChars(rawCode) {
     let code = String(rawCode || '').trim();
-    const fenceMatch = code.match(/^```(?:mermaid)?\s*\r?\n([\s\S]*?)\r?\n?```$/i);
-    if (fenceMatch) {
-        code = fenceMatch[1].trim();
-    } else {
-        code = code.replace(/^```(?:mermaid)?\s*/i, '').replace(/```\s*$/g, '').trim();
+    if (code.startsWith('```')) {
+        const firstNl = code.indexOf('\n');
+        if (firstNl !== -1 && /^```(?:mermaid)?$/i.test(code.slice(0, firstNl).trim())) {
+            const trimmedEnd = code.trimEnd();
+            if (trimmedEnd.endsWith('```') && trimmedEnd.length > firstNl + 3) {
+                code = trimmedEnd.slice(firstNl + 1, -3).trim();
+            } else {
+                code = code.slice(firstNl + 1).trim();
+            }
+        } else {
+            code = code.replace(/^```(?:mermaid)?[ \t]*/i, '').trim();
+            if (code.endsWith('```')) code = code.slice(0, -3).trim();
+        }
+    } else if (code.endsWith('```')) {
+        code = code.slice(0, -3).trim();
     }
 
     if (!code.includes('\n') && code.includes('\\n')) {
