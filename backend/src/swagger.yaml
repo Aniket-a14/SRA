@@ -17,6 +17,16 @@ components:
 security:
   - bearerAuth: []
 paths:
+  /:
+    get:
+      operationId: getSystemOverview
+      summary: Backend system overview
+      description: Returns runtime metadata, live dependency health, supported capabilities, rate limits, and mounted endpoint groups
+      tags: [System]
+      security: []
+      responses:
+        '200':
+          description: Detailed backend overview payload
   /api/v1/health:
     get:
       operationId: getHealth
@@ -217,3 +227,276 @@ paths:
           description: Compiled PDF binary stream
         '503':
           description: PDF worker busy or unavailable
+  /api/v1/collab/{id}/state:
+    get:
+      operationId: getCollabState
+      summary: Get collaborative document state
+      description: Returns the current persisted Yjs CRDT state vector/snapshot, docEpoch, contentRevision, active peers, and caller capabilities
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current CRDT document state
+  /api/v1/collab/{id}/sync:
+    post:
+      operationId: syncCollabUpdate
+      summary: Apply collaborative CRDT delta
+      description: Atomically merges an encoded Yjs binary update with EPOCH_MISMATCH and ANALYSIS_FINALIZED conflict guards
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Update merged
+        '409':
+          description: Document epoch mismatch or analysis already finalized
+  /api/v1/collab/{id}/comments:
+    get:
+      operationId: listCollabComments
+      summary: List persisted review comments
+      description: Lists section-anchored review threads and resolution metadata for an analysis
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comments retrieved
+    post:
+      operationId: createCollabComment
+      summary: Create persisted review comment
+      description: Adds a new review thread anchored to a specification section for authorized project or team members
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Comment created
+  /api/v1/collab/{id}/comments/{commentId}:
+    patch:
+      operationId: updateCollabComment
+      summary: Update or resolve review comment
+      description: Edits body or toggles resolved state on an existing review comment
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: commentId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comment updated
+    delete:
+      operationId: deleteCollabComment
+      summary: Delete review comment
+      description: Deletes a review comment when caller is author or holds moderation capability
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: commentId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comment deleted
+  /api/v1/teams:
+    get:
+      operationId: listTeams
+      summary: List user team workspaces
+      description: Returns all team workspaces the authenticated user owns or belongs to, along with member roles and capabilities
+      tags: [Teams]
+      responses:
+        '200':
+          description: Team workspaces retrieved
+    post:
+      operationId: createTeam
+      summary: Create a team workspace
+      description: Creates a new Team workspace with caller assigned as OWNER
+      tags: [Teams]
+      responses:
+        '201':
+          description: Team workspace created
+  /api/v1/teams/{id}:
+    get:
+      operationId: getTeam
+      summary: Get team workspace details
+      description: Returns team metadata, member roster, projects, pending invites, and caller capabilities
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Team details retrieved
+    put:
+      operationId: updateTeam
+      summary: Update team workspace
+      description: Updates team name or description when caller holds ADMIN+ role
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Team updated
+    delete:
+      operationId: deleteTeam
+      summary: Delete team workspace
+      description: Deletes a team workspace and releases team projects (setNull) back to their custodians; requires OWNER
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Team deleted
+  /api/v1/teams/{id}/invites:
+    post:
+      operationId: createTeamInvite
+      summary: Create team invite link
+      description: Issues a hashed URL-fragment team invitation for ADMIN or EDITOR or VIEWER membership
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Team invite created
+  /api/v1/teams/invites/accept:
+    post:
+      operationId: acceptTeamInvite
+      summary: Accept a team workspace invite
+      description: Validates the SHA-256 invite token transactionally and adds the caller to the team
+      tags: [Teams]
+      responses:
+        '200':
+          description: Invite accepted
+  /api/v1/teams/{id}/members/{memberId}:
+    patch:
+      operationId: updateTeamMemberRole
+      summary: Update team member role
+      description: Updates a team member role (`ADMIN`, `EDITOR`, `VIEWER`) and invalidates active member caches
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: memberId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Member role updated
+    delete:
+      operationId: removeTeamMember
+      summary: Remove team member
+      description: Removes a team member, transfers team project custody away from the departing member, and revokes SSE/cache access
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: memberId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Member removed
+  /api/v1/teams/{id}/leave:
+    post:
+      operationId: leaveTeam
+      summary: Leave a team workspace
+      description: Removes caller membership (non-owner) and transfers any remaining team project custody to the team owner
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Left team workspace
+  /api/v1/teams/{id}/projects:
+    post:
+      operationId: assignProjectToTeam
+      summary: Move project into team workspace
+      description: Attaches a project into a team workspace under explicit team custody rules
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Project attached to team
+  /api/v1/teams/{id}/projects/{projectId}:
+    delete:
+      operationId: detachProjectFromTeam
+      summary: Detach project from team workspace
+      description: Moves a team project back into a personal workspace when caller holds ownership permission
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: projectId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Project detached from team

@@ -7,6 +7,44 @@ import { compileWithTectonic, ensureTlsCertEnv } from '../src/tectonicCompiler.j
 
 const TECTONIC_VERSION = '0.16.9';
 const LINUX_X64_MUSL_URL = `https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-x86_64-unknown-linux-musl.tar.gz`;
+const DEFAULT_FETCH_ATTEMPTS = 4;
+const DEFAULT_RETRY_DELAY_MS = 1500;
+const DEFAULT_FETCH_TIMEOUT_MS = 45_000;
+
+export async function fetchWithRetry(
+    url,
+    {
+        attempts = DEFAULT_FETCH_ATTEMPTS,
+        baseDelayMs = DEFAULT_RETRY_DELAY_MS,
+        timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+        fetchImpl = fetch,
+        sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        onRetry
+    } = {}
+) {
+    let lastError;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        try {
+            const response = await fetchImpl(url, {
+                redirect: 'follow',
+                signal: AbortSignal.timeout(timeoutMs)
+            });
+            if (response.ok) {
+                return response;
+            }
+            lastError = new Error(`Failed to fetch static Tectonic binary (${response.status} ${response.statusText})`);
+        } catch (err) {
+            lastError = err instanceof Error ? err : new Error(String(err));
+        }
+
+        if (attempt < attempts) {
+            const delayMs = baseDelayMs * (2 ** (attempt - 1));
+            onRetry?.({ attempt, attempts, delayMs, error: lastError });
+            await sleepImpl(delayMs);
+        }
+    }
+    throw lastError;
+}
 
 async function ensureStaticLinuxX64Binary(workDir) {
     if (process.platform !== 'linux' || process.arch !== 'x64') return null;
@@ -19,10 +57,13 @@ async function ensureStaticLinuxX64Binary(workDir) {
     }
 
     console.log(`[pdf-renderer] Downloading static Linux x64 musl Tectonic ${TECTONIC_VERSION}...`);
-    const response = await fetch(LINUX_X64_MUSL_URL, { redirect: 'follow' });
-    if (!response.ok) {
-        throw new Error(`Failed to fetch static Tectonic binary (${response.status} ${response.statusText})`);
-    }
+    const response = await fetchWithRetry(LINUX_X64_MUSL_URL, {
+        onRetry: ({ attempt, attempts, delayMs, error }) => {
+            console.warn(
+                `[pdf-renderer] Download attempt ${attempt}/${attempts} failed (${error.message}); retrying in ${delayMs}ms...`
+            );
+        }
+    });
     const archiveBytes = Buffer.from(await response.arrayBuffer());
     const archivePath = path.join(workDir, 'tectonic-musl.tar.gz');
     const extractDir = path.join(workDir, 'tectonic-extract');
@@ -123,4 +164,6 @@ async function prewarm() {
     }
 }
 
-await prewarm();
+if (import.meta.url === `file://${process.argv[1]}`) {
+    await prewarm();
+}

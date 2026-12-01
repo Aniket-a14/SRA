@@ -62,7 +62,7 @@ graph LR
 
 #### Key Enterprise Capabilities:
 - **Multi-Standard Synthesis**: Generates specifications formatted strictly according to IEEE 830-1998, ISO/IEC/IEEE 29148:2018, Volere, or Agile PRD.
-- **Real-Time Team Collaboration (v4.3)**: Co-edit any format concurrently with **Yjs CRDT** sync, active collaborator presence avatars, session undo/redo, and Project RBAC (\`OWNER\` / \`EDITOR\` / \`VIEWER\`).
+- **Real-Time Collaboration & Teams Mode**: Switch between Personal and Team workspaces (\`OWNER\`, \`ADMIN\`, \`EDITOR\`, \`VIEWER\`), co-edit any SRS format concurrently via **Yjs CRDT** sync, resolve persisted section review threads, and manage project custody across team members.
 - **Bi-Directional Code Traceability**: The SRA CLI bridges cloud specifications and local Git repositories, verifying that requirements are implemented without link rot.
 - **Granular RAG & Knowledge Recycling**: Historical requirements are shredded into semantic vectors and indexed via Supabase \`pgvector\` to accelerate new projects.
 - **Zero-Trust BYOK Security**: User provider API keys are encrypted at rest with AES-256-GCM and never retained in server logs.`,
@@ -74,7 +74,7 @@ graph LR
 
 1. **Immutability & Recursive Version Trees**: Every modification or chat refinement branches a new analysis node (\`rootId\` and \`parentId\`). Prior versions are preserved forever for regulatory auditability.
 2. **Deterministic Quality Gates**: No specification is marked complete without undergoing a reflection loop scoring Clarity, Completeness, Conciseness, Consistency, Correctness, and Context (6Cs score ≥ 85/100).
-3. **RBAC & Multi-Tenant Scoping**: Private analyses stay isolated by \`userId\`, while shared projects enforce \`OWNER\`, \`EDITOR\`, and \`VIEWER\` roles via \`projectAccessWhere\` / \`analysisAccessWhere\` with non-disclosing \`404\` responses for outsiders.
+3. **Workspace & RBAC Multi-Tenant Scoping**: Personal analyses stay isolated by \`userId\`, while project and team specifications enforce \`OWNER\`, \`ADMIN\`, \`EDITOR\`, and \`VIEWER\` capability matrices via \`evaluateProjectAccess\` and \`analysisAccessWhere\` with non-disclosing \`404\` responses for outsiders. When a project belongs to a team (\`teamId != null\`), workspace custody replaces stale personal ownership.
 4. **Resilient Serverless Checkpointing**: Asynchronous jobs execute through Upstash QStash with self-checkpointing budgets (\`pipelineBudget.js\`), preventing serverless timeout drops.`
                     }
                 ]
@@ -495,27 +495,27 @@ Standard responses follow the unified envelope:
                                 {
                                     label: "cURL",
                                     language: "bash",
-                                    code: `curl -X POST https://sra-backend.onrender.com/api/analyze \\\n  -H "Authorization: Bearer $AUTH_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "inputText": "Design an automated incident response platform...",\n    "projectTitle": "OpsBridge",\n    "format": "ieee830"\n  }'`
+                                    code: `curl -X POST https://sra-backend-six.vercel.app/api/v1/analyze \\\n  -H "Authorization: Bearer $AUTH_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "inputText": "Design an automated incident response platform...",\n    "projectTitle": "OpsBridge",\n    "format": "ieee830"\n  }'`
                                 },
                                 {
                                     label: "TypeScript",
                                     language: "typescript",
-                                    code: `const response = await fetch("https://sra-backend.onrender.com/api/analyze", {\n  method: "POST",\n  headers: {\n    "Authorization": \`Bearer \${authToken}\`,\n    "Content-Type": "application/json"\n  },\n  body: JSON.stringify({\n    inputText: "Design an automated incident response platform...",\n    projectTitle: "OpsBridge",\n    format: "ieee830"\n  })\n});\nconst result = await response.json();`
+                                    code: `const response = await fetch("https://sra-backend-six.vercel.app/api/v1/analyze", {\n  method: "POST",\n  headers: {\n    "Authorization": \`Bearer \${authToken}\`,\n    "Content-Type": "application/json"\n  },\n  body: JSON.stringify({\n    inputText: "Design an automated incident response platform...",\n    projectTitle: "OpsBridge",\n    format: "ieee830"\n  })\n});\nconst result = await response.json();`
                                 },
                                 {
                                     label: "Python",
                                     language: "python",
-                                    code: `import requests\n\nres = requests.post(\n    "https://sra-backend.onrender.com/api/analyze",\n    headers={"Authorization": f"Bearer {auth_token}"},\n    json={\n        "inputText": "Design an automated incident response platform...",\n        "projectTitle": "OpsBridge",\n        "format": "ieee830"\n    }\n)\ndata = res.json()`
+                                    code: `import requests\n\nres = requests.post(\n    "https://sra-backend-six.vercel.app/api/v1/analyze",\n    headers={"Authorization": f"Bearer {auth_token}"},\n    json={\n        "inputText": "Design an automated incident response platform...",\n        "projectTitle": "OpsBridge",\n        "format": "ieee830"\n    }\n)\ndata = res.json()`
                                 }
                             ]
                         }
                     },
                     {
                         id: "get-stream",
-                        title: "2. Live SSE Progress Stream — GET /api/analyze/:id/stream",
+                        title: "2. Live SSE Progress Stream — GET /api/v1/analyze/:id/stream",
                         content: `Subscribes to real-time Server-Sent Events (SSE) for a running analysis job:
 \`\`\`http
-GET /api/analyze/dc71920c-14e2-4bf0-ab7c-211818f3206a/stream
+GET /api/v1/analyze/dc71920c-14e2-4bf0-ab7c-211818f3206a/stream
 Accept: text/event-stream
 \`\`\`
 
@@ -530,26 +530,32 @@ data: {"status":"COMPLETED","analysisId":"dc71920c-14e2-4bf0-ab7c-211818f3206a"}
                     },
                     {
                         id: "get-health",
-                        title: "3. Deep Health Probe — GET /api/health",
-                        content: `Returns comprehensive health status of database connectivity, Redis cache, and embedding keys:
+                        title: "3. System Overview & Health — GET / & GET /api/health",
+                        content: `\`GET /\` returns a complete, secret-free capability catalog (live database/Redis/embedding/queue status, supported standards, rate limits, and active endpoints). \`GET /api/health\` returns lightweight readiness telemetry:
 \`\`\`json
 {
-  "status": "healthy",
-  "timestamp": "2026-11-30T12:00:00.000Z",
-  "database": { "status": "connected", "latencyMs": 4 },
-  "redis": { "status": "connected" },
-  "embeddings": { "configured": true }
+  "success": true,
+  "message": "System operational",
+  "data": {
+    "status": "UP",
+    "timestamp": "2026-12-01T09:00:00.000Z",
+    "services": {
+      "embeddings": "CONFIGURED",
+      "database": "UP"
+    }
+  }
 }
 \`\`\``
                     },
                     {
                         id: "collab-and-sharing",
-                        title: "4. Collaborative Editing & Invites — /api/collab/:id/* & /api/projects/:id/*",
-                        content: `Real-time CRDT document synchronization and role-based team invites:
-- \`GET /api/collab/:id/state\`: Hydrate current Yjs state snapshot, \`docEpoch\`, \`contentRevision\`, active peers, and caller role.
-- \`POST /api/collab/:id/sync\`: Transactional binary Yjs update merge (\`SELECT ... FOR UPDATE\`) with idempotent \`clientRequestId\` and \`EPOCH_MISMATCH\` / \`ANALYSIS_FINALIZED\` \`409\` protection.
-- \`GET /api/collab/:id/stream\` & \`POST /api/collab/:id/presence\`: Authenticated SSE revision/presence/revocation stream and per-tab presence heartbeats.
-- \`POST /api/projects/:id/invites\` & \`POST /api/projects/invites/accept\`: Owner-only invite issuance returning URL-fragment (\`#token\`) links backed by SHA-256 token hashes.`
+                        title: "4. Collaborative Editing, Comments & Teams — /api/v1/collab/* & /api/v1/teams/*",
+                        content: `Real-time CRDT document synchronization, persisted review threads, and Team Workspaces:
+- \`GET /api/v1/collab/:id/state\`: Hydrate current Yjs state snapshot, \`docEpoch\`, \`contentRevision\`, active peers, and caller capabilities.
+- \`POST /api/v1/collab/:id/sync\`: Transactional binary Yjs update merge (\`SELECT ... FOR UPDATE\`) with idempotent \`clientRequestId\` and \`EPOCH_MISMATCH\` / \`ANALYSIS_FINALIZED\` \`409\` protection.
+- \`GET /POST /PATCH /DELETE /api/v1/collab/:id/comments\`: Persisted review threads anchored to specification sections with resolution status and moderation controls.
+- \`GET /api/v1/collab/:id/stream\` & \`POST /api/v1/collab/:id/presence\`: Authenticated SSE revision/presence/revocation stream and per-tab presence heartbeats.
+- \`GET /POST /PUT /DELETE /api/v1/teams/*\`: Shared Team Workspaces (\`OWNER\`, \`ADMIN\`, \`EDITOR\`, \`VIEWER\`), SHA-256 hashed URL-fragment invites (\`/teams/invite#token\`), custody-preserving project move/detach, and atomic member revocation.`
                     }
                 ]
             }
@@ -640,6 +646,13 @@ services:
                         content: `To ensure high availability and prevent connection exhaustion:
 - **Application Web Traffic**: Connects through Supabase PgBouncer transaction pooler (port \`6543\`) for short-lived queries.
 - **Migrations & Backup Exports**: Direct connection via \`DIRECT_URL\` (port \`5432\`) bypasses poolers, preventing statement timeouts during large exports or schema updates.`
+                    },
+                    {
+                        id: "ci-gated-vercel",
+                        title: "CI-Gated Vercel & Supabase Pipeline",
+                        content: `Production deployments across \`sra-frontend\`, \`sra-backend\`, and \`sra-pdf-renderer\` are gated by \`.github/workflows/vercel-ci.yml\`:
+- Raw Git auto-deploys are disabled (\`git.deploymentEnabled: false\`) so untested commits never reach production.
+- Affected targets run ESLint, TypeScript, Vitest, Playwright E2E, Prisma validation, Jest, and Supabase migration gates (\`supabase-migrate.yml\`) before deploying via \`vercel deploy --archive=tgz\`.`
                     }
                 ]
             }

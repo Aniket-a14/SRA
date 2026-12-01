@@ -1,6 +1,20 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import request from 'supertest';
-import { buildSystemOverview } from '../../src/services/systemInfoService.js';
+
+jest.unstable_mockModule('../../src/config/prisma.js', () => ({
+    default: {
+        $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+        auditLog: { create: jest.fn().mockResolvedValue({}) }
+    }
+}));
+
+jest.unstable_mockModule('../../src/config/redis.js', () => ({
+    getRedisClient: jest.fn(() => ({ ping: jest.fn().mockResolvedValue('PONG') })),
+    safeRedisGet: jest.fn().mockResolvedValue(null),
+    safeRedisSet: jest.fn().mockResolvedValue('OK')
+}));
+
+const { buildSystemOverview } = await import('../../src/services/systemInfoService.js');
 
 describe('Backend root system overview (GET /)', () => {
     const savedEnv = { ...process.env };

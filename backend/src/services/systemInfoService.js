@@ -3,31 +3,39 @@ import { getRedisClient } from '../config/redis.js';
 import { DEFAULT_FORMAT_ID, listFormats } from '../formats/index.js';
 
 const AI_PROVIDERS = ['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'];
-const DB_PROBE_TIMEOUT_MS = 1500;
+const PROBE_TIMEOUT_MS = 1500;
 
-async function probeDatabase(dbClient) {
+async function withProbeTimeout(promise, fallbackValue) {
     let timer;
     try {
         const timeoutPromise = new Promise((resolve) => {
-            timer = setTimeout(() => resolve('TIMEOUT'), DB_PROBE_TIMEOUT_MS);
+            timer = setTimeout(() => resolve(fallbackValue), PROBE_TIMEOUT_MS);
             timer.unref?.();
         });
-        return await Promise.race([
-            Promise.resolve(dbClient.$queryRaw`SELECT 1`).then(() => 'UP').catch(() => 'DOWN'),
-            timeoutPromise
-        ]);
-    } catch {
-        return 'ERROR';
+        return await Promise.race([promise, timeoutPromise]);
     } finally {
         clearTimeout(timer);
+    }
+}
+
+async function probeDatabase(dbClient) {
+    try {
+        return await withProbeTimeout(
+            Promise.resolve(dbClient.$queryRaw`SELECT 1`).then(() => 'UP').catch(() => 'DOWN'),
+            'TIMEOUT'
+        );
+    } catch {
+        return 'ERROR';
     }
 }
 
 async function probeRedis(redisClient) {
     if (!redisClient) return 'DISABLED';
     try {
-        const pong = await redisClient.ping();
-        return pong === 'PONG' ? 'UP' : 'DEGRADED';
+        return await withProbeTimeout(
+            Promise.resolve(redisClient.ping()).then((pong) => (pong === 'PONG' ? 'UP' : 'DEGRADED')).catch(() => 'DEGRADED'),
+            'DEGRADED'
+        );
     } catch {
         return 'DEGRADED';
     }
