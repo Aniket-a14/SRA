@@ -8,12 +8,15 @@ const integrations = [
   { name: "Claude", category: "LLM Provider" },
   { name: "Grok", category: "LLM Provider" },
   { name: "Groq", category: "LLM Provider" },
-  { name: "Google", category: "OAuth" },
-  { name: "GitHub", category: "OAuth" },
+  { name: "Google", category: "OAuth 2.0" },
+  { name: "GitHub", category: "OAuth 2.0" },
   { name: "PostgreSQL", category: "Database + pgvector" },
-  { name: "Redis", category: "Rate Limiting + Pub/Sub" },
+  { name: "Upstash Redis", category: "Rate Limiting + Pub/Sub" },
   { name: "Yjs", category: "CRDT Real-Time Sync" },
-  { name: "QStash", category: "Job Queue" },
+  { name: "Upstash QStash", category: "Durable Job Queue" },
+  { name: "Tectonic LaTeX", category: "Native PDF Compilation" },
+  { name: "Mermaid 12.4", category: "Syntax-Repaired Diagrams" },
+  { name: "React Flow", category: "Interactive Knowledge Graph" },
 ];
 
 export function IntegrationsSection() {
@@ -49,10 +52,10 @@ export function IntegrationsSection() {
           <h2 className="text-4xl lg:text-6xl font-display tracking-tight mb-6">
             Real infrastructure.
             <br />
-            No smoke and mirrors.
+            Built for production.
           </h2>
           <p className="text-xl text-muted-foreground">
-            The providers and services SRA actually talks to, end to end.
+            Production-grade providers and runtimes powering drafting, collaboration, and export.
           </p>
         </div>
 

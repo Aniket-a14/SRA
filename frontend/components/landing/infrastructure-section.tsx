@@ -3,12 +3,12 @@
 import { useEffect, useState, useRef } from "react";
 
 const pipelineStages = [
-  { city: "Product Owner", region: "Refines scope & features", latency: "Stage 1" },
-  { city: "RAG Retrieval", region: "pgvector cosine similarity", latency: "Stage 2" },
-  { city: "Architect", region: "Designs with retrieved context", latency: "Stage 3" },
-  { city: "Developer", region: "Drafts SRS sections", latency: "Stage 4" },
-  { city: "Reviewer", region: "Approve / reject gate", latency: "Stage 5" },
-  { city: "Critic", region: "6-dimension quality score", latency: "Stage 6" },
+  { city: "Product Owner", region: "Refines scope & constraints", latency: "Stage 1" },
+  { city: "Hybrid GraphRAG", region: "pgvector + BM25 + Knowledge Graph", latency: "Stage 2" },
+  { city: "Architect", region: "System & NFR blueprint", latency: "Stage 3" },
+  { city: "Sectional Developer", region: "Parallel DAG SRS drafting", latency: "Stage 4" },
+  { city: "Diagram & Graph Sync", region: "Mermaid 12.4 repair & topology", latency: "Stage 5" },
+  { city: "Reviewer & Critic", region: "6-dimension gate (85/100)", latency: "Stage 6" },
 ];
 
 export function InfrastructureSection() {
@@ -55,20 +55,20 @@ export function InfrastructureSection() {
               design.
             </h2>
             <p className="text-xl text-muted-foreground leading-relaxed mb-12">
-              Every draft is grounded in retrieved context, not just model guesswork —
-              and gated by a reflection loop before it reaches you. Nothing ships
-              without passing the quality bar.
+              Every draft is grounded in Hybrid GraphRAG retrieval rather than model guesswork,
+              drafted in parallel by section, and gated by an automated reflection loop.
+              Checkpointed execution lets pipelines resume cleanly without re-running completed stages.
             </p>
 
             {/* Stats */}
             <div className="grid grid-cols-3 gap-8">
               <div>
-                <div className="text-4xl lg:text-5xl font-display mb-2">5</div>
-                <div className="text-sm text-muted-foreground">Agents in the pipeline</div>
+                <div className="text-4xl lg:text-5xl font-display mb-2">6</div>
+                <div className="text-sm text-muted-foreground">Specialized stages</div>
               </div>
               <div>
-                <div className="text-4xl lg:text-5xl font-display mb-2">2</div>
-                <div className="text-sm text-muted-foreground">Max reflection passes</div>
+                <div className="text-4xl lg:text-5xl font-display mb-2">4</div>
+                <div className="text-sm text-muted-foreground">Supported SRS standards</div>
               </div>
               <div>
                 <div className="text-4xl lg:text-5xl font-display mb-2">85</div>
@@ -89,7 +89,7 @@ export function InfrastructureSection() {
                 <span className="text-sm font-mono text-muted-foreground">Analysis Pipeline</span>
                 <span className="flex items-center gap-2 text-xs font-mono text-green-600">
                   <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                  Sequential
+                  Checkpointed
                 </span>
               </div>
 

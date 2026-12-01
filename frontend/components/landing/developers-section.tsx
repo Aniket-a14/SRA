@@ -36,19 +36,19 @@ sra push
 const features = [
   {
     title: "Zero-config init",
-    description: "sra init writes a gitignored config file for you — no manual setup."
+    description: "sra init writes a gitignored workspace config and binds your repo in seconds."
   },
   {
     title: "Existence-checked",
-    description: "check confirms each requirement's referenced files exist — an honest, fast signal, not a claim of correctness."
+    description: "sra check verifies that every requirement's referenced source files exist in your codebase."
   },
   {
-    title: "Round-trips results",
-    description: "push sends verification status back so it's visible on the analysis timeline."
+    title: "Closed-loop sync",
+    description: "sra push writes verification status back to metadata.cliTraceability on the analysis timeline."
   },
   {
-    title: "doctor built in",
-    description: "One command to diagnose env and connectivity issues before you file a bug."
+    title: "Built-in diagnostics",
+    description: "sra doctor validates auth tokens, API connectivity, and local environment setup in one command."
   },
 ];
 
@@ -125,9 +125,9 @@ export function DevelopersSection() {
               <span className="text-muted-foreground">go stale.</span>
             </h2>
             <p className="text-xl text-muted-foreground mb-12 leading-relaxed">
-              The sra CLI closes the loop between the spec and your repo —
-              sync the finalized requirements, check what&apos;s actually
-              implemented, and push the results back.
+              The sra CLI closes the loop between your architecture specification and repository.
+              Sync multi-standard requirements as <code className="font-mono text-sm">sra.spec.json</code>, verify referenced files in CI,
+              and push traceability telemetry back to the timeline.
             </p>
 
             {/* Features */}

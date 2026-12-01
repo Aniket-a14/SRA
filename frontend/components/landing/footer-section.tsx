@@ -14,6 +14,7 @@ const footerLinks = {
     { name: "Changelog", href: "/changelog" },
   ],
   Developers: [
+    { name: "Documentation", href: "/docs" },
     { name: "CLI", href: "/#developers" },
     { name: "Security", href: "/#security" },
   ],
@@ -43,8 +44,8 @@ export function FooterSection() {
               </Link>
 
               <p className="text-muted-foreground leading-relaxed mb-8 max-w-xs">
-                Smart Requirements Analyzer. Raw stakeholder text to a verified
-                spec — IEEE 830, ISO 29148, Volere, or Agile PRD — drafted by a
+                Smart Requirements Analyzer. Executive-grade IEEE 830, ISO/IEC/IEEE 29148,
+                Volere, and Agile PRD specifications engineered by a checkpointed
                 multi-agent pipeline.
               </p>
             </div>
@@ -73,7 +74,7 @@ export function FooterSection() {
         {/* Bottom Bar */}
         <div className="py-8 border-t border-foreground/10 flex flex-col md:flex-row items-center justify-between gap-4">
           <p className="text-sm text-muted-foreground">
-            Smart Requirements Analyzer.
+            &copy; 2026 Smart Requirements Analyzer. All rights reserved.
           </p>
         </div>
       </div>

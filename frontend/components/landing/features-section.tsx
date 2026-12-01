@@ -5,39 +5,39 @@ import { useEffect, useRef, useState } from "react";
 const features = [
   {
     number: "01",
-    title: "Multi-Format SRS Generation",
-    description: "Raw stakeholder text becomes a full specification in the standard you pick — IEEE 830, ISO/IEC/IEEE 29148, Volere, or Agile PRD. The chosen format drives the real structure end-to-end, drafted by a Product Owner, Architect, and Developer agent chain.",
+    title: "Multi-Standard SRS Generation",
+    description: "Transform unstructured briefs into standards-compliant specifications in IEEE 830, ISO/IEC/IEEE 29148:2018, Volere, or Agile PRD format. Schema-enforced Product Owner, System Architect, and Developer agents draft each section structurally.",
     visual: "deploy",
   },
   {
     number: "02",
-    title: "Quality Reflection Loop",
-    description: "A Reviewer and a Critic agent grade every draft against a 6-dimension quality rubric and send it back for surgical refinement — up to two passes — before it ever reaches you.",
+    title: "Automated Reflection & Critic Gate",
+    description: "Independent Reviewer and Critic agents evaluate every draft across a six-dimension quality rubric, triggering up to two targeted refinement passes until the specification clears the 85/100 bar.",
     visual: "ai",
   },
   {
     number: "03",
-    title: "Provider-Agnostic BYOK",
-    description: "Choose Gemini, OpenAI, Claude, Grok, or Groq and generate on your own API key — with compact schema enforcement across every provider and optional ordered cross-provider fallback. Keys are encrypted at rest; the platform key is reserved for embeddings.",
-    visual: "collab",
-  },
-  {
-    number: "04",
-    title: "Live Diagrams",
-    description: "Flowchart, sequence, ERD, and state or class diagrams render live from Mermaid, with deterministic sanitization and AI self-repair for broken syntax before they reach export.",
+    title: "Provider-Agnostic BYOK & Fallback",
+    description: "Run workloads on Gemini, OpenAI, Claude, Grok, or Groq using your own AES-256-GCM encrypted API keys, complete with cross-provider quota fallback and durable checkpoint recovery.",
     visual: "security",
   },
   {
+    number: "04",
+    title: "Live Diagrams & Knowledge Graph",
+    description: "Generate Mermaid 12.4 flowcharts, sequence, ER, state, and DFD models with deterministic repair, alongside an interactive React Flow knowledge graph scoped to a version or entire project.",
+    visual: "diagram",
+  },
+  {
     number: "05",
-    title: "Code Traceability CLI",
-    description: "The sra CLI pulls your finalized spec, checks which functional requirements have real files backing them in your source tree, and pushes verification results back to the platform.",
-    visual: "cli",
+    title: "Team Workspaces & Co-Editing",
+    description: "Collaborate across Personal and Team workspaces with Owner, Admin, Editor, and Viewer RBAC, anchored review threads, and conflict-free Yjs CRDT co-editing with live presence.",
+    visual: "collab",
   },
   {
     number: "06",
-    title: "Real-Time Team Co-Editing",
-    description: "Invite teammates as Owners, Editors, or Viewers via secure fragment links and co-edit IEEE 830, ISO 29148, Volere, or Agile PRD specifications concurrently with Yjs CRDT conflict-free merge, live presence avatars, and session undo/redo.",
-    visual: "collab",
+    title: "Native Exports & Code Traceability",
+    description: "Compile publication-grade PDFs via Tectonic LaTeX alongside Word (.docx), Typst, Overleaf, Markdown, and ZIP bundles, then verify requirement-to-file coverage with @sra-srs/sra-cli.",
+    visual: "cli",
   },
 ];
 
@@ -280,6 +280,28 @@ function CliVisual() {
   );
 }
 
+function DiagramVisual() {
+  return (
+    <svg viewBox="0 0 200 160" className="w-full h-full">
+      <line x1="65" y1="45" x2="135" y2="45" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
+      <line x1="50" y1="60" x2="95" y2="108" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
+      <line x1="150" y1="60" x2="105" y2="108" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
+      <rect x="28" y="30" width="44" height="30" rx="4" fill="none" stroke="currentColor" strokeWidth="2" />
+      <rect x="128" y="30" width="44" height="30" rx="4" fill="none" stroke="currentColor" strokeWidth="2" />
+      <rect x="74" y="106" width="52" height="30" rx="4" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="100" cy="45" r="3" fill="currentColor">
+        <animate attributeName="opacity" values="0.2;1;0.2" dur="2s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="72" cy="84" r="3" fill="currentColor">
+        <animate attributeName="opacity" values="0.2;1;0.2" dur="2s" begin="0.5s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="128" cy="84" r="3" fill="currentColor">
+        <animate attributeName="opacity" values="0.2;1;0.2" dur="2s" begin="1s" repeatCount="indefinite" />
+      </circle>
+    </svg>
+  );
+}
+
 function AnimatedVisual({ type }: { type: string }) {
   switch (type) {
     case "deploy":
@@ -288,6 +310,8 @@ function AnimatedVisual({ type }: { type: string }) {
       return <AIVisual />;
     case "collab":
       return <CollabVisual />;
+    case "diagram":
+      return <DiagramVisual />;
     case "security":
       return <SecurityVisual />;
     case "cli":

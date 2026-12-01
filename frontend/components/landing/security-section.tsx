@@ -6,27 +6,27 @@ import { Shield, Lock, Eye, FileCheck } from "lucide-react";
 const securityFeatures = [
   {
     icon: Lock,
-    title: "Encrypted provider keys",
-    description: "Your Gemini, OpenAI, Claude, Grok, or Groq API key is encrypted at rest with AES-256-GCM and never returned in plaintext.",
+    title: "AES-256-GCM key vault",
+    description: "BYOK credentials for Gemini, OpenAI, Claude, Grok, and Groq are encrypted at rest with AES-256-GCM and never exposed in plaintext.",
   },
   {
     icon: Shield,
-    title: "Project RBAC & OAuth",
-    description: "Enforce OWNER, EDITOR, and VIEWER permissions across shared projects with hashed URL-fragment team invites, Google/GitHub OAuth, and non-disclosing 404 outsider isolation.",
+    title: "Team & Project RBAC",
+    description: "Enforce granular Team Owner, Admin, Editor, and Viewer permissions with hashed URL-fragment invites, Google/GitHub OAuth, and non-disclosing 404 isolation.",
   },
   {
     icon: Eye,
-    title: "Distributed rate limiting",
-    description: "A Redis-backed sliding-window limiter protects auth, collaboration sync, and AI endpoints across every backend replica.",
+    title: "Token rotation & Redis limits",
+    description: "SHA-256 refresh token rotation, first-party origin CSRF checks, and Upstash Redis sliding-window limits protect every auth, sync, and AI endpoint.",
   },
   {
     icon: FileCheck,
-    title: "Full audit trail",
-    description: "Sensitive actions, invites, and role changes are recorded through dedicated audit-logging middleware for traceability.",
+    title: "Audit trail & GDPR compliance",
+    description: "Dedicated audit middleware logs security events alongside built-in GDPR Art. 15, 17, and 20 full account export and permanent erasure.",
   },
 ];
 
-const certifications = ["JWT", "OAuth 2.0", "Project RBAC", "AES-256-GCM", "CSRF Protected", "Rate Limited"];
+const certifications = ["AES-256-GCM", "Team & Project RBAC", "Token Rotation", "CSP + CSRF", "Redis Rate Limit", "GDPR Export"];
 
 export function SecuritySection() {
   const [isVisible, setIsVisible] = useState(false);
@@ -64,9 +64,9 @@ export function SecuritySection() {
               Your data.
             </h2>
             <p className="text-xl text-muted-foreground leading-relaxed mb-12">
-              You bring the API key, we handle it carefully. Encryption,
-              session security, and rate limiting are built into every layer
-              of the platform — not bolted on after the fact.
+              Bring your own API key and keep full ownership of your architecture. Encryption,
+              refresh-token rotation, team isolation, and distributed rate limiting are built
+              into every layer of the platform.
             </p>
 
             {/* Certifications */}

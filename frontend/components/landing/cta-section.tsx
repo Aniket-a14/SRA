@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
@@ -52,15 +53,14 @@ export function CtaSection() {
               {/* Left content */}
               <div className="flex-1">
                 <h2 className="text-4xl lg:text-7xl font-display tracking-tight mb-8 leading-[0.95]">
-                  Ready to turn notes
+                  Ready to ship
                   <br />
-                  into a real spec?
+                  verified architecture?
                 </h2>
 
                 <p className="text-xl text-muted-foreground mb-12 leading-relaxed max-w-xl">
-                  Paste your stakeholder text, pick a provider and format, and watch
-                  the pipeline draft, review, and refine a standards-compliant spec you
-                  can verify against real code.
+                  Turn stakeholder briefs into audited IEEE 830, ISO 29148, Volere, or Agile PRDs
+                  with live diagrams, team co-editing, native PDF exports, and repository traceability.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-start gap-4">
@@ -70,7 +70,7 @@ export function CtaSection() {
                     className="bg-foreground hover:bg-foreground/90 text-background px-8 h-14 text-base rounded-full group"
                   >
                     <a href="/auth/signup">
-                      Start a free analysis
+                      Start specifying
                       <ArrowRight className="w-4 h-4 ml-2 transition-transform group-hover:translate-x-1" />
                     </a>
                   </Button>
@@ -80,7 +80,7 @@ export function CtaSection() {
                     variant="outline"
                     className="h-14 px-8 text-base rounded-full border-foreground/20 hover:bg-foreground/5"
                   >
-                    <a href="#developers">Explore the CLI</a>
+                    <Link href="/docs">Read the docs</Link>
                   </Button>
                 </div>
               </div>

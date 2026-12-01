@@ -108,9 +108,10 @@ export function HeroSection() {
               isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
             }`}
           >
-            Turn raw stakeholder text into a complete requirements specification —
-            in IEEE 830, ISO 29148, Volere, or Agile PRD format — drafted and
-            refined by a provider-agnostic multi-agent AI pipeline, co-edited with your team in real time, and verified against your real codebase.
+            Turn stakeholder briefs into production-grade specifications across
+            IEEE 830, ISO/IEC/IEEE 29148, Volere, and Agile PRD standards.
+            Drafted by a five-agent GraphRAG pipeline, co-edited in real time,
+            and verified against source code.
           </p>
 
           {/* CTAs */}
@@ -125,7 +126,7 @@ export function HeroSection() {
               className="bg-foreground hover:bg-foreground/90 text-background px-8 h-14 text-base rounded-full group"
             >
               <a href="/auth/signup">
-                Start a free analysis
+                Start specifying
                 <ArrowRight className="w-4 h-4 ml-2 transition-transform group-hover:translate-x-1" />
               </a>
             </Button>
@@ -152,10 +153,10 @@ export function HeroSection() {
           {[...Array(2)].map((_, i) => (
             <div key={i} className="flex gap-16">
               {[
-                { value: "5", label: "agents in the pipeline", company: "MULTI-AGENT" },
-                { value: "5", label: "LLM providers, your key", company: "BRING YOUR OWN KEY" },
-                { value: "4", label: "spec formats: IEEE · ISO · Volere · PRD", company: "MULTI-FORMAT" },
-                { value: "2", label: "max reflection passes per draft", company: "QUALITY LOOP" },
+                { value: "4", label: "spec standards: IEEE 830, ISO 29148, Volere, PRD", company: "MULTI-STANDARD" },
+                { value: "5", label: "LLM providers with encrypted BYOK fallback", company: "PROVIDER-AGNOSTIC" },
+                { value: "6", label: "export targets including Tectonic LaTeX PDF", company: "PUBLICATION READY" },
+                { value: "2", label: "automated reflection passes per draft", company: "QUALITY GATED" },
               ].map((stat) => (
                 <div key={`${stat.company}-${i}`} className="flex items-baseline gap-4">
                   <span className="text-4xl lg:text-5xl font-display">{stat.value}</span>

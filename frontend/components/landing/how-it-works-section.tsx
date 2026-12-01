@@ -5,38 +5,38 @@ import { useEffect, useRef, useState } from "react";
 const steps = [
   {
     number: "I",
-    title: "Describe your system",
-    description: "Paste raw stakeholder notes, meeting transcripts, or a rough project brief. No structure required — the pipeline figures out scope, features, and stakeholders from plain text.",
-    code: `POST /api/analyze
+    title: "Capture the brief",
+    description: "Submit raw stakeholder notes, product docs, or a short problem statement and choose your target standard (IEEE 830, ISO 29148, Volere, or Agile PRD) and provider.",
+    code: `POST /api/v1/analyze
 Authorization: Bearer <access_token>
 Content-Type: application/json
 
 {
-  "text": "Warehouse staff scan incoming stock and flag low quantities.",
-  "draft": true
+  "format": "iso29148",
+  "text": "Warehouse staff scan incoming stock and flag low quantities."
 }`,
   },
   {
     number: "II",
     title: "Multi-agent generation",
-    description: "Product Owner, Architect, and Developer agents draft the spec section by section. A Reviewer and Critic agent score the draft and trigger surgical refinement if it falls short.",
-    code: `[ProductOwner] refining scope...
-[Architect]    retrieving RAG context...
-[Developer]    drafting SRS sections...
-[Reviewer]     +
-[Critic]       scoring draft: 91 / 100
-[Critic]       threshold met, finalizing`,
+    description: "Product Owner, Hybrid GraphRAG, Architect, and sectional Developer agents draft the specification in parallel, repair Mermaid diagrams, and iterate through the Critic reflection gate.",
+    code: `[ProductOwner]   refining scope & constraints...
+[HybridGraphRAG] retrieving vector + graph precedent...
+[Architect]      designing entities & components...
+[Developer]      drafting ISO 29148 sections (DAG)...
+[MermaidRepair]  verified 4 diagrams (Mermaid 12.4)
+[Critic]         rubric score 91 / 100, approved`,
   },
   {
     number: "III",
-    title: "Verify against real code",
-    description: "Pull the finalized spec down to your project with the sra CLI, check which requirements have real files backing them, and push the verification results back to the platform.",
+    title: "Collaborate, export & verify",
+    description: "Co-edit live with teammates via Yjs CRDT, inspect the interactive Knowledge Graph, export native Tectonic LaTeX PDFs, and verify code traceability with sra CLI.",
     code: `$ sra init
 $ sra sync
 $ sra check
 $ sra push
 
-# 14 / 16 requirements verified`,
+# 14 / 16 requirements verified against repo files`,
   },
 ];
 

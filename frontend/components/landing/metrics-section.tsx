@@ -45,28 +45,28 @@ function AnimatedCounter({ end, suffix = "", prefix = "" }: { end: number; suffi
 
 const metrics = [
   {
-    value: 5,
+    value: 4,
     suffix: "",
     prefix: "",
-    label: "AI agents in the pipeline",
+    label: "Supported SRS standards",
   },
   {
-    value: 5,
+    value: 6,
     suffix: "",
     prefix: "",
-    label: "LLM providers supported",
+    label: "Publication export formats",
   },
   {
-    value: 2,
+    value: 6,
     suffix: "",
     prefix: "",
-    label: "Max reflection passes per draft",
+    label: "Quality dimensions scored",
   },
   {
     value: 85,
     suffix: " / 100",
     prefix: "",
-    label: "Quality score threshold",
+    label: "Automated approval gate",
   },
 ];
 
