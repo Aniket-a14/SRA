@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { Prisma } from '../generated/prisma/index.js';
 import { hasMinimumRole } from '../contracts/collab.js';
 import { invalidateAnalysisList } from '../services/analysisJobState.js';
 
@@ -87,6 +88,33 @@ export const analysisAccessWhere = (userId) => ({
         { project: projectAccessWhere(userId) }
     ]
 });
+
+/**
+ * Canonical parameterized SQL visibility predicate for raw queries joining `Analysis a`
+ * (`KnowledgeChunk`, document reuse, global chunk search). Enforces explicit `projectId`
+ * filtering strictly (fail-closed) when supplied and mirrors `analysisAccessWhere`.
+ */
+export const analysisVisibilitySql = (userId, projectId = null) => Prisma.sql`
+    (
+        (${projectId}::text IS NULL OR a."projectId" = ${projectId}::text)
+        AND (
+            (a."projectId" IS NULL AND a."userId" = ${userId})
+            OR a."projectId" IN (
+                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                UNION
+                SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                UNION
+                SELECT tp.id FROM "Project" tp
+                INNER JOIN "teams" t ON tp."teamId" = t.id
+                WHERE t."ownerId" = ${userId}
+                UNION
+                SELECT tp.id FROM "Project" tp
+                INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
+                WHERE tm."userId" = ${userId}
+            )
+        )
+    )
+`;
 
 /**
  * Shared ownership-check for strictly single-owner user-scoped resources.

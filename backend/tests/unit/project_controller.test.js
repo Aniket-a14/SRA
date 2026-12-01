@@ -10,9 +10,20 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 const mockFindUnique = jest.fn();
 const mockUpdate = jest.fn();
 const mockDelete = jest.fn();
+const mockChunkUpdateMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockEdgeUpdateMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockAnalysisUpdateMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockAnalysisDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockTransaction = jest.fn(async (fn) => fn({
+    knowledgeChunk: { updateMany: mockChunkUpdateMany },
+    graphEdge: { updateMany: mockEdgeUpdateMany },
+    analysis: { updateMany: mockAnalysisUpdateMany, deleteMany: mockAnalysisDeleteMany },
+    project: { delete: mockDelete }
+}));
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
+        $transaction: mockTransaction,
         project: {
             findUnique: mockFindUnique,
             update: mockUpdate,
@@ -102,6 +113,32 @@ describe('projectController ownership boundary', () => {
 
             expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 404 }));
             expect(mockDelete).not.toHaveBeenCalled();
+        });
+
+        it('retires active KnowledgeChunk & GraphEdge rows and preserves author ownership when owner deletes project', async () => {
+            mockFindUnique.mockResolvedValue({ id: PROJECT_ID, userId: OWNER, teamId: null, members: [] });
+            const res = makeRes();
+
+            await deleteProject(makeReq(OWNER), res, next);
+
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(mockChunkUpdateMany).toHaveBeenCalledWith({
+                where: {
+                    isActive: true,
+                    OR: [{ projectId: PROJECT_ID }, { sourceAnalysis: { projectId: PROJECT_ID } }]
+                },
+                data: { isActive: false, supersededAt: expect.any(Date) }
+            });
+            expect(mockEdgeUpdateMany).toHaveBeenCalledWith({
+                where: { projectId: PROJECT_ID, isActive: true },
+                data: { isActive: false }
+            });
+            // Detaches finalized analyses without rewriting userId
+            expect(mockAnalysisUpdateMany).toHaveBeenCalledWith({
+                where: { projectId: PROJECT_ID, isFinalized: true },
+                data: { projectId: null }
+            });
+            expect(mockDelete).toHaveBeenCalledWith({ where: { id: PROJECT_ID } });
         });
     });
 });

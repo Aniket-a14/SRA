@@ -30,7 +30,8 @@ jest.unstable_mockModule('../../src/config/gemini.js', () => ({
     genAI: {}
 }));
 
-const { retrieveContext } = await import('../../src/services/knowledge/ragService.js');
+const { retrieveContext, formatRagContext } = await import('../../src/services/knowledge/ragService.js');
+const logger = (await import('../../src/config/logger.js')).default;
 
 describe('RAG Service retrieveContext', () => {
     const originalMockAi = process.env.MOCK_AI;
@@ -80,5 +81,44 @@ describe('RAG Service retrieveContext', () => {
 
         expect(result.some(r => r.content === 'high')).toBe(true);
         expect(result.every(r => r.similarity >= 0.25)).toBe(true);
+        expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({
+            msg: '[RAG Service] Retrieval telemetry',
+            userId: 'u1',
+            returnedCount: expect.any(Number)
+        }));
+    });
+
+    it('admits sparse-only lexical matches with similarity: null and survives embedding failure', async () => {
+        mockEmbedText.mockRejectedValueOnce(new Error('Embedding API timeout'));
+        mockQueryRaw.mockResolvedValueOnce([
+            { id: 'lex-1', hash: 'h-lex', sourceAnalysisId: 'a1', type: 'FEATURE', content: { name: 'IEEE-830 Auth' }, lexicalRank: 0.72, qualityScore: 0.8, tags: [], source_title: 'AuthSpec' }
+        ]);
+
+        const result = await retrieveContext('IEEE-830 Auth', { userId: 'u1' });
+
+        expect(result).toHaveLength(1);
+        expect(result[0].id).toBe('lex-1');
+        expect(result[0].similarity).toBeNull();
+        expect(result[0].lexicalRank).toBe(0.72);
+        expect(result[0].sourceAnalysisId).toBe('a1');
+    });
+
+    it('preserves relevance rank-1 ahead of lower-relevance high-quality distractor and emits [REF] citations in formatRagContext', async () => {
+        // Dense call then sparse call return overlapping items; c1 is rank 1 with quality 0.70, c2 is rank 3 with quality 0.99
+        mockQueryRaw
+            .mockResolvedValueOnce([
+                { id: 'c1-abcd1234', hash: 'h1', type: 'FEATURE', content: { name: 'Primary Payment Flow' }, similarity: 0.91, qualityScore: 0.70, tags: [], source_title: 'FinCore' },
+                { id: 'c2-spacer', hash: 'h2', type: 'FEATURE', content: { name: 'Ledger' }, similarity: 0.78, qualityScore: 0.65, tags: [], source_title: 'FinCore' },
+                { id: 'c3-99998888', hash: 'h3', type: 'FEATURE', content: { name: 'Legacy Notice' }, similarity: 0.60, qualityScore: 98, tags: [], source_title: 'OldApp' }
+            ])
+            .mockResolvedValueOnce([]);
+
+        const result = await retrieveContext('payment flow', { userId: 'u1', limit: 3 });
+        expect(result.map(r => r.id)).toEqual(['c1-abcd1234', 'c2-spacer', 'c3-99998888']);
+
+        const formatted = await formatRagContext(result);
+        expect(formatted.indexOf('Primary Payment Flow')).toBeLessThan(formatted.indexOf('Legacy Notice'));
+        expect(formatted).toContain('[REF c1-abcd1]');
+        expect(formatted).toContain('[REF c3-99998] (FEATURE (from OldApp)) [GOLD STANDARD]');
     });
 });

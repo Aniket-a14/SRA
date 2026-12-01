@@ -159,7 +159,8 @@ describe('Phase 3 Architecture Hardening', () => {
                 'Requirements text',
                 'p-1',
                 undefined,
-                expect.objectContaining({ provider: 'GEMINI', userId: 'user-1' })
+                expect.objectContaining({ provider: 'GEMINI', userId: 'user-1' }),
+                'a-1'
             );
         });
     });

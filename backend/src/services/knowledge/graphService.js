@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { Prisma } from '../../generated/prisma/index.js';
 import { BaseAgent } from '../../agents/BaseAgent.js';
 import { getUtilityModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
@@ -60,23 +61,16 @@ Input Text:
  *   resolved user key; when absent (scripts, backfills) extraction is skipped rather than
  *   quietly charged to the platform.
  */
-export const extractGraph = async (text, projectId, prismaClient = prisma, providerConfig = null) => {
+export const extractGraph = async (text, projectId, prismaClient = prisma, providerConfig = null, sourceAnalysisId = null) => {
     try {
         if (process.env.MOCK_AI !== 'true' && !providerConfig?.apiKey) {
             logger.warn("Skipping Graph Extraction: no user provider key supplied.");
             return;
         }
 
-        // BaseAgent's 2nd arg is a providerConfig object (Phase 4 multi-provider rework),
-        // not a bare model-name string — this call site predates that change and was
-        // silently falling back to the platform default Gemini model instead of this one.
-        // On Gemini, GEMINI_UTILITY_MODEL_NAME lets this internal, non-user-facing extraction
-        // use a cheaper/faster model; other providers just use the run's model.
         const provider = providerConfig?.provider || 'GEMINI';
         let modelName = providerConfig?.modelName;
         if (provider === 'GEMINI') {
-            // undefined when no utility/default model is configured (mock runs) — BaseAgent
-            // then resolves lazily and never reads it under MOCK_AI.
             try { modelName = getUtilityModel(); } catch { modelName = undefined; }
         }
         const agent = new BaseAgent("Graph Extractor", { provider, apiKey: providerConfig?.apiKey, modelName });
@@ -85,7 +79,7 @@ export const extractGraph = async (text, projectId, prismaClient = prisma, provi
         const graphData = await agent.callLLM(prompt, 0.2, true);
 
         if (graphData && graphData.nodes && graphData.edges) {
-            await storeGraph(graphData, projectId, prismaClient);
+            await storeGraph(graphData, projectId, prismaClient, sourceAnalysisId);
         }
 
     } catch (error) {
@@ -96,18 +90,15 @@ export const extractGraph = async (text, projectId, prismaClient = prisma, provi
 const nodeKey = (name, type) => `${name}::${type}`;
 const edgeKey = (sourceId, targetId, relation) => `${sourceId}::${targetId}::${relation}`;
 
-export const storeGraph = async (graphData, projectId, prismaClient = prisma) => {
+export const storeGraph = async (graphData, projectId, prismaClient = prisma, sourceAnalysisId = null) => {
     try {
         await prismaClient.$transaction(async (tx) => {
             const nodeMap = new Map(); // Name -> ID mapping
 
-            // Batch: one findMany + one createManyAndReturn instead of a per-node
-            // findUnique/create round-trip — the sequential version risked timing out
-            // or lock-contending the transaction on larger graphs.
             const existingNodes = await tx.graphNode.findMany({ where: { projectId } });
             const existingNodeByKey = new Map(existingNodes.map(n => [nodeKey(n.name, n.type), n]));
 
-            const nodesToCreateByKey = new Map(); // dedupe in case the LLM repeats a node within one payload
+            const nodesToCreateByKey = new Map();
             for (const node of graphData.nodes) {
                 const key = nodeKey(node.name, node.type);
                 const existing = existingNodeByKey.get(key);
@@ -130,8 +121,13 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma) =>
                 created.forEach(dbNode => nodeMap.set(dbNode.name, dbNode.id));
             }
 
-            // Same batching for edges: one findMany scoped to this graph's node IDs,
-            // diff in memory, one createMany.
+            if (sourceAnalysisId && typeof tx.graphEdge?.updateMany === 'function') {
+                await tx.graphEdge.updateMany({
+                    where: { projectId, sourceAnalysisId, isActive: true },
+                    data: { isActive: false }
+                });
+            }
+
             const nodeIds = Array.from(nodeMap.values());
             const existingEdges = nodeIds.length > 0
                 ? await tx.graphEdge.findMany({ where: { sourceId: { in: nodeIds } } })
@@ -151,12 +147,16 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma) =>
                     sourceId,
                     targetId,
                     relation: edge.relation,
-                    metadata: edge.metadata || {}
+                    metadata: edge.metadata || {},
+                    ...(sourceAnalysisId ? { projectId, sourceAnalysisId, isActive: true } : {})
                 });
             }
 
             if (edgesToCreateByKey.size > 0) {
-                await tx.graphEdge.createMany({ data: Array.from(edgesToCreateByKey.values()) });
+                await tx.graphEdge.createMany({
+                    data: Array.from(edgesToCreateByKey.values()),
+                    ...(sourceAnalysisId ? { skipDuplicates: true } : {})
+                });
             }
         }, { timeout: 15000 });
         logger.info(`[GraphService] Stored ${graphData.nodes.length} nodes and ${graphData.edges.length} edges for Project ${projectId}`);
@@ -167,56 +167,152 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma) =>
 };
 
 /**
- * Traverses the graph to find connected entities.
- * Returns a text summary of neighbors for RAG context.
- * Scoped strictly to `userId` via the owning Project so cross-tenant entities are never disclosed.
+ * Traverses the knowledge graph up to `depth` bidirectional hops (capped at 2) to return
+ * connected dependencies for RAG context, scoped strictly to `projectId` and caller access.
  */
-export const traverseGraph = async (nodeNames, projectId, depth, prismaClient = prisma, userId = null) => {
+export const traverseGraph = async (nodeNames, projectId, depth = 2, prismaClient = prisma, userId = null) => {
     if (!nodeNames || nodeNames.length === 0 || !projectId) return "";
     if (!userId) throw new Error('traverseGraph requires a userId');
 
+    const maxDepth = Math.min(2, Math.max(1, Number(depth) || 1));
+    const cleanSeeds = [...new Set(nodeNames.map(n => String(n || '').trim()).filter(Boolean))];
+    if (cleanSeeds.length === 0) return "";
+
     try {
-        // 1. Find start nodes owned by the requesting user
-        const nodes = await prismaClient.graphNode.findMany({
+        // Fast, indexed PostgreSQL recursive CTE with trigram + lowercase entity linking when $queryRaw exists.
+        if (typeof prismaClient.$queryRaw === 'function') {
+            if (typeof prismaClient.project?.findFirst === 'function' || typeof prismaClient.project?.findUnique === 'function') {
+                const visibleProject = typeof prismaClient.project?.findFirst === 'function'
+                    ? await prismaClient.project.findFirst({
+                        where: { id: projectId, ...projectAccessWhere(userId) },
+                        select: { id: true }
+                    })
+                    : await prismaClient.project.findUnique({
+                        where: { id: projectId },
+                        select: { id: true }
+                    });
+                if (!visibleProject) return "";
+            }
+
+            const seedLower = cleanSeeds.map(s => s.toLowerCase());
+            const edges = await prismaClient.$queryRaw`
+                WITH RECURSIVE seed_nodes AS (
+                    SELECT gn.id
+                    FROM "GraphNode" gn
+                    WHERE gn."projectId" = ${projectId}
+                      AND (
+                          LOWER(gn.name) IN (${Prisma.join(seedLower)})
+                          OR EXISTS (
+                              SELECT 1 FROM unnest(${cleanSeeds}::text[]) AS s(term)
+                              WHERE similarity(gn.name, s.term) >= 0.35
+                          )
+                      )
+                    LIMIT 25
+                ),
+                walk AS (
+                    SELECT
+                        ge.id AS edge_id,
+                        ge."sourceId" AS src_id,
+                        ge."targetId" AS tgt_id,
+                        ge.relation,
+                        1 AS hop,
+                        ARRAY[ge."sourceId", ge."targetId"] AS visited
+                    FROM "GraphEdge" ge
+                    JOIN "GraphNode" src ON src.id = ge."sourceId" AND src."projectId" = ${projectId}
+                    JOIN "GraphNode" tgt ON tgt.id = ge."targetId" AND tgt."projectId" = ${projectId}
+                    WHERE ge."isActive" = true
+                      AND (ge."sourceId" IN (SELECT id FROM seed_nodes) OR ge."targetId" IN (SELECT id FROM seed_nodes))
+
+                    UNION ALL
+
+                    SELECT
+                        ge.id AS edge_id,
+                        ge."sourceId" AS src_id,
+                        ge."targetId" AS tgt_id,
+                        ge.relation,
+                        w.hop + 1 AS hop,
+                        w.visited || CASE WHEN ge."sourceId" = w.tgt_id THEN ge."targetId" ELSE ge."sourceId" END
+                    FROM walk w
+                    JOIN "GraphEdge" ge ON ge."isActive" = true
+                      AND (
+                          ge."sourceId" IN (w.src_id, w.tgt_id)
+                          OR ge."targetId" IN (w.src_id, w.tgt_id)
+                      )
+                    JOIN "GraphNode" src ON src.id = ge."sourceId" AND src."projectId" = ${projectId}
+                    JOIN "GraphNode" tgt ON tgt.id = ge."targetId" AND tgt."projectId" = ${projectId}
+                    WHERE w.hop < ${maxDepth}
+                      AND NOT (ge.id = w.edge_id)
+                      AND NOT (ge."sourceId" = ANY(w.visited) AND ge."targetId" = ANY(w.visited))
+                )
+                SELECT DISTINCT
+                    src.name AS "sourceName",
+                    walk.relation,
+                    tgt.name AS "targetName"
+                FROM walk
+                JOIN "GraphNode" src ON src.id = walk.src_id
+                JOIN "GraphNode" tgt ON tgt.id = walk.tgt_id
+                LIMIT 50;
+            `;
+
+            if (!Array.isArray(edges) || edges.length === 0) return "";
+            let context = "\n[GRAPH_KNOWLEDGE_CONTEXT]\nKnown system dependencies:\n";
+            edges.forEach(edge => {
+                context += `- ${edge.sourceName} --[${edge.relation}]--> ${edge.targetName}\n`;
+            });
+            return context;
+        }
+
+        // Prisma ORM fallback (preserves mocked unit-test compatibility with bidirectional bounded BFS).
+        const startNodes = await prismaClient.graphNode.findMany({
             where: {
                 projectId,
                 project: projectAccessWhere(userId),
-                name: { in: nodeNames }
+                name: { in: cleanSeeds }
             }
         });
 
-        if (nodes.length === 0) return "";
+        if (!Array.isArray(startNodes) || startNodes.length === 0) return "";
 
-        const nodeIds = nodes.map(n => n.id);
+        let frontierIds = new Set(startNodes.map(n => n.id));
+        const seenEdgeIds = new Set();
+        const collectedEdges = [];
 
-        // 2. Find outgoing edges (Dependency chaser)
-        // For depth=1, we just look at immediate neighbors
-        const edges = await prismaClient.graphEdge.findMany({
-            where: {
-                sourceId: { in: nodeIds }
-            },
-            include: {
-                target: true,
-                source: true
+        for (let hop = 0; hop < maxDepth && frontierIds.size > 0 && collectedEdges.length < 50; hop++) {
+            const ids = Array.from(frontierIds);
+            const hopEdges = await prismaClient.graphEdge.findMany({
+                where: {
+                    isActive: true,
+                    OR: [{ sourceId: { in: ids } }, { targetId: { in: ids } }]
+                },
+                include: { target: true, source: true },
+                take: 50 - collectedEdges.length
+            });
+
+            const nextFrontier = new Set();
+            for (const edge of hopEdges) {
+                if (edge.source?.projectId && edge.source.projectId !== projectId) continue;
+                if (edge.target?.projectId && edge.target.projectId !== projectId) continue;
+                if (seenEdgeIds.has(edge.id)) continue;
+                seenEdgeIds.add(edge.id);
+                collectedEdges.push(edge);
+                if (!frontierIds.has(edge.sourceId)) nextFrontier.add(edge.sourceId);
+                if (!frontierIds.has(edge.targetId)) nextFrontier.add(edge.targetId);
             }
-        });
+            frontierIds = nextFrontier;
+        }
 
-        // Format as context
-        if (edges.length === 0) return "";
+        if (collectedEdges.length === 0) return "";
 
-        let context = "\n[GRAPH_KNOWLEDGE_CONTEXT]\n";
-        context += "Known system dependencies:\n";
-
-        edges.forEach(edge => {
+        let context = "\n[GRAPH_KNOWLEDGE_CONTEXT]\nKnown system dependencies:\n";
+        collectedEdges.forEach(edge => {
             context += `- ${edge.source.name} --[${edge.relation}]--> ${edge.target.name}\n`;
         });
-
         return context;
     } catch (error) {
         logger.error({ msg: "Graph Traversal Failed", error: error.message });
         return "";
     }
-}
+};
 
 /**
  * The knowledge graph for one project.

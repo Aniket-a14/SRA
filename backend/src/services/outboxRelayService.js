@@ -17,6 +17,9 @@ const endpointPathForEvent = (eventType) => {
     if (eventType === OUTBOX_EVENT_TYPES.GRAPH_EXTRACT) {
         return '/api/v1/worker/extract-graph';
     }
+    if (eventType === OUTBOX_EVENT_TYPES.KNOWLEDGE_BACKFILL) {
+        return '/api/v1/worker/backfill-knowledge';
+    }
     return '/api/v1/worker/process';
 };
 
@@ -131,6 +134,10 @@ export async function deliverClaimedOutboxEvent(event, qstashPublisher) {
         ...(event.tracestate ? { tracestate: event.tracestate } : {})
     };
 
+    const isBackgroundTask =
+        event.eventType === OUTBOX_EVENT_TYPES.GRAPH_EXTRACT ||
+        event.eventType === OUTBOX_EVENT_TYPES.KNOWLEDGE_BACKFILL;
+
     try {
         const result = await withSpan('outbox.publish', {
             parentTraceparent: event.traceparent || undefined,
@@ -141,10 +148,10 @@ export async function deliverClaimedOutboxEvent(event, qstashPublisher) {
             }
         }, () => qstashPublisher({
             url: `${baseUrl}${destPath}`,
-            failureCallback: event.eventType === OUTBOX_EVENT_TYPES.GRAPH_EXTRACT ? undefined : `${baseUrl}/api/v1/worker/dlq`,
+            failureCallback: isBackgroundTask ? undefined : `${baseUrl}/api/v1/worker/dlq`,
             body: event.payload,
             headers,
-            retries: event.eventType === OUTBOX_EVENT_TYPES.GRAPH_EXTRACT ? 2 : 3
+            retries: isBackgroundTask ? 2 : 3
         }));
 
         await prisma.outboxEvent.update({

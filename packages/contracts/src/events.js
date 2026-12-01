@@ -3,7 +3,8 @@ export const EVENT_SCHEMA_VERSION = 1;
 export const OUTBOX_EVENT_TYPES = Object.freeze({
     ANALYSIS_REQUESTED: 'analysis.requested',
     ANALYSIS_CONTINUATION: 'analysis.continuation',
-    GRAPH_EXTRACT: 'graph.extract'
+    GRAPH_EXTRACT: 'graph.extract',
+    KNOWLEDGE_BACKFILL: 'knowledge.backfill'
 });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

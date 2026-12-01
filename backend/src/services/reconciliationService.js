@@ -113,6 +113,12 @@ export const runReconciliation = async () => {
     const auditPruned = await pruneAuditLog();
     const semanticCachePruned = await pruneSemanticCache();
     await pruneCollabSyncReceipts().catch(() => 0);
+    let backfilledChunks = 0;
+    if (process.env.MOCK_AI !== 'true' && (prisma.knowledgeChunk || prisma.$queryRaw)) {
+        const { backfillMissingChunkVectors } = await import('./knowledge/embeddingService.js');
+        const backfillRes = await backfillMissingChunkVectors({ limit: 20 }).catch(() => ({ updated: 0 }));
+        backfilledChunks = backfillRes?.updated || 0;
+    }
     const [failedCount, prunedCount] = await Promise.all([
         reconcileStaleInProgress(),
         pruneOrphanedDrafts()
@@ -125,6 +131,7 @@ export const runReconciliation = async () => {
         semanticCachePruned,
         deletionsDue,
         accountsPurged,
+        ...(backfilledChunks > 0 ? { backfilledChunks } : {}),
         ...(outbox ? { outbox } : {})
     };
 };

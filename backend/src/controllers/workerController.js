@@ -173,11 +173,47 @@ export const extractGraphJob = async (req, res, next) => {
         await withSpan('worker.extract_graph', {
             links: req.body?.traceparent ? [req.body.traceparent] : [],
             attributes: { 'sra.analysis.id': analysisId, 'sra.project.id': projectId }
-        }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig)));
+        }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig, analysisId)));
         log.info({ msg: 'Graph extraction worker complete', analysisId, projectId, traceId });
         return res.status(200).json({ success: true, analysisId, projectId });
     } catch (error) {
         log.error({ msg: 'Graph extraction worker failed', error: error.message });
+        next(error);
+    }
+};
+
+export const backfillKnowledgeJob = async (req, res, next) => {
+    try {
+        const { analysisId = null, userId, traceId } = req.body || {};
+        if (analysisId) {
+            if (!userId) {
+                return res.status(400).json({ error: 'Missing required fields for knowledge backfill' });
+            }
+            const analysis = await prisma.analysis.findFirst({
+                where: { id: analysisId },
+                select: { userId: true }
+            });
+            if (!analysis) {
+                return res.status(404).json({ error: 'Analysis record not found' });
+            }
+            if (analysis.userId !== userId) {
+                const access = await resolveAnalysisAccess(analysisId, userId).catch(() => null);
+                if (!access || !hasMinimumRole(access.role, 'EDITOR')) {
+                    return res.status(404).json({ error: 'Analysis record not found' });
+                }
+            }
+        }
+
+        const { backfillMissingChunkVectors } = await import('../services/knowledge/embeddingService.js');
+        const summary = await withSpan('worker.backfill_knowledge', {
+            links: req.body?.traceparent ? [req.body.traceparent] : [],
+            attributes: { ...(analysisId ? { 'sra.analysis.id': analysisId } : {}) }
+        }, () => withWorkerBudget(null, () => backfillMissingChunkVectors({ analysisId, limit: 50 })));
+
+        log.info({ msg: 'Knowledge backfill worker complete', analysisId, ...summary, traceId });
+        return res.status(200).json({ success: true, analysisId, ...summary });
+    } catch (error) {
+        log.error({ msg: 'Knowledge backfill worker failed', error: error.message });
         next(error);
     }
 };

@@ -93,7 +93,8 @@ jest.unstable_mockModule('../../src/services/knowledge/evalService.js', () => ({
 }));
 
 jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => ({
-    extractGraph: jest.fn().mockResolvedValue(undefined)
+    extractGraph: jest.fn().mockResolvedValue(undefined),
+    traverseGraph: jest.fn().mockResolvedValue('')
 }));
 
 const mockRecordQualityMetric = jest.fn().mockResolvedValue(null);

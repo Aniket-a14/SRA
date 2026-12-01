@@ -24,6 +24,7 @@ jest.unstable_mockModule('../../src/controllers/workerController.js', () => ({
     processJob,
     reconcileJobs: jest.fn((req, res) => res.status(200).json({ ok: true })),
     extractGraphJob: jest.fn((req, res) => res.status(200).json({ ok: true })),
+    backfillKnowledgeJob: jest.fn((req, res) => res.status(200).json({ ok: true })),
     handleDeadLetterJob: jest.fn((req, res) => res.status(200).json({ ok: true }))
 }));
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: {} }));

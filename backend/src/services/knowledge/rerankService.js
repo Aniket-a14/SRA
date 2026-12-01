@@ -5,7 +5,9 @@
  */
 
 const RRF_K = 60;
-const MAX_QUALITY_BOOST = 0.1;
+// Calibrated strictly below the top RRF rank-1 -> rank-2 step (1/61 - 1/62 = ~0.000264)
+// so quality acts as a gentle prior / tie-breaker rather than overriding relevance rank.
+const MAX_QUALITY_BOOST = 0.0002;
 
 /**
  * Normalize qualityScore into [0, 1], accepting both 0..1 floats and 0..100 percentages.
@@ -88,4 +90,83 @@ export function reciprocalRankFusion(denseList = [], sparseList = [], weights = 
         if (simDiff !== 0) return simDiff;
         return String(a.id).localeCompare(String(b.id));
     });
+}
+
+/**
+ * Optional two-stage listwise reranker over top hybrid RRF candidates.
+ * Strictly feature-flagged (`ENABLE_LLM_RERANKER=true`) and falls back deterministically
+ * to the calibrated RRF ordering whenever disabled, mocked, timed out, or unconfigured.
+ */
+export async function rerankWithModelOrFallback(queryText, candidates = [], options = {}) {
+    const {
+        limit = 5,
+        timeoutMs = 2500,
+        enabled = process.env.ENABLE_LLM_RERANKER === 'true'
+    } = options;
+
+    if (!Array.isArray(candidates) || candidates.length === 0) return [];
+    const safeLimit = Math.max(1, Number(limit) || 5);
+    if (!enabled || process.env.MOCK_AI === 'true' || candidates.length <= 2) {
+        return candidates.slice(0, safeLimit);
+    }
+
+    try {
+        const [{ BaseAgent }, { getUtilityModel }] = await Promise.all([
+            import('../../agents/BaseAgent.js'),
+            import('../../config/models.js')
+        ]);
+        const apiKey = process.env.GEMINI_API_KEY?.trim();
+        if (!apiKey) return candidates.slice(0, safeLimit);
+
+        const pool = candidates.slice(0, 15);
+        const prompt = [
+            'Rank these candidate SRS knowledge snippets by relevance to the query.',
+            'Return strictly JSON: {"orderedIds":["id1","id2",...]} containing only IDs from the list.',
+            `Query: ${String(queryText || '').slice(0, 400)}`,
+            'Candidates:',
+            ...pool.map((c) => {
+                const snippet = (typeof c.chunkText === 'string' && c.chunkText.trim())
+                    ? c.chunkText.slice(0, 260)
+                    : JSON.stringify(c.content ?? '').slice(0, 260);
+                return `- [${c.id}] (${c.type}) ${snippet}`;
+            })
+        ].join('\n');
+
+        const agent = new BaseAgent('RAG Reranker', {
+            provider: 'GEMINI',
+            apiKey,
+            modelName: getUtilityModel()
+        });
+
+        const rerankResult = await Promise.race([
+            agent.callLLM(prompt, 0.0, true),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Reranker timeout')), timeoutMs))
+        ]);
+
+        const orderedIds = Array.isArray(rerankResult?.orderedIds) ? rerankResult.orderedIds : [];
+        if (orderedIds.length === 0) return candidates.slice(0, safeLimit);
+
+        const byId = new Map(pool.map(c => [String(c.id), c]));
+        const seen = new Set();
+        const reordered = [];
+
+        for (const id of orderedIds) {
+            const key = String(id);
+            const item = byId.get(key);
+            if (item && !seen.has(key)) {
+                seen.add(key);
+                reordered.push(item);
+            }
+        }
+        for (const item of candidates) {
+            const key = String(item.id);
+            if (!seen.has(key)) {
+                seen.add(key);
+                reordered.push(item);
+            }
+        }
+        return reordered.slice(0, safeLimit);
+    } catch {
+        return candidates.slice(0, safeLimit);
+    }
 }

@@ -121,7 +121,7 @@ export const isApprovedStatus = (status) => {
  * @returns {Promise<{ srsDraft: object, loopCount: number, finalIndustryAudit: object|null }>}
  */
 export async function runReflectionLoop({
-    text, poOutput, archOutput, projectName,
+    text, poOutput, archOutput, projectName, projectId = null,
     sections, agents, sleep, emitProgress, reflectionCooldownMs, userId,
     promptVersion = null,
     resumeFrom = null, onPassComplete = null, resumeStep = {}, beforeStep, onStepComplete
@@ -271,9 +271,13 @@ export async function runReflectionLoop({
         // already paid for this exact refinement once.
         const cacheScope = {
             userId,
+            projectId,
             sectionName: targetSectionName,
             targetDraft,
             feedback: reflectionFeedback,
+            rawInput: text,
+            requirements: poOutput,
+            architecture: archOutput,
             modelProvider: devAgent?.provider || null,
             modelName: devAgent?.modelName || null,
             promptVersion

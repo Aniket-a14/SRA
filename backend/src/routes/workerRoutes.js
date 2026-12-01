@@ -1,5 +1,5 @@
 import express from 'express';
-import { processJob, reconcileJobs, handleDeadLetterJob, extractGraphJob } from '../controllers/workerController.js';
+import { processJob, reconcileJobs, handleDeadLetterJob, extractGraphJob, backfillKnowledgeJob } from '../controllers/workerController.js';
 import { Receiver } from "@upstash/qstash";
 import { log } from '../middleware/logger.js';
 import { aiLimiter, apiLimiter } from '../middleware/rateLimiters.js';
@@ -61,6 +61,7 @@ const verifyQStash = async (req, res, next) => {
 
 router.post('/process', verifyQStash, aiLimiter, processJob);
 router.post('/extract-graph', verifyQStash, aiLimiter, extractGraphJob);
+router.post('/backfill-knowledge', verifyQStash, apiLimiter, backfillKnowledgeJob);
 router.post('/reconcile', verifyQStash, apiLimiter, reconcileJobs);
 router.post('/dlq', verifyQStash, apiLimiter, handleDeadLetterJob);
 

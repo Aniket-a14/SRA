@@ -637,7 +637,7 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
                 });
                 if (!row?.inputText) return;
                 const resolvedConfig = providerConfig || await resolveProviderForUser(userId, row.metadata?.promptSettings);
-                await withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, resolvedConfig));
+                await withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, resolvedConfig, analysisId));
             } catch (err) {
                 log.error({ msg: 'Local graph extraction failed', analysisId, projectId, error: err.message });
             }
@@ -676,6 +676,63 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
     }), 10000));
     await markOutboxEventPublishedByDispatch(graphDispatchId);
     log.info({ msg: 'Graph extraction job sent to QStash', jobId: result.messageId, analysisId, projectId, traceId });
+    return { queued: true, messageId: result.messageId };
+};
+
+/**
+ * Dispatch durable async vector backfill for active KnowledgeChunk rows created without embeddings
+ * during transient provider errors on finalization.
+ */
+export const enqueueKnowledgeBackfill = async ({ analysisId, projectId = null, userId, traceId = null }) => {
+    if (!analysisId || !userId) return { queued: false };
+    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+    if (!useMockQueue && !BACKEND_URL) {
+        throw new Error('BACKEND_URL is not defined');
+    }
+
+    if (useMockQueue) {
+        trackLocalJob((async () => {
+            try {
+                const { backfillMissingChunkVectors } = await import('./knowledge/embeddingService.js');
+                await withWorkerBudget(null, () => backfillMissingChunkVectors({ analysisId, limit: 50 }));
+            } catch (err) {
+                log.error({ msg: 'Local knowledge backfill failed', analysisId, projectId, error: err.message });
+            }
+        })());
+        return { queued: true, inProcess: true };
+    }
+
+    const traceCtx = getActiveTraceContext();
+    const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
+    const backfillDispatchId = crypto.randomUUID();
+    const backfillEnvelope = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.KNOWLEDGE_BACKFILL, {
+        analysisId,
+        ...(projectId ? { projectId } : {}),
+        userId,
+        dispatchId: backfillDispatchId,
+        ...(traceId && { traceId }),
+        ...(activeTraceparent && { traceparent: activeTraceparent })
+    });
+
+    if (prisma.outboxEvent?.create) {
+        await recordOutboxEvent(prisma, {
+            eventType: OUTBOX_EVENT_TYPES.KNOWLEDGE_BACKFILL,
+            aggregateId: analysisId,
+            dispatchId: backfillDispatchId,
+            payload: backfillEnvelope,
+            traceContext: traceCtx
+        });
+    }
+
+    const baseUrl = BACKEND_URL.replace(/\/$/, "");
+    const result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
+        url: `${baseUrl}/api/worker/backfill-knowledge`,
+        headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': backfillDispatchId }),
+        body: backfillEnvelope,
+        retries: 2
+    }), 10000));
+    await markOutboxEventPublishedByDispatch(backfillDispatchId);
+    log.info({ msg: 'Knowledge vector backfill job sent to QStash', jobId: result.messageId, analysisId, projectId, traceId });
     return { queued: true, messageId: result.messageId };
 };
 

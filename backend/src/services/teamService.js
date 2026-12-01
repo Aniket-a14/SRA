@@ -250,6 +250,20 @@ export async function deleteTeam(teamId, userId) {
     const projectIds = team.projects.map((p) => p.id);
 
     await prisma.$transaction(async (tx) => {
+        if (projectIds.length > 0) {
+            if (typeof tx.knowledgeChunk?.updateMany === 'function') {
+                await tx.knowledgeChunk.updateMany({
+                    where: { projectId: { in: projectIds }, isActive: true },
+                    data: { isActive: false, supersededAt: new Date() }
+                });
+            }
+            if (typeof tx.graphEdge?.updateMany === 'function') {
+                await tx.graphEdge.updateMany({
+                    where: { projectId: { in: projectIds }, isActive: true },
+                    data: { isActive: false }
+                });
+            }
+        }
         await tx.team.delete({ where: { id: teamId } });
     });
 

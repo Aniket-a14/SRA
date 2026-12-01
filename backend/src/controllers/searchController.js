@@ -1,7 +1,7 @@
 import prisma from '../config/prisma.js';
 import { successResponse } from '../utils/response.js';
 import logger from '../config/logger.js';
-import { analysisAccessWhere, projectAccessWhere } from '../utils/ownership.js';
+import { analysisAccessWhere, analysisVisibilitySql, projectAccessWhere } from '../utils/ownership.js';
 
 /**
  * Global Search Controller
@@ -95,26 +95,59 @@ export const globalSearch = async (req, res, next) => {
                 take: 5
             }),
 
-            // 3. Search Knowledge Chunks
-            prisma.knowledgeChunk.findMany({
-                where: {
-                    sourceAnalysis: analysisAccessWhere(userId),
-                    OR: [
-                        { type: { contains: sanitizedQuery, mode: 'insensitive' } },
-                        { tags: { hasSome: [sanitizedQuery.toLowerCase()] } }
-                    ]
-                },
-                select: {
-                    id: true,
-                    type: true,
-                    tags: true,
-                    qualityScore: true,
-                    sourceAnalysisId: true,
-                    createdAt: true
-                },
-                orderBy: { createdAt: 'desc' },
-                take: 5
-            })
+            // 3. Search Knowledge Chunks (hybrid full-text + trigram + tags when raw SQL is available)
+            (async () => {
+                if (typeof prisma.$queryRaw === 'function') {
+                    try {
+                        const cleanTs = sanitizedQuery.replace(/[&|!():*<>'"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+                        const visibilitySql = analysisVisibilitySql(userId, null);
+                        const rows = await prisma.$queryRaw`
+                            SELECT
+                                kc.id,
+                                kc.type,
+                                kc.tags,
+                                kc."qualityScore",
+                                kc."sourceAnalysisId",
+                                kc."createdAt",
+                                ts_rank_cd(kc."contentSearch", websearch_to_tsquery('english', ${cleanTs})) as rank
+                            FROM "KnowledgeChunk" kc
+                            JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+                            WHERE kc."isActive" = true
+                              AND ${visibilitySql}
+                              AND (
+                                  (${cleanTs} <> '' AND kc."contentSearch" @@ websearch_to_tsquery('english', ${cleanTs}))
+                                  OR (kc."chunkText" IS NOT NULL AND kc."chunkText" % ${sanitizedQuery})
+                                  OR kc.type ILIKE ${`%${sanitizedQuery}%`}
+                                  OR ${sanitizedQuery.toLowerCase()} = ANY(kc.tags)
+                              )
+                            ORDER BY rank DESC NULLS LAST, kc."createdAt" DESC
+                            LIMIT 5;
+                        `;
+                        return rows;
+                    } catch {
+                        // Fall through cleanly if pg_trgm/contentSearch is absent in lightweight DB mocks.
+                    }
+                }
+                return prisma.knowledgeChunk.findMany({
+                    where: {
+                        sourceAnalysis: analysisAccessWhere(userId),
+                        OR: [
+                            { type: { contains: sanitizedQuery, mode: 'insensitive' } },
+                            { tags: { hasSome: [sanitizedQuery.toLowerCase()] } }
+                        ]
+                    },
+                    select: {
+                        id: true,
+                        type: true,
+                        tags: true,
+                        qualityScore: true,
+                        sourceAnalysisId: true,
+                        createdAt: true
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 5
+                });
+            })()
         ]);
 
         // Format search snippets

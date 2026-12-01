@@ -4,7 +4,7 @@ import logger from '../config/logger.js';
 import { lintRequirements, checkAlignment, recordQualityMetric } from './qualityService.js';
 import { toLayer3Status } from '../utils/layer3Status.js';
 import { getLatestVersion } from '../utils/promptRegistry.js';
-import { extractGraph } from './knowledge/graphService.js';
+import { extractGraph, traverseGraph } from './knowledge/graphService.js';
 import { validateAndAutoRepairDiagrams } from './pipeline/diagramRepair.js';
 import { runReflectionLoop } from './pipeline/reflectionStage.js';
 import { generateSrsSections } from './pipeline/developerStage.js';
@@ -306,31 +306,72 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
         // 2.5 Pillar 2: Multi-Query RAG (Intelligent Recycling)
         const featureList = (poOutput?.systemFeatures || poOutput?.features || []);
+        const hasVisibleSources = async (sourceIds) => {
+            if (!Array.isArray(sourceIds) || sourceIds.length === 0) return true;
+            if (typeof prisma.analysis?.count !== 'function') return true;
+            const visibleCount = await prisma.analysis.count({
+                where: { id: { in: sourceIds }, ...analysisAccessWhere(userId) }
+            }).catch(() => sourceIds.length);
+            return visibleCount === sourceIds.length;
+        };
+
         let ragContext = checkpoint.ragContext;
+        if (ragContext != null && !(await hasVisibleSources(checkpoint.ragSourceAnalysisIds))) {
+            logger.warn("[Resume] Invalidating checkpointed RAG context due to source access change");
+            ragContext = null;
+        }
+        let ragSourceAnalysisIds = checkpoint.ragSourceAnalysisIds || [];
         if (ragContext == null) {
             logger.info("--> Pillar 2: Active Requirement Recycling (Multi-Query RAG)");
             emitProgress('rag_retrieval', 'Searching prior requirements for reusable context...');
             let allRecyclableChunks = [];
 
-            // Surgical RAG: Search for EACH identified feature
+            // Surgical RAG: Search for EACH identified feature (defer graph traversal to one consolidated step)
             if (featureList.length > 0) {
-                // Process features in parallel for better performance
                 const featureRetrievalPromises = featureList.slice(0, 8).map(async (feature) => {
                     const query = feature.name || (typeof feature === 'string' ? feature : "");
                     if (!query) return [];
-                    return await retrieveContext(query, { userId, projectId, limit: 2 });
+                    return await retrieveContext(query, { userId, projectId, limit: 2, includeGraph: false });
                 });
                 const featureResults = await Promise.all(featureRetrievalPromises);
                 allRecyclableChunks = featureResults.flat();
             } else {
                 // Fallback to general context
-                allRecyclableChunks = await retrieveContext(text.substring(0, 200), { userId, projectId, limit: 5 });
+                allRecyclableChunks = await retrieveContext(text.substring(0, 200), { userId, projectId, limit: 5, includeGraph: true });
             }
 
-            // De-duplicate by content hash or ID
-            const uniqueChunks = Array.from(new Map(allRecyclableChunks.map(c => [c.id || JSON.stringify(c.content), c])).values());
+            // De-duplicate by stable chunk ID or hash before falling back to content serialization
+            const uniqueChunks = Array.from(
+                new Map(allRecyclableChunks.map(c => [c.id || c.hash || JSON.stringify(c.content), c])).values()
+            );
+
+            // Consolidated GraphRAG lookup once per Pillar 2 step (instead of repeating per feature query)
+            if (projectId && featureList.length > 0) {
+                const seedEntities = [...new Set(
+                    featureList
+                        .slice(0, 8)
+                        .map(f => (typeof f === 'string' ? f : f?.name))
+                        .filter(name => typeof name === 'string' && name.trim().length > 0)
+                )];
+                if (seedEntities.length > 0) {
+                    const graphContext = await traverseGraph(seedEntities, projectId, 2, prisma, userId).catch(() => '');
+                    if (graphContext) {
+                        uniqueChunks.unshift({
+                            id: `graph:${projectId}`,
+                            type: 'GRAPH_RELATIONSHIPS',
+                            content: graphContext,
+                            similarity: 1.0,
+                            finalScore: Number.MAX_SAFE_INTEGER,
+                            qualityScore: 1.0,
+                            sourceTitle: 'Project Knowledge Graph'
+                        });
+                    }
+                }
+            }
+
+            ragSourceAnalysisIds = [...new Set(uniqueChunks.map(c => c.sourceAnalysisId).filter(Boolean))];
             ragContext = await formatRagContext(uniqueChunks);
-            await checkpointAndYield({ ragContext }, 'rag_retrieval');
+            await checkpointAndYield({ ragContext, ragSourceAnalysisIds }, 'rag_retrieval');
         } else {
             logger.info("[Resume] Reusing checkpointed RAG context");
         }
@@ -339,9 +380,15 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // Detailed formats (IEEE/ISO/Volere) run the architecture pass; light formats (Agile PRD)
         // skip it to stay lightweight, leaving archOutput null. Reused on resume once checkpointed.
         let archOutput = checkpoint.archOutput ?? null;
+        let archRagContexts = checkpoint.archRagContexts;
+        if (archRagContexts && !(await hasVisibleSources(checkpoint.archRagSourceAnalysisIds))) {
+            logger.warn("[Resume] Invalidating checkpointed Architect RAG context due to source access change");
+            archRagContexts = null;
+        }
+        let archRagSourceAnalysisIds = checkpoint.archRagSourceAnalysisIds || [];
         if (spec.tier === 'detailed' && !checkpoint.archDone) {
             emitProgress('architect', 'Designing system architecture...');
-            let ragContexts = checkpoint.archRagContexts;
+            let ragContexts = archRagContexts;
             if (!ragContexts) {
                 beforeModelSection('architect_retrieval');
                 try {
@@ -351,6 +398,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         .filter(query => typeof query === 'string' && query.trim())
                         .slice(0, 3)
                         .map(query => retrieveContext(query, { userId, projectId, limit: 5 })));
+                    const archChunks = fetched.flat();
+                    archRagSourceAnalysisIds = [...new Set(archChunks.map(c => c.sourceAnalysisId).filter(Boolean))];
                     ragContexts = {
                         components: await formatRagContext(fetched[0] || []),
                         entities: await formatRagContext(fetched[1] || []),
@@ -360,8 +409,10 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     if (error.invocationDeadline) throw error;
                     logger.warn({ msg: 'Architecture retrieval fell back to general context', error: error.message });
                     ragContexts = { components: ragContext, entities: ragContext, principles: ragContext };
+                    archRagSourceAnalysisIds = ragSourceAnalysisIds;
                 }
-                await checkpointAndYield({ archRagContexts: ragContexts }, 'architect_retrieval');
+                archRagContexts = ragContexts;
+                await checkpointAndYield({ archRagContexts: ragContexts, archRagSourceAnalysisIds }, 'architect_retrieval');
             }
             archOutput = await archAgent.designSystem(poOutput, {
                 projectName, projectId, version: promptVersion, ragContexts,
@@ -370,7 +421,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 onCheckpoint: (state, stage) => checkpointAndYield({ archSections: state }, stage)
             });
             await checkpointAndYield({
-                archOutput, archDone: true, archSections: undefined, archRagContexts: undefined
+                archOutput, archDone: true, archSections: undefined
             }, 'architect');
         }
 
@@ -420,7 +471,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
             // 4. Pillar 1: Reflection Loop (Max 2 refinement passes)
             const reflection = await runReflectionLoop({
-                text, poOutput, archOutput, projectName, userId,
+                text, poOutput, archOutput, projectName, projectId, userId,
                 promptVersion: resolvePromptVersion(promptVersion),
                 sections: { ...legacySections, srsDraft },
                 agents: { devAgent, qaAgent, criticAgent },
@@ -518,9 +569,15 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             );
         }
         emitProgress('final_evaluation', 'Running final RAG faithfulness evaluation...');
-        const contextString = archOutput == null
-            ? null
-            : (typeof archOutput === 'string' ? archOutput : JSON.stringify(archOutput));
+        const retrievedContextParts = [
+            ragContext,
+            archRagContexts?.components,
+            archRagContexts?.entities,
+            archRagContexts?.principles
+        ].filter(part => typeof part === 'string' && part.trim().length > 0);
+        const contextString = retrievedContextParts.length > 0
+            ? [...new Set(retrievedContextParts)].join('\n\n')
+            : null;
         const evalSnapshot = createReviewSnapshot(poOutput, finalSRS);
         const ragEval = checkpoint.ragEvaluation ?? await new EvalService(providerConfig)
             .evaluateRAG(text, contextString, evalSnapshot, { required: Boolean(budget) });

@@ -232,15 +232,34 @@ export const updateProject = async (req, res, next) => {
 export const deleteProject = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const { project } = await assertProjectCapability(id, req.user.userId, 'canDeleteProject');
+        await assertProjectCapability(id, req.user.userId, 'canDeleteProject');
 
         await invalidateProjectMembersCaches(id, req.user.userId);
 
         if (typeof prisma.$transaction === 'function') {
             await prisma.$transaction(async (tx) => {
+                // Retire project-scoped RAG chunks & graph edges so teammates' or creator's
+                // historical project context cannot bleed across deleted workspaces.
+                if (typeof tx.knowledgeChunk?.updateMany === 'function') {
+                    await tx.knowledgeChunk.updateMany({
+                        where: {
+                            isActive: true,
+                            OR: [{ projectId: id }, { sourceAnalysis: { projectId: id } }]
+                        },
+                        data: { isActive: false, supersededAt: new Date() }
+                    });
+                }
+                if (typeof tx.graphEdge?.updateMany === 'function') {
+                    await tx.graphEdge.updateMany({
+                        where: { projectId: id, isActive: true },
+                        data: { isActive: false }
+                    });
+                }
+                // Detach finalized analyses while keeping each author's original userId intact
+                // (never silently transferring teammate-authored docs to project.userId).
                 await tx.analysis.updateMany({
-                    where: { projectId: id, isFinalized: true, userId: { not: project.userId } },
-                    data: { userId: project.userId, projectId: null }
+                    where: { projectId: id, isFinalized: true },
+                    data: { projectId: null }
                 });
                 await tx.analysis.deleteMany({
                     where: { projectId: id, isFinalized: false }

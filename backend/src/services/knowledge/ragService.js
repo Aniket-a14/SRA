@@ -1,23 +1,65 @@
 import { Prisma } from '../../generated/prisma/index.js';
 import prisma from '../../config/prisma.js';
 import { embedText } from './embeddingService.js';
-import { reciprocalRankFusion } from './rerankService.js';
+import { normalizeQualityScore, reciprocalRankFusion, rerankWithModelOrFallback } from './rerankService.js';
+import { getEmbeddingModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
 import { traverseGraph } from './graphService.js';
-import { resolveProjectAccess } from '../../utils/ownership.js';
+import { analysisVisibilitySql, resolveProjectAccess } from '../../utils/ownership.js';
 
 // Global token limit for context injection (Layer 5 policy)
 // Increased to 32k tokens to leverage Gemini 2.5 Pro/Flash capacity while staying within Free Tier TPM limits.
 const CONTEXT_TOKEN_LIMIT = 32768;
 const DEFAULT_RETRIEVAL_LIMIT = 5;
 const SIMILARITY_THRESHOLD = 0.25;
+const SPARSE_STOPWORDS = new Set([
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'our', 'are', 'was',
+    'were', 'will', 'shall', 'should', 'must', 'have', 'has', 'had', 'not', 'but', 'can', 'could',
+    'about', 'system', 'project', 'user', 'users', 'feature', 'features', 'requirement', 'requirements'
+]);
+
+function safeGetEmbeddingModel() {
+    try {
+        return getEmbeddingModel();
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Strips tsquery boolean operators/quotes while keeping hyphens and dots inside technical IDs
+ * (e.g., IEEE-830, REQ-01) so websearch_to_tsquery can match specifications accurately.
+ */
+function sanitizeLexicalQuery(queryText) {
+    if (typeof queryText !== 'string') return '';
+    return queryText
+        .replace(/[&|!():*<>'"\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * Converts a natural-language specification query into a broad boolean OR expression of
+ * high-signal tokens so multi-word queries do not require all words to appear on one chunk.
+ */
+function buildSparseOrQuery(cleanedQuery) {
+    if (!cleanedQuery) return '';
+    const tokens = cleanedQuery
+        .split(/\s+/)
+        .map(w => w.trim())
+        .filter(w => w.length > 2 && !SPARSE_STOPWORDS.has(w.toLowerCase()));
+    const unique = [...new Set(tokens)].slice(0, 8);
+    if (unique.length === 0) return cleanedQuery;
+    if (unique.length === 1) return unique[0];
+    return unique.join(' OR ');
+}
 
 /**
  * Retrieves granular knowledge chunks based on hybrid semantic + lexical search and RRF reranking.
- * Scoped strictly to the requesting user's own projects and chunks.
+ * Scoped strictly to the requesting user's authorized personal, project, and team corpora.
  */
 export const retrieveContext = async (queryText, options = {}) => {
-    const { userId, projectId = null, limit = DEFAULT_RETRIEVAL_LIMIT } = options;
+    const { userId, projectId = null, limit = DEFAULT_RETRIEVAL_LIMIT, includeGraph = true } = options;
 
     if (!userId) {
         throw new Error('retrieveContext requires a userId — retrieval is scoped to the requesting user');
@@ -33,192 +75,209 @@ export const retrieveContext = async (queryText, options = {}) => {
             ? Math.max(1, Math.floor(parsedLimit))
             : DEFAULT_RETRIEVAL_LIMIT;
 
+        // Fail closed when an explicit projectId is passed and caller lacks project access.
+        if (projectId && (typeof prisma.project?.findUnique === 'function' || typeof prisma.project?.findFirst === 'function')) {
+            const access = await resolveProjectAccess(projectId, userId).catch(() => null);
+            if (!access) {
+                return [];
+            }
+        }
+
+        const startedAt = Date.now();
         const overfetchLimit = safeLimit * 3;
-        const authorizedProjectId = projectId
-            ? ((await resolveProjectAccess(projectId, userId).catch(() => null)) ? projectId : null)
-            : null;
+        const cleanedQuery = sanitizeLexicalQuery(queryText);
+        const sparseQueryInput = buildSparseOrQuery(cleanedQuery);
+        const trgmQuery = cleanedQuery.slice(0, 120);
+        const activeEmbeddingModel = safeGetEmbeddingModel();
+        const visibilitySql = analysisVisibilitySql(userId, projectId);
+        const activeChunkSql = Prisma.sql`
+            kc."isActive" = true
+            AND (${activeEmbeddingModel}::text IS NULL OR kc."embeddingModel" IS NULL OR kc."embeddingModel" = ${activeEmbeddingModel})
+        `;
 
-        // 1. Dense Semantic Vector Search + 2. Stored tsvector GIN Lexical Search
-        const embedding = await embedText(queryText);
-        const vectorStr = `[${embedding.join(',')}]`;
-        const cleanedQuery = queryText.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+        const embedStart = Date.now();
+        let vectorStr = null;
+        try {
+            const embedding = await embedText(queryText);
+            if (Array.isArray(embedding) && embedding.length > 0) {
+                vectorStr = `[${embedding.join(',')}]`;
+            }
+        } catch (embedErr) {
+            logger.warn({ msg: '[RAG Service] Dense embedding failed, continuing with lexical/graph fallback', error: embedErr.message });
+        }
+        const embedMs = Date.now() - embedStart;
 
-        const runDenseSearch = async (db) => {
+        const runDenseSearch = async (db, exactScan = false) => {
+            if (!vectorStr) return [];
             if (typeof db.$executeRawUnsafe === 'function') {
-                // Enable pgvector 0.8+ iterative HNSW scan inside a savepoint so global HNSW
-                // indexes do not drop filtered tenant matches; gracefully no-ops on older pgvector.
-                await db.$executeRawUnsafe('SAVEPOINT hnsw_iter_scan').catch(() => {});
-                await db.$executeRawUnsafe("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
-                    .then(() => db.$executeRawUnsafe('RELEASE SAVEPOINT hnsw_iter_scan').catch(() => {}))
-                    .catch(() => db.$executeRawUnsafe('ROLLBACK TO SAVEPOINT hnsw_iter_scan').catch(() => {}));
+                if (exactScan) {
+                    await db.$executeRawUnsafe('SET LOCAL enable_indexscan = off').catch(() => {});
+                } else {
+                    // Enable pgvector 0.8+ iterative HNSW scan inside a savepoint so global HNSW
+                    // indexes do not drop filtered tenant matches; gracefully no-ops on older pgvector.
+                    await db.$executeRawUnsafe('SAVEPOINT hnsw_iter_scan').catch(() => {});
+                    await db.$executeRawUnsafe("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
+                        .then(() => db.$executeRawUnsafe('RELEASE SAVEPOINT hnsw_iter_scan').catch(() => {}))
+                        .catch(() => db.$executeRawUnsafe('ROLLBACK TO SAVEPOINT hnsw_iter_scan').catch(() => {}));
+                }
             }
             return db.$queryRaw`
                 SELECT
                     kc.id,
+                    kc.hash,
                     kc.type,
                     kc.content,
+                    kc."chunkText",
                     kc.tags,
                     kc."qualityScore",
+                    kc."sourceAnalysisId",
                     1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
                     COALESCE(p.name, a.title, 'Historical Project') as source_title
                 FROM "KnowledgeChunk" kc
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc.embedding IS NOT NULL
-                AND (
-                    (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text)
-                    OR (
-                        ${authorizedProjectId}::text IS NULL
-                        AND (
-                            (a."projectId" IS NULL AND a."userId" = ${userId})
-                            OR a."projectId" IN (
-                                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
-                                UNION
-                                SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
-                                UNION
-                                SELECT tp.id FROM "Project" tp
-                                INNER JOIN "teams" t ON tp."teamId" = t.id
-                                WHERE t."ownerId" = ${userId}
-                                UNION
-                                SELECT tp.id FROM "Project" tp
-                                INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
-                                WHERE tm."userId" = ${userId}
-                            )
-                        )
-                    )
-                )
+                AND ${activeChunkSql}
+                AND ${visibilitySql}
                 ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
                 LIMIT ${overfetchLimit};
             `;
         };
 
-        const denseMatchesPromise = typeof prisma.$transaction === 'function'
-            ? prisma.$transaction((tx) => runDenseSearch(tx))
-            : runDenseSearch(prisma);
+        const denseStart = Date.now();
+        let denseMs = 0;
+        const denseMatchesPromise = vectorStr
+            ? (typeof prisma.$transaction === 'function'
+                ? prisma.$transaction((tx) => runDenseSearch(tx, false))
+                : runDenseSearch(prisma, false)
+            ).finally(() => { denseMs = Date.now() - denseStart; })
+            : Promise.resolve([]);
 
-        const sparseMatchesPromise = cleanedQuery.length > 2
+        const sparseStart = Date.now();
+        let sparseMs = 0;
+        const sparseMatchesPromise = sparseQueryInput.length > 2
             ? prisma.$queryRaw`
                 SELECT
                     kc.id,
+                    kc.hash,
                     kc.type,
                     kc.content,
+                    kc."chunkText",
                     kc.tags,
                     kc."qualityScore",
-                    ts_rank_cd(kc."contentSearch", plainto_tsquery('english', ${cleanedQuery})) as "lexicalRank",
+                    kc."sourceAnalysisId",
+                    (
+                        COALESCE(ts_rank_cd(kc."contentSearch", websearch_to_tsquery('english', ${sparseQueryInput})), 0)
+                        + CASE
+                            WHEN length(${trgmQuery}) >= 3 THEN similarity(COALESCE(kc."chunkText", ''), ${trgmQuery}) * 0.35
+                            ELSE 0
+                          END
+                    ) as "lexicalRank",
                     COALESCE(p.name, a.title, 'Historical Project') as source_title
                 FROM "KnowledgeChunk" kc
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
-                WHERE kc."contentSearch" @@ plainto_tsquery('english', ${cleanedQuery})
-                AND (
-                    (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text)
-                    OR (
-                        ${authorizedProjectId}::text IS NULL
-                        AND (
-                            (a."projectId" IS NULL AND a."userId" = ${userId})
-                            OR a."projectId" IN (
-                                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
-                                UNION
-                                SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
-                                UNION
-                                SELECT tp.id FROM "Project" tp
-                                INNER JOIN "teams" t ON tp."teamId" = t.id
-                                WHERE t."ownerId" = ${userId}
-                                UNION
-                                SELECT tp.id FROM "Project" tp
-                                INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
-                                WHERE tm."userId" = ${userId}
-                            )
-                        )
-                    )
+                WHERE (
+                    kc."contentSearch" @@ websearch_to_tsquery('english', ${sparseQueryInput})
+                    OR (length(${trgmQuery}) >= 3 AND COALESCE(kc."chunkText", '') % ${trgmQuery})
                 )
+                AND ${activeChunkSql}
+                AND ${visibilitySql}
                 ORDER BY "lexicalRank" DESC
                 LIMIT ${overfetchLimit};
-            `.catch(() => [])
+            `.catch(() => []).finally(() => { sparseMs = Date.now() - sparseStart; })
             : Promise.resolve([]);
 
         let [denseMatches, sparseMatches] = await Promise.all([denseMatchesPromise, sparseMatchesPromise]);
 
-        // Exact-scan safety net when filtered HNSW on pre-0.8 pgvector returns 0 rows
-        // because global top-efSearch candidates all belonged to other tenants.
-        if (denseMatches.length === 0 && typeof prisma.$transaction === 'function') {
-            denseMatches = await prisma.$transaction(async (tx) => {
-                await tx.$executeRawUnsafe('SET LOCAL enable_indexscan = off').catch(() => {});
-                return tx.$queryRaw`
-                    SELECT
-                        kc.id,
-                        kc.type,
-                        kc.content,
-                        kc.tags,
-                        kc."qualityScore",
-                        1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
-                        COALESCE(p.name, a.title, 'Historical Project') as source_title
-                    FROM "KnowledgeChunk" kc
-                    JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
-                    LEFT JOIN "Project" p ON a."projectId" = p.id
-                    WHERE kc.embedding IS NOT NULL
-                    AND (
-                        (${authorizedProjectId}::text IS NOT NULL AND a."projectId" = ${authorizedProjectId}::text)
-                        OR (
-                            ${authorizedProjectId}::text IS NULL
-                            AND (
-                                (a."projectId" IS NULL AND a."userId" = ${userId})
-                                OR a."projectId" IN (
-                                    SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
-                                    UNION
-                                    SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
-                                    UNION
-                                    SELECT tp.id FROM "Project" tp
-                                    INNER JOIN "teams" t ON tp."teamId" = t.id
-                                    WHERE t."ownerId" = ${userId}
-                                    UNION
-                                    SELECT tp.id FROM "Project" tp
-                                    INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
-                                    WHERE tm."userId" = ${userId}
-                                )
-                            )
-                        )
-                    )
-                    ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
-                    LIMIT ${overfetchLimit};
-                `;
-            }).catch(() => denseMatches);
+        // Exact-scan safety net when filtered HNSW returns fewer rows than safeLimit (underfill)
+        // because global top-efSearch candidates belonged to other tenants.
+        let underfillFallback = false;
+        if (vectorStr && denseMatches.length < safeLimit && typeof prisma.$transaction === 'function') {
+            underfillFallback = true;
+            denseMatches = await prisma.$transaction((tx) => runDenseSearch(tx, true))
+                .catch(() => denseMatches);
         }
 
-        // 3. Reciprocal Rank Fusion & Reranking
+        // 3. Reciprocal Rank Fusion & Optional Feature-Flagged Reranking
         const rankedResults = reciprocalRankFusion(denseMatches, sparseMatches);
 
-        // Filter and cap
-        const vectorResults = rankedResults
-            .filter(m => (m.similarity ?? 0.5) >= SIMILARITY_THRESHOLD)
+        // Admit strong semantic similarity OR real lexical matches without fabricating similarity.
+        const thresholdFiltered = rankedResults.filter(m => {
+            const hasDenseHit = typeof m.similarity === 'number' && Number.isFinite(m.similarity) && m.similarity >= SIMILARITY_THRESHOLD;
+            const hasLexicalHit = typeof m.lexicalRank === 'number' && Number.isFinite(m.lexicalRank) && m.lexicalRank > 0;
+            return hasDenseHit || hasLexicalHit;
+        });
+
+        const finalRanked = options.rerank === false
+            ? thresholdFiltered.slice(0, safeLimit)
+            : await rerankWithModelOrFallback(queryText, thresholdFiltered, { limit: safeLimit });
+
+        const vectorResults = finalRanked
             .slice(0, safeLimit)
             .map(m => ({
+                id: m.id,
+                hash: m.hash,
+                sourceAnalysisId: m.sourceAnalysisId,
                 type: m.type,
                 content: m.content,
-                similarity: m.similarity ?? 0.5,
+                ...(m.chunkText ? { chunkText: m.chunkText } : {}),
+                similarity: typeof m.similarity === 'number' && Number.isFinite(m.similarity) ? m.similarity : null,
+                lexicalRank: typeof m.lexicalRank === 'number' && Number.isFinite(m.lexicalRank) ? m.lexicalRank : null,
                 qualityScore: m.qualityScore,
+                normalizedQualityScore: m.normalizedQualityScore,
+                finalScore: m.finalScore,
                 tags: m.tags,
                 sourceTitle: m.source_title
             }));
 
-        // 4. Graph Retrieval (If Project Context exists)
-        if (projectId) {
+        // 4. Graph Retrieval (If Project Context exists and caller requests graph context)
+        if (projectId && includeGraph) {
             const stopWords = new Set(['The', 'And', 'For', 'This', 'That', 'With', 'From', 'Moreover', 'However', 'Furthermore']);
-            const matches = queryText.match(/[A-Z][a-zA-Z0-9]+/g) || [];
-            const potentialEntities = matches.filter(word => !stopWords.has(word));
+            const matches = queryText.match(/[A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+)*/g) || [];
+            const potentialEntities = [...new Set(
+                matches.flatMap(phrase => {
+                    const tokens = phrase.split(/\s+/);
+                    const filtered = tokens.filter(w => !stopWords.has(w));
+                    return tokens.length > 1 && filtered.length > 0 ? [phrase, ...filtered] : filtered;
+                })
+            )];
 
             if (potentialEntities.length > 0) {
                 const graphContext = await traverseGraph(potentialEntities, projectId, 1, prisma, userId);
                 if (graphContext) {
                     vectorResults.push({
+                        id: `graph:${projectId}`,
                         type: 'GRAPH_RELATIONSHIPS',
                         content: graphContext,
                         similarity: 1.0,
+                        finalScore: Number.MAX_SAFE_INTEGER,
+                        qualityScore: 1.0,
                         sourceTitle: 'System Knowledge Graph'
                     });
                 }
             }
         }
+
+        const topSimilarity = vectorResults.reduce((max, r) => (
+            typeof r.similarity === 'number' && r.type !== 'GRAPH_RELATIONSHIPS' && r.similarity > max ? r.similarity : max
+        ), 0);
+
+        logger.info?.({
+            msg: '[RAG Service] Retrieval telemetry',
+            userId,
+            projectId,
+            embedMs,
+            denseMs,
+            sparseMs,
+            totalMs: Date.now() - startedAt,
+            underfillFallback,
+            denseCount: denseMatches.length,
+            sparseCount: sparseMatches.length,
+            fusedCount: rankedResults.length,
+            returnedCount: vectorResults.length,
+            topSimilarity
+        });
 
         return vectorResults;
 
@@ -242,20 +301,25 @@ export const formatRagContext = async (chunks) => {
     const estimateTokens = (text) => Math.ceil(text.length / 4);
     let currentTokens = estimateTokens(contextHeader);
 
-    // Prioritization: 1. Graph, 2. Gold Standard, 3. General Similarity
+    // Prioritization: 1. Graph relationships, 2. Fused relevance (`finalScore`), 3. Similarity / Quality tie-breakers
     const sortedChunks = [...chunks].sort((a, b) => {
-        if (a.type === 'GRAPH_RELATIONSHIPS') return -1;
-        if (b.type === 'GRAPH_RELATIONSHIPS') return 1;
-        return (b.qualityScore || 0) - (a.qualityScore || 0);
+        if (a.type === 'GRAPH_RELATIONSHIPS' && b.type !== 'GRAPH_RELATIONSHIPS') return -1;
+        if (b.type === 'GRAPH_RELATIONSHIPS' && a.type !== 'GRAPH_RELATIONSHIPS') return 1;
+        const scoreA = typeof a.finalScore === 'number' ? a.finalScore : (typeof a.similarity === 'number' ? a.similarity : 0);
+        const scoreB = typeof b.finalScore === 'number' ? b.finalScore : (typeof b.similarity === 'number' ? b.similarity : 0);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return normalizeQualityScore(b.qualityScore) - normalizeQualityScore(a.qualityScore);
     });
 
     try {
         for (let i = 0; i < sortedChunks.length; i++) {
             const chunk = sortedChunks[i];
             const sourceInfo = chunk.sourceTitle ? ` (from ${chunk.sourceTitle})` : "";
-            const qualityLabel = (chunk.qualityScore && chunk.qualityScore >= 0.85) ? " [GOLD STANDARD]" : "";
+            const refTag = chunk.id ? ` [REF ${String(chunk.id).slice(0, 8)}]` : "";
+            const normalizedQ = normalizeQualityScore(chunk.qualityScore);
+            const qualityLabel = normalizedQ >= 0.85 ? " [GOLD STANDARD]" : "";
 
-            let chunkText = `--- REFERENCE ${i + 1} (${chunk.type}${sourceInfo})${qualityLabel} ---\n`;
+            let chunkText = `--- REFERENCE ${i + 1}${refTag} (${chunk.type}${sourceInfo})${qualityLabel} ---\n`;
             let contentStr = JSON.stringify(chunk.content, null, 2);
 
             // Per-chunk safety cap before token check
@@ -309,16 +373,29 @@ export const searchGoldStandardFragments = async (query, type = null, userId) =>
     try {
         const embedding = await embedText(query);
         const vectorStr = `[${embedding.join(',')}]`;
+        const visibilitySql = analysisVisibilitySql(userId, null);
+        const activeEmbeddingModel = safeGetEmbeddingModel();
 
         const matches = await prisma.$queryRaw`
             SELECT
-                kc.id, kc.type, kc.content, kc.tags, kc."qualityScore"
+                kc.id, kc.type, kc.content, kc."chunkText", kc.tags, kc."qualityScore",
+                COALESCE(p.name, a.title, 'Historical Project') as "sourceTitle"
             FROM "KnowledgeChunk" kc
             JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+            LEFT JOIN "Project" p ON a."projectId" = p.id
             WHERE kc.embedding IS NOT NULL
-            AND a."userId" = ${userId}
+            AND kc."isActive" = true
+            AND (${activeEmbeddingModel}::text IS NULL OR kc."embeddingModel" IS NULL OR kc."embeddingModel" = ${activeEmbeddingModel})
+            AND a."isFinalized" = true
+            AND ${visibilitySql}
             ${type ? Prisma.sql`AND kc.type = ${type}` : Prisma.sql``}
-            AND kc."qualityScore" >= 0.70
+            AND (
+                CASE
+                    WHEN kc."qualityScore" > 10 THEN kc."qualityScore" / 100.0
+                    WHEN kc."qualityScore" > 1 THEN kc."qualityScore" / 10.0
+                    ELSE kc."qualityScore"
+                END
+            ) >= 0.70
             ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
             LIMIT 5;
         `;

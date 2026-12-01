@@ -3,13 +3,14 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 const mockAnalysisFindMany = jest.fn();
 const mockProjectFindMany = jest.fn();
 const mockKnowledgeChunkFindMany = jest.fn();
+const mockPrismaObj = {
+    analysis: { findMany: mockAnalysisFindMany },
+    project: { findMany: mockProjectFindMany },
+    knowledgeChunk: { findMany: mockKnowledgeChunkFindMany },
+};
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
-    default: {
-        analysis: { findMany: mockAnalysisFindMany },
-        project: { findMany: mockProjectFindMany },
-        knowledgeChunk: { findMany: mockKnowledgeChunkFindMany },
-    },
+    default: mockPrismaObj,
 }));
 
 jest.unstable_mockModule('../../src/config/logger.js', () => ({
@@ -120,5 +121,30 @@ describe('globalSearch', () => {
         await globalSearch(makeReq('login'), res, next);
 
         expect(next).toHaveBeenCalledWith(dbError);
+    });
+
+    it('uses contentSearch FTS + pg_trgm SQL path on active KnowledgeChunks when $queryRaw is available', async () => {
+        mockAnalysisFindMany.mockResolvedValue([]);
+        mockProjectFindMany.mockResolvedValue([]);
+        mockPrismaObj.$queryRaw = jest.fn().mockResolvedValue([
+            { id: 'kc-1', type: 'FEATURE', content: { name: 'OAuth2 PKCE' }, chunkText: 'OAuth2 PKCE token flow', tags: ['auth'], qualityScore: 0.9, sourceAnalysisId: 'a1', analysisTitle: 'Auth SRS', projectId: 'p1', projectName: 'Core' }
+        ]);
+        try {
+            const res = makeRes();
+            await globalSearch(makeReq('OAuth2 PKCE', 'user-42'), res, next);
+
+            expect(next).not.toHaveBeenCalled();
+            expect(mockKnowledgeChunkFindMany).not.toHaveBeenCalled();
+            expect(mockPrismaObj.$queryRaw).toHaveBeenCalledTimes(1);
+            const sqlText = mockPrismaObj.$queryRaw.mock.calls[0][0].join('?');
+            expect(sqlText).toContain('contentSearch');
+            expect(sqlText).toContain('websearch_to_tsquery');
+            expect(sqlText).toContain('"isActive" = true');
+            const payload = res.json.mock.calls[0][0].data;
+            expect(payload.results.knowledgeChunks).toHaveLength(1);
+            expect(payload.results.knowledgeChunks[0].analysisTitle).toBe('Auth SRS');
+        } finally {
+            delete mockPrismaObj.$queryRaw;
+        }
     });
 });

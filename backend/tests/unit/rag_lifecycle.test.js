@@ -1,0 +1,222 @@
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+
+const mockEmbedText = jest.fn();
+const mockEmbedBatch = jest.fn();
+const mockBackfillMissingChunkVectors = jest.fn();
+const mockPublishRoomEvent = jest.fn().mockResolvedValue(undefined);
+const mockInvalidateProjectMembersCaches = jest.fn().mockResolvedValue(undefined);
+const mockAssertAnalysisCapability = jest.fn();
+const mockResolveAnalysisAccess = jest.fn();
+
+const mockTx = {
+    $queryRaw: jest.fn(),
+    $executeRaw: jest.fn().mockResolvedValue(1),
+    analysis: {
+        findMany: jest.fn(),
+        update: jest.fn()
+    },
+    knowledgeChunk: {
+        updateMany: jest.fn(),
+        createMany: jest.fn()
+    },
+    graphEdge: {
+        updateMany: jest.fn()
+    }
+};
+
+const mockPrisma = {
+    $transaction: jest.fn(async (fn) => fn(mockTx)),
+    $queryRaw: jest.fn(),
+    analysis: {
+        findFirst: jest.fn(),
+        findUnique: jest.fn()
+    }
+};
+
+jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: mockPrisma }));
+jest.unstable_mockModule('../../src/config/logger.js', () => ({
+    default: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+    REDACTED_PATHS: []
+}));
+jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
+    embedText: mockEmbedText,
+    embedBatch: mockEmbedBatch,
+    backfillMissingChunkVectors: mockBackfillMissingChunkVectors
+}));
+jest.unstable_mockModule('../../src/services/collabService.js', () => ({
+    publishRoomEvent: mockPublishRoomEvent,
+    resetCollabEpochTx: jest.fn()
+}));
+jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
+    analysisAccessWhere: (userId) => ({ userId }),
+    projectAccessWhere: (userId) => ({ userId }),
+    analysisVisibilitySql: jest.fn(),
+    assertOwned: jest.fn(),
+    evaluateProjectAccess: jest.fn(),
+    assertAnalysisAccess: jest.fn(),
+    assertAnalysisCapability: mockAssertAnalysisCapability,
+    assertProjectAccess: jest.fn(),
+    assertProjectCapability: jest.fn(),
+    assertTeamAccess: jest.fn(),
+    resolveTeamAccess: jest.fn(),
+    invalidateProjectMembersCaches: mockInvalidateProjectMembersCaches,
+    invalidateTeamMembersCaches: jest.fn(),
+    resolveAnalysisAccess: mockResolveAnalysisAccess,
+    resolveProjectAccess: jest.fn()
+}));
+jest.unstable_mockModule('../../src/services/analysisService.js', () => ({
+    getUserAnalyses: jest.fn(),
+    getAnalysisById: jest.fn(),
+    getAnalysisHistory: jest.fn(),
+    deleteAnalysis: jest.fn(),
+    createDraftAnalysis: jest.fn(),
+    performAnalysis: jest.fn()
+}));
+jest.unstable_mockModule('../../src/services/queueService.js', () => ({
+    addAnalysisJob: jest.fn(),
+    getJobStatus: jest.fn(),
+    resumeAnalysisJob: jest.fn(),
+    enqueueContinuation: jest.fn(),
+    enqueueKnowledgeBackfill: jest.fn().mockResolvedValue({ queued: true })
+}));
+jest.unstable_mockModule('../../src/services/chatService.js', () => ({ processChat: jest.fn(), processChatStream: jest.fn() }));
+jest.unstable_mockModule('../../src/services/surgicalRefineService.js', () => ({ surgicalRefine: jest.fn() }));
+jest.unstable_mockModule('../../src/services/diffService.js', () => ({ compareAnalyses: jest.fn() }));
+jest.unstable_mockModule('../../src/services/qualityService.js', () => ({ lintRequirements: jest.fn(), checkAlignment: jest.fn() }));
+jest.unstable_mockModule('../../src/services/validationService.js', () => ({ validateRequirements: jest.fn(), autoFixRequirements: jest.fn() }));
+jest.unstable_mockModule('../../src/services/aiService.js', () => ({ repairDiagram: jest.fn() }));
+jest.unstable_mockModule('../../src/services/knowledge/reuseService.js', () => ({ findReuseCandidate: jest.fn() }));
+jest.unstable_mockModule('../../src/services/quotaService.js', () => ({ assertWithinQuota: jest.fn() }));
+jest.unstable_mockModule('../../src/services/featureService.js', () => ({ expandFeatureContent: jest.fn(), generateDfdStructure: jest.fn() }));
+jest.unstable_mockModule('../../src/services/pdfExportService.js', () => ({ compileLatexToPdf: jest.fn() }));
+jest.unstable_mockModule('../../src/services/reconciliationService.js', () => ({ runReconciliation: jest.fn() }));
+jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => ({ extractGraph: jest.fn() }));
+
+const { finalizeAnalysis } = await import('../../src/controllers/analysisController.js');
+const { backfillKnowledgeJob } = await import('../../src/controllers/workerController.js');
+const { deliverClaimedOutboxEvent } = await import('../../src/services/outboxRelayService.js');
+const { OUTBOX_EVENT_TYPES } = await import('../../src/contracts/events.js');
+
+const makeRes = () => ({
+    status: jest.fn().mockReturnThis(),
+    json: jest.fn().mockReturnThis()
+});
+
+describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfill', () => {
+    const prevEnv = { ...process.env };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        process.env = {
+            ...prevEnv,
+            MOCK_AI: 'true',
+            BACKEND_URL: 'https://backend.example.com'
+        };
+        mockTx.$queryRaw.mockResolvedValue([{ id: 'a-v2', isFinalized: false }]);
+        mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1' }]);
+        mockTx.analysis.update.mockResolvedValue({});
+        mockTx.knowledgeChunk.updateMany.mockResolvedValue({ count: 2 });
+        mockTx.knowledgeChunk.createMany.mockResolvedValue({ count: 3 });
+        mockTx.graphEdge.updateMany.mockResolvedValue({ count: 4 });
+    });
+
+    afterEach(() => {
+        process.env = prevEnv;
+    });
+
+    it('normalizes flat Volere functionalRequirements, splits oversized items into indexed sub-chunks, normalizes qualityScore to [0..1], and retires prior rootId lineage', async () => {
+        const longReqDesc = (i) => `BH-REQ-${i}: ${'Requirement validation detail '.repeat(25)}`;
+        mockAssertAnalysisCapability.mockResolvedValue({
+            analysis: {
+                id: 'a-v2',
+                rootId: 'a-v1',
+                projectId: 'proj-volere',
+                userId: 'user-1',
+                isFinalized: false,
+                inputText: 'Billing reconciliation specification for multi-currency ledger.',
+                metadata: {},
+                resultJson: {
+                    qualityAudit: { score: 92 },
+                    functionalRequirements: [
+                        {
+                            id: 'BH-REQ-01',
+                            title: 'Multi-Currency Reconciliation',
+                            description: longReqDesc(1),
+                            functionalRequirements: [
+                                { id: 'BH-REQ-01A', description: longReqDesc('1A'), fitCriterion: '99.9% exact match' },
+                                { id: 'BH-REQ-01B', description: longReqDesc('1B'), fitCriterion: 'Zero duplicate entries' },
+                                { id: 'BH-REQ-01C', description: longReqDesc('1C'), fitCriterion: 'Audit trail logged' }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+
+        const req = { params: { id: 'a-v2' }, body: {}, user: { userId: 'user-1' } };
+        const res = makeRes();
+        const next = jest.fn();
+
+        await finalizeAnalysis(req, res, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.status).toHaveBeenCalledWith(200);
+
+        // Prior version chunks & graph edges retired inside transaction
+        expect(mockTx.knowledgeChunk.updateMany).toHaveBeenCalledWith({
+            where: { sourceAnalysisId: { in: ['a-v1'] }, isActive: true },
+            data: { isActive: false, supersededAt: expect.any(Date) }
+        });
+        expect(mockTx.graphEdge.updateMany).toHaveBeenCalledWith({
+            where: { sourceAnalysisId: { in: ['a-v1'] }, isActive: true },
+            data: { isActive: false }
+        });
+
+        // Bounded sub-chunks created with sequential chunkIndex, chunkText, projectId, and [0..1] score
+        const createdChunks = mockTx.knowledgeChunk.createMany.mock.calls[0][0].data;
+        expect(createdChunks.length).toBeGreaterThan(1);
+        expect(createdChunks[0]).toEqual(expect.objectContaining({
+            type: 'FEATURE',
+            projectId: 'proj-volere',
+            chunkIndex: 0,
+            isActive: true,
+            qualityScore: 0.92
+        }));
+        expect(createdChunks[1].chunkIndex).toBe(1);
+        expect(createdChunks[0].chunkText).toContain('Multi-Currency Reconciliation (Part 1/');
+        expect(createdChunks[0].chunkText).not.toContain('undefined');
+    });
+
+    it('routes KNOWLEDGE_BACKFILL outbox events to /api/v1/worker/backfill-knowledge and runs worker handler safely', async () => {
+        const publisher = jest.fn().mockResolvedValue({ messageId: 'qmsg-bf-1' });
+        mockPrisma.outboxEvent = { update: jest.fn().mockResolvedValue({}) };
+
+        const delivered = await deliverClaimedOutboxEvent({
+            id: 'evt-bf-1',
+            eventType: OUTBOX_EVENT_TYPES.KNOWLEDGE_BACKFILL,
+            dispatchId: 'disp-bf-1',
+            attempts: 1,
+            payload: { analysisId: 'a-1', userId: 'u-1', dispatchId: 'disp-bf-1' }
+        }, publisher);
+
+        expect(delivered.delivered).toBe(true);
+        expect(publisher).toHaveBeenCalledWith(expect.objectContaining({
+            url: 'https://backend.example.com/api/v1/worker/backfill-knowledge',
+            failureCallback: undefined,
+            retries: 2
+        }));
+
+        mockPrisma.analysis.findFirst.mockResolvedValue({ userId: 'u-1' });
+        mockBackfillMissingChunkVectors.mockResolvedValue({ scanned: 3, updated: 3 });
+
+        const workerRes = makeRes();
+        await backfillKnowledgeJob({ body: { analysisId: 'a-1', userId: 'u-1', traceId: 't-1' } }, workerRes, jest.fn());
+        expect(workerRes.status).toHaveBeenCalledWith(200);
+        expect(workerRes.json).toHaveBeenCalledWith({
+            success: true,
+            analysisId: 'a-1',
+            scanned: 3,
+            updated: 3
+        });
+    });
+});

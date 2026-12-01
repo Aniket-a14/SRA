@@ -29,6 +29,8 @@ import {
     assertAnalysisCapability,
     invalidateProjectMembersCaches
 } from '../utils/ownership.js';
+import { normalizeScore } from '../services/pipeline/reflectionStage.js';
+import { getEmbeddingModel } from '../config/models.js';
 import { publishRoomEvent, resetCollabEpochTx } from '../services/collabService.js';
 
 async function requireAnalysisRole(id, userId, minRole) {
@@ -760,7 +762,29 @@ export const finalizeAnalysis = async (req, res, next) => {
             return '';
         };
 
-        const rawFeatures = Array.isArray(result.systemFeatures)
+        const normalizeFeatureEntry = (entry, idx) => {
+            if (typeof entry === 'string') {
+                return {
+                    name: entry.slice(0, 80),
+                    description: entry,
+                    functionalRequirements: [entry]
+                };
+            }
+            if (entry && typeof entry === 'object' && !entry.name && (entry.description || entry.id || entry.fitCriterion || entry.title)) {
+                const label = entry.title || entry.id || `Requirement ${idx + 1}`;
+                return {
+                    ...entry,
+                    name: label,
+                    description: entry.description || entry.rationale || '',
+                    functionalRequirements: Array.isArray(entry.functionalRequirements) && entry.functionalRequirements.length > 0
+                        ? entry.functionalRequirements
+                        : [entry]
+                };
+            }
+            return entry;
+        };
+
+        const rawFeaturesSource = Array.isArray(result.systemFeatures)
             ? result.systemFeatures
             : Array.isArray(result.systemFunctions)
                 ? result.systemFunctions
@@ -773,6 +797,10 @@ export const finalizeAnalysis = async (req, res, next) => {
                             functionalRequirements: Array.isArray(story.acceptanceCriteria) ? story.acceptanceCriteria : []
                         }))
                         : [];
+
+        const rawFeatures = rawFeaturesSource
+            .map((entry, idx) => normalizeFeatureEntry(entry, idx))
+            .filter(Boolean);
 
         const heuristicSignature = {
             domainTag: (
@@ -792,30 +820,83 @@ export const finalizeAnalysis = async (req, res, next) => {
         };
 
         const chunks = [];
-        const overallScore = result.benchmarks?.qualityAudit?.overallScore ||
-            (result.qualityAudit?.score ? result.qualityAudit.score / 10 : null);
+        const normalizedAuditPct =
+            normalizeScore(result.benchmarks?.qualityAudit?.overallScore, result.benchmarks?.qualityAudit?.scores)
+            ?? normalizeScore(result.qualityAudit?.score, result.qualityAudit);
+        const overallScore = normalizedAuditPct != null
+            ? Math.min(1, Math.max(0, normalizedAuditPct / 100))
+            : null;
+
+        const MAX_CHUNK_CHARS = 1600;
+        const buildBoundedItemGroups = (items, headerText) => {
+            if (!Array.isArray(items) || items.length === 0) return [];
+            const groups = [];
+            let current = [];
+            let currentLen = headerText.length;
+            for (const item of items) {
+                const text = reqItemText(item);
+                if (current.length > 0 && currentLen + text.length + 2 > MAX_CHUNK_CHARS) {
+                    groups.push(current);
+                    current = [item];
+                    currentLen = headerText.length + text.length;
+                } else {
+                    current.push(item);
+                    currentLen += text.length + 2;
+                }
+            }
+            if (current.length > 0) groups.push(current);
+            return groups;
+        };
 
         const chunkDefs = [];
+        const analysisProjectId = analysis.projectId || null;
 
         if (rawFeatures.length > 0) {
             rawFeatures.forEach((feature) => {
-                const reqSummary = Array.isArray(feature.functionalRequirements)
-                    ? feature.functionalRequirements.map(reqItemText).join(' ')
-                    : '';
-                const contentStr = JSON.stringify(feature);
-                const reqTags = Array.isArray(feature.functionalRequirements)
-                    ? feature.functionalRequirements.map(r => reqItemText(r).slice(0, 20)).filter(Boolean)
-                    : [];
-                chunkDefs.push({
-                    id: crypto.randomUUID(),
-                    type: 'FEATURE',
-                    content: feature,
-                    hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
-                    tags: [String(feature.name || 'Feature'), ...reqTags],
-                    sourceAnalysisId: id,
-                    chunkText: `${feature.name}: ${feature.description || ''}\n${reqSummary}`,
-                    qualityScore: overallScore
-                });
+                const featureTitle = String(feature.name || 'Feature');
+                const featureDesc = String(feature.description || '');
+                const reqs = Array.isArray(feature.functionalRequirements) ? feature.functionalRequirements : [];
+                const header = `Feature: ${featureTitle}\nDescription: ${featureDesc}\nRequirements:\n`;
+                const groups = buildBoundedItemGroups(reqs, header);
+
+                if (groups.length === 0) {
+                    const chunkText = `Feature: ${featureTitle}\nDescription: ${featureDesc}`.slice(0, MAX_CHUNK_CHARS * 2);
+                    const contentStr = JSON.stringify(feature);
+                    chunkDefs.push({
+                        id: crypto.randomUUID(),
+                        type: 'FEATURE',
+                        content: feature,
+                        hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
+                        tags: [featureTitle],
+                        projectId: analysisProjectId,
+                        sourceAnalysisId: id,
+                        chunkText,
+                        chunkIndex: 0,
+                        qualityScore: overallScore
+                    });
+                } else {
+                    groups.forEach((reqGroup, partIdx) => {
+                        const partSuffix = groups.length > 1 ? ` (Part ${partIdx + 1}/${groups.length})` : '';
+                        const chunkContent = groups.length > 1
+                            ? { ...feature, functionalRequirements: reqGroup, part: `${partIdx + 1}/${groups.length}` }
+                            : feature;
+                        const contentStr = JSON.stringify(chunkContent);
+                        const reqTags = reqGroup.map(r => reqItemText(r).slice(0, 20)).filter(Boolean);
+                        const chunkText = `Feature: ${featureTitle}${partSuffix}\nDescription: ${featureDesc}\nRequirements:\n${reqGroup.map(reqItemText).join('\n')}`;
+                        chunkDefs.push({
+                            id: crypto.randomUUID(),
+                            type: 'FEATURE',
+                            content: chunkContent,
+                            hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
+                            tags: [featureTitle, ...reqTags],
+                            projectId: analysisProjectId,
+                            sourceAnalysisId: id,
+                            chunkText,
+                            chunkIndex: partIdx,
+                            qualityScore: overallScore
+                        });
+                    });
+                }
             });
         }
 
@@ -826,26 +907,39 @@ export const finalizeAnalysis = async (req, res, next) => {
         if (nfrSource && typeof nfrSource === 'object') {
             for (const [category, reqs] of Object.entries(nfrSource)) {
                 if (Array.isArray(reqs) && reqs.length > 0) {
-                    const contentStr = JSON.stringify(reqs);
-                    chunkDefs.push({
-                        id: crypto.randomUUID(),
-                        type: `NFR_${category.toUpperCase()}`,
-                        content: reqs,
-                        hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
-                        tags: [category],
-                        sourceAnalysisId: id,
-                        chunkText: `Non-Functional Requirement - ${category}: ${reqs.map(reqItemText).join(' ')}`,
-                        qualityScore: overallScore
+                    const header = `Non-Functional Requirement - ${category}:\n`;
+                    const groups = buildBoundedItemGroups(reqs, header);
+                    groups.forEach((reqGroup, partIdx) => {
+                        const partSuffix = groups.length > 1 ? ` (Part ${partIdx + 1}/${groups.length})` : '';
+                        const contentStr = JSON.stringify(reqGroup);
+                        chunkDefs.push({
+                            id: crypto.randomUUID(),
+                            type: `NFR_${category.toUpperCase()}`,
+                            content: reqGroup,
+                            hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
+                            tags: [category],
+                            projectId: analysisProjectId,
+                            sourceAnalysisId: id,
+                            chunkText: `Non-Functional Requirement - ${category}${partSuffix}:\n${reqGroup.map(reqItemText).join('\n')}`,
+                            chunkIndex: partIdx,
+                            qualityScore: overallScore
+                        });
                     });
                 }
             }
         }
 
         let batchEmbeddings = [];
+        let activeEmbeddingModel = null;
         if (chunkDefs.length > 0) {
             if (process.env.MOCK_AI === 'true') {
                 batchEmbeddings = chunkDefs.map(() => Array(768).fill(0.01));
             } else {
+                try {
+                    activeEmbeddingModel = getEmbeddingModel();
+                } catch {
+                    activeEmbeddingModel = null;
+                }
                 try {
                     batchEmbeddings = await embedBatch(chunkDefs.map((c) => c.chunkText));
                 } catch (err) {
@@ -859,10 +953,14 @@ export const finalizeAnalysis = async (req, res, next) => {
                 id: def.id,
                 type: def.type,
                 content: def.content,
+                chunkText: def.chunkText,
+                chunkIndex: def.chunkIndex,
+                projectId: def.projectId,
                 hash: def.hash,
                 tags: def.tags,
                 sourceAnalysisId: def.sourceAnalysisId,
                 embedding: Array.isArray(batchEmbeddings[idx]) && batchEmbeddings[idx].length > 0 ? batchEmbeddings[idx] : null,
+                embeddingModel: Array.isArray(batchEmbeddings[idx]) && batchEmbeddings[idx].length > 0 ? activeEmbeddingModel : null,
                 qualityScore: def.qualityScore
             });
         });
@@ -893,6 +991,35 @@ export const finalizeAnalysis = async (req, res, next) => {
                     throw err;
                 }
             }
+
+            // Retire prior finalized versions in the rootId lineage atomically so historical chunks
+            // and graph edges no longer compete with the newly finalized specification version.
+            const rootChainId = analysis.rootId || analysis.id;
+            const chainRows = typeof tx.analysis?.findMany === 'function'
+                ? await tx.analysis.findMany({
+                    where: {
+                        OR: [{ id: rootChainId }, { rootId: rootChainId }],
+                        NOT: { id }
+                    },
+                    select: { id: true }
+                })
+                : [];
+            const priorAnalysisIds = (chainRows || []).map((r) => r.id).filter(Boolean);
+            if (priorAnalysisIds.length > 0) {
+                if (typeof tx.knowledgeChunk?.updateMany === 'function') {
+                    await tx.knowledgeChunk.updateMany({
+                        where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true },
+                        data: { isActive: false, supersededAt: new Date() }
+                    });
+                }
+                if (typeof tx.graphEdge?.updateMany === 'function') {
+                    await tx.graphEdge.updateMany({
+                        where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true },
+                        data: { isActive: false }
+                    });
+                }
+            }
+
             await tx.analysis.update({
                 where: { id },
                 data: {
@@ -912,6 +1039,11 @@ export const finalizeAnalysis = async (req, res, next) => {
                         id: chunk.id,
                         type: chunk.type,
                         content: chunk.content,
+                        chunkText: chunk.chunkText,
+                        chunkIndex: chunk.chunkIndex,
+                        ...(chunk.projectId ? { projectId: chunk.projectId } : {}),
+                        ...(chunk.embeddingModel ? { embeddingModel: chunk.embeddingModel } : {}),
+                        isActive: true,
                         hash: chunk.hash,
                         tags: chunk.tags,
                         qualityScore: chunk.qualityScore,
@@ -951,6 +1083,22 @@ export const finalizeAnalysis = async (req, res, next) => {
             analysisId: id,
             actorId: req.user.userId
         });
+
+        const hasUnembeddedChunks = chunks.some((c) => !c.embedding || c.embedding.length === 0);
+        if (process.env.MOCK_AI !== 'true' && hasUnembeddedChunks) {
+            import('../services/queueService.js')
+                .then(({ enqueueKnowledgeBackfill }) => (
+                    typeof enqueueKnowledgeBackfill === 'function'
+                        ? enqueueKnowledgeBackfill({
+                            analysisId: id,
+                            projectId: analysis.projectId || null,
+                            userId: req.user.userId,
+                            traceId: req.id
+                        })
+                        : null
+                ))
+                .catch((err) => logger.warn({ msg: '[Finalize] Knowledge backfill enqueue failed', analysisId: id, error: err?.message }));
+        }
 
         return successResponse(res, {
             message: "Analysis finalized and broken into reusable chunks with semantic embeddings",

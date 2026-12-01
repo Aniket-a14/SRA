@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import { embedText } from './embeddingService.js';
 import logger from '../../config/logger.js';
+import { analysisVisibilitySql } from '../../utils/ownership.js';
 
 /**
  * Look for an existing finalized analysis close enough to reuse, referenced or drawn on.
@@ -25,33 +26,40 @@ export const findReuseCandidate = async (text, userId) => {
             // Generate embedding
             const embeddingVector = await embedText(text);
 
-            // Search for similar analyses (cosine distance)
+            // Search for similar analyses (cosine distance) with iterative HNSW scan + exact fallback
             if (embeddingVector && embeddingVector.length > 0) {
                 const vectorString = `[${embeddingVector.join(',')}]`;
-                const matches = await prisma.$queryRaw`
-                    SELECT id, 1 - ("vectorSignature" <=> ${vectorString}::vector) as similarity
-                    FROM "Analysis"
-                    WHERE "isFinalized" = true
-                    AND "vectorSignature" IS NOT NULL
-                    AND (
-                        ("userId" = ${userId} AND "projectId" IS NULL)
-                        OR "projectId" IN (
-                            SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
-                            UNION
-                            SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
-                            UNION
-                            SELECT tp.id FROM "Project" tp
-                            INNER JOIN "teams" t ON tp."teamId" = t.id
-                            WHERE t."ownerId" = ${userId}
-                            UNION
-                            SELECT tp.id FROM "Project" tp
-                            INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
-                            WHERE tm."userId" = ${userId}
-                        )
-                    )
-                    ORDER BY "vectorSignature" <=> ${vectorString}::vector ASC
-                    LIMIT 1;
-                 `;
+                const visibilityClause = analysisVisibilitySql(userId, null);
+
+                const queryReuse = async (db, exactFallback = false) => {
+                    if (typeof db.$executeRawUnsafe === 'function') {
+                        if (exactFallback) {
+                            await db.$executeRawUnsafe('SET LOCAL enable_indexscan = off').catch(() => {});
+                        } else {
+                            await db.$executeRawUnsafe('SAVEPOINT hnsw_iter_scan').catch(() => {});
+                            await db.$executeRawUnsafe("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
+                                .then(() => db.$executeRawUnsafe('RELEASE SAVEPOINT hnsw_iter_scan').catch(() => {}))
+                                .catch(() => db.$executeRawUnsafe('ROLLBACK TO SAVEPOINT hnsw_iter_scan').catch(() => {}));
+                        }
+                    }
+                    return db.$queryRaw`
+                        SELECT a.id, 1 - (a."vectorSignature" <=> ${vectorString}::vector) as similarity
+                        FROM "Analysis" a
+                        WHERE a."isFinalized" = true
+                        AND a."vectorSignature" IS NOT NULL
+                        AND ${visibilityClause}
+                        ORDER BY a."vectorSignature" <=> ${vectorString}::vector ASC
+                        LIMIT 1;
+                    `;
+                };
+
+                let matches = typeof prisma.$transaction === 'function'
+                    ? await prisma.$transaction((tx) => queryReuse(tx, false))
+                    : await queryReuse(prisma, false);
+
+                if ((!matches || matches.length === 0) && typeof prisma.$transaction === 'function') {
+                    matches = await prisma.$transaction((tx) => queryReuse(tx, true)).catch(() => matches);
+                }
 
                 if (matches && matches.length > 0) {
                     const match = matches[0];

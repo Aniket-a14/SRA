@@ -415,23 +415,31 @@ model AnalysisComment {
 }
 
 model KnowledgeChunk {
-  id               String                 @id @default(uuid())
+  id               String                   @id @default(uuid())
   userId           String?
+  projectId        String?
   type             String
   content          Json
+  chunkText        String?
+  chunkIndex       Int                      @default(0)
   hash             String
   tags             String[]
   sourceAnalysisId String
-  createdAt        DateTime               @default(now())
+  isActive         Boolean                  @default(true)
+  supersededAt     DateTime?
+  embeddingModel   String?
+  createdAt        DateTime                 @default(now())
   embedding        Unsupported("vector")?
   contentSearch    Unsupported("tsvector")?
   metadata         Json?
   qualityScore     Float?
-  sourceAnalysis   Analysis               @relation(fields: [sourceAnalysisId], references: [id])
-  user             User?                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceAnalysis   Analysis                 @relation(fields: [sourceAnalysisId], references: [id])
+  user             User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([userId, createdAt])
+  @@index([isActive, projectId, createdAt])
+  @@index([sourceAnalysisId, isActive])
   @@index([type])
   @@index([hash])
   @@index([sourceAnalysisId])
@@ -456,18 +464,23 @@ model GraphNode {
 }
 
 model GraphEdge {
-  id        String    @id @default(uuid())
-  sourceId  String
-  targetId  String
-  relation  String
-  metadata  Json?
-  createdAt DateTime  @default(now())
-  source    GraphNode @relation("SourceNode", fields: [sourceId], references: [id], onDelete: Cascade)
-  target    GraphNode @relation("TargetNode", fields: [targetId], references: [id], onDelete: Cascade)
+  id               String    @id @default(uuid())
+  projectId        String?
+  sourceAnalysisId String?
+  sourceId         String
+  targetId         String
+  relation         String
+  isActive         Boolean   @default(true)
+  metadata         Json?
+  createdAt        DateTime  @default(now())
+  source           GraphNode @relation("SourceNode", fields: [sourceId], references: [id], onDelete: Cascade)
+  target           GraphNode @relation("TargetNode", fields: [targetId], references: [id], onDelete: Cascade)
 
+  @@unique([sourceId, targetId, relation])
   @@index([sourceId])
   @@index([targetId])
   @@index([relation])
+  @@index([projectId, isActive])
 }
 
 model ApiKey {
@@ -586,6 +599,7 @@ model SemanticPipelineCache {
   /// "Appendices"), kept as a plain string rather than a duplicated enum — that map is the
   /// single source of truth for which sections are refinable.
   sectionName   String
+  projectId     String?
   modelProvider String?
   modelName     String?
   promptVersion String?
@@ -607,6 +621,7 @@ model SemanticPipelineCache {
 
   @@index([userId, sectionName])
   @@index([userId, sectionName, modelProvider, modelName, draftHash])
+  @@index([userId, projectId, sectionName, draftHash])
   @@index([lastHitAt])
 }
 

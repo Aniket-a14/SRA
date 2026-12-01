@@ -16,9 +16,13 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
  */
 
 const mockQueryRaw = jest.fn().mockResolvedValue([]);
+const mockProjectFindFirst = jest.fn().mockResolvedValue({ id: 'proj-1' });
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
-    default: { $queryRaw: mockQueryRaw }
+    default: {
+        $queryRaw: mockQueryRaw,
+        project: { findFirst: mockProjectFindFirst }
+    }
 }));
 
 jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
@@ -37,30 +41,79 @@ jest.unstable_mockModule('../../src/config/logger.js', () => ({
 const USER_ID = 'user-owner';
 
 /**
- * Prisma tagged-template calls arrive as (stringsArray, ...values). The user id must appear
- * as a bound *value*, which also confirms it is parameterised rather than interpolated.
+ * Prisma tagged-template calls arrive as `(stringsArray, ...values)`. Nested `Prisma.sql`
+ * composition places child `{ strings, values }` objects inside `values`, which Prisma's
+ * runtime flattens before binding parameters. Flatten them here for inspection.
  */
+const flattenSql = (strings, values) => {
+    const outValues = [];
+    let sql = '';
+    for (let i = 0; i < strings.length; i++) {
+        sql += strings[i];
+        if (i < values.length) {
+            const val = values[i];
+            if (val && Array.isArray(val.strings) && Array.isArray(val.values)) {
+                const nested = flattenSql(val.strings, val.values);
+                sql += nested.sql;
+                outValues.push(...nested.values);
+            } else {
+                sql += '?';
+                outValues.push(val);
+            }
+        }
+    }
+    return { sql, values: outValues };
+};
+
 const lastQuery = () => {
     const call = mockQueryRaw.mock.calls.at(-1);
-    return { sql: call[0].join('?'), values: call.slice(1) };
+    return flattenSql(call[0], call.slice(1));
 };
 
 beforeEach(() => {
     jest.clearAllMocks();
     mockQueryRaw.mockResolvedValue([]);
+    mockProjectFindFirst.mockResolvedValue({ id: 'proj-1' });
     // MOCK_AI short-circuits retrieveContext before it reaches SQL.
     delete process.env.MOCK_AI;
 });
 
 describe('retrieveContext', () => {
-    it('constrains the search to the requesting user, as a bound parameter', async () => {
+    it('constrains the search to the requesting user, active chunks, and team ACL as bound parameters', async () => {
         const { retrieveContext } = await import('../../src/services/knowledge/ragService.js');
 
         await retrieveContext('payment gateway', { userId: USER_ID, projectId: null, limit: 5 });
 
         const { sql, values } = lastQuery();
         expect(sql).toMatch(/a\."userId"\s*=/);
+        expect(sql).toMatch(/kc\."isActive"\s*=\s*true/);
+        expect(sql).toMatch(/team_members/i);
         expect(values).toContain(USER_ID);
+    });
+
+    it('fails closed with empty results and zero SQL queries when explicit projectId access is denied', async () => {
+        mockProjectFindFirst.mockResolvedValueOnce(null);
+        const { retrieveContext } = await import('../../src/services/knowledge/ragService.js');
+
+        const result = await retrieveContext('payment gateway', { userId: USER_ID, projectId: 'foreign-proj', limit: 5 });
+
+        expect(result).toEqual([]);
+        expect(mockQueryRaw).not.toHaveBeenCalled();
+    });
+
+    it('enforces matching embeddingModel filter when GEMINI_EMBEDDING_MODEL is configured', async () => {
+        const prevModel = process.env.GEMINI_EMBEDDING_MODEL;
+        process.env.GEMINI_EMBEDDING_MODEL = 'gemini-embedding-001';
+        try {
+            const { retrieveContext } = await import('../../src/services/knowledge/ragService.js');
+            await retrieveContext('payment gateway', { userId: USER_ID, projectId: null, limit: 5 });
+            const { sql, values } = lastQuery();
+            expect(sql).toMatch(/kc\."embeddingModel"/);
+            expect(values).toContain('gemini-embedding-001');
+        } finally {
+            if (prevModel === undefined) delete process.env.GEMINI_EMBEDDING_MODEL;
+            else process.env.GEMINI_EMBEDDING_MODEL = prevModel;
+        }
     });
 
     it('throws rather than searching every account when no user is given', async () => {
@@ -90,6 +143,9 @@ describe('searchGoldStandardFragments', () => {
         const { sql, values } = lastQuery();
         expect(sql).toMatch(/JOIN "Analysis"/);
         expect(sql).toMatch(/a\."userId"\s*=/);
+        expect(sql).toMatch(/a\."isFinalized"\s*=\s*true/);
+        expect(sql).toMatch(/kc\."isActive"\s*=\s*true/);
+        expect(sql).toMatch(/team_members/i);
         expect(values).toContain(USER_ID);
     });
 

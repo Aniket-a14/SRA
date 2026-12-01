@@ -93,6 +93,23 @@ describe('semanticPipelineCache', () => {
             const result = await lookupRefinement(args);
             expect(result).toEqual({ fixed: true });
         });
+
+        it('rejects cross-project / cross-context reuse with distinct draftHash and zero IS NULL wildcards', async () => {
+            mockQueryRaw.mockResolvedValue([]);
+            await lookupRefinement({ ...args, projectId: 'proj-A', rawInput: 'Scope A', modelProvider: 'GEMINI' });
+            const callA = mockQueryRaw.mock.calls[0];
+            const sqlText = callA[0].join('?');
+
+            expect(sqlText).toContain('"projectId"');
+            expect(sqlText).toContain('"draftHash"');
+            expect(sqlText).not.toContain('::text IS NULL OR "modelProvider"');
+
+            mockQueryRaw.mockClear();
+            await lookupRefinement({ ...args, projectId: 'proj-B', rawInput: 'Scope B', modelProvider: 'GEMINI' });
+            const callB = mockQueryRaw.mock.calls[0];
+            // Bound values differ strictly for projectId & draftHash
+            expect(callA.slice(1)).not.toEqual(callB.slice(1));
+        });
     });
 
     describe('storeRefinement', () => {

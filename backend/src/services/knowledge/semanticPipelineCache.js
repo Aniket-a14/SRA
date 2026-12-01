@@ -12,21 +12,43 @@ import logger from '../../config/logger.js';
  */
 const SIMILARITY_THRESHOLD = 0.97;
 
-const computeDraftHash = (targetDraft) =>
-    createHash('sha256').update(JSON.stringify(targetDraft ?? null)).digest('hex');
+const computeDraftHash = ({
+    targetDraft,
+    projectId = null,
+    sectionName = null,
+    feedback = null,
+    rawInput = null,
+    requirements = null,
+    architecture = null
+}) =>
+    createHash('sha256')
+        .update(JSON.stringify({
+            projectId: projectId ?? null,
+            sectionName: sectionName ?? null,
+            targetDraft: targetDraft ?? null,
+            feedback: feedback ?? null,
+            rawInput: rawInput ?? null,
+            requirements: requirements ?? null,
+            architecture: architecture ?? null
+        }))
+        .digest('hex');
 
 const cacheKeyText = (sectionName, targetDraft, feedback) =>
     JSON.stringify({ sectionName, targetDraft, feedback });
 
 /**
- * Looks up a prior refinement whose (section, draft, feedback) is a near-duplicate of the
- * one about to be requested, scoped to the calling user and generation parameters.
+ * Looks up a prior refinement whose full generation context matches cleanly, scoped
+ * strictly to caller + section + exact context hash + generation parameters (no wildcards).
  */
 export async function lookupRefinement({
     userId,
     sectionName,
     targetDraft,
     feedback,
+    projectId = null,
+    rawInput = null,
+    requirements = null,
+    architecture = null,
     modelProvider = null,
     modelName = null,
     promptVersion = null
@@ -37,23 +59,39 @@ export async function lookupRefinement({
     if (process.env.MOCK_AI === 'true') return null;
 
     try {
-        const draftHash = computeDraftHash(targetDraft);
+        const draftHash = computeDraftHash({
+            targetDraft, projectId, sectionName, feedback, rawInput, requirements, architecture
+        });
         const embedding = await embedText(cacheKeyText(sectionName, targetDraft, feedback));
         const vectorStr = `[${embedding.join(',')}]`;
 
-        const [match] = await prisma.$queryRaw`
-            SELECT id, output, 1 - (embedding <=> ${vectorStr}::vector) as similarity
-            FROM "SemanticPipelineCache"
-            WHERE "userId" = ${userId}
-              AND "sectionName" = ${sectionName}
-              AND ("draftHash" IS NULL OR "draftHash" = ${draftHash})
-              AND (${modelProvider}::text IS NULL OR "modelProvider" IS NULL OR "modelProvider" = ${modelProvider})
-              AND (${modelName}::text IS NULL OR "modelName" IS NULL OR "modelName" = ${modelName})
-              AND (${promptVersion}::text IS NULL OR "promptVersion" IS NULL OR "promptVersion" = ${promptVersion})
-              AND embedding IS NOT NULL
-            ORDER BY embedding <=> ${vectorStr}::vector ASC
-            LIMIT 1;
-        `;
+        const runLookup = async (db) => {
+            if (typeof db.$executeRawUnsafe === 'function') {
+                await db.$executeRawUnsafe('SAVEPOINT hnsw_iter_scan').catch(() => {});
+                await db.$executeRawUnsafe("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
+                    .then(() => db.$executeRawUnsafe('RELEASE SAVEPOINT hnsw_iter_scan').catch(() => {}))
+                    .catch(() => db.$executeRawUnsafe('ROLLBACK TO SAVEPOINT hnsw_iter_scan').catch(() => {}));
+            }
+            return db.$queryRaw`
+                SELECT id, output, 1 - (embedding <=> ${vectorStr}::vector) as similarity
+                FROM "SemanticPipelineCache"
+                WHERE "userId" = ${userId}
+                  AND ((${projectId}::text IS NULL AND "projectId" IS NULL) OR "projectId" = ${projectId}::text)
+                  AND "sectionName" = ${sectionName}
+                  AND "draftHash" = ${draftHash}
+                  AND ((${modelProvider}::text IS NULL AND "modelProvider" IS NULL) OR "modelProvider" = ${modelProvider}::text)
+                  AND ((${modelName}::text IS NULL AND "modelName" IS NULL) OR "modelName" = ${modelName}::text)
+                  AND ((${promptVersion}::text IS NULL AND "promptVersion" IS NULL) OR "promptVersion" = ${promptVersion}::text)
+                  AND embedding IS NOT NULL
+                ORDER BY embedding <=> ${vectorStr}::vector ASC
+                LIMIT 1;
+            `;
+        };
+
+        const rows = typeof prisma.$transaction === 'function'
+            ? await prisma.$transaction((tx) => runLookup(tx))
+            : await runLookup(prisma);
+        const match = rows?.[0];
 
         if (!match || match.similarity < SIMILARITY_THRESHOLD) return null;
 
@@ -80,6 +118,10 @@ export async function storeRefinement({
     targetDraft,
     feedback,
     output,
+    projectId = null,
+    rawInput = null,
+    requirements = null,
+    architecture = null,
     modelProvider = null,
     modelName = null,
     promptVersion = null
@@ -90,7 +132,9 @@ export async function storeRefinement({
     if (process.env.MOCK_AI === 'true') return;
 
     try {
-        const draftHash = computeDraftHash(targetDraft);
+        const draftHash = computeDraftHash({
+            targetDraft, projectId, sectionName, feedback, rawInput, requirements, architecture
+        });
         const embedding = await embedText(cacheKeyText(sectionName, targetDraft, feedback));
         const vectorStr = `[${embedding.join(',')}]`;
 
@@ -98,6 +142,7 @@ export async function storeRefinement({
             const created = await db.semanticPipelineCache.create({
                 data: {
                     userId,
+                    ...(projectId ? { projectId } : {}),
                     sectionName,
                     output,
                     ...(modelProvider ? { modelProvider } : {}),
