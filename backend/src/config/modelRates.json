@@ -7,6 +7,7 @@
     { "provider": "LOCAL", "match": "*", "inputPer1M": 0, "outputPer1M": 0 },
     { "provider": "GROQ", "match": "*", "inputPer1M": 0.15, "outputPer1M": 0.60 },
     { "provider": "GEMINI", "match": "flash-lite", "inputPer1M": 0.075, "outputPer1M": 0.30 },
+    { "provider": "GEMINI", "match": "2.5-flash", "inputPer1M": 0.30, "outputPer1M": 2.50 },
     { "provider": "GEMINI", "match": "flash", "inputPer1M": 0.10, "outputPer1M": 0.40 },
     { "provider": "GEMINI", "match": "pro", "inputPer1M": 1.25, "outputPer1M": 5.00 },
     { "provider": "CLAUDE", "match": "haiku", "inputPer1M": 0.80, "outputPer1M": 4.00 },

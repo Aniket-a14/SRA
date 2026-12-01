@@ -28,17 +28,18 @@ async function readInput(source, projectId = null, settings = {}) {
             const artifact = res?.data || res;
             return {
                 text: artifact?.promptReadyText || artifact?.extractedText || '',
-                artifactIds: artifact?.artifactId ? [artifact.artifactId] : []
+                artifactIds: artifact?.artifactId ? [artifact.artifactId] : [],
+                warnings: Array.isArray(artifact?.warnings) ? artifact.warnings : []
             };
         }
-        return { text: await fs.readFile(source, 'utf-8'), artifactIds: [] };
+        return { text: await fs.readFile(source, 'utf-8'), artifactIds: [], warnings: [] };
     }
 
-    if (process.stdin.isTTY) return { text: null, artifactIds: [] };
+    if (process.stdin.isTTY) return { text: null, artifactIds: [], warnings: [] };
 
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    return { text: Buffer.concat(chunks).toString('utf-8'), artifactIds: [] };
+    return { text: Buffer.concat(chunks).toString('utf-8'), artifactIds: [], warnings: [] };
 }
 
 /**
@@ -54,6 +55,7 @@ export async function analyze(source, options = {}) {
 
     let text;
     let artifactIds;
+    let ingestWarnings;
     try {
         const loaded = await readInput(source, options.project, {
             modelProvider: options.provider,
@@ -61,10 +63,15 @@ export async function analyze(source, options = {}) {
         });
         text = loaded.text;
         artifactIds = loaded.artifactIds || [];
+        ingestWarnings = loaded.warnings || [];
     } catch (error) {
         logger.error(`Could not read ${source}`, error.message);
         process.exitCode = 1;
         return;
+    }
+
+    for (const warning of ingestWarnings) {
+        logger.warn(warning);
     }
 
     if (!text || !text.trim()) {

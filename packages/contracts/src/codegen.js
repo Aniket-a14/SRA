@@ -284,8 +284,14 @@ export function generateSchemaDraftContracts({ doc, formatSpec = null }) {
         prismaLines.push('// No explicit "Entity: Name (field1, field2)" or domain entity glossary definitions found yet.');
         sqlLines.push('-- No explicit "Entity: Name (field1, field2)" or domain entity glossary definitions found yet.');
     } else {
+        const usedTableNames = new Set();
         for (const entity of entities) {
-            const tableName = `${slugify(entity.name, 48)}s`;
+            const baseTableName = `${slugify(entity.name, 48)}s`;
+            let tableName = baseTableName;
+            if (usedTableNames.has(tableName)) {
+                tableName = `${slugify(entity.name, 42)}_${fnv1aHex(entity.name).slice(0, 4).toLowerCase()}s`;
+            }
+            usedTableNames.add(tableName);
             const safeReqList = entity.reqIds.map(cleanCommentId).join(', ');
             const filteredFields = entity.fields.filter((f) => !RESERVED_SCHEMA_FIELDS.has(f.toLowerCase()));
             if (entity.reqIds.length > 0) {

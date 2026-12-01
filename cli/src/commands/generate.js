@@ -262,9 +262,9 @@ export async function generate(options = {}) {
             logger.success(`All ${files.length} generated contract file(s) match the specification.`);
         }
         if (options.json) {
-            logger.json({ inSync: drifted.length === 0, drifted, totalFiles: files.length, outDir });
+            logger.json({ inSync: drifted.length === 0, drifted, preserved, totalFiles: files.length, outDir });
         }
-        return { inSync: drifted.length === 0, drifted };
+        return { inSync: drifted.length === 0, drifted, preserved };
     }
 
     logger.success(`${options.dryRun ? 'Previewed' : 'Generated'} ${written.length} deterministic contract file(s) in ${path.relative(process.cwd(), outDir) || '.'}`);

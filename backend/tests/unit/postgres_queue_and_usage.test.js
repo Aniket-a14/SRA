@@ -12,7 +12,8 @@ import {
 describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () => {
     test('estimateCallCostUsd computes zero for OLLAMA/LOCAL and static rates for BYOK models', () => {
         expect(estimateCallCostUsd({ provider: 'OLLAMA', modelName: 'qwen2.5:14b', inputTokens: 50000, outputTokens: 10000 })).toBe(0);
-        expect(estimateCallCostUsd({ provider: 'GEMINI', modelName: 'gemini-2.5-flash', inputTokens: 1000000, outputTokens: 1000000 })).toBe(0.5);
+        expect(estimateCallCostUsd({ provider: 'GEMINI', modelName: 'gemini-2.5-flash', inputTokens: 1000000, outputTokens: 1000000 })).toBe(2.8);
+        expect(estimateCallCostUsd({ provider: 'GEMINI', modelName: 'gemini-2.0-flash', inputTokens: 1000000, outputTokens: 1000000 })).toBe(0.5);
         expect(estimateCallCostUsd({ provider: 'GEMINI', modelName: 'gemini-2.5-flash', usageSource: 'UNAVAILABLE' })).toBeNull();
     });
 
@@ -82,7 +83,10 @@ describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () =>
             },
             $transaction: async (fn) => fn({
                 $queryRaw: async (strings) => {
-                    expect(strings.join('')).toContain('FOR UPDATE SKIP LOCKED');
+                    const sql = strings.join('');
+                    expect(sql).toContain('FOR UPDATE SKIP LOCKED');
+                    expect(sql).toContain('"status" = \'DEAD\'');
+                    expect(sql).toContain('"attempts" >= "maxAttempts"');
                     return [{ id: 'job-1', status: 'CLAIMED' }];
                 }
             })

@@ -84,6 +84,9 @@ test('FR-2 implemented', () => {
             expect(report.implemented).toBe(1);
             expect(report.scaffolded).toBe(1);
             expect(report.untested).toBe(1);
+            expect(report.items.find((r) => r.reqId === 'FR-1')?.state).toBe('scaffolded');
+            expect(report.items.find((r) => r.reqId === 'FR-2')?.state).toBe('implemented');
+            expect(report.items.find((r) => r.reqId === 'FR-3')?.state).toBe('untested');
         } finally {
             fs.rm(tmpDir, { recursive: true, force: true });
         }

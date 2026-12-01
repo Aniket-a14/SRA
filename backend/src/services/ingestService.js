@@ -303,8 +303,14 @@ export async function ingestBriefArtifact({
     const warnings = [];
 
     if (resolvedMime === 'text/plain' || resolvedMime === 'text/markdown') {
-        if (buffer.includes(0x00)) {
-            const err = new Error('Binary NUL bytes are not allowed in plain text or markdown uploads');
+        const hasBinarySig = buffer.includes(0x00)
+            || buffer.subarray(0, 5).toString('latin1') === '%PDF-'
+            || (buffer.length >= 4 && buffer.readUInt32LE(0) === 0x04034b50)
+            || verifyImageMagicBytes(buffer, 'image/png')
+            || verifyImageMagicBytes(buffer, 'image/jpeg')
+            || verifyImageMagicBytes(buffer, 'image/webp');
+        if (hasBinarySig) {
+            const err = new Error('Binary content is not allowed in plain text or markdown uploads');
             err.statusCode = 400;
             throw err;
         }
@@ -320,6 +326,11 @@ export async function ingestBriefArtifact({
         segments = extractedText ? [{ kind: 'docx_text', provenance: 'mammoth', text: extractedText }] : [];
         if (!extractedText) extractionStatus = 'PARTIAL';
     } else if (resolvedMime === 'application/pdf') {
+        if (buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
+            const err = new Error('Invalid PDF signature (expected %PDF- header)');
+            err.statusCode = 400;
+            throw err;
+        }
         const pdfRes = await extractPdfSegments(buffer);
         extractionStatus = pdfRes.extractionStatus;
         extractedText = pdfRes.extractedText;

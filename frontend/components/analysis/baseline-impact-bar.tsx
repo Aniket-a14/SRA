@@ -34,7 +34,8 @@ const STATE_BADGE: Record<string, string> = {
     DRAFT: "border-foreground/15 text-muted-foreground bg-muted/30",
     IN_REVIEW: "border-amber-500/30 text-amber-600 bg-amber-500/10",
     APPROVED: "border-emerald-500/30 text-emerald-600 bg-emerald-500/10",
-    SUPERSEDED: "border-foreground/15 text-muted-foreground bg-muted/20"
+    SUPERSEDED: "border-foreground/15 text-muted-foreground bg-muted/20",
+    UNAVAILABLE: "border-destructive/30 text-destructive bg-destructive/10"
 }
 
 export function BaselineImpactBar({
@@ -45,7 +46,12 @@ export function BaselineImpactBar({
     isCompleted
 }: BaselineImpactBarProps) {
     const authFetch = useAuthFetch()
-    const [baseline, setBaseline] = useState<BaselineStateResponse | null>(null)
+    const [baselineState, setBaselineState] = useState<{
+        analysisId: string
+        data: BaselineStateResponse | null
+        error: boolean
+    } | null>(null)
+    const [reloading, setReloading] = useState(false)
     const [busy, setBusy] = useState(false)
     const [impactOpen, setImpactOpen] = useState(false)
     const [impactReport, setImpactReport] = useState<ChangeImpactReport | null>(null)
@@ -53,17 +59,33 @@ export function BaselineImpactBar({
     const [contractsBundle, setContractsBundle] = useState<{ files: Array<{ path: string; kind: string; content: string }> } | null>(null)
     const requestSeqRef = useRef(0)
 
+    const baseline = baselineState?.analysisId === analysisId ? baselineState.data : null
+    const baselineError = baselineState?.analysisId === analysisId ? baselineState.error : false
+    const baselineLoading = baselineState?.analysisId !== analysisId || reloading
+
     const loadBaseline = useCallback(async () => {
         if (!token || !analysisId || !isCompleted) return null
         const seq = ++requestSeqRef.current
+        setReloading(true)
         try {
             const data = await fetchBaselineState(analysisId, token, authFetch)
             if (requestSeqRef.current === seq) {
-                setBaseline(data)
+                setBaselineState({ analysisId, data, error: false })
             }
             return data
         } catch {
+            if (requestSeqRef.current === seq) {
+                setBaselineState((prev) => ({
+                    analysisId,
+                    data: prev?.analysisId === analysisId ? prev.data : null,
+                    error: true
+                }))
+            }
             return null
+        } finally {
+            if (requestSeqRef.current === seq) {
+                setReloading(false)
+            }
         }
     }, [analysisId, token, isCompleted, authFetch])
 
@@ -73,9 +95,15 @@ export function BaselineImpactBar({
         const seq = ++requestSeqRef.current
         fetchBaselineState(analysisId, token, authFetch)
             .then((data) => {
-                if (active && requestSeqRef.current === seq) setBaseline(data)
+                if (active && requestSeqRef.current === seq) {
+                    setBaselineState({ analysisId, data, error: false })
+                }
             })
-            .catch(() => {})
+            .catch(() => {
+                if (active && requestSeqRef.current === seq) {
+                    setBaselineState({ analysisId, data: null, error: true })
+                }
+            })
         return () => {
             active = false
         }
@@ -83,7 +111,7 @@ export function BaselineImpactBar({
 
     if (!isCompleted || !token) return null
 
-    const state = baseline?.state || "DRAFT"
+    const state = baselineError ? "UNAVAILABLE" : (baseline?.state || (baselineLoading ? "LOADING" : "DRAFT"))
 
     const handleSubmit = async () => {
         setBusy(true)
@@ -154,6 +182,12 @@ export function BaselineImpactBar({
                     {state === "APPROVED" ? <ShieldCheck className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
                     {state}
                 </span>
+
+                {baselineError && (
+                    <Button variant="ghost" size="sm" className="h-7 text-xs px-2" disabled={busy || baselineLoading} onClick={loadBaseline}>
+                        Retry
+                    </Button>
+                )}
 
                 {canEdit && (state === "DRAFT" || (state === "IN_REVIEW" && baseline?.hashMatchesCurrent === false)) && (
                     <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" disabled={busy} onClick={handleSubmit}>
