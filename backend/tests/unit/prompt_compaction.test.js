@@ -2,7 +2,8 @@ import { describe, it, expect } from '@jest/globals';
 import {
     compactShellForFeatures,
     compactSectionsForRequirements,
-    compactSectionsForAppendices
+    compactSectionsForAppendices,
+    createReviewSnapshot
 } from '../../src/utils/promptCompaction.js';
 
 describe('promptCompaction cross-stage helpers', () => {
@@ -58,5 +59,20 @@ describe('promptCompaction cross-stage helpers', () => {
         expect(compact.tbdMentions).toEqual([
             'Encrypt webhook secrets at rest. TBD encryption rotation period.'
         ]);
+    });
+
+    it('createReviewSnapshot attaches compact rawInputExcerpt and [REF] headers when evidence is provided', () => {
+        const snapshot = createReviewSnapshot(
+            { projectTitle: 'SignalDesk', scopeSummary: 'Alerting' },
+            sampleSrs,
+            {
+                rawInput: 'Stakeholder requires PagerDuty webhook v2 signature validation.',
+                ragContext: '--- REFERENCE 1 [REF a1b2c3d4] (FEATURE (from AuthCore)) [GOLD STANDARD] ---\n{"name":"HMAC"}'
+            }
+        );
+
+        expect(snapshot.evidence.rawInputExcerpt).toContain('PagerDuty webhook');
+        expect(snapshot.evidence.retrievedRefs).toHaveLength(1);
+        expect(snapshot.evidence.retrievedRefs[0]).toContain('[REF a1b2c3d4]');
     });
 });

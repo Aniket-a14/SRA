@@ -64,6 +64,21 @@ describe('clientAiSettingsSchema', () => {
         });
         expect(() => parse({ allowModelFallback: true })).toThrow(/fallback model/i);
     });
+
+    it('accepts valid BYOK per-role model overrides and rejects non-Gemini overrides without modelName', () => {
+        const valid = parse({
+            modelProvider: 'GEMINI',
+            roleModels: {
+                developer: { modelProvider: 'GEMINI' },
+                reviewer: { modelProvider: 'CLAUDE', modelName: 'claude-3-7-sonnet' }
+            }
+        });
+        expect(valid.roleModels.reviewer).toEqual({ modelProvider: 'CLAUDE', modelName: 'claude-3-7-sonnet' });
+
+        expect(() => parse({
+            roleModels: { critic: { modelProvider: 'OPENAI' } }
+        })).toThrow(/modelName is required/i);
+    });
 });
 
 describe('every route that accepts AI settings strips injection vectors', () => {

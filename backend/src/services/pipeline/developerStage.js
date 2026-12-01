@@ -29,6 +29,7 @@ export const FEATURE_CHUNK_SIZE = 2;
 export async function generateSrsSections({
     text, poOutput, archOutput, featureList, devAgent,
     projectName, promptVersion, profile = 'default', depth = 3, strictness = 3, ragContext, sleep, emitProgress, cooldownMs,
+    concurrency = 1,
     resumeFrom = {}, onCheckpoint, beforeSection
 }) {
     // Warms devAgent's per-run system-instruction cache for both variants before the
@@ -58,9 +59,10 @@ export async function generateSrsSections({
     };
 
     try {
-        let { srsShell, nextFeatureIndex = 0, allFeatures = [], srsRequirements, srsAppendices } = resumeFrom;
+        let { srsShell, nextFeatureIndex = 0, allFeatures = [], completedFeatureChunks = {}, srsRequirements, srsAppendices } = resumeFrom;
         const save = stage => onCheckpoint?.({
             srsShell, nextFeatureIndex, allFeatures,
+            ...(Object.keys(completedFeatureChunks).length > 0 && { completedFeatureChunks }),
             ...(srsRequirements && { srsRequirements }),
             ...(srsAppendices && { srsAppendices })
         }, stage);
@@ -77,19 +79,60 @@ export async function generateSrsSections({
             await save('developer_shell');
         }
 
-        while (nextFeatureIndex < featureList.length) {
-            const chunk = featureList.slice(nextFeatureIndex, nextFeatureIndex + FEATURE_CHUNK_SIZE);
-            const chunkNumber = Math.floor(nextFeatureIndex / FEATURE_CHUNK_SIZE) + 1;
-            const chunkCount = Math.ceil(featureList.length / FEATURE_CHUNK_SIZE);
-            await start('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`, true);
-            logger.info({ msg: 'Developer feature chunk started', chunkNumber, chunkCount });
-            const { systemFeatures } = await devAgent.generateFeatures(
-                text, srsShell, poOutput, archOutput, chunk, developerPromptSettings
-            );
-            allFeatures = [...allFeatures, ...(systemFeatures || [])];
-            nextFeatureIndex += chunk.length;
+        const safeConcurrency = Math.min(3, Math.max(1, Math.floor(Number(concurrency) || 1)));
+        const featureChunks = [];
+        for (let idx = nextFeatureIndex; idx < featureList.length; idx += FEATURE_CHUNK_SIZE) {
+            const chunkIdx = Math.floor(idx / FEATURE_CHUNK_SIZE);
+            featureChunks.push({ chunkIdx, startIdx: idx, items: featureList.slice(idx, idx + FEATURE_CHUNK_SIZE) });
+        }
+
+        if (featureChunks.length > 0 && safeConcurrency > 1) {
+            const totalChunks = Math.ceil(featureList.length / FEATURE_CHUNK_SIZE);
+            const batchResults = { ...completedFeatureChunks };
+            const pendingChunks = featureChunks.filter((c) => !batchResults[c.chunkIdx]);
+            let cursor = 0;
+
+            emitProgress('developer_features', `Drafting system features in parallel (${nextFeatureIndex}/${featureList.length})...`);
+
+            const runWorker = async () => {
+                while (cursor < pendingChunks.length) {
+                    const task = pendingChunks[cursor++];
+                    beforeSection?.('developer_features');
+                    logger.info({ msg: 'Developer feature chunk started (parallel)', chunkNumber: task.chunkIdx + 1, chunkCount: totalChunks });
+                    const { systemFeatures } = await devAgent.generateFeatures(
+                        text, srsShell, poOutput, archOutput, task.items, developerPromptSettings
+                    );
+                    batchResults[task.chunkIdx] = systemFeatures || [];
+                    completedFeatureChunks = { ...batchResults };
+                    const doneCount = nextFeatureIndex + Object.values(batchResults).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
+                    await save('developer_features');
+                    emitProgress('developer_features', `Writing system features (${Math.min(doneCount, featureList.length)}/${featureList.length})...`);
+                }
+            };
+
+            const workerCount = Math.min(safeConcurrency, pendingChunks.length);
+            await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+            const orderedParallelFeatures = featureChunks.flatMap((c) => batchResults[c.chunkIdx] || []);
+            allFeatures = [...allFeatures, ...orderedParallelFeatures];
+            nextFeatureIndex = featureList.length;
+            completedFeatureChunks = {};
             await save('developer_features');
-            emitProgress('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`);
+        } else {
+            while (nextFeatureIndex < featureList.length) {
+                const chunk = featureList.slice(nextFeatureIndex, nextFeatureIndex + FEATURE_CHUNK_SIZE);
+                const chunkNumber = Math.floor(nextFeatureIndex / FEATURE_CHUNK_SIZE) + 1;
+                const chunkCount = Math.ceil(featureList.length / FEATURE_CHUNK_SIZE);
+                await start('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`, true);
+                logger.info({ msg: 'Developer feature chunk started', chunkNumber, chunkCount });
+                const { systemFeatures } = await devAgent.generateFeatures(
+                    text, srsShell, poOutput, archOutput, chunk, developerPromptSettings
+                );
+                allFeatures = [...allFeatures, ...(systemFeatures || [])];
+                nextFeatureIndex += chunk.length;
+                await save('developer_features');
+                emitProgress('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`);
+            }
         }
 
         const sections1And2 = { ...srsShell, systemFeatures: allFeatures };

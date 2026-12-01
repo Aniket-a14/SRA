@@ -499,4 +499,71 @@ ${rawInput}
       maxOutputTokens: this.tokenLimits.srsRefinement
     });
   }
+
+  /**
+   * Schema-constrained surgical refinement for any registered SRS format section
+   * (ISO 29148, Volere, Agile PRD, or IEEE 830 dynamic sections).
+   */
+  async refineFormatSection(rawInput, { spec, sectionId, sectionDraft, poOutput, architecture, priorSections = {}, feedback = [], settings = {} }) {
+    const schema = spec && sectionId ? buildFormatSchema(spec, [sectionId]) : null;
+    if (!schema || !sectionId) {
+      throw new Error(`refineFormatSection: no schema for section "${sectionId}" in format "${spec?.id || 'unknown'}"`);
+    }
+
+    const { projectName = "Project", version = "latest", profile = "default", depth = 3, strictness = 3 } = settings;
+    const guidelines = buildFormatGuidelines(spec, [sectionId]);
+    const includeDiagrams = /appendix|appendices|diagram|analysisModels/i.test(sectionId);
+    const systemInstruction = await this.getSystemInstruction(
+      { projectName, version, profile, depth, strictness },
+      { profile, includeDiagrams, sectionScope: sectionId }
+    );
+
+    const sectionMeta = spec.sections?.find((s) => s.id === sectionId);
+    const sectionLabel = sectionMeta ? `${sectionMeta.number}. ${sectionMeta.title} (${sectionId})` : sectionId;
+
+    const prompt = `
+<role>
+You are the Lead Requirements Engineer performing SURGICAL REFINEMENT on section "${sectionLabel}" of a ${spec.name} specification.
+</role>
+
+<task>
+Rewrite ONLY the top-level key "${sectionId}" to resolve every listed feedback defect while adhering strictly to ${spec.name} conventions.
+Return a JSON object whose top-level key is "${sectionId}" (no unrelated sections).
+</task>
+
+<constraints>
+1. Modify ONLY section "${sectionId}" and resolve all targeted issues.
+2. Follow all ${spec.name} method guidelines strictly: ${guidelines || sectionMeta?.guideline || ''}
+3. Preserve existing valid requirement identifiers where kept; assign fresh unique identifiers if splitting requirements.
+4. Keep specifications verifiable and traceable to the stakeholder intent and architecture.
+</constraints>
+
+${draftingConventionFor(spec.id)}
+${qualityAttributeRulesFor(spec.id)}
+${identifierRules(projectName)}
+${includeDiagrams ? MERMAID_RULES : ''}
+
+<context>
+<refined_intent>${stringifyForPrompt(poOutput)}</refined_intent>
+<architecture>${stringifyForPrompt(architecture)}</architecture>
+<surrounding_sections>${stringifyForPrompt(priorSections)}</surrounding_sections>
+</context>
+
+<input>
+Issues to Fix:
+${stringifyForPrompt(feedback)}
+
+Current "${sectionId}" Draft:
+${stringifyForPrompt(sectionDraft)}
+
+Original Raw Description:
+${rawInput}
+</input>
+`;
+
+    return this.callLLM(prompt, TEMPERATURES.developer, true, schema, 3, 5000, {
+      systemInstruction,
+      maxOutputTokens: this.tokenLimits.srsRefinement
+    });
+  }
 }

@@ -27,15 +27,20 @@ import { CANONICAL_PROVIDERS, PROVIDER_INPUT_VALUES } from '../services/provider
 const NON_GEMINI_PROVIDERS = new Set(
     PROVIDER_INPUT_VALUES.filter((p) => p !== 'google' && p !== 'gemini' && p !== 'GEMINI')
 );
-const requireModelNameForByokProvider = (settings, ctx) => {
+const requireModelNameForByokProvider = (settings, ctx, pathPrefix = []) => {
     if (settings.modelProvider && NON_GEMINI_PROVIDERS.has(settings.modelProvider) && !settings.modelName) {
         ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: ['modelName'],
+            path: [...pathPrefix, 'modelName'],
             message: `modelName is required when modelProvider is "${settings.modelProvider}" — SRA is BYOK for every provider except Gemini's platform-run embedding/utility calls.`
         });
     }
 };
+
+const roleModelOverrideSchema = z.object({
+    modelProvider: z.enum(PROVIDER_INPUT_VALUES),
+    modelName: z.string().min(1).max(200).optional()
+});
 
 export const clientAiSettingsSchema = z.object({
     profile: z.string().optional(),
@@ -52,7 +57,14 @@ export const clientAiSettingsSchema = z.object({
     fallbackModels: z.array(z.object({
         modelProvider: z.enum(PROVIDER_INPUT_VALUES),
         modelName: z.string().min(1).max(200)
-    })).max(8).optional()
+    })).max(8).optional(),
+    roleModels: z.object({
+        architect: roleModelOverrideSchema.optional(),
+        developer: roleModelOverrideSchema.optional(),
+        reviewer: roleModelOverrideSchema.optional(),
+        critic: roleModelOverrideSchema.optional(),
+        evaluator: roleModelOverrideSchema.optional()
+    }).optional()
 }).superRefine((settings, ctx) => {
     const hasFallbacks = Array.isArray(settings.fallbackModels) && settings.fallbackModels.length > 0;
     if (hasFallbacks && settings.allowModelFallback !== true) {
@@ -70,6 +82,11 @@ export const clientAiSettingsSchema = z.object({
         });
     }
     requireModelNameForByokProvider(settings, ctx);
+    if (settings.roleModels) {
+        for (const [role, cfg] of Object.entries(settings.roleModels)) {
+            if (cfg) requireModelNameForByokProvider(cfg, ctx, ['roleModels', role]);
+        }
+    }
 });
 
 export const analyzeSchema = z.object({

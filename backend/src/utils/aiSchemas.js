@@ -141,7 +141,15 @@ export const ReviewSchema = {
                     issue: { type: SchemaType.STRING },
                     category: { type: SchemaType.STRING },
                     severity: { type: SchemaType.STRING },
-                    suggestion: { type: SchemaType.STRING }
+                    suggestion: { type: SchemaType.STRING },
+                    targetSectionId: {
+                        type: SchemaType.STRING,
+                        description: "Target section ID containing the defect (e.g., Shell/Features/Requirements/Appendices for IEEE 830 or format section ID such as systemFunctions, functionalRequirements, userStories, nonFunctionalRequirements)."
+                    },
+                    location: {
+                        type: SchemaType.STRING,
+                        description: "Requirement ID, feature name, or subsection title."
+                    }
                 },
                 required: ["issue", "category", "severity"]
             }
@@ -186,6 +194,20 @@ export const AuditSchema = {
         criticalIssues: {
             type: SchemaType.ARRAY,
             items: { type: SchemaType.STRING }
+        },
+        structuredIssues: {
+            type: SchemaType.ARRAY,
+            description: "Location-bound issues mapping defects directly to target section IDs across any SRS standard.",
+            items: {
+                type: SchemaType.OBJECT,
+                properties: {
+                    targetSectionId: { type: SchemaType.STRING },
+                    location: { type: SchemaType.STRING },
+                    severity: { type: SchemaType.STRING },
+                    issue: { type: SchemaType.STRING }
+                },
+                required: ["issue"]
+            }
         },
         suggestions: {
             type: SchemaType.ARRAY,

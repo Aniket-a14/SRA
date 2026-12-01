@@ -9,15 +9,19 @@ export class ReviewerAgent extends BaseAgent {
     super("QA Reviewer", providerConfig);
   }
 
-  async reviewSRS(originalRequirements, srsJson, spec = null) {
-    const reviewSnapshot = createReviewSnapshot(originalRequirements, srsJson);
+  async reviewSRS(originalRequirements, srsJson, spec = null, evidence = null) {
+    const reviewSnapshot = createReviewSnapshot(originalRequirements, srsJson, evidence);
+    const allowedSectionIds = spec && !spec.legacyPipeline && Array.isArray(spec.sections)
+      ? spec.sections.map((s) => `${s.id} (${s.title})`).join(', ')
+      : 'Shell (introduction/overallDescription), Features (systemFeatures), Requirements (externalInterfaceRequirements/nonFunctionalRequirements/glossary), Appendices (appendices)';
+
     const prompt = `
 <role>
 You are the reviewer on a requirements inspection. Your job is to decide whether this document could be handed to a delivery team and a test team without them having to come back and ask what was meant.
 </role>
 
 <task>
-Review the draft against the stakeholder input it was written from. Assign a status (APPROVED or REJECTED) and a score (0-100).
+Review the draft against the stakeholder input and any supplied raw excerpt / retrieved reference evidence. Assign a status (APPROVED or REJECTED) and a score (0-100).
 </task>
 
 ${structuralExpectationsFor(spec)}
@@ -26,12 +30,12 @@ ${defectChecklistFor(spec?.id)}
 <constraints>
 1. Score on a scale of 0 to 100. 85 or above means the document is fit to issue.
 2. For the status field, use ONLY "APPROVED" or "REJECTED" (all caps).
-3. Cite the specific location of every defect — the requirement identifier, feature name, or section title. A finding a reader cannot locate cannot be fixed.
-4. Judge the document against the input it was given. Missing scope the stakeholder never raised is not a defect; a vague requirement is a defect regardless of how thin the input was, because the correct response to an unknown is a tracked TBD, not an unverifiable sentence.
+3. Cite BOTH \`targetSectionId\` (one of: ${allowedSectionIds}) AND \`location\` (requirement identifier, feature name, or subsection title) on every finding so surgical repair routes accurately without guesswork.
+4. Judge the document against BOTH the stakeholder intent and the raw excerpt / retrieved reference provenance when provided. Missing scope the stakeholder never raised is not a defect; invented unsupported scope or vague requirements are defects.
 5. Distinguish what is wrong from what you would have written differently. Report defects, not preferences.
-6. Report at most the 3 most severe findings, in plain text, without code fences or quoted examples.
+6. Report at most the 5 most severe findings, in plain text, without code fences or quoted examples.
 7. Avoid double quotes inside string fields unless technically necessary.
-8. Mermaid syntax: no activation bars (+/-) in sequence diagrams; no colons in ERD field blocks.
+8. Mermaid syntax: no activation bars (+/-) in sequence diagrams; no colons in ERD field blocks; avoid NN keys in ERDs.
 </constraints>
 
 <examples>
@@ -42,7 +46,7 @@ ${defectChecklistFor(spec?.id)}
   "status": "APPROVED",
   "score": 92,
   "feedback": [
-    { "severity": "MINOR", "category": "Completeness", "issue": "The glossary could include 2-3 additional domain terms for clarity." }
+    { "severity": "MINOR", "category": "Completeness", "targetSectionId": "Requirements", "location": "glossary", "issue": "The glossary could include 2-3 additional domain terms for clarity." }
   ]
 }
 </output>
@@ -54,8 +58,8 @@ ${defectChecklistFor(spec?.id)}
   "status": "REJECTED",
   "score": 45,
   "feedback": [
-    { "severity": "MAJOR", "category": "Faithfulness", "issue": "Section 4.5 introduces a Cryptocurrency Payment Gateway that has no basis in the original requirements. This is scope hallucination." },
-    { "severity": "MAJOR", "category": "Consistency", "issue": "NFR states 'offline-first architecture' but Feature 4.3 requires real-time WebSocket connections." }
+    { "severity": "MAJOR", "category": "Faithfulness", "targetSectionId": "Features", "location": "Section 4.5", "issue": "Section 4.5 introduces a Cryptocurrency Payment Gateway that has no basis in the original requirements. This is scope hallucination." },
+    { "severity": "MAJOR", "category": "Consistency", "targetSectionId": "Requirements", "location": "NFR 5.1", "issue": "NFR states 'offline-first architecture' but Feature 4.3 requires real-time WebSocket connections." }
   ]
 }
 </output>

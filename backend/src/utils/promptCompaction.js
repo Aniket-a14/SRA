@@ -146,14 +146,30 @@ const compactFormatSections = (srsContent, spec, limitMultiplier = 1) => {
     return out;
 };
 
+const extractRagReferenceHeaders = (ragContext = '') => {
+    if (typeof ragContext !== 'string' || !ragContext.trim()) return [];
+    const lines = ragContext.split('\n').filter(line => line.includes('[REF '));
+    return lines.slice(0, 12).map(line => cleanTruncate(line.replace(/^-+\s*/, '').replace(/\s*-+$/, ''), 160));
+};
+
 /**
  * Creates a comprehensive snapshot of original requirements & draft for Critic 6Cs audits.
  * Format-aware: preserves IEEE-830 fields cleanly and derives sections dynamically from
  * `getFormat(srsContent.formatId)` for ISO 29148, Volere, and Agile PRD.
+ * Optionally attaches raw stakeholder excerpt and retrieved RAG reference headers so
+ * reviewers can verify provenance beyond the PO summary.
  */
-export const createReviewSnapshot = (originalRequirements, srsContent) => {
+export const createReviewSnapshot = (originalRequirements, srsContent, evidence = null) => {
     const origFeatures = originalRequirements?.features || originalRequirements?.systemFeatures || [];
     const spec = getFormat(srsContent?.formatId);
+    const provenance = evidence && (evidence.rawInput || evidence.ragContext || Array.isArray(evidence.retrievedRefs))
+        ? {
+            ...(evidence.rawInput ? { rawInputExcerpt: cleanTruncate(evidence.rawInput, 1600) } : {}),
+            retrievedRefs: Array.isArray(evidence.retrievedRefs)
+                ? evidence.retrievedRefs.slice(0, 12)
+                : extractRagReferenceHeaders(evidence.ragContext)
+        }
+        : null;
 
     const originalIntent = {
         projectTitle: originalRequirements?.projectTitle,
@@ -174,6 +190,7 @@ export const createReviewSnapshot = (originalRequirements, srsContent) => {
     if (!spec.legacyPipeline) {
         return {
             originalIntent,
+            ...(provenance ? { evidence: provenance } : {}),
             srsDraft: compactFormatSections(srsContent, spec, 1),
         };
     }
@@ -181,6 +198,7 @@ export const createReviewSnapshot = (originalRequirements, srsContent) => {
     const draftFeatures = srsContent?.systemFeatures || [];
     return {
         originalIntent,
+        ...(provenance ? { evidence: provenance } : {}),
         srsDraft: {
             projectTitle: srsContent?.projectTitle,
             introduction: {

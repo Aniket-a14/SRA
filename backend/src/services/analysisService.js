@@ -8,7 +8,7 @@ import { extractGraph, traverseGraph } from './knowledge/graphService.js';
 import { validateAndAutoRepairDiagrams } from './pipeline/diagramRepair.js';
 import { runReflectionLoop } from './pipeline/reflectionStage.js';
 import { generateSrsSections } from './pipeline/developerStage.js';
-import { generateFormatDoc, auditFormatDoc } from './pipeline/formatGenerator.js';
+import { generateFormatDoc } from './pipeline/formatGenerator.js';
 import { getFormat, isValidFormatId, DEFAULT_FORMAT_ID } from '../formats/index.js';
 import { ProductOwnerAgent } from '../agents/ProductOwnerAgent.js';
 import { ArchitectAgent } from '../agents/ArchitectAgent.js';
@@ -103,7 +103,7 @@ export const performAnalysis = (userId, text, projectId = null, parentId = null,
 async function runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, budget) {
     let resultJson;
     let analysisMeta = {};
-    let finalIndustryAudit = null;
+    let finalIndustryAudit;
     let srsDraft; // Declared before the try so the catch block can read it
     // The run's resolved BYOK provider/model/key. Function-scoped because the post-pipeline
     // steps below (Layer-3 alignment, async graph extraction) run outside the try that
@@ -160,7 +160,14 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     if (isResume) logger.info({ msg: '[Resume] Continuing analysis from checkpoint', analysisId, stages: Object.keys(checkpoint) });
     srsDraft = structuredClone(checkpoint.srsDraft ?? null);
 
-    const persistCheckpointState = async (durable, savedStage, nextMeta) => {
+    let checkpointWriteQueue = Promise.resolve();
+    const enqueueCheckpointWrite = (op) => {
+        const queued = checkpointWriteQueue.then(op, op);
+        checkpointWriteQueue = queued.catch(() => {});
+        return queued;
+    };
+
+    const persistCheckpointState = (durable, savedStage, nextMeta) => enqueueCheckpointWrite(async () => {
         if (hasCheckpointTable) {
             // Fence against stale workers: only persist if this worker's dispatchId is still active
             if (runDispatchId && typeof prisma.analysis.updateMany === 'function') {
@@ -192,7 +199,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             where: { id: analysisId },
             data: { metadata: { ...nextMeta, checkpoint: durable } }
         });
-    };
+    });
 
     const saveCheckpoint = async (patch, stage) => {
         if (!analysisId) return;
@@ -268,16 +275,59 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
         // Provider-aware cooldown: the sleeps below exist only to respect Gemini free-tier
         // RPM limits. On a paid BYOK provider (or paid Gemini tier) they'd be dead latency,
-        // so createCooldown no-ops for anything but free-tier Gemini. Replaces the old
-        // hardcoded MOCK_AI-only sleep.
+        // so createCooldown no-ops for anything but free-tier Gemini.
         const sleep = createCooldown(provider);
+        const isFreeTierGemini = String(provider || 'GEMINI').toUpperCase() === 'GEMINI'
+            && process.env.GEMINI_TIER !== 'paid'
+            && process.env.MOCK_AI !== 'true';
+        const featureConcurrency = isFreeTierGemini
+            ? 1
+            : Math.min(3, Math.max(1, Number(process.env.SRA_FEATURE_CONCURRENCY) || 2));
+        const parallelAudit = !isFreeTierGemini;
+
+        // Optional BYOK per-role model overrides (e.g., independent generator vs reviewer/critic).
+        // Each unique override resolves and bills strictly to the caller's stored provider key.
+        const roleConfigs = {
+            architect: providerConfig,
+            developer: providerConfig,
+            reviewer: providerConfig,
+            critic: providerConfig,
+            evaluator: providerConfig
+        };
+        if (settings?.roleModels && typeof settings.roleModels === 'object' && process.env.MOCK_AI !== 'true') {
+            const roleKeyCache = new Map([[`${provider}:${modelName || ''}`, providerConfig]]);
+            for (const role of Object.keys(roleConfigs)) {
+                const override = settings.roleModels[role];
+                if (!override?.modelProvider) continue;
+                const cacheKey = `${override.modelProvider}:${override.modelName || ''}`;
+                if (roleKeyCache.has(cacheKey)) {
+                    roleConfigs[role] = roleKeyCache.get(cacheKey);
+                    continue;
+                }
+                const resolvedRoleKey = await resolveProviderKey(userId, override.modelProvider, override.modelName);
+                const roleCfg = {
+                    _shared: false,
+                    provider: resolvedRoleKey.provider,
+                    apiKey: resolvedRoleKey.apiKey,
+                    modelName: resolvedRoleKey.modelName,
+                    inputTokenLimit: resolvedRoleKey.inputTokenLimit,
+                    outputTokenLimit: resolvedRoleKey.outputTokenLimit,
+                    userId,
+                    allowModelFallback: settings?.allowModelFallback === true,
+                    fallbackModels: settings?.fallbackModels,
+                    onModelFallback: providerConfig.onModelFallback
+                };
+                roleKeyCache.set(cacheKey, roleCfg);
+                roleConfigs[role] = roleCfg;
+            }
+        }
 
         // ORCHESTRATION START
         const poAgent = new ProductOwnerAgent(providerConfig);
-        const archAgent = new ArchitectAgent(providerConfig);
-        const devAgent = new DeveloperAgent(providerConfig);
-        const qaAgent = new ReviewerAgent(providerConfig);
-        const criticAgent = new CriticAgent(providerConfig);
+        const archAgent = new ArchitectAgent(roleConfigs.architect);
+        const devAgent = new DeveloperAgent(roleConfigs.developer);
+        const qaAgent = new ReviewerAgent(roleConfigs.reviewer);
+        const criticAgent = new CriticAgent(roleConfigs.critic);
 
         // 0.0 Fetch User Profile for Attribution
         const userProfile = await prisma.user.findUnique({
@@ -437,6 +487,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // use the descriptor-driven generator (schema-constrained to the chosen format), with an
         // audit-only quality pass for detailed formats (the surgical loop is IEEE-shaped).
         let loopCount = 0;
+        const lintDraft = (draft, targetSpec) => lintRequirements(draft, null, targetSpec);
 
         if (spec.legacyPipeline) {
             // Reuse the checkpointed draft + its sectional pieces on resume; the reflection loop
@@ -446,6 +497,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 const { srsShell, allFeatures, srsRequirements, srsAppendices, srsDraft: assembledDraft } = await generateSrsSections({
                     text, poOutput, archOutput, featureList, devAgent,
                     projectName, promptVersion, profile, depth, strictness, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    concurrency: featureConcurrency,
                     resumeFrom: checkpoint.developerSections,
                     beforeSection: beforeModelSection,
                     onCheckpoint: (state, stage) => checkpointAndYield({ developerSections: state }, stage)
@@ -469,32 +521,28 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 );
             }
 
-            // 4. Pillar 1: Reflection Loop (Max 2 refinement passes)
+            // 4. Pillar 1: Unified Location-Bound Reflection Loop (Max 2 refinement passes)
             const reflection = await runReflectionLoop({
                 text, poOutput, archOutput, projectName, projectId, userId,
+                spec,
+                evidence: { rawInput: text, ragContext },
+                lintFn: lintDraft,
+                parallelAudit,
                 promptVersion: resolvePromptVersion(promptVersion),
                 sections: { ...legacySections, srsDraft },
                 agents: { devAgent, qaAgent, criticAgent },
                 sleep, emitProgress, reflectionCooldownMs: REFLECTION_LOOP_COOLDOWN_MS,
-                // Each pass is a full Reviewer + Critic + surgical refinement — the most
-                // expensive thing left, and previously the only part of the run with no way
-                // to stop. Resuming re-enters the loop where it paused rather than re-auditing.
                 resumeFrom: checkpoint.reflection,
                 resumeStep: checkpoint.reflectionStep,
                 beforeStep: beforeModelSection,
                 onStepComplete: (state, stage) => checkpointAndYield({ reflectionStep: state }, stage),
                 onPassComplete: ({ srsDraft: passDraft, allFeatures, loopCount: passes, finalIndustryAudit: audit, done, best }) => {
-                    // The draft is written once, under the key the resume path already reads.
-                    // Storing it inside `reflection` as well would put a 40KB+ document in the
-                    // metadata bag three times over, on every pass.
                     const patch = {
                         srsDraft: passDraft,
                         legacySections: { ...legacySections, allFeatures },
                         reflection: { loopCount: passes, finalIndustryAudit: audit, done, ...(best && { best }) },
                         reflectionStep: undefined
                     };
-                    // The loop finishing is recorded but never yields on the cost of a pass
-                    // that will not run — the tail has its own check before the evaluation.
                     return done
                         ? saveCheckpoint(patch, 'reflection_complete')
                         : checkpointAndYieldBefore(patch, `reflection_pass_${passes}`, STAGE_COST_MS.reflection_pass);
@@ -504,7 +552,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             loopCount = reflection.loopCount;
             finalIndustryAudit = reflection.finalIndustryAudit;
         } else {
-            // Descriptor-driven generation for ISO 29148 / Volere / Agile PRD.
+            // Descriptor-driven generation for ISO 29148 / Volere / Agile PRD + universal reflection loop.
             if (!srsDraft) {
                 srsDraft = await generateFormatDoc({
                     spec, text, poOutput, archOutput, devAgent,
@@ -518,26 +566,53 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 logger.info("[Resume] Reusing checkpointed Developer draft (format)");
             }
 
-            if (spec.tier === 'detailed') {
-                if (!checkpoint.diagramsRepaired) {
-                    logger.info("--> Service: Pre-Audit Diagram Repair (format)");
-                    emitProgress('diagram_repair', 'Validating and auto-repairing diagrams...');
-                    await repairAndCheckpointDiagrams();
-                    await checkpointAndYieldBefore(
-                        { srsDraft, diagramsRepaired: true, diagramRepairCompleted: undefined }, 'diagram_repair', STAGE_COST_MS.reflection_pass
-                    );
-                }
-                finalIndustryAudit = checkpoint.auditDone || await auditFormatDoc({
-                    spec, poOutput, doc: srsDraft,
-                    agents: { qaAgent, criticAgent },
-                    sleep, emitProgress, reflectionCooldownMs: REFLECTION_LOOP_COOLDOWN_MS
+            if (spec.tier === 'detailed' && !checkpoint.diagramsRepaired) {
+                logger.info("--> Service: Pre-Audit Diagram Repair (format)");
+                emitProgress('diagram_repair', 'Validating and auto-repairing diagrams...');
+                await repairAndCheckpointDiagrams();
+                await checkpointAndYieldBefore(
+                    { srsDraft, diagramsRepaired: true, diagramRepairCompleted: undefined }, 'diagram_repair', STAGE_COST_MS.reflection_pass
+                );
+            }
+
+            if (checkpoint.auditDone && checkpoint.reflection?.done) {
+                finalIndustryAudit = checkpoint.auditDone;
+                loopCount = checkpoint.reflection.loopCount ?? 0;
+            } else {
+                const reflection = await runReflectionLoop({
+                    text, poOutput, archOutput, projectName, projectId, userId,
+                    spec,
+                    evidence: { rawInput: text, ragContext },
+                    lintFn: lintDraft,
+                    parallelAudit,
+                    promptVersion: resolvePromptVersion(promptVersion),
+                    sections: { srsDraft },
+                    agents: { devAgent, qaAgent, criticAgent },
+                    sleep, emitProgress, reflectionCooldownMs: REFLECTION_LOOP_COOLDOWN_MS,
+                    resumeFrom: checkpoint.reflection,
+                    resumeStep: checkpoint.reflectionStep,
+                    beforeStep: beforeModelSection,
+                    onStepComplete: (state, stage) => checkpointAndYield({ reflectionStep: state }, stage),
+                    onPassComplete: ({ srsDraft: passDraft, loopCount: passes, finalIndustryAudit: audit, done, best }) => {
+                        const patch = {
+                            srsDraft: passDraft,
+                            reflection: { loopCount: passes, finalIndustryAudit: audit, done, ...(best && { best }) },
+                            reflectionStep: undefined
+                        };
+                        return done
+                            ? saveCheckpoint(patch, 'reflection_complete')
+                            : checkpointAndYieldBefore(patch, `reflection_pass_${passes}`, STAGE_COST_MS.reflection_pass);
+                    }
                 });
+                srsDraft = reflection.srsDraft;
+                loopCount = reflection.loopCount;
+                finalIndustryAudit = reflection.finalIndustryAudit;
             }
         }
 
-        // Guarantee a benchmark object exists (light tier skips the audit).
+        // Guarantee a truthful benchmark object exists if an audit could not run.
         if (!finalIndustryAudit) {
-            finalIndustryAudit = { overallScore: 0, scores: {}, criticalIssues: [], suggestions: [], skipped: true };
+            finalIndustryAudit = { overallScore: 0, scores: {}, criticalIssues: [], suggestions: [], skipped: true, status: 'SKIPPED' };
         }
 
         // F. Post-Processing: Enforce Clean Revision History (Initial Release)
@@ -556,13 +631,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             systemArchitecture: archOutput
         };
 
-        // 5. Final Evaluation (RAG)
-        // H3 FIX: Pass a compact review snapshot instead of the full finalSRS object.
-        // The evaluator only needs high-level signals (titles, feature names, scope summary)
-        // to score faithfulness — not the full 40KB+ document.
+        // 5. Final Evaluation (RAG) + Concurrent Alignment when Draft Metadata Exists
         logger.info('--> Service: RAG Evaluation');
-        // Last yield of the run. The evaluation plus the persist transaction is the tail that
-        // has to complete inside one invocation, so it starts only if it fits.
         if (!checkpoint.auditDone) {
             await checkpointAndYieldBefore(
                 { srsDraft, auditDone: finalIndustryAudit }, 'audit_complete', STAGE_COST_MS.final_evaluation
@@ -578,12 +648,37 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         const contextString = retrievedContextParts.length > 0
             ? [...new Set(retrievedContextParts)].join('\n\n')
             : null;
-        const evalSnapshot = createReviewSnapshot(poOutput, finalSRS);
-        const ragEval = checkpoint.ragEvaluation ?? await new EvalService(providerConfig)
-            .evaluateRAG(text, contextString, evalSnapshot, { required: Boolean(budget) });
+        const evalSnapshot = createReviewSnapshot(poOutput, finalSRS, { rawInput: text, ragContext });
+
+        const runEval = checkpoint.ragEvaluation
+            ? Promise.resolve(checkpoint.ragEvaluation)
+            : new EvalService(roleConfigs.evaluator).evaluateRAG(text, contextString, evalSnapshot, { required: Boolean(budget) });
+
+        let precomputedAlignment = null;
+        const runPreAlignment = persistedMeta.draftData
+            ? checkAlignment(
+                { projectName: persistedMeta.draftData.details?.projectName?.content || "Project", rawText: text },
+                { domain: "inferred", purpose: persistedMeta.draftData.details?.fullDescription?.content || "Purpose" },
+                finalSRS,
+                providerConfig
+            )
+                .then((res) => ({ ok: true, result: res }))
+                .catch((err) => {
+                    logger.warn({ msg: "Layer 3 Check (Initial) Failed", error: err });
+                    return { ok: false, result: null };
+                })
+            : Promise.resolve(null);
+
+        const [ragEval, alignOutcome] = await Promise.all([runEval, runPreAlignment]);
+        precomputedAlignment = alignOutcome;
+
         if (!checkpoint.ragEvaluation && persistedMeta.draftData) {
             await checkpointAndYieldBefore({ ragEvaluation: ragEval }, 'evaluation_complete', STAGE_COST_MS.final_evaluation);
         }
+
+        const roleSummary = Object.fromEntries(
+            Object.entries(roleConfigs).map(([role, cfg]) => [role, `${cfg.provider}:${cfg.modelName || 'default'}`])
+        );
 
         const response = {
             success: true,
@@ -593,12 +688,28 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     qualityAudit: finalIndustryAudit,
                     ragEvaluation: ragEval,
                     reflectionPasses: loopCount
-                }
+                },
+                ...(precomputedAlignment?.ok
+                    ? {
+                        alignmentResult: precomputedAlignment.result,
+                        layer3Status: toLayer3Status(precomputedAlignment.result)
+                    }
+                    : precomputedAlignment
+                        ? { layer3Status: toLayer3Status(null) }
+                        : {})
             },
             meta: {
                 agents: ["PO", "Architect", "Developer", "Reviewer", "Critic"],
                 reflectionCount: loopCount,
-                industryScore: finalIndustryAudit.overallScore
+                industryScore: finalIndustryAudit.overallScore,
+                agentTelemetry: {
+                    formatId: spec.id,
+                    featureConcurrency,
+                    parallelAudit,
+                    auditStatus: finalIndustryAudit.status || (finalIndustryAudit.skipped ? 'SKIPPED' : 'PASSED'),
+                    adjudication: finalIndustryAudit.adjudication || null,
+                    roleModels: roleSummary
+                }
             }
         };
 
@@ -818,11 +929,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         throw terminalError;
     }
 
-    // Run Quality Check (Linting). The IEEE linter is shape-specific (systemFeatures/NFRs);
-    // other formats fall back to the Critic audit score.
-    const qualityAudit = spec.legacyPipeline
-        ? lintRequirements(resultJson, finalIndustryAudit)
-        : { score: finalIndustryAudit?.overallScore || 0, issues: finalIndustryAudit?.criticalIssues || [] };
+    // Run Universal Quality Check (Linting) across ALL 4 SRS formats (`ieee830`, `iso29148`, `volere`, `agile-prd`).
+    const qualityAudit = lintRequirements(resultJson, finalIndustryAudit, spec);
     resultJson = {
         ...resultJson,
         formatId: spec.id,
@@ -831,8 +939,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         promptSettings: settings // Store settings
     };
 
-    // LAYER 3: Alignment Check (Sync with Layer 1 & 2)
-    if (analysisId) {
+    // LAYER 3: Alignment Check (if not already completed in parallel with Final Evaluation)
+    if (analysisId && !resultJson.layer3Status) {
         try {
             const existingAnalysis = await prisma.analysis.findUnique({ where: { id: analysisId } });
             if (existingAnalysis && existingAnalysis.metadata && existingAnalysis.metadata.draftData) {

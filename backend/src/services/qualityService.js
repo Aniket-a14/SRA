@@ -6,128 +6,273 @@ import { stringifyForPrompt } from '../utils/promptCompaction.js';
 import { sanitizePromptLabel, fillTemplate } from '../utils/promptSanitizer.js';
 import { ALIGNMENT_CHECK_FAILED } from '../utils/layer3Status.js';
 
-/**
- * Lints requirements to calculate a quality score and identify issues.
- * @param {Object} semanticAudit - Optional semantic audit result from Pillar 4 Critic.
- * @returns {Object} { score: number, issues: string[], ieeeCompliance: object }
- */
-export const lintRequirements = (analysis, semanticAudit = null) => {
+import { VERIFICATION_METHODS } from '../formats/schemaBuilder.js';
+
+const AMBIGUOUS_WORDS = ['fast', 'easy', 'user-friendly', 'robust', 'scalable', 'seamless', 'efficient', 'quickly', 'simple', 'minimal'];
+const AMBIGUITY_REGEX = new RegExp(`\\b(${AMBIGUOUS_WORDS.join('|')})\\b`, 'gi');
+const MEASURE_REGEX = /\d+|%|ms|seconds?|minutes?|hours?|concurrent|uptime|response time|requests?\/s|tps|sla/i;
+const VALID_VERIFICATION_SET = new Set(VERIFICATION_METHODS.map(m => m.toLowerCase()));
+
+const inspectDiagramSyntax = (code, key) => {
+    const trimmed = String(code || '').trim();
+    if (!trimmed) return ['Diagram code is empty.'];
+    const issues = [];
+    if (trimmed.startsWith('graph')) {
+        issues.push(`Legacy "graph" prefix in ${key}; use "flowchart" instead.`);
+    }
+    if (key === 'sequenceDiagram' && (/\b(?:activate|deactivate)\b/i.test(trimmed) || /->>[+-]|-->>[+-]/.test(trimmed))) {
+        issues.push('Sequence diagram contains forbidden activation markers (+/-/activate/deactivate).');
+    }
+    if (key === 'entityRelationshipDiagram') {
+        if (/\bNN\b/.test(trimmed)) issues.push('ERD contains invalid "NN" constraint (only PK, FK, UK are valid).');
+        if (trimmed.includes(' : ') && trimmed.indexOf(' : ') < trimmed.indexOf('--')) {
+            issues.push('ERD contains invalid colon placement inside relationship/attribute declaration.');
+        }
+    }
+    return issues;
+};
+
+const runDeterministicChecks = (analysis = {}, spec = null) => {
     let score = 100;
     const issues = [];
+    const deterministicFindings = [];
 
-    if (semanticAudit) {
-        // overallScore is already 0-100 (not 0-1). No multiplication needed.
-        score = Math.round(semanticAudit.overallScore);
+    const addFinding = (targetSectionId, severity, code, issue, penalty = 0) => {
+        issues.push(issue);
+        deterministicFindings.push({ targetSectionId, severity, code, issue });
+        score -= penalty;
+    };
+
+    const checkAmbiguity = (rawValue, location, targetSectionId) => {
+        const text = typeof rawValue === 'string'
+            ? rawValue
+            : (rawValue && typeof rawValue === 'object' ? [rawValue.description, rawValue.rationale, rawValue.fitCriterion].filter(Boolean).join(' ') : '');
+        if (!text) return;
+        const matches = text.match(AMBIGUITY_REGEX);
+        if (matches) {
+            const uniqueMatches = [...new Set(matches.map(m => m.toLowerCase()))];
+            addFinding(
+                targetSectionId,
+                'MINOR',
+                'AMBIGUOUS_PHRASING',
+                `Ambiguity in ${location}: Avoid words like "${uniqueMatches.join(', ')}". Be specific.`,
+                5
+            );
+        }
+    };
+
+    // Duplicate requirement identifier guard across any format
+    const seenIds = new Map();
+    const recordReqId = (id, targetSectionId, location) => {
+        const normalized = typeof id === 'string' ? id.trim() : '';
+        if (!normalized) return;
+        if (seenIds.has(normalized)) {
+            addFinding(
+                targetSectionId,
+                'MAJOR',
+                'DUP_REQ_ID',
+                `Duplicate requirement identifier "${normalized}" found in ${location} (first seen in ${seenIds.get(normalized)}).`,
+                10
+            );
+        } else {
+            seenIds.set(normalized, location);
+        }
+    };
+
+    // Check inline IEEE-style "FR-1: ..." prefixes or object .id values
+    const inspectRequirementItem = (item, location, targetSectionId, model = 'ieee') => {
+        if (typeof item === 'string') {
+            const prefixMatch = item.match(/^([A-Z]{2,6}-\d+[A-Za-z0-9.-]*)\b/);
+            if (prefixMatch) recordReqId(prefixMatch[1], targetSectionId, location);
+            checkAmbiguity(item, location, targetSectionId);
+            return;
+        }
+        if (item && typeof item === 'object') {
+            if (item.id) recordReqId(item.id, targetSectionId, location);
+            checkAmbiguity(item, location, targetSectionId);
+            if (model === 'iso-29148') {
+                const method = String(item.verificationMethod || '').trim().toLowerCase();
+                if (!method || !VALID_VERIFICATION_SET.has(method)) {
+                    addFinding(
+                        targetSectionId,
+                        'MAJOR',
+                        'MISSING_VERIFICATION_METHOD',
+                        `${location}: ISO 29148 requirement is missing a valid verificationMethod (${VERIFICATION_METHODS.join(', ')}).`,
+                        10
+                    );
+                }
+            } else if (model === 'volere-shell') {
+                const fit = String(item.fitCriterion || '').trim();
+                if (!fit) {
+                    addFinding(
+                        targetSectionId,
+                        'MAJOR',
+                        'MISSING_FIT_CRITERION',
+                        `${location}: Volere requirement is missing a measurable fitCriterion.`,
+                        10
+                    );
+                }
+            }
+        }
+    };
+
+    const inspectFeatureCollection = (features, targetSectionId, model) => {
+        if (!Array.isArray(features) || features.length === 0) {
+            addFinding(targetSectionId, 'MAJOR', 'MISSING_SECTION', `${targetSectionId}: No functional features identified.`, 20);
+            return;
+        }
+        features.forEach((feature, idx) => {
+            const featureName = feature?.name || `Feature #${idx + 1}`;
+            checkAmbiguity(feature?.description, `${featureName} Description`, targetSectionId);
+            const reqs = feature?.functionalRequirements;
+            if (!Array.isArray(reqs) || reqs.length === 0) {
+                addFinding(targetSectionId, 'MAJOR', 'MISSING_FIELD', `${featureName}: No functional requirements listed.`, 15);
+            } else {
+                reqs.forEach((req, rIdx) => inspectRequirementItem(req, `${featureName} FR #${rIdx + 1}`, targetSectionId, model));
+            }
+        });
+    };
+
+    if (!spec || spec.legacyPipeline) {
+        if (!analysis.introduction || !analysis.introduction.purpose) {
+            addFinding('Shell', 'MAJOR', 'MISSING_FIELD', 'Introduction: Purpose is missing.', 15);
+        }
+        if (!analysis.overallDescription || !analysis.overallDescription.productFunctions || analysis.overallDescription.productFunctions.length === 0) {
+            addFinding('Shell', 'MAJOR', 'MISSING_FIELD', 'Overall Description: Product Functions are missing.', 15);
+        }
+
+        if (analysis.systemFeatures && Array.isArray(analysis.systemFeatures)) {
+            inspectFeatureCollection(analysis.systemFeatures, 'Features', 'ieee');
+        } else {
+            addFinding('Features', 'MAJOR', 'MISSING_SECTION', 'System Features section is missing or invalid.', 20);
+        }
+
+        if (analysis.nonFunctionalRequirements) {
+            const nfrs = analysis.nonFunctionalRequirements;
+            const checkNfrCategory = (categoryName, requirements) => {
+                if (!Array.isArray(requirements)) return;
+                requirements.forEach((req, idx) => {
+                    const text = typeof req === 'string' ? req : String(req?.description || req?.fitCriterion || '');
+                    if (categoryName === 'Performance' && !MEASURE_REGEX.test(text)) {
+                        addFinding('Requirements', 'MAJOR', 'NOT_MEASURABLE', `NFR (${categoryName}) #${idx + 1} is not measurable. Add metrics (e.g., "load < 200ms").`, 10);
+                    }
+                    checkAmbiguity(req, `NFR (${categoryName}) #${idx + 1}`, 'Requirements');
+                });
+            };
+            checkNfrCategory('Performance', nfrs.performanceRequirements);
+            checkNfrCategory('Safety', nfrs.safetyRequirements);
+            checkNfrCategory('Security', nfrs.securityRequirements);
+            checkNfrCategory('Quality', nfrs.softwareQualityAttributes);
+        }
+    } else if (Array.isArray(spec.sections)) {
+        for (const section of spec.sections) {
+            const val = analysis[section.id];
+            const isEmpty = val === undefined || val === null
+                || (Array.isArray(val) && val.length === 0)
+                || (typeof val === 'string' && !val.trim());
+            if (isEmpty && !section.appendix) {
+                addFinding(section.id, 'MAJOR', 'MISSING_SECTION', `${section.title} (${section.id}) is empty or missing.`, 15);
+                continue;
+            }
+            if (section.kind === 'feature-list') {
+                inspectFeatureCollection(val, section.id, section.requirementModel || spec.requirementModel);
+            } else if (section.kind === 'user-stories' && Array.isArray(val)) {
+                val.forEach((story, idx) => {
+                    if (story?.id) recordReqId(story.id, section.id, `User Story #${idx + 1}`);
+                    if (!story?.role || !story?.action) {
+                        addFinding(section.id, 'MAJOR', 'INVALID_USER_STORY', `User Story #${idx + 1} is missing role or action.`, 10);
+                    }
+                    if (!Array.isArray(story?.acceptanceCriteria) || story.acceptanceCriteria.length === 0) {
+                        addFinding(section.id, 'MAJOR', 'MISSING_ACCEPTANCE_CRITERIA', `User Story #${idx + 1} has no testable acceptanceCriteria.`, 10);
+                    }
+                });
+            } else if (section.kind === 'group' && val && typeof val === 'object') {
+                for (const field of section.fields || []) {
+                    const fieldVal = val[field.id];
+                    if (field.kind === 'shell-list' && Array.isArray(fieldVal)) {
+                        fieldVal.forEach((item, idx) => inspectRequirementItem(item, `${section.title}.${field.id} #${idx + 1}`, section.id, 'volere-shell'));
+                    } else if (field.kind === 'list' && Array.isArray(fieldVal) && /performance/i.test(field.id)) {
+                        fieldVal.forEach((item, idx) => {
+                            const txt = typeof item === 'string' ? item : String(item?.description || '');
+                            if (!MEASURE_REGEX.test(txt)) {
+                                addFinding(section.id, 'MAJOR', 'NOT_MEASURABLE', `${section.title}.${field.id} #${idx + 1} lacks measurable targets.`, 10);
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Universal diagram validation across fixed and dynamic diagrams
+    const models = analysis?.appendices?.analysisModels;
+    const diagramSectionId = spec && !spec.legacyPipeline ? 'appendices' : 'Appendices';
+    if (models && typeof models === 'object') {
+        for (const key of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
+            if (models[key]?.code) {
+                for (const diagIssue of inspectDiagramSyntax(models[key].code, key)) {
+                    addFinding(diagramSectionId, 'MAJOR', 'DIAGRAM_SYNTAX', diagIssue, 5);
+                }
+            }
+        }
+        if (Array.isArray(models.additionalDiagrams)) {
+            models.additionalDiagrams.forEach((diag, idx) => {
+                if (diag?.code) {
+                    for (const diagIssue of inspectDiagramSyntax(diag.code, diag.type || `additional[${idx}]`)) {
+                        addFinding(diagramSectionId, 'MINOR', 'DIAGRAM_SYNTAX', diagIssue, 3);
+                    }
+                }
+            });
+        }
+    }
+
+    score = Math.max(0, Math.min(100, score));
+    return {
+        score,
+        issues,
+        deterministicFindings,
+        status: score >= 85 && deterministicFindings.every(f => f.severity !== 'MAJOR') ? 'PASSED' : 'NEEDS_WORK'
+    };
+};
+
+/**
+ * Lints requirements to calculate a quality score and identify issues across ALL SRS formats
+ * (`ieee830`, `iso29148`, `volere`, `agile-prd`).
+ *
+ * @param {Object} analysis
+ * @param {Object|null} semanticAudit - Optional semantic audit result from Critic / reflection loop.
+ * @param {Object|null} spec - Optional format spec from `getFormat(formatId)`.
+ * @returns {Object} { score: number, issues: string[], deterministicFindings?: Array, status?: string, ieeeCompliance?: object }
+ */
+export const lintRequirements = (analysis, semanticAudit = null, spec = null) => {
+    const det = runDeterministicChecks(analysis, spec);
+
+    if (semanticAudit && !semanticAudit.skipped && Number(semanticAudit.overallScore) > 0) {
+        const score = Math.round(semanticAudit.overallScore);
+        const issues = [];
         if (semanticAudit.criticalIssues) {
             issues.push(...semanticAudit.criticalIssues.map(i => `[CRITICAL] ${i}`));
         }
         return {
             score,
             issues,
+            deterministicFindings: det.deterministicFindings,
+            status: semanticAudit.status || (score >= 85 ? 'PASSED' : 'NEEDS_WORK'),
             ieeeCompliance: semanticAudit.ieeeCompliance || { status: "UNKNOWN" }
         };
     }
 
-    // Config: Deduction points
-    const POINTS_AMBIGUITY = 5;
-    const POINTS_NOT_MEASURABLE = 10;
-    const POINTS_MISSING_FIELD = 15;
-    const POINTS_EMPTY_SECTION = 20;
-
-    // 1. Ambiguity Check
-    // Words to avoid: fast, easy, user-friendly, robust, scalable, seamless, efficient
-    const ambiguousWords = ['fast', 'easy', 'user-friendly', 'robust', 'scalable', 'seamless', 'efficient', 'quickly', 'simple', 'minimal'];
-    const ambiguityRegex = new RegExp(`\\b(${ambiguousWords.join('|')})\\b`, 'gi');
-
-    const checkAmbiguity = (text, location) => {
-        if (!text) return;
-        const matches = text.match(ambiguityRegex);
-        if (matches) {
-            // Deduplicate matches
-            const uniqueMatches = [...new Set(matches.map(m => m.toLowerCase()))];
-            issues.push(`Ambiguity in ${location}: Avoid words like "${uniqueMatches.join(', ')}". Be specific.`);
-            score -= POINTS_AMBIGUITY;
-        }
-    };
-
-    // 2. Validate Introduction & Overall Description
-    if (!analysis.introduction || !analysis.introduction.purpose) {
-        issues.push("Introduction: Purpose is missing.");
-        score -= POINTS_MISSING_FIELD;
-    }
-    if (!analysis.overallDescription || !analysis.overallDescription.productFunctions || analysis.overallDescription.productFunctions.length === 0) {
-        issues.push("Overall Description: Product Functions are missing.");
-        score -= POINTS_MISSING_FIELD;
-    }
-
-    // 3. Validate System Features (Functional Requirements)
-    if (analysis.systemFeatures && Array.isArray(analysis.systemFeatures)) {
-        if (analysis.systemFeatures.length === 0) {
-            issues.push("System Features: No features identified.");
-            score -= POINTS_EMPTY_SECTION;
-        }
-
-        analysis.systemFeatures.forEach((feature, idx) => {
-            const featureName = feature.name || `Feature #${idx + 1}`;
-
-            // Check Description Ambiguity
-            checkAmbiguity(feature.description, `${featureName} Description`);
-
-            // Check Functional Requirements
-            if (!feature.functionalRequirements || feature.functionalRequirements.length === 0) {
-                issues.push(`${featureName}: No functional requirements listed.`);
-                score -= POINTS_MISSING_FIELD;
-            } else {
-                feature.functionalRequirements.forEach((req, rIdx) => {
-                    checkAmbiguity(req, `${featureName} FR #${rIdx + 1}`);
-                });
-            }
-        });
-    } else {
-        issues.push("System Features section is missing or invalid.");
-        score -= POINTS_EMPTY_SECTION;
-    }
-
-    // 4. Validate Non-Functional Requirements (Measurability)
-    if (analysis.nonFunctionalRequirements) {
-        const nfrs = analysis.nonFunctionalRequirements;
-        const measureRegex = /\d+|%|ms|seconds|minutes|hours|concurrent|uptime|response time/i;
-
-        // Helper to check NFR category
-        const checkNfrCategory = (categoryName, requirements) => {
-            if (!requirements) return;
-            requirements.forEach((req, idx) => {
-                if (!measureRegex.test(req)) {
-                    // Only penalize strict measurability for Performance.
-                    // Security/Safety might be policy-based.
-                    if (categoryName === 'Performance') {
-                        issues.push(`NFR (${categoryName}) #${idx + 1} is not measurable. Add metrics (e.g., "load < 200ms").`);
-                        score -= POINTS_NOT_MEASURABLE;
-                    }
-                }
-                checkAmbiguity(req, `NFR (${categoryName}) #${idx + 1}`);
-            });
+    if (semanticAudit?.skipped) {
+        return {
+            score: det.score,
+            issues: det.issues,
+            deterministicFindings: det.deterministicFindings,
+            status: 'SKIPPED',
+            ieeeCompliance: semanticAudit.ieeeCompliance || { status: "UNKNOWN" }
         };
-
-        checkNfrCategory('Performance', nfrs.performanceRequirements);
-        checkNfrCategory('Safety', nfrs.safetyRequirements);
-        checkNfrCategory('Security', nfrs.securityRequirements);
-        checkNfrCategory('Quality', nfrs.softwareQualityAttributes);
     }
 
-    // 5. External Interfaces
-    if (analysis.externalInterfaceRequirements) {
-        const eir = analysis.externalInterfaceRequirements;
-        if (!eir.userInterfaces && !eir.softwareInterfaces) {
-            // Not critical, but worth noting
-        }
-    }
-
-    // Clamp score
-    score = Math.max(0, Math.min(100, score));
-
-    return { score, issues };
-
+    return det;
 };
 
 /** Layer-3 alignment check. Runs on the user's own key (`providerConfig`). */
