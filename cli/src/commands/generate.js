@@ -45,26 +45,38 @@ async function resolveConfinedOutputPath(outDir, rawRelPath, { createDirs = fals
     if (targetPath !== outDir && !targetPath.startsWith(outPrefix)) {
         throw new Error(`Refusing contract path outside output directory: "${rawRelPath}"`);
     }
-    if (createDirs) {
-        await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    const existingOutStat = await fs.lstat(outDir).catch(() => null);
+    if (existingOutStat && existingOutStat.isSymbolicLink()) {
+        throw new Error(`Refusing symbolic link output directory: "${outDir}"`);
     }
     const realOut = await fs.realpath(outDir).catch(() => outDir);
+    const realPrefix = realOut.endsWith(path.sep) ? realOut : `${realOut}${path.sep}`;
     const segments = relPath.split('/');
     let probe = outDir;
     for (const seg of segments) {
         probe = path.join(probe, seg);
         const st = await fs.lstat(probe).catch(() => null);
-        if (st && st.isSymbolicLink()) {
-            throw new Error(`Refusing symbolic link inside generated output path: "${relPath}"`);
+        if (st) {
+            if (st.isSymbolicLink()) {
+                throw new Error(`Refusing symbolic link inside generated output path: "${relPath}"`);
+            }
+            const realProbe = await fs.realpath(probe).catch(() => null);
+            if (realProbe && realProbe !== realOut && !realProbe.startsWith(realPrefix)) {
+                throw new Error(`Refusing escaped symlink output directory for "${relPath}"`);
+            }
         }
     }
+    if (createDirs) {
+        await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    }
     const parentReal = await fs.realpath(path.dirname(targetPath)).catch(() => null);
-    const realPrefix = realOut.endsWith(path.sep) ? realOut : `${realOut}${path.sep}`;
     if (parentReal && parentReal !== realOut && !parentReal.startsWith(realPrefix)) {
         throw new Error(`Refusing escaped symlink output directory for "${relPath}"`);
     }
     return { relPath, targetPath };
 }
+
+const VALID_TEST_TARGETS = new Set(['all', 'tests', 'vitest', 'playwright', 'gherkin']);
 
 function resolveSelectedTypes(options) {
     const types = [];
@@ -72,7 +84,12 @@ function resolveSelectedTypes(options) {
     if (options.schema) types.push('schema');
     if (options.tests) {
         const raw = typeof options.tests === 'string' ? options.tests : 'tests';
-        raw.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean).forEach((t) => types.push(t));
+        raw.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean).forEach((t) => {
+            if (!VALID_TEST_TARGETS.has(t)) {
+                throw new Error(`Unknown --tests target "${t}". Valid targets: vitest, playwright, gherkin, tests.`);
+            }
+            types.push(t);
+        });
     }
     return types.length > 0 ? types : ['all'];
 }
@@ -123,7 +140,14 @@ export async function generate(options = {}) {
     if (options.json !== undefined) logger.setJsonMode(options.json);
 
     const outDir = path.resolve(options.out || DEFAULT_GENERATED_DIR);
-    const types = resolveSelectedTypes(options);
+    let types;
+    try {
+        types = resolveSelectedTypes(options);
+    } catch (targetErr) {
+        logger.error('Invalid contract generation options', targetErr.message);
+        process.exitCode = 1;
+        return null;
+    }
     let bundle = null;
 
     let remoteFetchError = null;
@@ -199,12 +223,26 @@ export async function generate(options = {}) {
             return null;
         }
         const { relPath, targetPath } = resolved;
-        const existing = await fs.readFile(targetPath, 'utf8').catch(() => null);
+        let existing = null;
+        try {
+            existing = await fs.readFile(targetPath, 'utf8');
+        } catch (readErr) {
+            if (readErr?.code !== 'ENOENT') {
+                logger.error(`Could not read existing generated artifact ${relPath}`, readErr.message);
+                process.exitCode = 1;
+                return null;
+            }
+        }
+        const isPreservedUserTest = !options.force && TEST_FILE_KINDS.has(file.kind) && existing !== null && hasUserImplementedTests(existing);
         if (options.check) {
+            if (isPreservedUserTest) {
+                preserved.push(relPath);
+                continue;
+            }
             if (existing !== file.content) drifted.push(relPath);
             continue;
         }
-        if (!options.dryRun && !options.force && TEST_FILE_KINDS.has(file.kind) && existing !== null && hasUserImplementedTests(existing)) {
+        if (isPreservedUserTest) {
             preserved.push(relPath);
             logger.info(`Preserved implemented test file ${relPath} (pass --force to overwrite)`);
             continue;

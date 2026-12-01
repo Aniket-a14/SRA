@@ -7,14 +7,98 @@ import { scanCodebase, findEvidence, extractTerms } from '../lib/scanner.js';
 
 const TEST_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.feature']);
 const TEST_IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage']);
-const STUB_PENDING_RE = /(SRA_STUB_PENDING|\btest\.todo\s*\(|\btest\.fixme\s*\(|\bit\.todo\s*\(|\bit\.skip\s*\(|\btest\.skip\s*\()/;
+const PENDING_CALL_RE = /(\btest\.todo\s*\(|\btest\.fixme\s*\(|\bit\.todo\s*\(|\bit\.skip\s*\(|\btest\.skip\s*\()/;
 const ASSERTION_RE = /(expect\s*\(|assert\b|should\.|Given\s+|When\s+|Then\s+)/i;
 const JS_TEST_START_RE = /^\s*(?:test|it)(?:\.(?:only|skip|todo|fixme|concurrent))?\s*\(/;
+const SKIPPED_SUITE_RE = /^\s*describe\.(?:skip|todo|fixme)\s*\(/;
 
 function stripQuotedText(line) {
     return line
         .replace(/\\./g, ' ')
         .replace(/'[^']*'|"[^"]*"|`[^`]*`/g, ' ');
+}
+
+function stripJsStringsAndComments(source) {
+    let out = '';
+    let i = 0;
+    let inSingle = false;
+    let inDouble = false;
+    let inTemplate = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+    while (i < source.length) {
+        const ch = source[i];
+        const next = source[i + 1];
+        if (inLineComment) {
+            if (ch === '\n') {
+                inLineComment = false;
+                out += '\n';
+            } else {
+                out += ' ';
+            }
+            i += 1;
+            continue;
+        }
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') {
+                inBlockComment = false;
+                out += '  ';
+                i += 2;
+            } else {
+                out += ch === '\n' ? '\n' : ' ';
+                i += 1;
+            }
+            continue;
+        }
+        if (inSingle || inDouble || inTemplate) {
+            if (ch === '\\') {
+                out += '  ';
+                i += 2;
+                continue;
+            }
+            if ((inSingle && ch === "'") || (inDouble && ch === '"') || (inTemplate && ch === '`')) {
+                inSingle = false;
+                inDouble = false;
+                inTemplate = false;
+            }
+            out += ch === '\n' ? '\n' : ' ';
+            i += 1;
+            continue;
+        }
+        if (ch === '/' && next === '/') {
+            inLineComment = true;
+            out += '  ';
+            i += 2;
+            continue;
+        }
+        if (ch === '/' && next === '*') {
+            inBlockComment = true;
+            out += '  ';
+            i += 2;
+            continue;
+        }
+        if (ch === "'") { inSingle = true; out += ' '; i += 1; continue; }
+        if (ch === '"') { inDouble = true; out += ' '; i += 1; continue; }
+        if (ch === '`') { inTemplate = true; out += ' '; i += 1; continue; }
+        out += ch;
+        i += 1;
+    }
+    return out;
+}
+
+function isInsideSkippedSuite(lines, lineIdx) {
+    let depth = 0;
+    for (let j = lineIdx - 1; j >= 0; j -= 1) {
+        const clean = stripJsStringsAndComments(lines[j]);
+        for (let k = clean.length - 1; k >= 0; k -= 1) {
+            if (clean[k] === '}') depth += 1;
+            else if (clean[k] === '{') depth -= 1;
+        }
+        if (depth < 0 && SKIPPED_SUITE_RE.test(clean)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function extractFeatureTagBlocks(lines) {
@@ -156,15 +240,12 @@ export async function verifyTestCoverage(features, testDirs = ['.']) {
                     .map((l) => stripQuotedText(l))
                     .join('\n');
             }
-            return stripQuotedText(
-                raw
-                    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-                    .replace(/\/\/.*$/gm, '')
-            );
+            return stripJsStringsAndComments(raw);
         };
         const recordEvidence = (reqId, blockText, forcePending = false, isFeature = false) => {
-            const isPending = forcePending || STUB_PENDING_RE.test(blockText);
             const executable = stripExecutableSource(blockText, isFeature);
+            const hasPendingMarker = blockText.includes('SRA_STUB_PENDING');
+            const isPending = forcePending || hasPendingMarker || (!isFeature && PENDING_CALL_RE.test(executable));
             const hasAssertion = ASSERTION_RE.test(executable);
             const state = !isPending && hasAssertion ? 'implemented' : 'scaffolded';
             const prev = reqEvidence.get(reqId);
@@ -184,8 +265,9 @@ export async function verifyTestCoverage(features, testDirs = ['.']) {
             const tagMatches = [...lines[i].matchAll(/@sra-req\s+([A-Za-z0-9._-]+)/g)];
             if (tagMatches.length === 0) continue;
             const blockText = extractScopedJsTestBlock(lines, i);
+            const inSkippedSuite = isInsideSkippedSuite(lines, i);
             for (const match of tagMatches) {
-                recordEvidence(match[1], blockText, false, false);
+                recordEvidence(match[1], blockText, inSkippedSuite, false);
             }
         }
     }

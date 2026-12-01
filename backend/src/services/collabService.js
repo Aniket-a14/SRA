@@ -130,10 +130,14 @@ export async function getCollabState(userId, analysisId) {
     const stateVectorBase64 = uint8ToBase64(Y.encodeStateVector(stateDoc));
     const presence = await listRoomPresence(analysisId);
 
+    let baselineLookupFailed = false;
     const baselineRow = typeof prisma.analysisBaseline?.findUnique === 'function'
-        ? await prisma.analysisBaseline.findUnique({ where: { analysisId }, select: { state: true } }).catch(() => null)
+        ? await prisma.analysisBaseline.findUnique({ where: { analysisId }, select: { state: true } }).catch(() => {
+            baselineLookupFailed = true;
+            return null;
+        })
         : null;
-    const isBaselineApproved = baselineRow?.state === 'APPROVED';
+    const isBaselineApproved = baselineLookupFailed || baselineRow?.state === 'APPROVED';
 
     return {
         analysisId,
@@ -165,10 +169,14 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
 
     const doc = new Y.Doc();
     Y.applyUpdate(doc, new Uint8Array(collab.yjsState));
+    let deltaBaselineFailed = false;
     const baselineRow = typeof prisma.analysisBaseline?.findUnique === 'function'
-        ? await prisma.analysisBaseline.findUnique({ where: { analysisId }, select: { state: true } }).catch(() => null)
+        ? await prisma.analysisBaseline.findUnique({ where: { analysisId }, select: { state: true } }).catch(() => {
+            deltaBaselineFailed = true;
+            return null;
+        })
         : null;
-    const editable = analysis.status === 'COMPLETED' && !analysis.isFinalized && baselineRow?.state !== 'APPROVED';
+    const editable = analysis.status === 'COMPLETED' && !analysis.isFinalized && !deltaBaselineFailed && baselineRow?.state !== 'APPROVED';
 
     if (!stateVectorBase64 || (docEpoch && docEpoch !== collab.docEpoch)) {
         const stateBase64 = uint8ToBase64(new Uint8Array(collab.yjsState));

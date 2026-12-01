@@ -228,7 +228,7 @@ export async function failDeadLetteredAnalyses(client = prisma) {
 export async function startPostgresWorkerLoop({
     onJob,
     workerId = `worker-${process.pid}`,
-    connectionString = process.env.DATABASE_URL,
+    connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL,
     sweepIntervalMs = 60000
 }) {
     if (!connectionString || typeof onJob !== 'function') {
@@ -236,38 +236,40 @@ export async function startPostgresWorkerLoop({
     }
 
     let running = true;
-    let draining = false;
+    let activeDrain = null;
     const pgClient = new pg.Client({ connectionString });
     pgClient.on('error', (err) => {
         logger.error({ msg: '[PostgresWorker] Listener connection error; falling back to safety sweep', error: err.message });
     });
 
-    const drainAvailable = async () => {
-        if (!running || draining) return;
-        draining = true;
-        try {
-            while (running) {
-                let job = null;
-                try {
-                    job = await claimNextPostgresWorkerJob({ workerId });
-                    await failDeadLetteredAnalyses().catch(() => {});
-                } catch (claimErr) {
-                    logger.error({ msg: '[PostgresWorker] Claim failure; will retry on sweep', error: claimErr.message });
-                    break;
+    const drainAvailable = () => {
+        if (!running || activeDrain) return activeDrain || Promise.resolve();
+        activeDrain = (async () => {
+            try {
+                while (running) {
+                    let job = null;
+                    try {
+                        job = await claimNextPostgresWorkerJob({ workerId });
+                        await failDeadLetteredAnalyses().catch(() => {});
+                    } catch (claimErr) {
+                        logger.error({ msg: '[PostgresWorker] Claim failure; will retry on sweep', error: claimErr.message });
+                        break;
+                    }
+                    if (!job) break;
+                    const claimToken = job.lockedBy || workerId;
+                    try {
+                        await onJob(job, { workerId, claimToken });
+                        await completePostgresWorkerJob({ jobId: job.id, claimToken });
+                    } catch (err) {
+                        logger.error({ msg: '[PostgresWorker] Job failed', jobId: job.id, error: err.message });
+                        await failPostgresWorkerJob(job.id, err.message, { claimToken }).catch(() => {});
+                    }
                 }
-                if (!job) break;
-                const claimToken = job.lockedBy || workerId;
-                try {
-                    await onJob(job, { workerId, claimToken });
-                    await completePostgresWorkerJob({ jobId: job.id, claimToken });
-                } catch (err) {
-                    logger.error({ msg: '[PostgresWorker] Job failed', jobId: job.id, error: err.message });
-                    await failPostgresWorkerJob(job.id, err.message, { claimToken }).catch(() => {});
-                }
+            } finally {
+                activeDrain = null;
             }
-        } finally {
-            draining = false;
-        }
+        })();
+        return activeDrain;
     };
 
     try {
@@ -292,6 +294,12 @@ export async function startPostgresWorkerLoop({
         stop: async () => {
             running = false;
             clearInterval(sweepTimer);
+            if (activeDrain) {
+                await Promise.race([
+                    activeDrain,
+                    new Promise((resolve) => setTimeout(resolve, 5000).unref?.())
+                ]).catch(() => {});
+            }
             await pgClient.end().catch(() => {});
         }
     };

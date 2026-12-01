@@ -175,5 +175,12 @@ describe('Phase 1: Canonical Requirement IDs & Deterministic Codegen', () => {
         expect(prismaText).toContain('@map("created_at") @db.Timestamptz(6)');
         expect(prismaText).toContain('@db.Uuid');
         expect(sqlText).toContain('"created_at" TIMESTAMPTZ(6)');
+
+        // Technical terms like "UTF-8 support..." do not become embedded IDs, and arbitrary hyphen strings stay linear without regex backtracking
+        const proseIds = extractCanonicalRequirements({
+            formatId: 'ieee830',
+            systemFeatures: [{ name: 'Encoding', functionalRequirements: ['UTF-8 support is required across exports.'] }]
+        }, getFormat('ieee830')).map((r) => r.reqId);
+        expect(proseIds[0]).toMatch(/^FR-[A-F0-9]{8}$/);
     });
 });

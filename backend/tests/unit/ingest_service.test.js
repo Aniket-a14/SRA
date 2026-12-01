@@ -110,5 +110,12 @@ describe('Phase 4: Free Multimodal Brief Ingestion & Security Guards', () => {
             base64Data: Buffer.from('MZ').toString('base64'),
             client: fakeClient
         })).rejects.toMatchObject({ statusCode: 400 });
+
+        await expect(ingestBriefArtifact({
+            userId: 'u-1',
+            filename: 'disguised.md',
+            base64Data: Buffer.from([0x48, 0x69, 0x00, 0x01]).toString('base64'),
+            client: fakeClient
+        })).rejects.toMatchObject({ statusCode: 400 });
     });
 });

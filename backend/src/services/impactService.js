@@ -118,12 +118,18 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
         };
     }).sort((a, b) => a.depth - b.depth || String(a.name).localeCompare(String(b.name)));
 
+    const seedIds = new Set(seedRequirements.map((r) => r.reqId));
+    const matchedSeedIds = new Set(seedRequirements.map((r) => r.reqId));
+    const unmatchedReqIds = requestedSet.size > 0
+        ? [...requestedSet].filter((id) => !matchedSeedIds.has(id))
+        : [];
+
     const impactedTerms = new Set();
     impactedEntities.forEach((e) => tokenize(e.name).forEach((t) => impactedTerms.add(t)));
     seedRequirements.forEach((r) => tokenize(`${r.groupName} ${r.text}`).slice(0, 8).forEach((t) => impactedTerms.add(t)));
 
     const impactedRequirements = allRequirements
-        .filter((req) => !requestedSet.has(req.reqId))
+        .filter((req) => !requestedSet.has(req.reqId) && !seedIds.has(req.reqId))
         .filter((req) => {
             const hay = `${req.groupName} ${req.text}`.toLowerCase();
             return impactedEntities.some((e) => e.name && hay.includes(e.name.toLowerCase())) ||
@@ -151,12 +157,21 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
             if (targetReqIds.has(g.id) || targetGroupNames.has(g.name)) return true;
             return Array.isArray(g.requirements) && g.requirements.some((r) => targetReqIds.has(r.reqId || r.id));
         })
-        .flatMap((g) => (g.verification_files || []).map((filePath) => ({
-            reqId: g.id || g.name,
-            filePath,
-            status: String(g.status || 'PENDING').toUpperCase(),
-            source: 'metadata.cliTraceability'
-        })));
+        .flatMap((g) => {
+            const matchedGroupReqs = Array.isArray(g.requirements)
+                ? g.requirements.map((r) => r.reqId || r.id).filter((id) => targetReqIds.has(id))
+                : [];
+            const fallbackReqIds = matchedGroupReqs.length > 0
+                ? matchedGroupReqs
+                : (allRequirements.filter((r) => r.groupName === g.name && targetReqIds.has(r.reqId)).map((r) => r.reqId));
+            const effectiveIds = fallbackReqIds.length > 0 ? fallbackReqIds : [g.id || g.name];
+            return effectiveIds.flatMap((reqId) => (g.verification_files || []).map((filePath) => ({
+                reqId,
+                filePath,
+                status: String(g.status || 'PENDING').toUpperCase(),
+                source: 'metadata.cliTraceability'
+            })));
+        });
 
     const fileMap = new Map();
     for (const l of relationalLinks) {
@@ -178,6 +193,7 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
         maxDepth: depthLimit,
         disclaimer: 'Graph edges and text references yield candidate impact paths; confirm against linked code before approving changes.',
         seedReqIds: seedRequirements.map((r) => r.reqId),
+        ...(unmatchedReqIds.length > 0 ? { unmatchedReqIds } : {}),
         impactedEntities,
         impactedRequirements,
         impactedFiles: [...fileMap.values()],

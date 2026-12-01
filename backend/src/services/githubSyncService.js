@@ -107,7 +107,7 @@ export async function processGitHubWebhookEvent({ eventName, deliveryId, payload
 
         // Look up any linked work items closing via PR body tags `[SRA:<reqId>]` cleanly
         const bodyText = String(payload.pull_request.body || '');
-        const tagMatches = [...bodyText.matchAll(/\[SRA:([A-Z0-9._-]+)\]/g)].map((m) => m[1]);
+        const tagMatches = [...bodyText.matchAll(/\[SRA:([A-Za-z0-9._-]+)\]/gi)].map((m) => m[1]);
         return {
             handled: true,
             eventName,

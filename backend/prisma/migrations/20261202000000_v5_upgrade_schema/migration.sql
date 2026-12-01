@@ -186,3 +186,76 @@ CREATE TABLE IF NOT EXISTS "external_work_item_links" (
 
 CREATE INDEX IF NOT EXISTS "external_work_item_links_provider_externalId_idx" ON "external_work_item_links"("provider", "externalId");
 CREATE INDEX IF NOT EXISTS "external_work_item_links_projectId_state_idx" ON "external_work_item_links"("projectId", "state");
+
+-- Match Supabase RLS posture across all new v5 public tables
+ALTER TABLE "analysis_baselines" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "baseline_audit_events" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "requirement_links" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "worker_jobs" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "token_usage_events" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "analysis_source_artifacts" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "external_work_item_links" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        REVOKE ALL ON
+            "analysis_baselines",
+            "baseline_audit_events",
+            "requirement_links",
+            "worker_jobs",
+            "token_usage_events",
+            "analysis_source_artifacts",
+            "external_work_item_links"
+        FROM anon;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        REVOKE ALL ON
+            "analysis_baselines",
+            "baseline_audit_events",
+            "requirement_links",
+            "worker_jobs",
+            "token_usage_events",
+            "analysis_source_artifacts",
+            "external_work_item_links"
+        FROM authenticated;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_api_role') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON
+            "analysis_baselines",
+            "baseline_audit_events",
+            "requirement_links",
+            "worker_jobs",
+            "token_usage_events",
+            "analysis_source_artifacts",
+            "external_work_item_links"
+        TO sra_api_role;
+
+        DROP POLICY IF EXISTS "sra_api_role_analysis_baselines" ON "analysis_baselines";
+        CREATE POLICY "sra_api_role_analysis_baselines" ON "analysis_baselines" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS "sra_api_role_baseline_audit_events" ON "baseline_audit_events";
+        CREATE POLICY "sra_api_role_baseline_audit_events" ON "baseline_audit_events" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS "sra_api_role_requirement_links" ON "requirement_links";
+        CREATE POLICY "sra_api_role_requirement_links" ON "requirement_links" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS "sra_api_role_worker_jobs" ON "worker_jobs";
+        CREATE POLICY "sra_api_role_worker_jobs" ON "worker_jobs" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS "sra_api_role_token_usage_events" ON "token_usage_events";
+        CREATE POLICY "sra_api_role_token_usage_events" ON "token_usage_events" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS "sra_api_role_analysis_source_artifacts" ON "analysis_source_artifacts";
+        CREATE POLICY "sra_api_role_analysis_source_artifacts" ON "analysis_source_artifacts" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS "sra_api_role_external_work_item_links" ON "external_work_item_links";
+        CREATE POLICY "sra_api_role_external_work_item_links" ON "external_work_item_links" FOR ALL TO sra_api_role USING (true) WITH CHECK (true);
+    END IF;
+EXCEPTION
+    WHEN insufficient_privilege THEN
+        RAISE NOTICE 'Skipping v5 role grants/policy due to insufficient_privilege';
+END
+$$;

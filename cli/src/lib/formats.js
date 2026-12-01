@@ -6,8 +6,9 @@ import { DEFAULT_FORMAT_ID, FALLBACK_FORMATS, FALLBACK_FORMAT_SPECS } from './fa
 export { DEFAULT_FORMAT_ID, FALLBACK_FORMATS, FALLBACK_FORMAT_SPECS };
 
 export function getFallbackFormatSpec(formatId) {
-    if (!formatId) return null;
-    return FALLBACK_FORMAT_SPECS?.[formatId] || null;
+    if (!formatId || typeof formatId !== 'string') return null;
+    if (!Object.prototype.hasOwnProperty.call(FALLBACK_FORMAT_SPECS, formatId)) return null;
+    return FALLBACK_FORMAT_SPECS[formatId];
 }
 
 const unwrap = (response) => response?.data ?? response;

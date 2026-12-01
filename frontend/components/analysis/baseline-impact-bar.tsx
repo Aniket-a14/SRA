@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import {
     Dialog,
@@ -51,12 +51,16 @@ export function BaselineImpactBar({
     const [impactReport, setImpactReport] = useState<ChangeImpactReport | null>(null)
     const [contractsOpen, setContractsOpen] = useState(false)
     const [contractsBundle, setContractsBundle] = useState<{ files: Array<{ path: string; kind: string; content: string }> } | null>(null)
+    const requestSeqRef = useRef(0)
 
     const loadBaseline = useCallback(async () => {
         if (!token || !analysisId || !isCompleted) return null
+        const seq = ++requestSeqRef.current
         try {
             const data = await fetchBaselineState(analysisId, token, authFetch)
-            setBaseline(data)
+            if (requestSeqRef.current === seq) {
+                setBaseline(data)
+            }
             return data
         } catch {
             return null
@@ -66,9 +70,10 @@ export function BaselineImpactBar({
     useEffect(() => {
         if (!token || !analysisId || !isCompleted) return
         let active = true
+        const seq = ++requestSeqRef.current
         fetchBaselineState(analysisId, token, authFetch)
             .then((data) => {
-                if (active) setBaseline(data)
+                if (active && requestSeqRef.current === seq) setBaseline(data)
             })
             .catch(() => {})
         return () => {
@@ -185,6 +190,14 @@ export function BaselineImpactBar({
                         </DialogDescription>
                     </DialogHeader>
                     <div className="space-y-4 text-xs">
+                        {(impactReport?.seedReqIds?.length || 0) > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold">Seed Requirements:</span>
+                                {impactReport?.seedReqIds?.map((id) => (
+                                    <span key={id} className="px-1.5 py-0.5 rounded bg-muted font-mono text-[11px]">{id}</span>
+                                ))}
+                            </div>
+                        )}
                         <div>
                             <h4 className="font-semibold mb-1.5">Impacted Entities ({impactReport?.impactedEntities?.length || 0})</h4>
                             <div className="space-y-1">

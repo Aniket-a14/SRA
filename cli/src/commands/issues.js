@@ -4,6 +4,7 @@ import axios from 'axios';
 import { api, describeError } from '../api/api-client.js';
 import { configManager } from '../config/config-manager.js';
 import { readSpec } from '../lib/spec.js';
+import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
 import { logger } from '../utils/logger.js';
 
@@ -96,11 +97,18 @@ export async function issues(action = 'export', options = {}) {
 
         if (!output) {
             const spec = await readSpec();
+            if (options.analysis && spec.analysisId && spec.analysisId !== options.analysis && !options.offline) {
+                logger.error(
+                    `Could not export analysis ${options.analysis} from backend, and local sra.spec.json belongs to ${spec.analysisId}. Run "sra sync --analysis ${options.analysis}" or pass --offline.`
+                );
+                process.exitCode = 1;
+                return null;
+            }
             const reqs = extractCanonicalRequirements({
                 projectTitle: spec.projectTitle,
                 formatId: spec.formatId,
                 systemFeatures: spec.features
-            });
+            }, getFallbackFormatSpec(spec.formatId || 'ieee830'));
             if (format === 'csv') {
                 const escapeCell = (val) => {
                     const raw = String(val ?? '').replace(/\r?\n/g, ' ');
@@ -157,11 +165,11 @@ export async function issues(action = 'export', options = {}) {
             projectTitle: spec.projectTitle,
             formatId: spec.formatId,
             systemFeatures: spec.features
-        });
+        }, getFallbackFormatSpec(spec.formatId || 'ieee830'));
         const syncScopeId = spec.analysisId || analysisId || 'local';
 
         if (options.dryRun) {
-            const preview = reqs.map((r) => ({ reqId: r.reqId, ...formatGitHubIssuePayload(r, { analysisId: spec.analysisId, version: spec.version }) }));
+            const preview = reqs.map((r) => ({ reqId: r.reqId, ...formatGitHubIssuePayload(r, { analysisId: syncScopeId, version: spec.version }) }));
             logger.info(`[dry-run] Would sync ${preview.length} requirement issue(s) to ${repo}.`);
             if (options.json) logger.json({ repo, dryRun: true, count: preview.length, preview });
             return { repo, dryRun: true, preview };
@@ -186,7 +194,9 @@ export async function issues(action = 'export', options = {}) {
         const existingByProvenance = new Map();
         const expectedProvenance = `**Analysis**: \`${syncScopeId}\``;
         let page = 1;
-        while (page <= 20) {
+        const maxPages = 50;
+        let truncatedListing = false;
+        while (page <= maxPages) {
             const { data: pageIssues } = await gh.get(`/repos/${repo}/issues?state=all&per_page=100&page=${page}`);
             const list = Array.isArray(pageIssues) ? pageIssues : [];
             for (const iss of list) {
@@ -203,7 +213,16 @@ export async function issues(action = 'export', options = {}) {
                 }
             }
             if (list.length < 100) break;
+            if (page === maxPages) {
+                truncatedListing = true;
+                break;
+            }
             page += 1;
+        }
+        if (truncatedListing) {
+            logger.error(`Aborted sync on ${repo}: existing GitHub issues exceed ${maxPages * 100} items; refusing partial discovery to avoid duplicate issues.`);
+            process.exitCode = 1;
+            return null;
         }
 
         const canonicalRepo = repo.toLowerCase();
@@ -237,7 +256,13 @@ export async function issues(action = 'export', options = {}) {
 
         const linkAnalysisId = spec.analysisId || analysisId;
         if (linkAnalysisId && config.token) {
-            await api.post(`/api/integrations/analyses/${linkAnalysisId}/work-items/links`, { links: syncedLinks }).catch(() => {});
+            try {
+                await api.post(`/api/integrations/analyses/${linkAnalysisId}/work-items/links`, { links: syncedLinks });
+            } catch (linkErr) {
+                logger.error(`Synced ${syncedLinks.length} GitHub issue(s), but failed registering work-item links on backend`, describeError(linkErr));
+                process.exitCode = 1;
+                return { repo, links: syncedLinks, partialFailure: true };
+            }
         }
 
         logger.success(`Synced ${syncedLinks.length} requirement issue(s) with ${repo}.`);
@@ -288,8 +313,15 @@ export async function issues(action = 'export', options = {}) {
             }
         });
 
-        const { data: comments } = await gh.get(`/repos/${repo}/issues/${prNumber}/comments?per_page=100`);
-        const prior = (comments || []).find((c) => String(c.body || '').includes(SRA_PR_COMMENT_MARKER));
+        let prior = null;
+        let commentPage = 1;
+        while (commentPage <= 20) {
+            const { data: comments } = await gh.get(`/repos/${repo}/issues/${prNumber}/comments?per_page=100&page=${commentPage}`);
+            const list = Array.isArray(comments) ? comments : [];
+            prior = list.find((c) => String(c.body || '').includes(SRA_PR_COMMENT_MARKER)) || null;
+            if (prior || list.length < 100) break;
+            commentPage += 1;
+        }
         if (prior) {
             await gh.patch(`/repos/${repo}/issues/comments/${prior.id}`, { body });
         } else {

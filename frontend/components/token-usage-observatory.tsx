@@ -34,6 +34,8 @@ export function TokenUsageObservatory() {
     const authFetch = useAuthFetch()
     const [summary, setSummary] = useState<UsageSummary | null>(null)
     const [loading, setLoading] = useState(() => Boolean(token))
+    const [error, setError] = useState<string | null>(null)
+    const [reloadKey, setReloadKey] = useState(0)
 
     useEffect(() => {
         if (!token) return
@@ -41,20 +43,48 @@ export function TokenUsageObservatory() {
         authFetch(`${BACKEND_URL}/telemetry/usage?days=30`, {
             headers: { Authorization: `Bearer ${token}` }
         })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((json) => {
-                if (!cancelled && json) setSummary(json.data || json)
+            .then(async (r) => {
+                if (!r.ok) throw new Error(`Telemetry request failed (HTTP ${r.status})`)
+                return r.json()
             })
-            .catch(() => {})
+            .then((json) => {
+                if (cancelled) return
+                setError(null)
+                setSummary(json.data || json)
+            })
+            .catch((err) => {
+                if (!cancelled) {
+                    setError(err instanceof Error ? err.message : "Failed to load token & cost ledger.")
+                }
+            })
             .finally(() => {
                 if (!cancelled) setLoading(false)
             })
         return () => {
             cancelled = true
         }
-    }, [token, authFetch])
+    }, [token, authFetch, reloadKey])
 
-    if (loading || !summary) {
+    if (error) {
+        return (
+            <div className="border border-destructive/30 p-5 text-xs font-mono flex items-center justify-between gap-3">
+                <span className="text-destructive">{error}</span>
+                <button
+                    type="button"
+                    className="underline text-foreground cursor-pointer"
+                    onClick={() => {
+                        setError(null)
+                        setLoading(true)
+                        setReloadKey((k) => k + 1)
+                    }}
+                >
+                    Retry
+                </button>
+            </div>
+        )
+    }
+
+    if (loading || !summary || summary.totals.calls === 0) {
         return (
             <div className="border border-foreground/10 p-5 text-xs text-muted-foreground font-mono">
                 {loading ? "Loading token & cost ledger..." : "No usage events recorded yet."}

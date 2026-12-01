@@ -34,6 +34,22 @@ describe('Phase 5 CLI: MCP client configuration generator & handlers', () => {
             links: [{ reqId: 'FR-1', filePath: 'src/a.js', status: 'VERIFIED' }]
         });
         expect(updated.links).toEqual([{ reqId: 'FR-1', filePath: 'src/a.js', status: 'VERIFIED' }]);
+
+        // Volere spec passes bundled descriptor and returns UNAVAILABLE when /baseline fails
+        mockGet
+            .mockResolvedValueOnce({
+                data: {
+                    title: 'Volere Spec',
+                    resultJson: {
+                        formatId: 'volere',
+                        functionalRequirements: [{ id: 'VFR-1', description: 'Encrypt telemetry.' }]
+                    }
+                }
+            })
+            .mockRejectedValueOnce(new Error('503 Unavailable'));
+        const volere = await handlers.getSpec({ analysisId: 'a-vol' });
+        expect(volere.baselineState).toBe('UNAVAILABLE');
+        expect(volere.requirements.map((r) => r.reqId)).toEqual(['VFR-1']);
     });
     test('mcpSetup generates env-var-only configs for Codex CLI, Claude Code, and Cursor without leaking secrets', async () => {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-mcp-setup-'));

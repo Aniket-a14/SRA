@@ -117,7 +117,7 @@ export async function getTokenUsageSummary({ userId, projectId = null, days = 30
     if (typeof client?.tokenUsageEvent?.groupBy === 'function') {
         const grouped = await client.tokenUsageEvent.groupBy({
             by: ['provider', 'modelName'],
-            where,
+            where: { ...where, status: { not: 'CACHE_HIT' } },
             _count: { _all: true },
             _sum: {
                 inputTokens: true,
@@ -164,12 +164,15 @@ export async function getTokenUsageSummary({ userId, projectId = null, days = 30
             orderBy: { createdAt: 'desc' }
         });
         for (const ev of events) {
+            if (ev.status === 'CACHE_HIT') {
+                cacheHitsInWindow += 1;
+                continue;
+            }
             totalCalls += 1;
             totalInputTokens += ev.inputTokens || 0;
             totalOutputTokens += ev.outputTokens || 0;
             totalCachedTokens += ev.cachedTokens || 0;
             if (typeof ev.estimatedCostUsd === 'number') totalEstimatedCostUsd += ev.estimatedCostUsd;
-            if (ev.status === 'CACHE_HIT') cacheHitsInWindow += 1;
 
             if (!byProvider[ev.provider]) {
                 byProvider[ev.provider] = { calls: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };

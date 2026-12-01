@@ -162,6 +162,16 @@ test('implemented after todo', () => {
             expect(regen.preserved).toContain('tests/sra/requirements.spec.ts');
             expect(await fs.readFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), 'utf8')).toBe(bannerTest);
 
+            // generate --check does not report preserved implemented tests as pending-stub drift
+            const checkWithUserTest = await generate({ offline: true, out: '.sra/generated', check: true });
+            expect(checkWithUserTest.inSync).toBe(true);
+
+            // Unknown --tests target fails cleanly with non-zero exit code
+            const badTarget = await generate({ offline: true, tests: 'bogus-framework' });
+            expect(badTarget).toBeNull();
+            expect(process.exitCode).toBe(1);
+            process.exitCode = 0;
+
             // Requesting a mismatched --analysis ID fails instead of falling back silently
             const mismatch = await generate({ offline: true, analysis: '99999999-9999-4999-8999-999999999999' });
             expect(mismatch).toBeNull();
@@ -183,11 +193,34 @@ test('empty test mentioning expect(1) in comment and string', () => {
   const msg = "expect(true).toBe(true)";
   void msg;
 });
+
+// @sra-req FR-URL
+test('real test with URL string containing double slash', () => {
+  const endpoint = 'https://api.example.com/v1/health';
+  expect(endpoint).toContain('https://');
+});
+
+describe.skip('skipped suite', () => {
+  // @sra-req FR-SKIP-SUITE
+  test('descendant of skipped suite', () => {
+    expect(1).toBe(1);
+  });
+});
 `);
             const report = await verifyTestCoverage([
-                { name: 'Comments', functionalRequirements: [{ id: 'FR-CMT', description: 'Check' }] }
+                {
+                    name: 'Comments',
+                    functionalRequirements: [
+                        { id: 'FR-CMT', description: 'Check' },
+                        { id: 'FR-URL', description: 'URL test' },
+                        { id: 'FR-SKIP-SUITE', description: 'Skipped suite' }
+                    ]
+                }
             ], [tmpDir]);
-            expect(report.items[0].state).toBe('scaffolded');
+            const byId = Object.fromEntries(report.items.map((it) => [it.reqId, it.state]));
+            expect(byId['FR-CMT']).toBe('scaffolded');
+            expect(byId['FR-URL']).toBe('implemented');
+            expect(byId['FR-SKIP-SUITE']).toBe('scaffolded');
         } finally {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }

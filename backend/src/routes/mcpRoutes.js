@@ -53,9 +53,18 @@ export function buildBackendMcpHandlers(userId) {
 
         async searchGraph({ projectId, query = '' }) {
             await assertProjectAccess(projectId, userId, 'VIEWER');
-            const qLower = String(query || '').trim().toLowerCase();
+            const rawQuery = String(query || '').trim();
+            const qLower = rawQuery.toLowerCase();
             const nodes = await prisma.graphNode.findMany({
-                where: { projectId },
+                where: {
+                    projectId,
+                    ...(rawQuery ? {
+                        OR: [
+                            { name: { contains: rawQuery, mode: 'insensitive' } },
+                            { type: { contains: rawQuery, mode: 'insensitive' } }
+                        ]
+                    } : {})
+                },
                 orderBy: { updatedAt: 'desc' },
                 take: 250
             });

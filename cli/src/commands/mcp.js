@@ -3,6 +3,7 @@ import path from 'path';
 import { createSraMcpServer, StdioServerTransport } from '../lib/contracts/mcpServer.js';
 import { api } from '../api/api-client.js';
 import { readSpec } from '../lib/spec.js';
+import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
 import { generateContractsBundle } from '../lib/contracts/codegen.js';
 import { logger } from '../utils/logger.js';
@@ -20,15 +21,22 @@ export function buildCliMcpHandlers() {
         async getSpec({ analysisId }) {
             try {
                 const analysis = unwrap(await api.get(`/api/analyze/${analysisId}?mode=sync`));
-                const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`).catch(() => null))
-                    || { state: 'DRAFT' };
+                let baselineState = 'UNAVAILABLE';
+                try {
+                    const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`));
+                    if (baseline?.state) baselineState = baseline.state;
+                } catch {
+                    baselineState = 'UNAVAILABLE';
+                }
                 const doc = analysis?.resultJson || analysis || {};
+                const formatId = doc.formatId || 'ieee830';
+                const formatSpec = getFallbackFormatSpec(formatId);
                 return {
                     analysisId,
                     title: analysis?.title || doc.projectTitle || 'Specification',
-                    formatId: doc.formatId || 'ieee830',
-                    baselineState: baseline?.state || 'DRAFT',
-                    requirements: extractCanonicalRequirements(doc),
+                    formatId,
+                    baselineState,
+                    requirements: extractCanonicalRequirements(doc, formatSpec),
                     resultJson: doc
                 };
             } catch (err) {
@@ -72,8 +80,10 @@ export function buildCliMcpHandlers() {
                 if (analysisId && local?.analysisId && local.analysisId !== analysisId) {
                     throw err;
                 }
+                const formatSpec = getFallbackFormatSpec(local.formatId || 'ieee830');
                 return generateContractsBundle({
                     doc: { projectTitle: local.projectTitle, formatId: local.formatId, systemFeatures: local.features },
+                    formatSpec,
                     types: [type]
                 });
             }

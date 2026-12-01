@@ -69,6 +69,7 @@ export function assertSafeDocxArchive(buffer) {
             throw err;
         }
         let cursor = cdOffset;
+        let parsedEntries = 0;
         for (let i = 0; i < entryCount && cursor + 46 <= cdOffset + cdSize; i += 1) {
             if (buffer.readUInt32LE(cursor) !== 0x02014b50) {
                 const err = new Error('Malformed DOCX central directory entry');
@@ -80,6 +81,12 @@ export function assertSafeDocxArchive(buffer) {
             const nameLen = buffer.readUInt16LE(cursor + 28);
             const extraLen = buffer.readUInt16LE(cursor + 30);
             const commentLen = buffer.readUInt16LE(cursor + 32);
+            const entryEnd = cursor + 46 + nameLen + extraLen + commentLen;
+            if (entryEnd > cdOffset + cdSize) {
+                const err = new Error('Malformed DOCX central directory entry bounds');
+                err.statusCode = 400;
+                throw err;
+            }
             if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff) {
                 const err = new Error('DOCX ZIP64 archives exceed allowed bounds');
                 err.statusCode = 400;
@@ -93,7 +100,14 @@ export function assertSafeDocxArchive(buffer) {
                 err.code = 'ZIP_BOMB_REJECTED';
                 throw err;
             }
-            cursor += 46 + nameLen + extraLen + commentLen;
+            cursor = entryEnd;
+            parsedEntries += 1;
+        }
+        if (parsedEntries !== entryCount || cursor !== cdOffset + cdSize) {
+            const err = new Error('Inconsistent DOCX central directory extent');
+            err.statusCode = 400;
+            err.code = 'ZIP_BOMB_REJECTED';
+            throw err;
         }
         // Verify ACTUAL inflated byte count inside zlib before passing to mammoth so tampered
         // headers cannot trigger unbounded heap decompression.
@@ -178,13 +192,16 @@ export function assertSafeDocxArchive(buffer) {
 export function verifyImageMagicBytes(buffer, mimeType) {
     if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
     if (mimeType === 'image/png') {
-        return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+        const pngSig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        return pngSig.every((byte, idx) => buffer[idx] === byte);
     }
     if (mimeType === 'image/jpeg') {
-        return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+        return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff && buffer[3] >= 0xc0;
     }
     if (mimeType === 'image/webp') {
-        return buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+        return buffer.toString('ascii', 0, 4) === 'RIFF'
+            && buffer.readUInt32LE(4) > 4
+            && buffer.toString('ascii', 8, 12) === 'WEBP';
     }
     return false;
 }
@@ -286,6 +303,11 @@ export async function ingestBriefArtifact({
     const warnings = [];
 
     if (resolvedMime === 'text/plain' || resolvedMime === 'text/markdown') {
+        if (buffer.includes(0x00)) {
+            const err = new Error('Binary NUL bytes are not allowed in plain text or markdown uploads');
+            err.statusCode = 400;
+            throw err;
+        }
         extractedText = buffer.toString('utf8').slice(0, MAX_EXTRACTED_CHARS);
         segments = [{ kind: 'plain_text', provenance: 'utf8', text: extractedText }];
     } else if (resolvedMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {

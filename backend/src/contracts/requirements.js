@@ -8,7 +8,7 @@
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
-const EMBEDDED_ID_RE = /^(?:\[)?((?:SRA-)?(?:[A-Z]{2,8}-)?[A-Z]{1,6}-\d+(?:\.\d+)?|[A-Z]{2,5}-[A-F0-9]{6,10})(?:\])?(?:\s*[:-]\s*|\s+)/;
+const EMBEDDED_ID_RE = /^(?:\[((?:SRA-)?(?:[A-Z]{2,8}-)?[A-Z]{1,6}-\d+(?:\.\d+)?|[A-Z]{2,5}-[A-F0-9]{6,10})\](?:\s*[:-]\s*|\s+)|((?:SRA-)?(?:[A-Z]{2,8}-)?[A-Z]{1,6}-\d+(?:\.\d+)?|[A-Z]{2,5}-[A-F0-9]{6,10})\s*[:-]\s+)/;
 
 /**
  * Deterministic 32-bit FNV-1a hex digest (8 uppercase characters) for stable IDs.
@@ -35,7 +35,7 @@ export function fnv1aHex(input) {
 export function extractEmbeddedReqId(text) {
     if (typeof text !== 'string') return null;
     const match = text.trim().match(EMBEDDED_ID_RE);
-    return match ? match[1] : null;
+    return match ? (match[1] || match[2] || null) : null;
 }
 
 /**
@@ -120,13 +120,20 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
         return unique;
     };
 
+    const trimHyphensLinear = (value) => {
+        let start = 0;
+        let end = value.length;
+        while (start < end && value[start] === '-') start += 1;
+        while (end > start && value[end - 1] === '-') end -= 1;
+        return value.slice(start, end);
+    };
+
     const resolveReqId = (item, fallbackPrefix, text, scopeKey) => {
         const rawExplicit = (item && typeof item === 'object' && (item.reqId || item.id))
             ? String(item.reqId || item.id).trim()
             : extractEmbeddedReqId(text);
-        const sanitized = rawExplicit
-            ? rawExplicit.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
-            : null;
+        const bounded = rawExplicit ? rawExplicit.slice(0, 128).replace(/[^A-Za-z0-9._-]+/g, '-') : '';
+        const sanitized = trimHyphensLinear(bounded).slice(0, 64);
         const base = sanitized || deterministicReqId(fallbackPrefix, text, scopeKey);
         return registerId(base);
     };

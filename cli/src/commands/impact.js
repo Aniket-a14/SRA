@@ -39,11 +39,23 @@ export async function impact(reqIds = [], options = {}) {
         logger.raw('');
         logger.info(chalk.dim(report.disclaimer || 'Candidate impact paths from Knowledge Graph and traceability links.'));
 
+        if ((report.unmatchedReqIds || []).length > 0) {
+            logger.warn(`Unmatched requirement ID(s): ${report.unmatchedReqIds.join(', ')}`);
+        }
+
         if ((report.impactedEntities || []).length > 0) {
             logger.raw('');
             logger.table(
                 report.impactedEntities.map((e) => [e.name, e.type || '-', String(e.depth), (e.path || []).join(' -> ')]),
                 ['ENTITY', 'TYPE', 'HOP', 'PROVENANCE PATH']
+            );
+        }
+
+        if ((report.impactedRequirements || []).length > 0) {
+            logger.raw('');
+            logger.table(
+                report.impactedRequirements.map((r) => [r.reqId, r.groupName || '-', String(r.text || '').slice(0, 72)]),
+                ['REQ ID', 'GROUP', 'CANDIDATE IMPACT']
             );
         }
 

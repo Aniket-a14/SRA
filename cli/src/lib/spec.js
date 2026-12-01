@@ -40,11 +40,14 @@ function prefixForSection(sectionId = '', kind = '') {
 }
 
 export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
-    const sanitizeExplicit = (raw) => String(raw || '')
-        .trim()
-        .replace(/[^A-Za-z0-9._-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 64);
+    const sanitizeExplicit = (raw) => {
+        const normalized = String(raw || '').trim().slice(0, 128).replace(/[^A-Za-z0-9._-]+/g, '-');
+        let start = 0;
+        let end = normalized.length;
+        while (start < end && normalized[start] === '-') start += 1;
+        while (end > start && normalized[end - 1] === '-') end -= 1;
+        return normalized.slice(start, end).slice(0, 64);
+    };
 
     if (item && typeof item === 'object' && item.description) {
         const rawId = item.reqId || item.id || extractEmbeddedReqId(String(item.description));

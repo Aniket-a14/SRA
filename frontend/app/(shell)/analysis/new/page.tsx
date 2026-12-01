@@ -138,7 +138,7 @@ function NewAnalysisContent() {
     const handleAttachBrief = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
         e.target.value = ""
-        if (!file || !token) return
+        if (!file || !token || isAnalyzing) return
         const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || ""
         const isLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(backendUrl)
         const maxHostedBinaryBytes = Math.floor(3.2 * 1024 * 1024)
@@ -729,7 +729,7 @@ function NewAnalysisContent() {
                                 size="icon"
                                 className="h-7 w-7 rounded-full text-muted-foreground"
                                 onClick={() => fileInputRef.current?.click()}
-                                disabled={isIngesting || !token}
+                                disabled={isIngesting || isAnalyzing || !token}
                                 aria-label="Attach PDF, DOCX, or architecture image"
                                 title="Attach PDF, DOCX, Markdown, or diagram image"
                             >
