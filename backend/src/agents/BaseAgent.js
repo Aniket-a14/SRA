@@ -23,7 +23,17 @@ const MOCK_JSON_RESPONSE = {
     // Lead Developer / Architect specific fields
     systemArchitecture: { tier: "3-tier", components: ["Frontend", "Backend", "DB"] },
     introduction: { purpose: "Mocked purpose", scope: "Mocked scope" },
-    systemFeatures: [],
+    overallDescription: {
+        productPerspective: "Mocked perspective",
+        productFunctions: ["Mocked core capability"]
+    },
+    systemFeatures: [
+        {
+            name: "Mock Feature",
+            description: "This is a mocked feature specification.",
+            functionalRequirements: ["FR-1: The system shall execute mocked operations within 200ms."]
+        }
+    ],
     nonFunctionalRequirements: {
         performance: ["Fast"],
         security: ["Secure"]
