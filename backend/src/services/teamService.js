@@ -11,6 +11,15 @@ import {
     invalidateTeamMembersCaches,
     TEAM_ROLE_RANK
 } from '../utils/ownership.js';
+import {
+    DASHBOARD_CACHE_TTL_S,
+    invalidateVersionedUserCache,
+    readVersionedUserCache,
+    userTeamsCacheKeys,
+    writeVersionedUserCache
+} from '../utils/userCache.js';
+
+const inFlightTeamLoads = new Map();
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -38,34 +47,54 @@ async function publishTeamRoomSignals(teamId, eventForUser, db = prisma) {
 }
 
 export async function listTeams(userId) {
-    const teams = await prisma.team.findMany({
-        where: {
-            OR: [
-                { ownerId: userId },
-                { members: { some: { userId } } }
-            ]
-        },
-        orderBy: { updatedAt: 'desc' },
-        include: {
-            owner: { select: { id: true, name: true, email: true, image: true } },
-            members: {
-                where: { userId },
-                select: { role: true }
-            },
-            _count: {
-                select: { members: true, projects: true }
-            }
-        }
-    });
+    const cacheKeys = userTeamsCacheKeys(userId);
+    const { verBefore, cached } = await readVersionedUserCache(cacheKeys);
+    if (cached) return cached;
 
-    return teams.map(({ members, ...team }) => {
-        const myRole = team.ownerId === userId ? 'OWNER' : (members?.[0]?.role || 'VIEWER');
-        return {
-            ...team,
-            myRole,
-            capabilities: computeTeamCapabilities(myRole)
-        };
-    });
+    if (inFlightTeamLoads.has(userId)) {
+        return await inFlightTeamLoads.get(userId);
+    }
+
+    const loadPromise = (async () => {
+        try {
+            const teams = await prisma.team.findMany({
+                where: {
+                    OR: [
+                        { ownerId: userId },
+                        { members: { some: { userId } } }
+                    ]
+                },
+                orderBy: { updatedAt: 'desc' },
+                include: {
+                    owner: { select: { id: true, name: true, email: true, image: true } },
+                    members: {
+                        where: { userId },
+                        select: { role: true }
+                    },
+                    _count: {
+                        select: { members: true, projects: true }
+                    }
+                }
+            });
+
+            const formatted = teams.map(({ members, ...team }) => {
+                const myRole = team.ownerId === userId ? 'OWNER' : (members?.[0]?.role || 'VIEWER');
+                return {
+                    ...team,
+                    myRole,
+                    capabilities: computeTeamCapabilities(myRole)
+                };
+            });
+
+            await writeVersionedUserCache(cacheKeys, verBefore, formatted, DASHBOARD_CACHE_TTL_S);
+            return formatted;
+        } finally {
+            inFlightTeamLoads.delete(userId);
+        }
+    })();
+
+    inFlightTeamLoads.set(userId, loadPromise);
+    return await loadPromise;
 }
 
 export async function createTeam(userId, { name, description = null }) {
@@ -106,7 +135,10 @@ export async function createTeam(userId, { name, description = null }) {
         }
     }
 
-    await auditTeamAction(userId, team.id, 'team.create', { name: team.name, slug: team.slug });
+    await Promise.all([
+        auditTeamAction(userId, team.id, 'team.create', { name: team.name, slug: team.slug }),
+        invalidateVersionedUserCache(userTeamsCacheKeys(userId))
+    ]);
     return {
         ...team,
         _count: { ...team._count, members: Math.max(1, team._count?.members || 0) },
@@ -220,7 +252,10 @@ export async function updateTeam(teamId, userId, { name, description }) {
         }
     });
 
-    await auditTeamAction(userId, teamId, 'team.update', { name: updated.name });
+    await Promise.all([
+        auditTeamAction(userId, teamId, 'team.update', { name: updated.name }),
+        invalidateTeamMembersCaches(teamId, userId)
+    ]);
     return {
         ...updated,
         myRole: role,

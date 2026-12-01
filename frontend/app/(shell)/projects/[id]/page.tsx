@@ -107,7 +107,7 @@ export default function ProjectDetailPage() {
         }
     };
 
-    if (isLoading || isAuthLoading) return (
+    if (!project && (isLoading || isAuthLoading)) return (
         <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
             <Skeleton className="h-4 w-24 mb-8" />
             <Skeleton className="h-9 w-1/2" />

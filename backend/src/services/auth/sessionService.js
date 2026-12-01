@@ -5,6 +5,30 @@ import crypto from 'crypto';
 const SESSION_LIVE_CACHE_MAX_TTL_S = 60;
 const sessionCacheKey = (sessionId) => `sess:live:${sessionId}`;
 
+const SESSION_USER_SELECT = {
+    id: true,
+    email: true,
+    name: true,
+    image: true,
+    createdAt: true,
+    deletedAt: true
+};
+
+const cacheLiveSession = (sessionId, userId, expiresAt) => {
+    const redis = getRedisClient();
+    if (!redis || !sessionId || !userId || !expiresAt) return;
+    const expiryDate = expiresAt instanceof Date ? expiresAt : new Date(expiresAt);
+    const remainingS = Math.floor((expiryDate.getTime() - Date.now()) / 1000);
+    if (remainingS <= 0) return;
+    const ttl = Math.min(SESSION_LIVE_CACHE_MAX_TTL_S, Math.max(1, remainingS));
+    redis.set(
+        sessionCacheKey(sessionId),
+        JSON.stringify({ userId, expiresAt: expiryDate.toISOString() }),
+        'EX',
+        ttl
+    ).catch(() => {});
+};
+
 const LOOPBACK_IPS = new Set(['::1', '127.0.0.1', '::ffff:127.0.0.1']);
 
 const getFastLocation = (ip, headers = {}) => {
@@ -55,6 +79,7 @@ export const createSession = async (userId, userAgent, ipAddress) => {
         }
     });
 
+    cacheLiveSession(session.id, userId, expiresAt);
     return { refreshToken, sessionId: session.id };
 };
 
@@ -70,7 +95,7 @@ export const validateSession = async (refreshToken) => {
 
     let session = await prisma.session.findUnique({
         where: { tokenHash: hash },
-        include: { user: true }
+        include: { user: { select: SESSION_USER_SELECT } }
     });
 
     if (session) {
@@ -89,7 +114,7 @@ export const validateSession = async (refreshToken) => {
         // valid until we have seen its replacement actually used.
         session = await prisma.session.findUnique({
             where: { prevTokenHash: hash },
-            include: { user: true }
+            include: { user: { select: SESSION_USER_SELECT } }
         });
 
         if (session?.successorConfirmed) {
@@ -154,6 +179,7 @@ export const rotateSession = async (oldSession, newUserAgent, newIp) => {
         }
     });
 
+    cacheLiveSession(oldSession.id, oldSession.userId, newExpiresAt);
     return newRefreshToken;
 };
 
@@ -201,15 +227,8 @@ export const isSessionActive = async (sessionId, userId) => {
     if (session.user?.deletedAt) return false;
     const isLive = new Date() <= session.expiresAt;
 
-    if (isLive && redis) {
-        const remainingS = Math.floor((session.expiresAt.getTime() - Date.now()) / 1000);
-        const ttl = Math.min(SESSION_LIVE_CACHE_MAX_TTL_S, Math.max(1, remainingS));
-        redis.set(
-            sessionCacheKey(sessionId),
-            JSON.stringify({ userId: session.userId, expiresAt: session.expiresAt.toISOString() }),
-            'EX',
-            ttl
-        ).catch(() => {});
+    if (isLive) {
+        cacheLiveSession(sessionId, session.userId, session.expiresAt);
     }
 
     return isLive;

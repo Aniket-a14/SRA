@@ -1,6 +1,6 @@
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
-import { assertProjectAccess, assertTeamAccess } from '../utils/ownership.js';
+import { assertProjectAccess, assertTeamAccess, invalidateProjectMembersCaches } from '../utils/ownership.js';
 
 export const ensureProjectExists = async (userId, projectId, srsData, text, teamId = null) => {
     const normalizedTeamId = typeof teamId === 'string' && teamId.trim() ? teamId.trim() : null;
@@ -51,5 +51,6 @@ export const ensureProjectExists = async (userId, projectId, srsData, text, team
         }
     });
     logger.info({ msg: 'Auto-created workspace project', projectId: newProject.id, teamId: normalizedTeamId });
+    await invalidateProjectMembersCaches(newProject.id, userId);
     return newProject.id;
 };

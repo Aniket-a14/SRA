@@ -40,6 +40,7 @@ import { useAuth } from "@/lib/auth-context"
 import useSWR from "swr"
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils"
 import { useAuthFetch } from "@/lib/hooks"
+import { useAnalysesList } from "@/lib/use-analyses-list"
 import { useCompletionNotifications } from "@/lib/use-completion-notifications"
 import { useMemo } from "react"
 
@@ -107,19 +108,8 @@ export function AppSidebar({
 
     const analysisId = params?.id as string | undefined
 
-    // Live conversation/analysis history rail. useSWR keeps it in sync (revalidates
-    // on reconnect/interval like every other data fetch in this app).
-    const swrKey = useMemo(() => {
-        if (!token) return null
-        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, token] as const
-    }, [token])
-
-    const { data: historyData } = useSWR<AnalysisHistoryItem[]>(swrKey, swrFetcher, {
-        ...swrOptions,
-        refreshInterval: 30000,
-    })
-
-    const history = useMemo(() => (Array.isArray(historyData) ? historyData : []), [historyData])
+    // Live conversation/analysis history rail. Uses adaptive polling (only while runs are active).
+    const { items: history } = useAnalysesList<AnalysisHistoryItem>({ activePollIntervalMs: 5000 })
 
     const runningCount = useMemo(() => {
         return history.filter(item => {

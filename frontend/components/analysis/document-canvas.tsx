@@ -18,15 +18,6 @@ import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Netwo
 import dynamic from "next/dynamic"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import { downloadBundle } from "@/lib/export-utils"
-import {
-    exportSrsToDocx,
-    exportSrsToMarkdown,
-    exportSrsToLatex,
-    exportSrsToPdf,
-    openInOverleaf,
-    exportSrsToTypst,
-} from "@/lib/srs-export"
 import { useAuthFetch } from "@/lib/hooks"
 import { PrintCoverPage } from "@/components/analysis/print-cover-page"
 import { updateAnalysis } from "@/lib/analysis-api"
@@ -36,13 +27,14 @@ import { SourcesPanel } from "@/components/analysis/sources-panel"
 import { CliTraceabilityPanel } from "@/components/analysis/cli-traceability-panel"
 import { FormatResults } from "@/components/analysis/format-results"
 import { getFormatSpec, resolveFormatId } from "@/lib/formats"
-import { TaskInspectorDialog } from "@/components/analysis/task-inspector-dialog"
-import { DFDGenerationDialog } from "@/components/analysis/dfd-generation-dialog"
 import { CollabPresenceBar } from "@/components/collab/collab-presence-bar"
-import { ShareProjectDialog } from "@/components/collab/share-project-dialog"
-import { ReviewCommentsSheet } from "@/components/collab/review-comments-sheet"
 import { useCollabDocument } from "@/lib/collab/use-collab-document"
 import * as React from "react"
+
+const TaskInspectorDialog = dynamic(() => import("@/components/analysis/task-inspector-dialog").then(mod => mod.TaskInspectorDialog))
+const DFDGenerationDialog = dynamic(() => import("@/components/analysis/dfd-generation-dialog").then(mod => mod.DFDGenerationDialog))
+const ShareProjectDialog = dynamic(() => import("@/components/collab/share-project-dialog").then(mod => mod.ShareProjectDialog))
+const ReviewCommentsSheet = dynamic(() => import("@/components/collab/review-comments-sheet").then(mod => mod.ReviewCommentsSheet))
 
 const ResultsTabs = dynamic(() => import("@/components/results-tabs").then(mod => mod.ResultsTabs), {
     loading: () => <div className="h-[600px] w-full bg-muted/5 animate-pulse" />
@@ -153,7 +145,7 @@ export function DocumentCanvas({
     const canFinalizeDoc = collab.role === "OWNER" && !collab.isFinalized
 
     const saveTextExport = async (
-        build: () => { content: string; filename: string },
+        build: () => Promise<{ content: string; filename: string }>,
         mimeType: string,
         successLabel: string,
         errorLabel: string,
@@ -161,7 +153,7 @@ export function DocumentCanvas({
         try {
             await collab.flushNow()
             const { saveAs } = await import("file-saver")
-            const { content, filename } = build()
+            const { content, filename } = await build()
             saveAs(new Blob([content], { type: mimeType }), filename)
             toast.success(`${nativeSpec.name} ${successLabel} downloaded`)
         } catch (err) {
@@ -317,7 +309,10 @@ export function DocumentCanvas({
                                     const loading = toast.loading(`Compiling ${nativeSpec.name} LaTeX to PDF...`);
                                     try {
                                         await collab.flushNow();
-                                        const { saveAs } = await import("file-saver");
+                                        const [{ saveAs }, { exportSrsToPdf }] = await Promise.all([
+                                            import("file-saver"),
+                                            import("@/lib/srs-export"),
+                                        ]);
                                         const { blob, filename } = await exportSrsToPdf(liveAnalysis, projectTitle, nativeFormatId, {
                                             token,
                                             authFetch,
@@ -341,7 +336,10 @@ export function DocumentCanvas({
                                     const loading = toast.loading(`Generating ${nativeSpec.name} document...`);
                                     try {
                                         await collab.flushNow();
-                                        const { saveAs } = await import("file-saver");
+                                        const [{ saveAs }, { exportSrsToDocx }] = await Promise.all([
+                                            import("file-saver"),
+                                            import("@/lib/srs-export"),
+                                        ]);
                                         const { blob, filename } = await exportSrsToDocx(liveAnalysis, projectTitle, nativeFormatId);
                                         saveAs(blob, filename);
                                         toast.success(`${nativeSpec.name} document downloaded`, { id: loading });
@@ -355,7 +353,8 @@ export function DocumentCanvas({
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 onClick={() => saveTextExport(
-                                    () => {
+                                    async () => {
+                                        const { exportSrsToMarkdown } = await import("@/lib/srs-export");
                                         const { text, filename } = exportSrsToMarkdown(liveAnalysis, projectTitle, nativeFormatId);
                                         return { content: text, filename };
                                     },
@@ -368,7 +367,8 @@ export function DocumentCanvas({
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 onClick={() => saveTextExport(
-                                    () => {
+                                    async () => {
+                                        const { exportSrsToLatex } = await import("@/lib/srs-export");
                                         const { tex, filename } = exportSrsToLatex(liveAnalysis, projectTitle, nativeFormatId);
                                         return { content: tex, filename };
                                     },
@@ -383,6 +383,7 @@ export function DocumentCanvas({
                                 onClick={async () => {
                                     try {
                                         await collab.flushNow();
+                                        const { exportSrsToLatex, openInOverleaf } = await import("@/lib/srs-export");
                                         const { tex, filename } = exportSrsToLatex(liveAnalysis, projectTitle, nativeFormatId);
                                         openInOverleaf(tex, filename);
                                         toast.success(`Opening ${nativeSpec.name} in Overleaf...`);
@@ -396,7 +397,8 @@ export function DocumentCanvas({
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 onClick={() => saveTextExport(
-                                    () => {
+                                    async () => {
+                                        const { exportSrsToTypst } = await import("@/lib/srs-export");
                                         const { typ, filename } = exportSrsToTypst(liveAnalysis, projectTitle, nativeFormatId);
                                         return { content: typ, filename };
                                     },
@@ -422,6 +424,7 @@ export function DocumentCanvas({
                                     try {
                                         await collab.flushNow();
                                         toast.info("Generating bundle...");
+                                        const { downloadBundle } = await import("@/lib/export-utils");
                                         await downloadBundle(liveAnalysis, projectTitle, token, authFetch);
                                         toast.success("Bundle downloaded successfully");
                                     } catch (err) {
@@ -610,24 +613,28 @@ export function DocumentCanvas({
             </div>
 
             {/* Task & Manufacturing Execution Inspector */}
-            <TaskInspectorDialog
-                analysis={liveAnalysis}
-                open={isInspectorOpen}
-                onOpenChange={setIsInspectorOpen}
-            />
+            {isInspectorOpen && (
+                <TaskInspectorDialog
+                    analysis={liveAnalysis}
+                    open={isInspectorOpen}
+                    onOpenChange={setIsInspectorOpen}
+                />
+            )}
 
-            {/* DFD Generator Dialog */}
-            <DFDGenerationDialog
-                projectName={projectTitle.slice(0, 200)}
-                description={(liveAnalysis.inputText || projectTitle || "System requirements").slice(0, 10000)}
-                srsContent={JSON.stringify(liveAnalysis.resultJson || liveAnalysis)}
-                settings={liveAnalysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
-                open={isDfdOpen}
-                onOpenChange={setIsDfdOpen}
-                trigger={null}
-            />
+            {/* DFD Generator Dialog — mounted lazily so JSON.stringify never runs on every document render */}
+            {isDfdOpen && (
+                <DFDGenerationDialog
+                    projectName={projectTitle.slice(0, 200)}
+                    description={(liveAnalysis.inputText || projectTitle || "System requirements").slice(0, 10000)}
+                    srsContent={JSON.stringify(liveAnalysis.resultJson || liveAnalysis)}
+                    settings={liveAnalysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
+                    open={isDfdOpen}
+                    onOpenChange={setIsDfdOpen}
+                    trigger={null}
+                />
+            )}
 
-            {analysis.projectId && (
+            {analysis.projectId && isShareOpen && (
                 <ShareProjectDialog
                     projectId={analysis.projectId}
                     projectName={projectTitle}

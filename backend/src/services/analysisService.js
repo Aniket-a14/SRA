@@ -1,6 +1,12 @@
 import prisma from '../config/prisma.js';
-import { getRedisClient } from '../config/redis.js';
 import logger from '../config/logger.js';
+import {
+    DASHBOARD_CACHE_TTL_S,
+    invalidateVersionedUserCache,
+    readVersionedUserCache,
+    userAnalysesCacheKeys,
+    writeVersionedUserCache
+} from '../utils/userCache.js';
 import { lintRequirements, checkAlignment, recordQualityMetric } from './qualityService.js';
 import { toLayer3Status } from '../utils/layer3Status.js';
 import { getLatestVersion } from '../utils/promptRegistry.js';
@@ -35,7 +41,6 @@ import {
     invalidateProjectMembersCaches,
     resolveAnalysisAccess
 } from '../utils/ownership.js';
-const CACHE_TTL = 3600; // 1 hour in seconds
 
 // Gemini free-tier rate limits (requests/minute) are the reason for these — not
 // arbitrary padding. See the sectional Developer generation and reflection loop below.
@@ -81,13 +86,8 @@ const safeDefaultModel = (provider) => {
 
 /** Invalidate the cached dashboard list so the UI reflects mutations immediately. */
 const invalidateUserAnalysesCache = async (userId) => {
-    const redis = getRedisClient();
-    if (!redis) return;
-    try {
-        await redis.del(`user:analyses:v2:${userId}`);
-    } catch (error) {
-        logger.warn({ msg: "Non-critical: failed to invalidate user analyses cache", error: error.message, userId });
-    }
+    if (!userId) return;
+    await invalidateVersionedUserCache(userAnalysesCacheKeys(userId));
 };
 
 
@@ -1168,20 +1168,14 @@ export const getUserAnalyses = async (userId, { teamId = null } = {}) => {
 
     // 0. Cache Check (only for unfiltered list; fenced by per-user authVersion so concurrent
     // revocations cannot be overwritten by an older in-flight SQL read)
-    const redis = getRedisClient();
-    const CACHE_KEY = `user:analyses:v2:${userId}`;
-    const VER_KEY = `user:analyses:ver:${userId}`;
+    const cacheKeys = !teamId ? userAnalysesCacheKeys(userId) : null;
     let verBefore = null;
 
-    if (redis && !teamId) {
-        try {
-            verBefore = typeof redis.get === 'function' ? await redis.get(VER_KEY) : null;
-            const cached = await redis.get(CACHE_KEY);
-            if (cached) {
-                return JSON.parse(cached);
-            }
-        } catch (err) {
-            logger.warn({ msg: "Redis Cache Read Error", error: err.message });
+    if (cacheKeys) {
+        const { verBefore: v, cached } = await readVersionedUserCache(cacheKeys);
+        verBefore = v;
+        if (cached) {
+            return cached;
         }
     }
 
@@ -1206,7 +1200,7 @@ export const getUserAnalyses = async (userId, { teamId = null } = {}) => {
                         "rootId",
                         "parentId",
                         "projectId",
-                        metadata
+                        (metadata - 'checkpoint' - 'workerDispatchId' - 'workerDispatchClaimed') AS metadata
                     FROM "Analysis"
                     WHERE "projectId" IN (
                         SELECT p.id FROM "Project" p
@@ -1240,7 +1234,7 @@ export const getUserAnalyses = async (userId, { teamId = null } = {}) => {
                         "rootId",
                         "parentId",
                         "projectId",
-                        metadata
+                        (metadata - 'checkpoint' - 'workerDispatchId' - 'workerDispatchClaimed') AS metadata
                     FROM "Analysis"
                     WHERE (
                         ("userId" = ${userId} AND "projectId" IS NULL)
@@ -1338,35 +1332,8 @@ export const getUserAnalyses = async (userId, { teamId = null } = {}) => {
 
         // 4. Cache Result (atomic Lua compare-and-set on VER_KEY so concurrent revocation
         // invalidation can never be overwritten by an older in-flight SQL read)
-        if (redis && !teamId) {
-            try {
-                const payloadStr = JSON.stringify(result);
-                if (typeof redis.eval === 'function') {
-                    const luaCasSet = `
-                        local cur = redis.call('get', KEYS[1])
-                        if (not cur and ARGV[1] == '') or (cur == ARGV[1]) then
-                            return redis.call('set', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
-                        end
-                        return nil
-                    `;
-                    await redis.eval(
-                        luaCasSet,
-                        2,
-                        VER_KEY,
-                        CACHE_KEY,
-                        verBefore ?? '',
-                        payloadStr,
-                        String(CACHE_TTL)
-                    );
-                } else {
-                    const verAfter = typeof redis.get === 'function' ? await redis.get(VER_KEY) : verBefore;
-                    if (verAfter === verBefore) {
-                        await redis.set(CACHE_KEY, payloadStr, 'EX', CACHE_TTL);
-                    }
-                }
-            } catch (err) {
-                logger.warn({ msg: "Redis Cache Write Error", error: err.message });
-            }
+        if (cacheKeys) {
+            await writeVersionedUserCache(cacheKeys, verBefore, result, DASHBOARD_CACHE_TTL_S);
         }
 
         return result;

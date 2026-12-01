@@ -188,7 +188,10 @@ export const resumeAnalysisSchema = z.object({
 
 export const getAnalysisSchema = z.object({
     params: z.object({ id: z.guid("Invalid analysis ID") }),
-    query: z.object({ mode: z.string().optional() }).passthrough().optional()
+    query: z.object({
+        mode: z.string().optional(),
+        view: z.enum(['compact', 'full']).optional()
+    }).passthrough().optional()
 });
 
 export const rootIdParamSchema = z.object({

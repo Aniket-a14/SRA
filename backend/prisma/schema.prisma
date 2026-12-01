@@ -179,8 +179,11 @@ model Analysis {
   @@unique([rootId, version])
   @@index([userId])
   @@index([rootId])
+  @@index([rootId, version(sort: Desc)])
   @@index([parentId])
   @@index([projectId])
+  @@index([projectId, status, createdAt(sort: Desc)])
+  @@index([userId, status, createdAt(sort: Desc)])
   @@index([status])
 }
 
@@ -230,7 +233,9 @@ model Project {
   team        Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   @@index([userId])
+  @@index([userId, updatedAt(sort: Desc)])
   @@index([teamId])
+  @@index([teamId, updatedAt(sort: Desc)])
 }
 
 enum TeamRole {

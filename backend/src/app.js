@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import compression from 'compression';
 import swaggerUi from 'swagger-ui-express';
 import fs from 'fs';
 import { load as loadYaml } from 'js-yaml';
@@ -8,7 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 
-import { authLimiter, aiLimiter, apiLimiter } from './middleware/rateLimiters.js';
+import { authLimiter, apiLimiter } from './middleware/rateLimiters.js';
 import { requestIdMiddleware } from './middleware/requestIdMiddleware.js';
 import { errorHandler } from './middleware/errorMiddleware.js';
 import { logger } from './middleware/logger.js';
@@ -75,6 +76,20 @@ const isDev = process.env.NODE_ENV !== 'production';
 app.use(helmet({
     contentSecurityPolicy: getCSP(isDev),
     crossOriginEmbedderPolicy: false,
+}));
+
+// Compress large JSON payloads while skipping SSE streams so chunks flush immediately.
+app.use(compression({
+    filter: (req, res) => {
+        if (req.headers.accept === 'text/event-stream' || /\/stream(\?|$)/.test(req.originalUrl || '')) {
+            return false;
+        }
+        const contentType = String(res.getHeader('Content-Type') || '');
+        if (contentType.includes('text/event-stream')) {
+            return false;
+        }
+        return compression.filter(req, res);
+    }
 }));
 
 // Health & readiness probes bypass rate limiting and CORS so orchestrators never receive 429s
@@ -146,7 +161,7 @@ const pkg = require('../package.json');
     // Public/Protected Routes scoped by serviceRole (api | worker | all)
     if (mountApi) {
         app.use(['/auth', '/api/auth', '/api/v1/auth'], authLimiter, authRoutes);
-        app.use(['/analyze', '/api/analyze', '/api/v1/analyze'], aiLimiter, analysisRoutes);
+        app.use(['/analyze', '/api/analyze', '/api/v1/analyze'], analysisRoutes);
         app.use(['/collab', '/api/collab', '/api/v1/collab'], collabRoutes);
         app.use(['/projects', '/api/projects', '/api/v1/projects'], projectRoutes);
         app.use(['/teams', '/api/teams', '/api/v1/teams'], teamRoutes);

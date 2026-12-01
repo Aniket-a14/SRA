@@ -3,9 +3,8 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
-import useSWR from "swr"
-import { createAuthFetcher, swrOptions } from "@/lib/swr-utils"
 import { useAuthFetch } from "@/lib/hooks"
+import { useAnalysesList } from "@/lib/use-analyses-list"
 import {
     Sheet,
     SheetContent,
@@ -66,23 +65,10 @@ export function ActivityCenter({ open, onOpenChange }: ActivityCenterProps) {
     const router = useRouter()
     const { token } = useAuth()
     const authFetch = useAuthFetch()
-    const swrFetcher = React.useMemo(() => createAuthFetcher(authFetch), [authFetch])
-
-    const swrKey = React.useMemo(() => {
-        if (!token || !open) return null
-        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, token] as const
-    }, [token, open])
-
-    const { data: historyData, mutate, isValidating } = useSWR<ActivityTaskItem[]>(
-        swrKey,
-        swrFetcher,
-        {
-            ...swrOptions,
-            refreshInterval: 5000 // Poll every 5s when activity center is active
-        }
-    )
-
-    const tasks = React.useMemo(() => (Array.isArray(historyData) ? historyData : []), [historyData])
+    const { items: tasks, mutate, isValidating } = useAnalysesList<ActivityTaskItem>({
+        enabled: open,
+        activePollIntervalMs: 5000,
+    })
 
     const runningTasks = React.useMemo(() => {
         return tasks.filter(t => {

@@ -2,6 +2,7 @@ import prisma from '../config/prisma.js';
 import { Prisma } from '../generated/prisma/index.js';
 import { hasMinimumRole } from '../contracts/collab.js';
 import { invalidateAnalysisList } from '../services/analysisJobState.js';
+import { invalidateUserDashboardCaches, userProjectsCacheKeys, userTeamsCacheKeys, invalidateVersionedUserCache } from './userCache.js';
 
 export const TEAM_ROLE_RANK = Object.freeze({
     VIEWER: 1,
@@ -448,7 +449,11 @@ export async function invalidateProjectMembersCaches(projectId, extraUserIds = n
             // Fall back to explicit extraUserIds invalidation when mocked/unavailable.
         }
     }
-    await Promise.all([...ids].map((uid) => invalidateAnalysisList(uid)));
+    await Promise.all([...ids].map(async (uid) => {
+        await invalidateAnalysisList(uid);
+        await invalidateVersionedUserCache(userProjectsCacheKeys(uid));
+        await invalidateVersionedUserCache(userTeamsCacheKeys(uid));
+    }));
 }
 
 export async function invalidateTeamMembersCaches(teamId, extraUserIds = null, db = prisma) {
@@ -480,5 +485,8 @@ export async function invalidateTeamMembersCaches(teamId, extraUserIds = null, d
             // Best effort when mocked.
         }
     }
-    await Promise.all([...ids].map((uid) => invalidateAnalysisList(uid)));
+    await Promise.all([...ids].map(async (uid) => {
+        await invalidateAnalysisList(uid);
+        await invalidateUserDashboardCaches(uid);
+    }));
 }

@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
-import { registerUser, loginUser, handleGoogleAuth, handleGithubAuth, getUserById, verifyCredentialsForRestore } from '../services/auth/authService.js';
+import { registerUser, loginUser, handleGoogleAuth, handleGithubAuth, getUserById, verifyCredentialsForRestore, toPublicUser } from '../services/auth/authService.js';
 import { requestAccountDeletion, cancelAccountDeletion } from '../services/auth/accountDeletionService.js';
 import { getGoogleAuthURL, getGoogleTokens, getGoogleUser } from '../config/googleOAuth.js';
 import { getGithubAuthURL, getGithubTokens, getGithubUser } from '../config/githubOAuth.js';
@@ -394,7 +394,7 @@ export const refreshToken = async (req, res, next) => {
         const newAccessToken = signToken({ userId: session.userId, email: session.user.email, sessionId: session.id });
 
         setRefreshCookie(res, newRefreshToken);
-        res.json({ token: newAccessToken });
+        res.json({ token: newAccessToken, user: toPublicUser(session.user) });
     } catch (error) {
         next(error);
     }

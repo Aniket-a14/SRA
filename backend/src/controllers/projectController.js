@@ -12,6 +12,15 @@ import {
 } from '../utils/ownership.js';
 import { moveProjectWorkspace } from '../services/teamService.js';
 import logger from '../config/logger.js';
+import {
+    DASHBOARD_CACHE_TTL_S,
+    invalidateUserDashboardCaches,
+    readVersionedUserCache,
+    userProjectsCacheKeys,
+    writeVersionedUserCache
+} from '../utils/userCache.js';
+
+const inFlightProjectLoads = new Map();
 
 export const createProject = async (req, res, next) => {
     try {
@@ -46,6 +55,8 @@ export const createProject = async (req, res, next) => {
 
         if (normalizedTeamId) {
             await invalidateTeamMembersCaches(normalizedTeamId, userId);
+        } else {
+            await invalidateUserDashboardCaches(userId);
         }
 
         const myRole = normalizedTeamId ? (teamRole === 'OWNER' ? 'OWNER' : 'EDITOR') : 'OWNER';
@@ -73,49 +84,82 @@ export const getProjects = async (req, res, next) => {
             ? req.query.teamId.trim()
             : null;
 
-        const whereClause = teamFilter === 'personal'
-            ? { AND: [projectAccessWhere(userId), { teamId: null }] }
-            : teamFilter
-                ? { AND: [projectAccessWhere(userId), { teamId: teamFilter }] }
-                : projectAccessWhere(userId);
+        const cacheKeys = !teamFilter ? userProjectsCacheKeys(userId) : null;
+        let verBefore = null;
+        if (cacheKeys) {
+            const { verBefore: v, cached } = await readVersionedUserCache(cacheKeys);
+            verBefore = v;
+            if (cached) {
+                return successResponse(res, cached);
+            }
+            if (inFlightProjectLoads.has(userId)) {
+                return successResponse(res, await inFlightProjectLoads.get(userId));
+            }
+        }
 
-        const projects = await prisma.project.findMany({
-            where: whereClause,
-            orderBy: { updatedAt: 'desc' },
-            include: {
-                _count: {
-                    select: { analyses: true, members: true }
-                },
-                members: {
-                    where: { userId },
-                    select: { role: true, userId: true }
-                },
-                team: {
+        const loadPromise = (async () => {
+            try {
+                const whereClause = teamFilter === 'personal'
+                    ? { AND: [projectAccessWhere(userId), { teamId: null }] }
+                    : teamFilter
+                        ? { AND: [projectAccessWhere(userId), { teamId: teamFilter }] }
+                        : projectAccessWhere(userId);
+
+                const projects = await prisma.project.findMany({
+                    where: whereClause,
+                    orderBy: { updatedAt: 'desc' },
                     select: {
                         id: true,
                         name: true,
-                        slug: true,
-                        ownerId: true,
+                        description: true,
+                        userId: true,
+                        teamId: true,
+                        createdAt: true,
+                        updatedAt: true,
+                        _count: {
+                            select: { analyses: true, members: true }
+                        },
                         members: {
                             where: { userId },
                             select: { role: true, userId: true }
+                        },
+                        team: {
+                            select: {
+                                id: true,
+                                name: true,
+                                slug: true,
+                                ownerId: true,
+                                members: {
+                                    where: { userId },
+                                    select: { role: true, userId: true }
+                                }
+                            }
                         }
                     }
+                });
+
+                const formatted = projects.map(({ members, team, ...rest }) => {
+                    const evaluated = evaluateProjectAccess({ ...rest, members, team }, userId);
+                    return {
+                        ...rest,
+                        team: team ? { id: team.id, name: team.name, slug: team.slug } : null,
+                        myRole: evaluated?.role || 'VIEWER',
+                        capabilities: evaluated?.capabilities || null
+                    };
+                });
+
+                if (cacheKeys) {
+                    await writeVersionedUserCache(cacheKeys, verBefore, formatted, DASHBOARD_CACHE_TTL_S);
                 }
+
+                return formatted;
+            } finally {
+                if (cacheKeys) inFlightProjectLoads.delete(userId);
             }
-        });
+        })();
 
-        const formatted = projects.map(({ members, team, ...rest }) => {
-            const evaluated = evaluateProjectAccess({ ...rest, members, team }, userId);
-            return {
-                ...rest,
-                team: team ? { id: team.id, name: team.name, slug: team.slug } : null,
-                myRole: evaluated?.role || 'VIEWER',
-                capabilities: evaluated?.capabilities || null
-            };
-        });
-
-        return successResponse(res, formatted);
+        if (cacheKeys) inFlightProjectLoads.set(userId, loadPromise);
+        return successResponse(res, await loadPromise);
     } catch (error) {
         next(error);
     }
@@ -222,6 +266,9 @@ export const updateProject = async (req, res, next) => {
         if (!latestProject) {
             const access = await assertProjectAccess(id, userId, 'EDITOR');
             latestProject = access.project;
+        }
+        if (hasFieldUpdates && teamId === undefined) {
+            await invalidateProjectMembersCaches(id, userId);
         }
         return successResponse(res, latestProject);
     } catch (error) {

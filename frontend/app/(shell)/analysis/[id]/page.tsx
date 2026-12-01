@@ -19,11 +19,15 @@ import { useLayer } from "@/lib/layer-context"
 import { AnalysisLoading } from "@/components/analysis/analysis-loading"
 import dynamic from "next/dynamic"
 import { Skeleton } from "@/components/ui/skeleton"
-import { AnalysisConversation } from "@/components/analysis/analysis-conversation"
-import { DocumentCanvas } from "@/components/analysis/document-canvas"
 import { getFailedAnalysisDraft, isActiveAnalysisStatus } from "@/lib/analysis-run-state"
 import { ResumeWithModel } from "@/components/analysis/resume-with-model"
 
+const DocumentCanvas = dynamic(() => import("@/components/analysis/document-canvas").then(mod => mod.DocumentCanvas), {
+    loading: () => <div className="h-[600px] w-full bg-muted/5 animate-pulse" />
+})
+const AnalysisConversation = dynamic(() => import("@/components/analysis/analysis-conversation").then(mod => mod.AnalysisConversation), {
+    loading: () => <div className="h-[400px] w-full bg-muted/5 animate-pulse" />
+})
 const ImprovementDialog = dynamic(() => import("@/components/improvement-dialog").then(mod => mod.ImprovementDialog))
 const ValidationReport = dynamic(() => import("@/components/analysis/validation-report").then(mod => mod.ValidationReport))
 
@@ -43,6 +47,18 @@ function isBlockingValidationVerdict(verdict?: NonNullable<Analysis['metadata']>
         || verdict.validation_status === 'CLARIFICATION_REQUIRED'
         || (verdict.clarification_questions?.length ?? 0) > 0
         || !!verdict.issues?.some((issue) => issue.severity === 'critical');
+}
+
+function hasAnalysisContent(data?: Analysis | null): boolean {
+    if (!data) return false;
+    const rec = data as unknown as Record<string, unknown>;
+    return Boolean(
+        data.formatId
+        || data.introduction
+        || data.systemFeatures?.length
+        || rec.sections
+        || (data.resultJson && Object.keys(data.resultJson).length > 5)
+    );
 }
 
 export default function AnalysisDetailPage() {
@@ -66,9 +82,9 @@ function AnalysisDetailContent() {
     const { unlockAndNavigate, unlockLayer, setLayer, setIsFinalized } = useLayer()
 
     const swrKey = useMemo(() => {
-        if (!id || !token || authLoading) return null;
-        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${id}`, token];
-    }, [id, token, authLoading]);
+        if (!id || !token) return null;
+        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${id}?view=compact`, token] as const;
+    }, [id, token]);
 
     const { data: analysis, error: swrError, mutate } = useSWR<Analysis>(
         swrKey,
@@ -89,7 +105,7 @@ function AnalysisDetailContent() {
                 if (metaStatus === 'DRAFT' || metaStatus === 'VALIDATED' || metaStatus === 'NEEDS_FIX') {
                     return 0;
                 }
-                if (latestData?.resultJson && Object.keys(latestData.resultJson).length > 2 && status !== 'IN_PROGRESS') {
+                if (hasAnalysisContent(latestData) && status !== 'IN_PROGRESS') {
                     return 0;
                 }
 
@@ -112,6 +128,7 @@ function AnalysisDetailContent() {
     const [isDiagramEditing, setIsDiagramEditing] = useState(false)
     const [isImproveDialogOpen, setIsImproveDialogOpen] = useState(false)
     const [view, setView] = useState<'chat' | 'document'>('document')
+    const [hasOpenedChat, setHasOpenedChat] = useState(false)
     const [isFinalizing, setIsFinalizing] = useState(false)
     const [isValidating, setIsValidating] = useState(false)
     const [isProceeding, setIsProceeding] = useState(false)
@@ -430,7 +447,7 @@ function AnalysisDetailContent() {
 
     const currentStatus = (analysis?.status || '').toUpperCase();
 
-    const hasRealResults = analysis?.resultJson && Object.keys(analysis.resultJson).length > 5;
+    const hasRealResults = hasAnalysisContent(analysis);
 
     const isActuallyInProgress = isActiveAnalysisStatus(currentStatus) ||
         (!hasRealResults && analysis?.title?.includes('Analysis in Progress') &&
@@ -658,7 +675,10 @@ function AnalysisDetailContent() {
                     <div className="flex items-center gap-1 rounded-full border border-foreground/10 p-0.5 shrink-0">
                         <button
                             type="button"
-                            onClick={() => setView('chat')}
+                            onClick={() => {
+                                setHasOpenedChat(true)
+                                setView('chat')
+                            }}
                             aria-label="Conversation"
                             aria-pressed={view === 'chat'}
                             className={cn(
@@ -684,15 +704,17 @@ function AnalysisDetailContent() {
                 </div>
 
                 <div className="flex-1 overflow-hidden">
-                    <AnalysisConversation
-                        analysis={analysis}
-                        analysisId={id}
-                        onAnalysisUpdate={(newId: string) => router.push(`/analysis/${newId}`)}
-                        hidden={view !== 'chat' || isDiagramEditing}
-                        isFinalized={analysis.isFinalized}
-                        isCanvasOpen={view === 'document'}
-                        onOpenCanvas={() => setView('document')}
-                    />
+                    {(hasOpenedChat || view === 'chat') && (
+                        <AnalysisConversation
+                            analysis={analysis}
+                            analysisId={id}
+                            onAnalysisUpdate={(newId: string) => router.push(`/analysis/${newId}`)}
+                            hidden={view !== 'chat' || isDiagramEditing}
+                            isFinalized={analysis.isFinalized}
+                            isCanvasOpen={view === 'document'}
+                            onOpenCanvas={() => setView('document')}
+                        />
+                    )}
 
                     {view === 'document' && (
                         <DocumentCanvas
@@ -707,18 +729,23 @@ function AnalysisDetailContent() {
                             isFinalizing={isFinalizing}
                             onFinalize={handleFinalize}
                             onImproveClick={() => setIsImproveDialogOpen(true)}
-                            onOpenChat={() => setView('chat')}
+                            onOpenChat={() => {
+                                setHasOpenedChat(true)
+                                setView('chat')
+                            }}
                             className="h-full"
                         />
                     )}
                 </div>
 
-                <ImprovementDialog
-                    open={isImproveDialogOpen}
-                    onOpenChange={setIsImproveDialogOpen}
-                    analysisId={id}
-                    version={analysis.version}
-                />
+                {isImproveDialogOpen && (
+                    <ImprovementDialog
+                        open={isImproveDialogOpen}
+                        onOpenChange={setIsImproveDialogOpen}
+                        analysisId={id}
+                        version={analysis.version}
+                    />
+                )}
             </div>
         );
     }

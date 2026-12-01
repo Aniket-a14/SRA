@@ -281,4 +281,33 @@ describe("AuthProvider session survival", () => {
         expect(screen.getByTestId("user").textContent).toBe(CACHED_USER.email)
         expect(push).not.toHaveBeenCalledWith("/auth/login")
     })
+
+    it("skips serial /auth/me fetch when /auth/refresh includes user profile", async () => {
+        const fetchMock = stubFetch({
+            "/auth/refresh": () => json({ token: "fresh-access-token", user: CACHED_USER }),
+        })
+        vi.stubGlobal("fetch", fetchMock)
+
+        renderAuth()
+
+        await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"))
+        expect(screen.getByTestId("token").textContent).toBe("fresh-access-token")
+        expect(screen.getByTestId("user").textContent).toBe(CACHED_USER.email)
+        expect(fetchMock.mock.calls.some(c => String(c[0]).includes("/auth/me"))).toBe(false)
+    })
+
+    it("skips speculative /auth/refresh on landing page for visitors with no session hint", async () => {
+        window.history.pushState({}, "", "/")
+        localStorage.clear()
+        const fetchMock = vi.fn(() => {
+            throw new Error("should not call fetch on anonymous landing load")
+        })
+        vi.stubGlobal("fetch", fetchMock)
+
+        renderAuth()
+
+        await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"))
+        expect(screen.getByTestId("token").textContent).toBe("none")
+        expect(fetchMock).not.toHaveBeenCalled()
+    })
 })

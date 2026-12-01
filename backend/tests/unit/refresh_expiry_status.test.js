@@ -29,7 +29,8 @@ jest.unstable_mockModule('../../src/config/jwt.js', () => ({
 
 jest.unstable_mockModule('../../src/services/auth/authService.js', () => ({
     registerUser: jest.fn(), loginUser: jest.fn(), handleGoogleAuth: jest.fn(),
-    handleGithubAuth: jest.fn(), getUserById: jest.fn(), verifyCredentialsForRestore: jest.fn()
+    handleGithubAuth: jest.fn(), getUserById: jest.fn(), verifyCredentialsForRestore: jest.fn(),
+    toPublicUser: jest.fn((u) => u && ({ id: u.id, email: u.email, name: u.name, image: u.image, createdAt: u.createdAt }))
 }));
 jest.unstable_mockModule('../../src/services/auth/accountDeletionService.js', () => ({
     requestAccountDeletion: jest.fn(), cancelAccountDeletion: jest.fn()
@@ -103,7 +104,10 @@ describe('refreshToken', () => {
         await refreshToken({ cookies: { refreshToken: 'good' }, body: {}, headers: {} }, res, next);
 
         expect(next).not.toHaveBeenCalled();
-        expect(res.json).toHaveBeenCalledWith({ token: 'new.access.token' });
+        expect(res.json).toHaveBeenCalledWith({
+            token: 'new.access.token',
+            user: expect.objectContaining({ email: 'a@b.co' })
+        });
         // sessionId must ride in the access token, or authMiddleware cannot check revocation.
         expect(mockSignToken).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }));
     });

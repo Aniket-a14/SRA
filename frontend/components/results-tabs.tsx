@@ -63,7 +63,7 @@ export const ResultsTabs = memo(function ResultsTabs({
   const lastDataIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (data && (!isEditing || analysisId !== lastDataIdRef.current || collabDoc)) {
+    if (data && isEditing && (analysisId !== lastDataIdRef.current || collabDoc)) {
       Promise.resolve().then(() => {
         setEditedData(structuredClone(data))
       })
@@ -76,6 +76,13 @@ export const ResultsTabs = memo(function ResultsTabs({
       Promise.resolve().then(() => setIsEditing(false))
     }
   }, [canEdit, isEditing])
+
+  const enterEditMode = () => {
+    if (!data || !canEdit) return
+    setEditedData(structuredClone(data))
+    lastDataIdRef.current = analysisId
+    setIsEditing(true)
+  }
 
   const handleSave = throttle(async () => {
     if (!editedData || !canEdit) return
@@ -198,7 +205,7 @@ export const ResultsTabs = memo(function ResultsTabs({
                   </Button>
                 </>
               ) : (
-                <Button variant="outline" size="sm" className="h-7 text-xs px-3 rounded-full border-foreground/20 hover:bg-foreground/5" onClick={() => setIsEditing(true)}>
+                <Button variant="outline" size="sm" className="h-7 text-xs px-3 rounded-full border-foreground/20 hover:bg-foreground/5" onClick={enterEditMode}>
                   Edit
                 </Button>
               ))}

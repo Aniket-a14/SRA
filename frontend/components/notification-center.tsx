@@ -2,10 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { useAuth } from "@/lib/auth-context"
-import useSWR from "swr"
-import { createAuthFetcher, swrOptions } from "@/lib/swr-utils"
-import { useAuthFetch } from "@/lib/hooks"
+import { useAnalysesList } from "@/lib/use-analyses-list"
 import {
     Popover,
     PopoverContent,
@@ -67,25 +64,8 @@ function saveReadIdsToStorage(newSet: Set<string>) {
 
 export function NotificationCenter() {
     const router = useRouter()
-    const { token } = useAuth()
-    const authFetch = useAuthFetch()
-    const swrFetcher = React.useMemo(() => createAuthFetcher(authFetch), [authFetch])
-
-    const swrKey = React.useMemo(() => {
-        if (!token) return null
-        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, token] as const
-    }, [token])
-
-    const { data: historyData } = useSWR<AnalysisItem[]>(
-        swrKey,
-        swrFetcher,
-        {
-            ...swrOptions,
-            refreshInterval: 15000
-        }
-    )
-
-    const analyses = React.useMemo(() => (Array.isArray(historyData) ? historyData : []), [historyData])
+    // Shares the `[.../analyze, token]` SWR cache with AppSidebar without starting a duplicate polling timer.
+    const { items: analyses } = useAnalysesList<AnalysisItem>({ enablePolling: false })
 
     // Shared external store to keep multiple mounted NotificationCenter instances in sync
     const rawReadIds = React.useSyncExternalStore(subscribeReadIds, getReadIdsSnapshot, () => "[]")

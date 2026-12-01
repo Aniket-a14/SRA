@@ -9,6 +9,7 @@ import { Project } from "@/types/project";
 import useSWR from "swr";
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils";
 import { useAuthFetch } from "@/lib/hooks";
+import { useAnalysesList } from "@/lib/use-analyses-list";
 
 import Link from "next/link";
 import { toast } from "sonner";
@@ -65,12 +66,8 @@ export default function ProjectsPage() {
     );
     const projects = useMemo(() => (Array.isArray(projectsData) ? projectsData : []), [projectsData]);
 
-    const recentSwrKey = useMemo(() => {
-        if (!token) return null;
-        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, token] as const;
-    }, [token]);
-    const { data: recentData } = useSWR<AnalysisHistoryItem[]>(recentSwrKey, swrFetcher, swrOptions);
-    const recent = (Array.isArray(recentData) ? recentData : []).slice(0, 6);
+    const { items: recentAll } = useAnalysesList<AnalysisHistoryItem>({ enablePolling: false });
+    const recent = recentAll.slice(0, 6);
 
     useEffect(() => {
         if (!isAuthLoading && !token) {

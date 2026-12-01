@@ -1,13 +1,12 @@
 "use client"
 
-import { useEffect, useMemo } from "react"
+import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
-import useSWR from "swr";
 import { toast } from "sonner"
 import { AlertTriangle } from "lucide-react"
-import { createAuthFetcher, swrOptions } from "@/lib/swr-utils";
-import { useAuthFetch, useRevalidateOnRestore } from "@/lib/hooks";
+import { useRevalidateOnRestore } from "@/lib/hooks";
+import { useAnalysesList } from "@/lib/use-analyses-list";
 
 import { AnalysisHistory } from "@/components/analysis-history"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -26,37 +25,15 @@ type AnalysisHistoryItem = {
 export default function AnalysisPage() {
     const router = useRouter()
     const { user, token, isLoading: authLoading } = useAuth()
-    const authFetch = useAuthFetch()
-    const swrFetcher = useMemo(() => createAuthFetcher(authFetch), [authFetch])
 
-    const swrKey = useMemo(() => {
-        if (!token || authLoading) return null;
-        return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, token];
-    }, [token, authLoading]);
+    const { data: historyData, items: history, error, mutate, swrKey } = useAnalysesList<AnalysisHistoryItem>({
+        activePollIntervalMs: 3000,
+    });
 
-    const { data: historyData, error, mutate } = useSWR<AnalysisHistoryItem[]>(
-        swrKey,
-        swrFetcher,
-        {
-            ...swrOptions,
-            refreshInterval: (latestData) => {
-                const list = Array.isArray(latestData) ? latestData : [];
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const hasActive = list.some((item: any) => {
-                    const s = (item.status || '').toUpperCase();
-                    return s === 'PENDING' || s === 'IN_PROGRESS' || s === 'QUEUED';
-                });
-                return hasActive ? 3000 : 0;
-            }
-        }
-    );
-
-    // The list shows statuses that change while the tab is away; refetch on return so a
-    // bfcache restore cannot present finished runs as still in progress.
+    // The list shows statuses that change while the tab is away; refetch on bfcache restore.
     useRevalidateOnRestore(() => { mutate(); }, !!swrKey);
 
-    const history = Array.isArray(historyData) ? historyData : [];
-    const isLoading = authLoading || (!historyData && !error);
+    const isLoading = !historyData && !error && (authLoading || Boolean(swrKey));
 
     useEffect(() => {
         if (!authLoading && (!user || !token)) {

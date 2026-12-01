@@ -78,13 +78,30 @@ export const metadata: Metadata = {
   // picked up automatically by the Next.js App Router file conventions.
 }
 
+function resolveBackendOrigin(): string | null {
+  const raw = (process.env.NEXT_PUBLIC_BACKEND_URL || "").trim();
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  const backendOrigin = resolveBackendOrigin();
   return (
     <html lang="en" className="scroll-smooth" suppressHydrationWarning>
+      {backendOrigin && (
+        <head>
+          <link rel="preconnect" href={backendOrigin} crossOrigin="anonymous" />
+          <link rel="dns-prefetch" href={backendOrigin} />
+        </head>
+      )}
       {/* suppressHydrationWarning: browser extensions (Grammarly, etc.) inject
           attributes like data-gr-ext-installed onto <body> after SSR, which React
           otherwise flags as a hydration mismatch. Scoped to this one element — it

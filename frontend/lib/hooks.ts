@@ -48,18 +48,15 @@ export function useRevalidateOnRestore(revalidate: () => void, enabled = true) {
     useEffect(() => {
         if (!enabled || typeof window === "undefined") return;
 
+        // SWR already handles focus/visibilitychange revalidation with throttling;
+        // pageshow (persisted) specifically covers browser back/forward bfcache restores.
         const onPageShow = (event: PageTransitionEvent) => {
             if (event.persisted) revalidateRef.current();
         };
-        const onVisibility = () => {
-            if (document.visibilityState === "visible") revalidateRef.current();
-        };
 
         window.addEventListener("pageshow", onPageShow);
-        document.addEventListener("visibilitychange", onVisibility);
         return () => {
             window.removeEventListener("pageshow", onPageShow);
-            document.removeEventListener("visibilitychange", onVisibility);
         };
     }, [enabled]);
 }

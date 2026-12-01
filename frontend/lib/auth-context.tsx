@@ -17,6 +17,14 @@ const onAuthRoute = () =>
     typeof window !== "undefined" &&
     (window.location.pathname === "/" || window.location.pathname.startsWith("/auth"))
 
+const isPublicMarketingRoute = () => {
+    if (typeof window === "undefined") return false
+    const p = window.location.pathname
+    return p === "/" || p === "/changelog" || p === "/privacy" || p === "/terms" || p === "/docs" || p.startsWith("/docs/")
+}
+
+const SESSION_HINT_KEY = "sra:hasSession"
+
 interface User {
     id: string
     email: string
@@ -31,8 +39,8 @@ interface User {
  * start or dropped request sign people out of a session with days left on it.
  */
 export type RefreshResult =
-    | { token: string; reason?: never }
-    | { token: null; reason: "expired" | "network" }
+    | { token: string; user?: User; reason?: never }
+    | { token: null; user?: never; reason: "expired" | "network" }
 
 interface AuthContextType {
     user: User | null
@@ -106,6 +114,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
      * succeeds and wipe the fresh session it knows nothing about.
      */
     const sessionGenRef = React.useRef(0)
+    const skipProfileFetchForTokenRef = React.useRef<string | null>(null)
 
     /**
      * Drop every trace of the session on this device and send the user somewhere they can
@@ -115,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const clearSession = React.useCallback((destination?: string) => {
         sessionGenRef.current += 1
         localStorage.removeItem("user")
+        localStorage.removeItem(SESSION_HINT_KEY)
         setToken(null)
         setUser(null)
         broadcastSessionCleared(destination)
@@ -158,9 +168,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     const data = await res.json()
                     if (!data?.token) return { token: null, reason: "expired" }
 
+                    try {
+                        localStorage.setItem(SESSION_HINT_KEY, "1")
+                        if (data.user) {
+                            skipProfileFetchForTokenRef.current = data.token as string
+                            localStorage.setItem("user", JSON.stringify(data.user))
+                            setUser(data.user as User)
+                            setIsLoading(false)
+                        }
+                    } catch {
+                        // Ignore storage errors in private mode.
+                    }
                     setToken(data.token)
                     broadcastTokenRefreshed(data.token)
-                    return { token: data.token as string }
+                    return { token: data.token as string, ...(data.user ? { user: data.user as User } : {}) }
                 } catch {
                     return { token: null, reason: "network" }
                 } finally {
@@ -262,6 +283,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         if (token) {
+            if (skipProfileFetchForTokenRef.current === token) {
+                skipProfileFetchForTokenRef.current = null
+                return
+            }
             // Move to next tick to avoid "setState synchronously in effect" warning
             Promise.resolve().then(() => fetchUser(token))
         }
@@ -284,6 +309,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [])
 
     const bootstrapSession = React.useCallback(async () => {
+        // On public marketing/docs pages, skip the speculative cookie-refresh call for first-time
+        // visitors who have no cached user or prior session hint in localStorage.
+        if (isPublicMarketingRoute()) {
+            try {
+                if (!localStorage.getItem("user") && !localStorage.getItem(SESSION_HINT_KEY)) {
+                    setIsLoading(false)
+                    return
+                }
+            } catch {
+                // Fall through to refresh check if storage is blocked.
+            }
+        }
         // Regain the session by exchanging the httpOnly refresh cookie for a fresh access
         // token, same mechanism as a mid-session refresh but silent. Captures the generation
         // before the request goes out so a login that lands before this resolves isn't
@@ -309,6 +346,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const login = React.useCallback((newToken: string, newUser: User) => {
         sessionGenRef.current += 1
         localStorage.setItem("user", JSON.stringify(newUser))
+        localStorage.setItem(SESSION_HINT_KEY, "1")
         setToken(newToken)
         setUser(newUser)
         broadcastTokenRefreshed(newToken)
@@ -317,6 +355,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const authenticateWithToken = React.useCallback(async (newToken: string) => {
         sessionGenRef.current += 1
+        localStorage.setItem(SESSION_HINT_KEY, "1")
         setToken(newToken)
         await fetchUser(newToken)
         router.push(resolvePostAuthDestination())

@@ -1,39 +1,21 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { startCanvasAnimation } from "./canvas-loop";
 
 export function AnimatedSphere() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const frameRef = useRef(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
     const chars = "░▒▓█▀▄▌▐│─┤├┴┬╭╮╰╯";
-    let time = 0;
 
-    const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      ctx.scale(dpr, dpr);
-    };
-
-    resize();
-    window.addEventListener("resize", resize);
-
-    const render = () => {
-      const rect = canvas.getBoundingClientRect();
-      ctx.clearRect(0, 0, rect.width, rect.height);
-
-      const centerX = rect.width / 2;
-      const centerY = rect.height / 2;
-      const radius = Math.min(rect.width, rect.height) * 0.525;
+    return startCanvasAnimation(canvas, (ctx, { width, height }, time) => {
+      const centerX = width / 2;
+      const centerY = height / 2;
+      const radius = Math.min(width, height) * 0.525;
 
       ctx.font = "12px monospace";
       ctx.textAlign = "center";
@@ -80,16 +62,8 @@ export function AnimatedSphere() {
         ctx.fillText(point.char, point.x, point.y);
       });
 
-      time += 0.02;
-      frameRef.current = requestAnimationFrame(render);
-    };
-
-    render();
-
-    return () => {
-      window.removeEventListener("resize", resize);
-      cancelAnimationFrame(frameRef.current);
-    };
+      return time + 0.02;
+    });
   }, []);
 
   return (

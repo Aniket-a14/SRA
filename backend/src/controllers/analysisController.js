@@ -277,17 +277,13 @@ export const performComparison = async (req, res, next) => {
 export const getAnalysis = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const { mode } = req.query;
+        const { mode, view } = req.query;
+        const isCompact = view === 'compact';
 
-        logger.info(`[getAnalysis] Fetching analysis ID: ${id} (Mode: ${mode || 'full'})`);
+        logger.info(`[getAnalysis] Fetching analysis ID: ${id} (Mode: ${mode || 'full'}, View: ${view || 'default'})`);
 
         if (mode === 'sync') {
             logger.info(`[getAnalysis] Sync Mode: Fetching optimized metadata`);
-            // We can add a specialized query here if needed, but for now let's trust the fix.
-            // If we want to be safe, we can select specific fields, but the CLI needs full resultJson.
-
-            // NOTE: If this crashes again, we might need to stream the response or increase node memory.
-            // But 99% chance it was the nodemon restart.
         }
         // STANDARD PATH
         const analysis = await getAnalysisById(req.user.userId, id);
@@ -298,7 +294,7 @@ export const getAnalysis = async (req, res, next) => {
             throw error;
         }
 
-        return successResponse(res, {
+        const payload = {
             ...analysis.resultJson,
             id: analysis.id,
             title: analysis.title,
@@ -309,12 +305,16 @@ export const getAnalysis = async (req, res, next) => {
             rootId: analysis.rootId,
             parentId: analysis.parentId,
             isFinalized: analysis.isFinalized,
+            myRole: analysis.myRole,
+            capabilities: analysis.capabilities,
             metadata: analysis.metadata,
             createdAt: analysis.createdAt,
             updatedAt: analysis.updatedAt,
             inputText: mode === 'sync' ? undefined : analysis.inputText,
-            resultJson: analysis.resultJson
-        });
+            ...(isCompact && analysis.status === 'COMPLETED' ? {} : { resultJson: analysis.resultJson })
+        };
+
+        return successResponse(res, payload);
     } catch (error) {
         logger.error({ msg: `[getAnalysis] Error`, error: error.message });
         next(error);
