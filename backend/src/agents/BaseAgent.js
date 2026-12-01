@@ -9,6 +9,7 @@ import { resolveOutputTokenLimits, clampOutputTokens } from '../utils/llmGenerat
 import { getAdapter, DEFAULT_MODELS, normalizeProvider } from '../services/providers/index.js';
 import { selectNextFallbackModel } from '../services/providers/modelFallbackService.js';
 import { recordStreamMetrics } from '../utils/telemetry.js';
+import { recordTokenUsage } from '../services/tokenUsageService.js';
 
 // One MOCK_AI answer, defined once so the streamed replay and the returned object cannot drift.
 const MOCK_JSON_RESPONSE = {
@@ -96,6 +97,8 @@ export class BaseAgent {
         // Whose key is being spent. Quota is tracked per user per model, so a run that
         // cannot say who it is for is simply not counted rather than counted against someone.
         this.userId = userId || null;
+        this.analysisId = providerConfig.analysisId || null;
+        this.projectId = providerConfig.projectId || null;
         this._providerContext = providerConfig && providerConfig._shared ? providerConfig : null;
         this.provider = normalizeProvider(provider);
         this._modelName = modelName || null;
@@ -268,6 +271,27 @@ export class BaseAgent {
                     rateLimit: adapter.lastRateLimit,
                     callStartedAt
                 });
+                if (process.env.MOCK_AI !== 'true') {
+                    const fallbackEstimate = !adapter.lastUsage && typeof text === 'string'
+                        ? {
+                            inputTokens: Math.ceil((prompt?.length || 0) / 4),
+                            outputTokens: Math.ceil(text.length / 4),
+                            cachedTokens: 0,
+                            usageSource: 'ESTIMATED'
+                        }
+                        : adapter.lastUsage;
+                    void recordTokenUsage({
+                        userId: this.userId,
+                        projectId: options.projectId || this.projectId || null,
+                        analysisId: options.analysisId || this.analysisId || null,
+                        stage: options.stage || this.name,
+                        provider: this.provider,
+                        modelName: this.modelName,
+                        usage: fallbackEstimate,
+                        latencyMs: Date.now() - callStartedAt,
+                        status: 'SUCCESS'
+                    });
+                }
 
                 if (adapter.lastRateLimit?.tokensRemaining !== null && adapter.lastRateLimit?.tokensRemaining !== undefined) {
                     // Streaming HTTP headers arrive at stream start before completion/reasoning tokens accrue,

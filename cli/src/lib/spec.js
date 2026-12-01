@@ -1,11 +1,11 @@
 import fs from 'fs/promises';
+import { deterministicReqId, extractEmbeddedReqId } from './contracts/requirements.js';
 
 export const SPEC_FILE = 'sra.spec.json';
 
 /** Section kinds that carry requirements a local codebase can be traced against. */
 const REQUIREMENT_KINDS = new Set(['feature-list', 'user-stories', 'requirement-group', 'shell-list']);
 
-const randId = () => Math.random().toString(36).slice(2, 7).toUpperCase();
 const asArray = (v) => (Array.isArray(v) ? v : []);
 
 /** Coerce a requirement item (IEEE string, Volere shell object, or story object) to a string. */
@@ -32,14 +32,26 @@ export function reqToString(item) {
  * silently destroying each requirement's rationale, fit criterion, source and verification
  * method.
  */
-export function normalizeRequirement(item) {
+function prefixForSection(sectionId = '', kind = '') {
+    if (kind === 'user-stories' || sectionId === 'userStories') return 'US';
+    if (kind === 'shell-list' || /nonFunctional|systemAttributes/i.test(sectionId)) return 'NFR';
+    if (/interface/i.test(sectionId)) return 'IF';
+    return 'FR';
+}
+
+export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
     if (item && typeof item === 'object' && item.description) {
-        return { ...item, metadata: item.metadata || { verification_status: 'DRAFT_AI' } };
+        const explicitOrEmbedded = item.reqId || item.id || extractEmbeddedReqId(String(item.description));
+        return {
+            ...item,
+            ...(item.id ? {} : { id: explicitOrEmbedded || deterministicReqId(prefix, item.description, scopeKey) }),
+            metadata: item.metadata || { verification_status: 'DRAFT_AI' }
+        };
     }
     const description = reqToString(item);
-    const match = description.match(/^([A-Z]+-[A-Z]+-\d+(?:\.\d+)?)/);
+    const embeddedId = extractEmbeddedReqId(description);
     return {
-        id: match ? match[1] : `REQ-${randId()}`,
+        id: embeddedId || deterministicReqId(prefix, description, scopeKey),
         description,
         metadata: { verification_status: 'DRAFT_AI' }
     };
@@ -48,7 +60,7 @@ export function normalizeRequirement(item) {
 const looksLikeFeature = (f) => f && typeof f === 'object' && ('functionalRequirements' in f || 'requirements' in f);
 
 const makeEntry = ({ id, name, description = '', requirements, section, index = null, kind }) => ({
-    id: id || `FEAT-${randId()}`,
+    id: id || deterministicReqId('FEAT', name || `${section}:${index ?? 0}`, section || 'default'),
     name,
     description,
     functionalRequirements: requirements,
@@ -79,14 +91,16 @@ function extractByDescriptor(srs, formatSpec) {
         if (section.kind === 'feature-list') {
             asArray(value).forEach((f, index) => {
                 if (!f || typeof f !== 'object') return;
+                const groupName = f.name || f.title || `${section.title} ${index + 1}`;
+                const prefix = prefixForSection(section.id, section.kind);
                 const requirements = asArray(f.functionalRequirements ?? f.requirements)
-                    .map(normalizeRequirement)
+                    .map((item) => normalizeRequirement(item, `${section.id}:${groupName}`, prefix))
                     .filter(r => r.description);
                 if (requirements.length === 0 && !f.name) return;
 
                 features.push(makeEntry({
                     id: f.id,
-                    name: f.name || f.title || `${section.title} ${index + 1}`,
+                    name: groupName,
                     description: f.description || '',
                     requirements,
                     section: section.id,
@@ -98,7 +112,10 @@ function extractByDescriptor(srs, formatSpec) {
         }
 
         // Flat carriers — the section itself is the unit.
-        const requirements = asArray(value).map(normalizeRequirement).filter(r => r.description);
+        const prefix = prefixForSection(section.id, section.kind);
+        const requirements = asArray(value)
+            .map((item) => normalizeRequirement(item, `${section.id}:${section.title}`, prefix))
+            .filter(r => r.description);
         if (requirements.length === 0) continue;
 
         features.push(makeEntry({
@@ -131,12 +148,13 @@ function extractByShape(srs) {
     for (const key of featureSections) {
         asArray(srs[key]).forEach((f, index) => {
             if (!looksLikeFeature(f)) return;
+            const name = f.name || f.title || `Feature ${features.length + 1}`;
+            const prefix = prefixForSection(key, 'feature-list');
             const requirements = asArray(f.functionalRequirements ?? f.requirements)
-                .map(normalizeRequirement)
+                .map((item) => normalizeRequirement(item, `${key}:${name}`, prefix))
                 .filter(r => r.description);
             if (requirements.length === 0 && !f.name) return;
 
-            const name = f.name || f.title || `Feature ${features.length + 1}`;
             if (seen.has(name)) return;
             seen.add(name);
 

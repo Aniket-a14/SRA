@@ -15,10 +15,23 @@ export class ClaudeAdapter {
         this.client = new Anthropic({ apiKey });
         /** Rate-limit figures from the last response (anthropic-ratelimit-* headers). */
         this.lastRateLimit = null;
+        this.lastUsage = null;
     }
 
-    async generateContent({ prompt, systemInstruction, maxOutputTokens, jsonMode, modelName, signal }) {
+    async generateContent({ prompt, systemInstruction, maxOutputTokens, jsonMode, modelName, signal, attachments }) {
         const model = modelName || DEFAULT_MODEL();
+        const promptText = jsonMode
+            ? `${prompt}\n\nRespond with valid JSON only — no markdown code fences, no commentary.`
+            : prompt;
+        const userContent = Array.isArray(attachments) && attachments.length > 0
+            ? [
+                ...attachments.map((att) => ({
+                    type: 'image',
+                    source: { type: 'base64', media_type: att.mimeType, data: att.base64 }
+                })),
+                { type: 'text', text: promptText }
+            ]
+            : promptText;
         const { data: message, response } = await this.client.messages.create({
             model,
             max_tokens: maxOutputTokens || 4096,
@@ -30,14 +43,20 @@ export class ClaudeAdapter {
             messages: [
                 {
                     role: 'user',
-                    content: jsonMode
-                        ? `${prompt}\n\nRespond with valid JSON only — no markdown code fences, no commentary.`
-                        : prompt
+                    content: userContent
                 }
             ]
         }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
+        this.lastUsage = message?.usage
+            ? {
+                inputTokens: message.usage.input_tokens || 0,
+                outputTokens: message.usage.output_tokens || 0,
+                cachedTokens: message.usage.cache_read_input_tokens || 0,
+                usageSource: 'PROVIDER'
+            }
+            : null;
 
         assertNotRefused(message, model);
         assertNotTruncated(message.stop_reason, {

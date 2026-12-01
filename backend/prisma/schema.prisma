@@ -71,6 +71,11 @@ model User {
   teamMemberships      TeamMember[]          @relation("TeamMemberUser")
   teamInvitesSent      TeamInvite[]          @relation("TeamInvitedBy")
   teamInvitesAccepted  TeamInvite[]          @relation("TeamAcceptedBy")
+  submittedBaselines   AnalysisBaseline[]    @relation("BaselineSubmittedBy")
+  reviewedBaselines    AnalysisBaseline[]    @relation("BaselineReviewedBy")
+  baselineAuditEvents  BaselineAuditEvent[]  @relation("BaselineAuditActor")
+  tokenUsageEvents     TokenUsageEvent[]
+  sourceArtifacts      AnalysisSourceArtifact[]
 
   @@index([deletedAt])
 }
@@ -175,6 +180,11 @@ model Analysis {
   checkpointRecord AnalysisCheckpoint?
   collabDoc        AnalysisCollabDoc?
   comments         AnalysisComment[]
+  baseline         AnalysisBaseline?
+  requirementLinks RequirementLink[]
+  tokenUsageEvents TokenUsageEvent[]
+  sourceArtifacts  AnalysisSourceArtifact[]
+  externalWorkItems ExternalWorkItemLink[]
 
   @@unique([rootId, version])
   @@index([userId])
@@ -229,6 +239,11 @@ model Project {
   nodes       GraphNode[]
   members     ProjectMember[]
   invites     ProjectInvite[]
+  baselines        AnalysisBaseline[]
+  requirementLinks RequirementLink[]
+  tokenUsageEvents TokenUsageEvent[]
+  sourceArtifacts  AnalysisSourceArtifact[]
+  externalWorkItems ExternalWorkItemLink[]
   user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   team        Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
@@ -689,4 +704,211 @@ model OutboxEvent {
   @@index([status, availableAt, createdAt])
   @@index([aggregateId])
   @@map("outbox_events")
+}
+
+// =========================================================================
+// v5.0 Models: Baseline Sign-off, Relational Traceability, Token Ledger,
+// Self-Hosted Postgres Worker Queue, Multimodal Artifacts & Tracker Links
+// =========================================================================
+
+enum BaselineState {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  SUPERSEDED
+}
+
+enum TraceLinkStatus {
+  PROPOSED
+  PARTIAL
+  VERIFIED
+  FAILED
+  PENDING
+}
+
+enum TokenUsageSource {
+  PROVIDER
+  ESTIMATED
+  UNAVAILABLE
+}
+
+enum WorkerJobStatus {
+  PENDING
+  CLAIMED
+  COMPLETED
+  FAILED
+  DEAD
+}
+
+enum ArtifactExtractionStatus {
+  PENDING
+  EXTRACTED
+  PARTIAL
+  FAILED
+}
+
+model AnalysisBaseline {
+  id            String        @id @default(uuid())
+  analysisId    String        @unique
+  projectId     String?
+  version       Int           @default(1)
+  state         BaselineState @default(DRAFT)
+  submittedById String?
+  reviewedById  String?
+  approvedAt    DateTime?
+  notes         String?
+  contentHash   String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  analysis    Analysis             @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  project     Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  submittedBy User?                @relation("BaselineSubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+  reviewedBy  User?                @relation("BaselineReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  events      BaselineAuditEvent[]
+
+  @@index([projectId, state])
+  @@index([state, updatedAt])
+  @@map("analysis_baselines")
+}
+
+model BaselineAuditEvent {
+  id         String         @id @default(uuid())
+  baselineId String
+  actorId    String?
+  action     String
+  fromState  BaselineState?
+  toState    BaselineState
+  notes      String?
+  createdAt  DateTime       @default(now())
+
+  baseline AnalysisBaseline @relation(fields: [baselineId], references: [id], onDelete: Cascade)
+  actor    User?            @relation("BaselineAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([baselineId, createdAt])
+  @@map("baseline_audit_events")
+}
+
+model RequirementLink {
+  id            String          @id @default(uuid())
+  analysisId    String
+  projectId     String?
+  reqId         String
+  filePath      String
+  symbolName    String?
+  status        TraceLinkStatus @default(PENDING)
+  evidenceType  String          @default("file")
+  lastCheckedAt DateTime        @default(now())
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  analysis Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  project  Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([analysisId, reqId, filePath])
+  @@index([projectId, reqId])
+  @@index([analysisId, status])
+  @@map("requirement_links")
+}
+
+model WorkerJob {
+  id               String          @id @default(uuid())
+  jobType          String          @default("analysis.run")
+  analysisId       String?
+  idempotencyKey   String          @unique
+  priority         Int             @default(100)
+  status           WorkerJobStatus @default(PENDING)
+  payload          Json
+  attempts         Int             @default(0)
+  maxAttempts      Int             @default(3)
+  availableAt      DateTime        @default(now())
+  lockedBy         String?
+  lockedUntil      DateTime?
+  completedAt      DateTime?
+  deadLetterReason String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([status, availableAt, priority, createdAt])
+  @@index([analysisId])
+  @@map("worker_jobs")
+}
+
+model TokenUsageEvent {
+  id               String           @id @default(uuid())
+  userId           String
+  projectId        String?
+  analysisId       String?
+  stage            String?
+  provider         String
+  modelName        String
+  inputTokens      Int              @default(0)
+  outputTokens     Int              @default(0)
+  cachedTokens     Int              @default(0)
+  estimatedCostUsd Float?
+  rateVersion      String           @default("2026-12")
+  usageSource      TokenUsageSource @default(PROVIDER)
+  latencyMs        Int?
+  status           String           @default("SUCCESS")
+  createdAt        DateTime         @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project  Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  analysis Analysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([projectId, createdAt])
+  @@index([analysisId, createdAt])
+  @@index([provider, modelName])
+  @@map("token_usage_events")
+}
+
+model AnalysisSourceArtifact {
+  id               String                   @id @default(uuid())
+  analysisId       String?
+  userId           String
+  projectId        String?
+  filename         String
+  mimeType         String
+  sha256           String
+  byteSize         Int
+  extractionStatus ArtifactExtractionStatus @default(PENDING)
+  extractedText    String?
+  segments         Json?
+  warnings         String[]                 @default([])
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project  Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  analysis Analysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([analysisId])
+  @@index([sha256])
+  @@map("analysis_source_artifacts")
+}
+
+model ExternalWorkItemLink {
+  id                    String   @id @default(uuid())
+  analysisId            String
+  projectId             String?
+  reqId                 String
+  provider              String   @default("GITHUB")
+  externalId            String
+  externalUrl           String?
+  lastSyncedHash        String?
+  lastWebhookDeliveryId String?
+  state                 String   @default("OPEN")
+  metadata              Json?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  analysis Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  project  Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([analysisId, reqId, provider])
+  @@index([provider, externalId])
+  @@index([projectId, state])
+  @@map("external_work_item_links")
 }

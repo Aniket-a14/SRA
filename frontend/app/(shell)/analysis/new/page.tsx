@@ -8,7 +8,7 @@ import { useWorkspace } from "@/lib/workspace-context"
 import { fetchProject } from "@/lib/projects-api"
 import { PromptSettings } from "@/types/project"
 import { toast } from "sonner"
-import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users } from "lucide-react"
+import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils"
 import { buildModelOptions, type AiProviderEnum, type ModelOption } from "@/lib/models"
 import { listFormatSpecs } from "@/lib/formats"
-import { runValidation } from "@/lib/analysis-api"
+import { runValidation, ingestBriefFile } from "@/lib/analysis-api"
 import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
@@ -129,8 +129,67 @@ function NewAnalysisContent() {
         missing?: boolean;
     } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
+    const [isIngesting, setIsIngesting] = useState(false)
+    const [attachedArtifactIds, setAttachedArtifactIds] = useState<string[]>([])
+    const fileInputRef = useRef<HTMLInputElement>(null)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+    const handleAttachBrief = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0]
+        e.target.value = ""
+        if (!file || !token) return
+        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || ""
+        const isLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(backendUrl)
+        const maxHostedBinaryBytes = Math.floor(3.2 * 1024 * 1024)
+        const maxBytes = isLocalBackend ? 10 * 1024 * 1024 : maxHostedBinaryBytes
+        if (file.size > maxBytes) {
+            toast.error(isLocalBackend
+                ? "File exceeds 10 MB ingestion limit."
+                : "Hosted uploads support files up to 3.2 MB (use CLI `sra analyze file.pdf` for larger briefs).")
+            return
+        }
+        setIsIngesting(true)
+        try {
+            const buffer = await file.arrayBuffer()
+            const bytes = new Uint8Array(buffer)
+            let binary = ""
+            const chunkSize = 0x8000
+            for (let i = 0; i < bytes.length; i += chunkSize) {
+                binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+            }
+            const base64Data = btoa(binary)
+            const artifact = await ingestBriefFile(token, {
+                filename: file.name,
+                mimeType: file.type || undefined,
+                base64Data,
+                projectId: projectId || null,
+                modelProvider: selectedModel ? settingsProviders[selectedModel.provider] : (settings.modelProvider || null),
+                modelName: selectedModel?.value || settings.modelName || null
+            }, authFetch)
+            if (artifact.warnings?.length) {
+                toast.warning(artifact.warnings[0])
+            }
+            if (artifact.artifactId) {
+                setAttachedArtifactIds((prev) => [...new Set([...prev, artifact.artifactId!])])
+            }
+            if (artifact.promptReadyText) {
+                setDescription(prev => {
+                    const base = prev.trim()
+                    const combined = base ? `${base}\n\n${artifact.promptReadyText}` : artifact.promptReadyText
+                    return combined.slice(0, 50000)
+                })
+                if (!projectName.trim()) {
+                    setProjectName(file.name.replace(/\.[^.]+$/, ""))
+                }
+                toast.success(`Ingested ${file.name}`)
+            }
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to ingest brief file")
+        } finally {
+            setIsIngesting(false)
+        }
+    }
 
     useEffect(() => {
         let active = true
@@ -243,7 +302,7 @@ function NewAnalysisContent() {
             toast.error("You must be logged in to start an analysis.")
             return
         }
-        if (isAnalyzing || projectLoading || !modelUsable) {
+        if (isAnalyzing || isIngesting || projectLoading || !modelUsable) {
             return
         }
         if (projectId && contextProject && contextProject.canEdit === false) {
@@ -300,6 +359,7 @@ function NewAnalysisContent() {
                     },
                     projectId: projectId || undefined,
                     teamId: snapshotTeamId || undefined,
+                    ...(attachedArtifactIds.length > 0 ? { artifactIds: attachedArtifactIds } : {}),
                     settings: {
                         ...settings,
                         modelName: selectedModel.value,
@@ -652,6 +712,26 @@ function NewAnalysisContent() {
                                 </PopoverContent>
                             </Popover>
 
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept=".pdf,.docx,.md,.txt,.png,.jpg,.jpeg,.webp"
+                                className="hidden"
+                                onChange={handleAttachBrief}
+                            />
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 rounded-full text-muted-foreground"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={isIngesting || !token}
+                                aria-label="Attach PDF, DOCX, or architecture image"
+                                title="Attach PDF, DOCX, Markdown, or diagram image"
+                            >
+                                {isIngesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
+                            </Button>
+
                             <span className="hidden sm:inline text-[11px] text-muted-foreground/60 font-mono truncate">
                                 Enter to send · Shift+Enter for a new line
                             </span>
@@ -661,7 +741,7 @@ function NewAnalysisContent() {
                             size="icon"
                             className="h-8 w-8 rounded-full bg-foreground hover:bg-foreground/90 text-background shrink-0 disabled:opacity-40"
                             onClick={handleAnalyze}
-                            disabled={isAnalyzing || !description.trim() || (Boolean(token) && (projectLoading || !modelUsable))
+                            disabled={isAnalyzing || isIngesting || !description.trim() || (Boolean(token) && (projectLoading || !modelUsable))
                                 || (settings.allowModelFallback === true && eligibleFallbackModels.length === 0)}
                             aria-label="Start analysis"
                         >

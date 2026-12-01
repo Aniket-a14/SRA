@@ -24,6 +24,7 @@ import { withProviderDeadline, withWorkerBudget } from '../utils/providerDeadlin
 import {
     failInterruptedJob, failureDetails, HANDOFF_FAILED, STALE_IN_PROGRESS_THRESHOLD_MS
 } from './analysisJobState.js';
+import { resolveQueueDriver, enqueuePostgresWorkerJob } from './postgresWorkerQueue.js';
 
 const qstashClient = new Client({
     token: process.env.QSTASH_TOKEN,
@@ -121,8 +122,9 @@ const findMatchingActiveJob = async (client, baseLookup, inputHash, settingsHash
 };
 
 export const addAnalysisJob = async (userId, text, projectId, settings, parentId = null, rootId = null, options = {}) => {
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
-    if (!useMockQueue && !BACKEND_URL) {
+    const driver = resolveQueueDriver();
+    const useMockQueue = driver === 'local' || (driver === 'qstash' && process.env.NODE_ENV === 'development');
+    if (driver === 'qstash' && !useMockQueue && !BACKEND_URL) {
         throw new Error("BACKEND_URL is not defined");
     }
     const traceId = options?.traceId || null;
@@ -254,7 +256,15 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
             }));
         }
 
-        if (!useMockQueue) {
+        if (driver === 'postgres') {
+            await enqueuePostgresWorkerJob({
+                jobType: 'analysis.run',
+                analysisId: newId,
+                idempotencyKey: initialDispatchId,
+                payload: envelope,
+                client: tx
+            });
+        } else if (!useMockQueue) {
             await recordOutboxEvent(tx, {
                 eventType: OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED,
                 aggregateId: newId,
@@ -298,6 +308,11 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         })());
 
         return { id: newId, status: 'PENDING' };
+    }
+
+    if (driver === 'postgres') {
+        log.info({ msg: "Job queued in PostgreSQL SKIP LOCKED transaction", analysisId: newId, dispatchId: initialDispatchId, traceId });
+        return { id: newId, status: 'PENDING', driver: 'postgres' };
     }
 
     try {
@@ -347,8 +362,9 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
 export const enqueueContinuation = async (payload, stage) => {
     // In-process mode has no function time limit, so a continuation should never be
     // requested there; recursing through HTTP would be wrong. Run it inline instead.
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
-    if (!useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
+    const driver = resolveQueueDriver();
+    const useMockQueue = driver === 'local' || (driver === 'qstash' && process.env.NODE_ENV === 'development');
+    if (driver === 'qstash' && !useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: continuing analysis in-process", analysisId: payload.analysisId, stage });
         const { performAnalysis } = await import('./analysisService.js');
@@ -361,8 +377,11 @@ export const enqueueContinuation = async (payload, stage) => {
 
     const dispatchId = crypto.randomUUID();
     const row = await prisma.analysis.findUnique({ where: { id: payload.analysisId } });
-    if (!row || row.userId !== payload.userId || row.status !== 'IN_PROGRESS') {
+    if (!row || row.status !== 'IN_PROGRESS') {
         throw new Error('Analysis is no longer active.');
+    }
+    if (row.userId !== payload.userId) {
+        await assertAnalysisAccess(row.id, payload.userId, 'EDITOR');
     }
     const traceCtx = getActiveTraceContext();
     const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
@@ -392,19 +411,34 @@ export const enqueueContinuation = async (payload, stage) => {
             }
         });
         if (!count) throw new Error('Analysis changed while preparing a continuation.');
-        await recordOutboxEvent(client, {
-            eventType: OUTBOX_EVENT_TYPES.ANALYSIS_CONTINUATION,
-            aggregateId: row.id,
-            dispatchId,
-            payload: thinContinuationBody,
-            traceContext: traceCtx
-        });
+        if (driver === 'postgres') {
+            await enqueuePostgresWorkerJob({
+                jobType: 'analysis.continuation',
+                analysisId: payload.analysisId,
+                idempotencyKey: dispatchId,
+                payload: thinContinuationBody,
+                client
+            });
+        } else {
+            await recordOutboxEvent(client, {
+                eventType: OUTBOX_EVENT_TYPES.ANALYSIS_CONTINUATION,
+                aggregateId: row.id,
+                dispatchId,
+                payload: thinContinuationBody,
+                traceContext: traceCtx
+            });
+        }
     };
 
     if (typeof prisma.$transaction === 'function') {
         await prisma.$transaction((tx) => persistContinuation(tx));
     } else {
         await persistContinuation(prisma);
+    }
+
+    if (driver === 'postgres') {
+        log.info({ msg: "Analysis continuation queued in PostgreSQL SKIP LOCKED transaction", analysisId: payload.analysisId, stage, dispatchId });
+        return { continued: true, driver: 'postgres' };
     }
 
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
@@ -454,8 +488,9 @@ export const enqueueContinuation = async (payload, stage) => {
  * already completed. Ownership + BYOK key are re-validated first.
  */
 export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) => {
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development';
-    if (!useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
+    const driver = resolveQueueDriver();
+    const useMockQueue = driver === 'local' || (driver === 'qstash' && process.env.NODE_ENV === 'development');
+    if (driver === 'qstash' && !useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
 
     const { analysis } = await assertAnalysisAccess(analysisId, userId, 'EDITOR');
     const stale = analysis.status === 'IN_PROGRESS' &&
@@ -545,7 +580,15 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
             }
         });
         if (!count) throw Object.assign(new Error('Analysis state changed. Refresh and try again.'), { statusCode: 409 });
-        if (!useMockQueue) {
+        if (driver === 'postgres') {
+            await enqueuePostgresWorkerJob({
+                jobType: 'analysis.run',
+                analysisId,
+                idempotencyKey: dispatchId,
+                payload,
+                client
+            });
+        } else if (!useMockQueue) {
             await recordOutboxEvent(client, {
                 eventType: OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED,
                 aggregateId: analysisId,
@@ -556,7 +599,7 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         }
     };
 
-    if (typeof prisma.$transaction === 'function' && Boolean(prisma.outboxEvent?.create)) {
+    if (typeof prisma.$transaction === 'function' && (driver === 'postgres' || Boolean(prisma.outboxEvent?.create))) {
         await prisma.$transaction((tx) => persistResume(tx));
     } else {
         await persistResume(prisma);
@@ -580,6 +623,11 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
             }
         })());
         return { id: analysisId, status: 'PENDING' };
+    }
+
+    if (driver === 'postgres') {
+        log.info({ msg: "Resume job queued in PostgreSQL SKIP LOCKED transaction", analysisId, dispatchId, traceId });
+        return { id: analysisId, status: 'PENDING', driver: 'postgres' };
     }
 
     const baseUrl = BACKEND_URL.replace(/\/$/, "");
@@ -619,8 +667,9 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
  */
 export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, traceId = null, providerConfig = null }) => {
     if (!projectId || !analysisId || !userId) return { queued: false };
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
-    if (!useMockQueue && !BACKEND_URL) {
+    const driver = resolveQueueDriver();
+    const useMockQueue = driver === 'local' || (driver === 'qstash' && (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'));
+    if (driver === 'qstash' && !useMockQueue && !BACKEND_URL) {
         throw new Error('BACKEND_URL is not defined');
     }
 
@@ -657,6 +706,17 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
         ...(activeTraceparent && { traceparent: activeTraceparent })
     });
 
+    if (driver === 'postgres') {
+        await enqueuePostgresWorkerJob({
+            jobType: 'graph.extract',
+            analysisId,
+            idempotencyKey: graphDispatchId,
+            payload: graphEnvelope
+        });
+        log.info({ msg: 'Graph extraction job queued in PostgreSQL SKIP LOCKED driver', analysisId, projectId, dispatchId: graphDispatchId, traceId });
+        return { queued: true, driver: 'postgres', dispatchId: graphDispatchId };
+    }
+
     if (prisma.outboxEvent?.create) {
         await recordOutboxEvent(prisma, {
             eventType: OUTBOX_EVENT_TYPES.GRAPH_EXTRACT,
@@ -685,8 +745,9 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
  */
 export const enqueueKnowledgeBackfill = async ({ analysisId, projectId = null, userId, traceId = null }) => {
     if (!analysisId || !userId) return { queued: false };
-    const useMockQueue = process.env.MOCK_QSTASH === 'true' || process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
-    if (!useMockQueue && !BACKEND_URL) {
+    const driver = resolveQueueDriver();
+    const useMockQueue = driver === 'local' || (driver === 'qstash' && (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'));
+    if (driver === 'qstash' && !useMockQueue && !BACKEND_URL) {
         throw new Error('BACKEND_URL is not defined');
     }
 
@@ -713,6 +774,17 @@ export const enqueueKnowledgeBackfill = async ({ analysisId, projectId = null, u
         ...(traceId && { traceId }),
         ...(activeTraceparent && { traceparent: activeTraceparent })
     });
+
+    if (driver === 'postgres') {
+        await enqueuePostgresWorkerJob({
+            jobType: 'knowledge.backfill',
+            analysisId,
+            idempotencyKey: backfillDispatchId,
+            payload: backfillEnvelope
+        });
+        log.info({ msg: 'Knowledge vector backfill job queued in PostgreSQL SKIP LOCKED driver', analysisId, projectId, dispatchId: backfillDispatchId, traceId });
+        return { queued: true, driver: 'postgres', dispatchId: backfillDispatchId };
+    }
 
     if (prisma.outboxEvent?.create) {
         await recordOutboxEvent(prisma, {

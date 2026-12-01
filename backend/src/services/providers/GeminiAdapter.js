@@ -22,9 +22,10 @@ export class GeminiAdapter {
          * modelQuotaService counts, which is why Gemini rows are recorded as COUNTED.
          */
         this.lastRateLimit = null;
+        this.lastUsage = null;
     }
 
-    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal }) {
+    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal, attachments }) {
         const model = this.client.getGenerativeModel({
             model: modelName || DEFAULT_MODEL(),
             ...(systemInstruction && { systemInstruction }),
@@ -35,7 +36,22 @@ export class GeminiAdapter {
                 ...(responseSchema && { responseSchema })
             }
         });
-        const result = await model.generateContent(prompt, { signal });
+        const input = Array.isArray(attachments) && attachments.length > 0
+            ? [
+                prompt,
+                ...attachments.map((att) => ({ inlineData: { mimeType: att.mimeType, data: att.base64 } }))
+            ]
+            : prompt;
+        const result = await model.generateContent(input, { signal });
+        const meta = result.response?.usageMetadata;
+        this.lastUsage = meta
+            ? {
+                inputTokens: meta.promptTokenCount || 0,
+                outputTokens: meta.candidatesTokenCount || 0,
+                cachedTokens: meta.cachedContentTokenCount || 0,
+                usageSource: 'PROVIDER'
+            }
+            : null;
 
         // `text()` happily returns the partial payload when generation stopped at the
         // token ceiling, which is how a cut-off SRS section used to reach the JSON

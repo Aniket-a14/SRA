@@ -266,6 +266,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         providerConfig = {
             _shared: true,
             provider, apiKey, modelName, inputTokenLimit, outputTokenLimit, userId,
+            analysisId: analysisId || null,
+            projectId: projectId || null,
             allowModelFallback: settings?.allowModelFallback === true,
             fallbackModels: settings?.fallbackModels,
             onModelFallback: ({ provider: nextProvider, modelName: nextModel, agent }) =>
@@ -314,6 +316,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     inputTokenLimit: resolvedRoleKey.inputTokenLimit,
                     outputTokenLimit: resolvedRoleKey.outputTokenLimit,
                     userId,
+                    analysisId: analysisId || null,
+                    projectId: projectId || null,
                     allowModelFallback: settings?.allowModelFallback === true,
                     fallbackModels: settings?.fallbackModels,
                     onModelFallback: providerConfig.onModelFallback
@@ -997,6 +1001,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             try {
                 const parent = await tx.analysis.findUnique({ where: { id: parentId } });
                 if (parent && (parent.status === 'DRAFT' || parent.metadata?.status === 'DRAFT')) {
+                    if (typeof tx.analysisSourceArtifact?.updateMany === 'function') {
+                        await tx.analysisSourceArtifact.updateMany({
+                            where: { analysisId: parentId },
+                            data: { analysisId, projectId: finalProjectId ?? null }
+                        });
+                    }
                     logger.info(`[Analysis Service] Cleaning up successful draft: ${parentId}`);
                     await tx.analysis.delete({ where: { id: parentId } });
                 }

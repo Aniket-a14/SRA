@@ -1,9 +1,14 @@
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 
-import { DEFAULT_FORMAT_ID, FALLBACK_FORMATS } from './fallbackFormats.js';
+import { DEFAULT_FORMAT_ID, FALLBACK_FORMATS, FALLBACK_FORMAT_SPECS } from './fallbackFormats.js';
 
-export { DEFAULT_FORMAT_ID, FALLBACK_FORMATS };
+export { DEFAULT_FORMAT_ID, FALLBACK_FORMATS, FALLBACK_FORMAT_SPECS };
+
+export function getFallbackFormatSpec(formatId) {
+    if (!formatId) return null;
+    return FALLBACK_FORMAT_SPECS?.[formatId] || null;
+}
 
 const unwrap = (response) => response?.data ?? response;
 

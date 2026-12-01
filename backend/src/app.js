@@ -26,6 +26,9 @@ import formatRoutes from './routes/formatRoutes.js';
 import searchRoutes from './routes/searchRoutes.js';
 import collabRoutes from './routes/collabRoutes.js';
 import teamRoutes from './routes/teamRoutes.js';
+import telemetryRoutes from './routes/telemetryRoutes.js';
+import mcpRoutes from './routes/mcpRoutes.js';
+import integrationsRoutes from './routes/integrationsRoutes.js';
 // Note: the former unauthenticated `/internal/analyze` HTTP route was removed — it had no
 // caller and exposed an expensive AI endpoint anonymously. `analyzeText` remains an
 // in-process service function (used by validation/quality/refine services + controllers).
@@ -110,10 +113,11 @@ app.use(cors({
 // must hash those, not JSON.stringify(req.body): re-serializing can change whitespace and
 // escapes and fail verification of a genuine delivery. Kept only for worker routes.
 const isWorkerPath = (url = '') => /^\/(api\/(v1\/)?)?worker(\/|\?|$)/.test(url);
+const needsRawBody = (url = '') => isWorkerPath(url) || /^\/(api\/(v1\/)?)?integrations\/github\/webhook(\?|$)/.test(url);
 app.use(express.json({
     limit: '15mb',
     verify: (req, _res, buf) => {
-        if (isWorkerPath(req.originalUrl || req.url)) req.rawBody = buf;
+        if (needsRawBody(req.originalUrl || req.url)) req.rawBody = buf;
     }
 }));
 
@@ -170,6 +174,9 @@ const pkg = require('../package.json');
         app.use(['/settings', '/api/settings', '/api/v1/settings'], settingsRoutes);
         app.use(['/formats', '/api/formats', '/api/v1/formats'], formatRoutes);
         app.use(['/search', '/api/search', '/api/v1/search'], searchRoutes);
+        app.use(['/telemetry', '/api/telemetry', '/api/v1/telemetry'], telemetryRoutes);
+        app.use(['/mcp', '/api/mcp', '/api/v1/mcp'], mcpRoutes);
+        app.use(['/integrations', '/api/integrations', '/api/v1/integrations'], integrationsRoutes);
     }
     if (mountWorker) {
         app.use(['/worker', '/api/worker', '/api/v1/worker'], workerRoutes);

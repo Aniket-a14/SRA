@@ -8,25 +8,35 @@ class Logger {
         // human-facing line is suppressed and errors are routed to stderr. Without this a
         // caller doing `sra status --json | jq` gets a banner and a spinner in the pipe.
         this.jsonMode = false;
+        this.stderrOnly = false;
     }
 
     setJsonMode(enabled) {
         this.jsonMode = Boolean(enabled);
     }
 
+    setStderrMode(enabled) {
+        this.stderrOnly = Boolean(enabled);
+    }
+
+    _out(...args) {
+        if (this.stderrOnly) console.error(...args);
+        else console.log(...args);
+    }
+
     info(message) {
         if (this.jsonMode) return;
-        console.log(chalk.blue('ℹ'), message);
+        this._out(chalk.blue('ℹ'), message);
     }
 
     success(message) {
         if (this.jsonMode) return;
-        console.log(chalk.green('✔'), message);
+        this._out(chalk.green('✔'), message);
     }
 
     warn(message) {
         if (this.jsonMode) return;
-        console.log(chalk.yellow('⚠'), message);
+        this._out(chalk.yellow('⚠'), message);
     }
 
     error(message, details = null) {
@@ -40,7 +50,7 @@ class Logger {
 
     debug(message) {
         if (process.env.DEBUG || process.argv.includes('--verbose')) {
-            console.log(chalk.gray('DEBUG:'), message);
+            this._out(chalk.gray('DEBUG:'), message);
         }
     }
 

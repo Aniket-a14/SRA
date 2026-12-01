@@ -81,8 +81,9 @@ const envSchema = z.object({
     MOCK_AI: z.string().optional(),
     MOCK_QSTASH: z.string().optional(),
 
-    // Microservice split, remote PDF renderer, transactional outbox & zero-cost OTel
+    // Microservice split, queue driver, remote PDF renderer, transactional outbox & zero-cost OTel
     SERVICE_ROLE: z.enum(['all', 'api', 'worker', 'relay']).default('all'),
+    QUEUE_DRIVER: z.enum(['qstash', 'postgres', 'local']).optional(),
     DB_POOL_MAX: z.string().optional(),
     PDF_WORKER_URL: z.string().url().optional(),
     PDF_WORKER_SECRET: z.string().optional(),
@@ -102,9 +103,10 @@ const envSchema = z.object({
 const checkConditional = (env) => {
     const errors = [];
     const prod = env.NODE_ENV === 'production';
-    const realQueue = prod && env.MOCK_QSTASH !== 'true';
+    const queueDriver = env.QUEUE_DRIVER || (env.MOCK_QSTASH === 'true' ? 'local' : 'qstash');
+    const usesQstash = prod && env.MOCK_QSTASH !== 'true' && queueDriver === 'qstash';
 
-    if (realQueue) {
+    if (usesQstash) {
         if (!env.BACKEND_URL) errors.push('BACKEND_URL is required in production (QStash callback + signature URL)');
         if (!env.QSTASH_TOKEN) errors.push('QSTASH_TOKEN is required in production when MOCK_QSTASH !== true');
         if (!env.QSTASH_CURRENT_SIGNING_KEY) errors.push('QSTASH_CURRENT_SIGNING_KEY is required in production (worker signature verification)');

@@ -55,16 +55,27 @@ export class OpenAICompatibleAdapter {
          * interleaving to worry about.
          */
         this.lastRateLimit = null;
+        this.lastUsage = null;
     }
 
-    _buildMessages({ prompt, systemInstruction, jsonMode }) {
+    _buildMessages({ prompt, systemInstruction, jsonMode, attachments }) {
         // OpenAI and Groq reject `response_format: { type: 'json_object' }` with HTTP 400
         // unless the word "json" appears in the messages array. Injecting a short closing
         // instruction only when absent keeps prompts that already specify JSON untouched.
         const hasJsonMention = /\bjson\b/i.test(`${systemInstruction || ''}\n${prompt || ''}`);
-        const userContent = jsonMode && !hasJsonMention
+        const userText = jsonMode && !hasJsonMention
             ? `${prompt}\n\nRespond with valid JSON.`
             : prompt;
+
+        const userContent = Array.isArray(attachments) && attachments.length > 0
+            ? [
+                { type: 'text', text: userText },
+                ...attachments.map((att) => ({
+                    type: 'image_url',
+                    image_url: { url: `data:${att.mimeType};base64,${att.base64}` }
+                }))
+            ]
+            : userText;
 
         return [
             ...(systemInstruction ? [{ role: 'system', content: systemInstruction }] : []),
@@ -87,17 +98,25 @@ export class OpenAICompatibleAdapter {
         return { type: 'json_object' };
     }
 
-    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal }) {
+    async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal, attachments }) {
         const resolvedModel = modelName || this.defaultModel();
         const { data: completion, response } = await this.client.chat.completions.create({
             model: resolvedModel,
-            messages: this._buildMessages({ prompt, systemInstruction, jsonMode }),
+            messages: this._buildMessages({ prompt, systemInstruction, jsonMode, attachments }),
             temperature,
             max_tokens: maxOutputTokens,
             response_format: this._buildResponseFormat(jsonMode, responseSchema)
         }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
+        this.lastUsage = completion?.usage
+            ? {
+                inputTokens: completion.usage.prompt_tokens || 0,
+                outputTokens: completion.usage.completion_tokens || 0,
+                cachedTokens: completion.usage.prompt_tokens_details?.cached_tokens || 0,
+                usageSource: 'PROVIDER'
+            }
+            : null;
 
         assertNotTruncated(completion.choices?.[0]?.finish_reason, {
             provider: this.providerLabel,
@@ -123,13 +142,34 @@ export class OpenAICompatibleAdapter {
         }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
+        this.lastUsage = null;
 
         let finishReason = null;
+        let streamedChars = 0;
         for await (const chunk of stream) {
+            if (chunk?.usage) {
+                this.lastUsage = {
+                    inputTokens: chunk.usage.prompt_tokens || 0,
+                    outputTokens: chunk.usage.completion_tokens || 0,
+                    cachedTokens: chunk.usage.prompt_tokens_details?.cached_tokens || 0,
+                    usageSource: 'PROVIDER'
+                };
+            }
             const choice = chunk.choices?.[0];
             if (choice?.finish_reason) finishReason = choice.finish_reason;
             const delta = choice?.delta?.content;
-            if (delta) yield delta;
+            if (delta) {
+                streamedChars += delta.length;
+                yield delta;
+            }
+        }
+        if (!this.lastUsage && streamedChars > 0) {
+            this.lastUsage = {
+                inputTokens: Math.ceil((prompt?.length || 0) / 4),
+                outputTokens: Math.ceil(streamedChars / 4),
+                cachedTokens: 0,
+                usageSource: 'ESTIMATED'
+            };
         }
 
         // JSON only — see the note in GeminiAdapter.generateContentStream.

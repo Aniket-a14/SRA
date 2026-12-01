@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyze, getHistory, getAnalysis, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
+import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
 import { streamAnalysisProgress } from '../controllers/streamController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { aiLimiter, pdfLimiter } from '../middleware/rateLimiters.js';
@@ -18,7 +18,7 @@ import {
     expandFeatureSchema,
     repairDiagramSchema,
     generateDFDSchema,
-    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema, finalizeAnalysisSchema } from '../utils/validationSchemas.js';
+    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema, finalizeAnalysisSchema, getAnalysisContractsSchema, baselineSubmitSchema, baselineReviewSchema, changeImpactSchema, traceabilityLinksSchema, ingestBriefSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -26,11 +26,18 @@ router.use(authenticate);
 
 // Analysis Routes — apply strict aiLimiter only to AI execution/mutation routes so reads skip extra Redis RTTs.
 router.post('/', aiLimiter, requireScope('write'), validate(analyzeSchema), analyze);
+router.post('/ingest', aiLimiter, requireScope('write'), validate(ingestBriefSchema), ingestAnalysisBrief);
 router.get('/job/:id', requireScope('read'), validate(idParamSchema), checkJobStatus);
 router.get('/', requireScope('read'), getHistory);
 router.get('/history/:rootId', requireScope('read'), validate(rootIdParamSchema), getHistoryForRoot);
 router.get('/diff/:id1/:id2', requireScope('read'), validate(diffParamSchema), performComparison);
 router.get('/:id/stream', requireScope('read'), validate(idParamSchema), streamAnalysisProgress);
+router.get('/:id/contracts', requireScope('read'), validate(getAnalysisContractsSchema), getAnalysisContracts);
+router.get('/:id/baseline', requireScope('read'), validate(idParamSchema), getBaseline);
+router.post('/:id/baseline/submit', requireScope('write'), validate(baselineSubmitSchema), submitBaseline);
+router.post('/:id/baseline/review', requireScope('write'), validate(baselineReviewSchema), reviewAnalysisBaseline);
+router.post('/:id/impact', requireScope('read'), validate(changeImpactSchema), getChangeImpact);
+router.post('/:id/traceability/links', requireScope('write'), validate(traceabilityLinksSchema), upsertTraceabilityLinks);
 router.get('/:id', requireScope('read'), validate(getAnalysisSchema), getAnalysis);
 router.put('/:id', requireScope('write'), validate(updateAnalysisSchema), updateAnalysis);
 router.delete('/:id', requireScope('admin'), validate(deleteAnalysisSchema), deleteAnalysis);

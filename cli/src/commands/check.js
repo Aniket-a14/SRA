@@ -5,6 +5,216 @@ import { logger } from '../utils/logger.js';
 import { readSpec, writeSpec, SPEC_FILE, reqToString } from '../lib/spec.js';
 import { scanCodebase, findEvidence, extractTerms } from '../lib/scanner.js';
 
+const TEST_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.feature']);
+const TEST_IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage']);
+const STUB_PENDING_RE = /(SRA_STUB_PENDING|\btest\.todo\s*\(|\btest\.fixme\s*\(|\bit\.todo\s*\(|\bit\.skip\s*\(|\btest\.skip\s*\()/;
+const ASSERTION_RE = /(expect\s*\(|assert\b|should\.|Given\s+|When\s+|Then\s+)/i;
+const JS_TEST_START_RE = /^\s*(?:test|it)(?:\.(?:only|skip|todo|fixme|concurrent))?\s*\(/;
+
+function stripQuotedText(line) {
+    return line
+        .replace(/\\./g, ' ')
+        .replace(/'[^']*'|"[^"]*"|`[^`]*`/g, ' ');
+}
+
+function extractFeatureTagBlocks(lines) {
+    const blocks = [];
+    let pendingTags = [];
+    let pendingFlag = false;
+    for (let i = 0; i < lines.length; i += 1) {
+        const trimmed = lines[i].trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith('@')) {
+            if (/@(?:todo|skip|pending)\b/i.test(trimmed)) pendingFlag = true;
+            for (const m of trimmed.matchAll(/@(?:sra-req\s+)?([A-Z][A-Za-z0-9._-]*-\d+[A-Za-z0-9._-]*|[A-Z]{2,5}-[A-F0-9]{6,10})/g)) {
+                pendingTags.push(m[1]);
+            }
+            continue;
+        }
+        if (/^(?:Scenario|Scenario Outline|Background):/i.test(trimmed)) {
+            let end = lines.length - 1;
+            for (let j = i + 1; j < lines.length; j += 1) {
+                const next = lines[j].trim();
+                if (next.startsWith('@') || /^(?:Scenario|Scenario Outline|Background|Rule|Feature):/i.test(next)) {
+                    end = j - 1;
+                    break;
+                }
+            }
+            const blockText = lines.slice(i, end + 1).join('\n');
+            for (const reqId of pendingTags) {
+                blocks.push({ reqId, blockText, forcePending: pendingFlag });
+            }
+            pendingTags = [];
+            pendingFlag = false;
+        } else if (/^(?:Feature|Rule):/i.test(trimmed)) {
+            pendingTags = [];
+            pendingFlag = false;
+        }
+    }
+    return blocks;
+}
+
+function extractScopedJsTestBlock(lines, tagLineIndex) {
+    let cursor = tagLineIndex + 1;
+    while (cursor < lines.length) {
+        const trimmed = lines[cursor].trim();
+        if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) {
+            cursor += 1;
+            continue;
+        }
+        break;
+    }
+
+    const startsExternalTest = cursor < lines.length && JS_TEST_START_RE.test(lines[cursor]);
+    const startIdx = startsExternalTest ? cursor : tagLineIndex + 1;
+    let braceDepth = 0;
+    let enteredBlock = false;
+    let parenDepth = 0;
+    let enteredCall = false;
+    let endIdx = startIdx;
+
+    for (let j = startIdx; j < lines.length; j += 1) {
+        const clean = stripQuotedText(lines[j]).replace(/\/\/.*$/, '');
+        if (!startsExternalTest && j > startIdx && (/@sra-req\b/.test(lines[j]) || JS_TEST_START_RE.test(lines[j]))) {
+            endIdx = j - 1;
+            break;
+        }
+        for (const ch of clean) {
+            if (ch === '{') {
+                braceDepth += 1;
+                enteredBlock = true;
+            } else if (ch === '}') {
+                braceDepth -= 1;
+            } else if (ch === '(') {
+                parenDepth += 1;
+                enteredCall = true;
+            } else if (ch === ')') {
+                parenDepth -= 1;
+            }
+        }
+        endIdx = j;
+        if (!startsExternalTest && braceDepth < 0) {
+            break;
+        }
+        if (startsExternalTest && enteredBlock && braceDepth <= 0) {
+            break;
+        }
+        if (startsExternalTest && !enteredBlock && enteredCall && parenDepth <= 0) {
+            break;
+        }
+    }
+
+    return lines.slice(startIdx, endIdx + 1).join('\n');
+}
+
+async function collectTestFiles(dir, acc = []) {
+    let entries;
+    try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+        return acc;
+    }
+    for (const entry of entries) {
+        if (TEST_IGNORE_DIRS.has(entry.name)) continue;
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            await collectTestFiles(fullPath, acc);
+        } else if (TEST_EXTENSIONS.has(path.extname(entry.name))) {
+            const isTestLike = /\.(test|spec|e2e)\.|^requirements\.feature$|\.feature$|__tests__|\.sra\/generated\/tests/.test(fullPath);
+            if (isTestLike) acc.push(fullPath);
+        }
+    }
+    return acc;
+}
+
+/**
+ * Verify `@sra-req <ID>` coverage across local test directories.
+ * Distinguishes `implemented` (real assertions, no pending marker), `scaffolded`
+ * (stub with SRA_STUB_PENDING / todo / fixme), and `untested`.
+ */
+export async function verifyTestCoverage(features, testDirs = ['.']) {
+    const fileSet = new Set();
+    for (const d of testDirs) {
+        await collectTestFiles(path.resolve(d), []).then((found) => found.forEach((f) => fileSet.add(f)));
+    }
+
+    const reqEvidence = new Map();
+    for (const filePath of fileSet) {
+        let content;
+        try {
+            content = await fs.readFile(filePath, 'utf8');
+        } catch {
+            continue;
+        }
+        const lines = content.split(/\r?\n/);
+        const relFile = path.relative(process.cwd(), filePath);
+        const stripExecutableSource = (raw, isFeature) => {
+            if (isFeature) {
+                return raw
+                    .split(/\r?\n/)
+                    .filter((l) => !l.trim().startsWith('#'))
+                    .map((l) => stripQuotedText(l))
+                    .join('\n');
+            }
+            return stripQuotedText(
+                raw
+                    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+                    .replace(/\/\/.*$/gm, '')
+            );
+        };
+        const recordEvidence = (reqId, blockText, forcePending = false, isFeature = false) => {
+            const isPending = forcePending || STUB_PENDING_RE.test(blockText);
+            const executable = stripExecutableSource(blockText, isFeature);
+            const hasAssertion = ASSERTION_RE.test(executable);
+            const state = !isPending && hasAssertion ? 'implemented' : 'scaffolded';
+            const prev = reqEvidence.get(reqId);
+            if (!prev || state === 'implemented') {
+                reqEvidence.set(reqId, { state, file: relFile });
+            }
+        };
+
+        if (filePath.endsWith('.feature')) {
+            for (const block of extractFeatureTagBlocks(lines)) {
+                recordEvidence(block.reqId, block.blockText, block.forcePending, true);
+            }
+            continue;
+        }
+
+        for (let i = 0; i < lines.length; i += 1) {
+            const tagMatches = [...lines[i].matchAll(/@sra-req\s+([A-Za-z0-9._-]+)/g)];
+            if (tagMatches.length === 0) continue;
+            const blockText = extractScopedJsTestBlock(lines, i);
+            for (const match of tagMatches) {
+                recordEvidence(match[1], blockText, false, false);
+            }
+        }
+    }
+
+    const allReqs = [];
+    for (const feature of features || []) {
+        for (const req of feature.functionalRequirements || []) {
+            const reqId = typeof req === 'object' ? (req.reqId || req.id) : null;
+            if (!reqId) continue;
+            const hit = reqEvidence.get(reqId);
+            allReqs.push({
+                reqId,
+                featureName: feature.name,
+                state: hit ? hit.state : 'untested',
+                file: hit ? hit.file : null
+            });
+        }
+    }
+
+    return {
+        scannedFiles: fileSet.size,
+        totalRequirements: allReqs.length,
+        implemented: allReqs.filter((r) => r.state === 'implemented').length,
+        scaffolded: allReqs.filter((r) => r.state === 'scaffolded').length,
+        untested: allReqs.filter((r) => r.state === 'untested').length,
+        items: allReqs
+    };
+}
+
 const SUGGEST_MIN_SCORE = 6;
 const SUGGEST_MAX_FILES = 5;
 
@@ -131,11 +341,33 @@ export async function check(options = {}) {
         mode: options.deep ? 'deep' : 'existence'
     };
 
+    let testCoverage = null;
+    if (options.verifyTests) {
+        const testDirs = Array.isArray(options.testDir) && options.testDir.length > 0 ? options.testDir : ['.'];
+        testCoverage = await verifyTestCoverage(features, testDirs);
+        spec.testCoverage = {
+            checkedAt: new Date().toISOString(),
+            ...testCoverage
+        };
+        await writeSpec(spec);
+    }
+
     if (summary.verified) logger.success(`${summary.verified} group(s) trace to files that exist${options.deep ? ' and mention their own terms' : ''}.`);
     if (summary.partial) logger.warn(`${summary.partial} group(s) link to files with no matching identifiers — the link may have rotted.`);
     if (summary.proposed) logger.info(`${summary.proposed} group(s) got proposed links. Review them in ${SPEC_FILE} before pushing.`);
     if (summary.failed) logger.error(`${summary.failed} group(s) link to files that are not on disk.`);
     if (summary.pending) logger.warn(`${summary.pending} group(s) have no files linked yet.${options.suggest ? '' : ' Try --suggest.'}`);
+
+    if (testCoverage) {
+        summary.testCoverage = {
+            scannedFiles: testCoverage.scannedFiles,
+            totalRequirements: testCoverage.totalRequirements,
+            implemented: testCoverage.implemented,
+            scaffolded: testCoverage.scaffolded,
+            untested: testCoverage.untested
+        };
+        logger.info(`Test verification: ${testCoverage.implemented} implemented, ${testCoverage.scaffolded} scaffolded (todo/pending), ${testCoverage.untested} untested across ${testCoverage.scannedFiles} test file(s).`);
+    }
 
     if (!options.deep) {
         logger.info('This checks that links resolve, not that requirements are correctly implemented. Use --deep for identifier tracing.');
@@ -146,7 +378,15 @@ export async function check(options = {}) {
 
     // Only --strict fails the process, so `sra check` stays usable as an informational
     // step while a team is still filling in links.
-    if (options.strict && (summary.failed > 0 || summary.pending > 0 || summary.partial > 0)) {
+    const testFailedStrict = Boolean(
+        options.strict &&
+        testCoverage &&
+        (testCoverage.scaffolded > 0 || testCoverage.untested > 0)
+    );
+    if (
+        testFailedStrict ||
+        (options.strict && (summary.failed > 0 || summary.pending > 0 || summary.partial > 0))
+    ) {
         process.exitCode = 1;
     } else if (summary.failed > 0) {
         process.exitCode = 1;

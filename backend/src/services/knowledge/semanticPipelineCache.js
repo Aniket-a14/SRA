@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import { embedText } from './embeddingService.js';
 import { createHash } from 'crypto';
 import logger from '../../config/logger.js';
+import { recordTokenUsage } from '../tokenUsageService.js';
 
 /**
  * Caches DeveloperAgent.refineSRS's surgical section refinements across analyses. A hit
@@ -100,6 +101,15 @@ export async function lookupRefinement({
             where: { id: match.id },
             data: { hitCount: { increment: 1 }, lastHitAt: new Date() }
         }).catch(err => logger.warn({ msg: '[SemanticPipelineCache] Hit bookkeeping failed', error: err.message }));
+        recordTokenUsage({
+            userId,
+            projectId,
+            stage: `cache:${sectionName}`,
+            provider: modelProvider || 'CACHE',
+            modelName: modelName || 'semantic-cache',
+            status: 'CACHE_HIT',
+            usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, usageSource: 'UNAVAILABLE' }
+        }).catch(() => {});
 
         logger.info({ msg: '[SemanticPipelineCache] Reusing prior refinement', sectionName, similarity: match.similarity });
         return match.output;
