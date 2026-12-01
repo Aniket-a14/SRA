@@ -493,11 +493,13 @@ jobs:
       - name: Verify Frontend production health
         if: needs.changes.outputs.is_prod == 'true'
         run: |
-          CODE=$(curl -s -o /dev/null -w "%{http_code}" https://sra-xi.vercel.app/)
-          if [ "$CODE" -ne 200 ]; then
-            echo "::error::Frontend health check returned HTTP $CODE"
-            exit 1
-          fi
+          for route in "/" "/docs" "/docs/pipeline" "/changelog" "/robots.txt" "/sitemap.xml"; do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://sra-xi.vercel.app${route}")
+            if [ "$CODE" -ne 200 ]; then
+              echo "::error::Frontend route ${route} returned HTTP $CODE"
+              exit 1
+            fi
+          done
 
   pr-preview-comment:
     name: Comment Preview URLs on PR

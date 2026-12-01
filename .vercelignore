@@ -6,26 +6,26 @@
 !**/.env.example
 /g_key.txt
 
-.github
-.agent
-.agents
-.claude
-.cursor
-.gemini
+/.github/
+/.agent/
+/.agents/
+/.claude/
+/.cursor/
+/.gemini/
 
-terraform
-assets
-bruno
-cli
-docs
-nginx
-workspace
+/terraform/
+/assets/
+/bruno/
+/cli/
+/docs/
+/nginx/
+/workspace/
 
-backend/coverage
-backend/tests
-frontend/playwright-report
-frontend/test-results
-frontend/tests
-services/pdf-renderer/tests
-playwright-report
-test-results
+/backend/coverage/
+/backend/tests/
+/frontend/playwright-report/
+/frontend/test-results/
+/frontend/tests/
+/services/pdf-renderer/tests/
+/playwright-report/
+/test-results/
