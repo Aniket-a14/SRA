@@ -44,6 +44,7 @@ try {
 import { getCSP } from './config/security.js';
 import { corsOriginCallback } from './config/allowedOrigins.js';
 import { auditLogger } from './middleware/auditLogger.js';
+import { buildSystemOverview } from './services/systemInfoService.js';
 
 
 export function createApp({ serviceRole = process.env.SERVICE_ROLE || 'all' } = {}) {
@@ -108,13 +109,20 @@ app.use(logger);
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json');
 
-    app.get('/', (req, res) => {
-        res.json({
-            message: 'Smart Requirements Analyzer Backend Running',
-            version: pkg.version,
-            role: serviceRole,
-            environment: process.env.NODE_ENV || 'development'
-        });
+    app.get('/', async (req, res, next) => {
+        try {
+            const overview = await buildSystemOverview({
+                version: pkg.version,
+                serviceRole,
+                openApiVersion: swaggerDocument?.info?.version || null,
+                hasSwagger: Boolean(swaggerDocument && mountApi),
+                mountApi,
+                mountWorker
+            });
+            res.json(overview);
+        } catch (err) {
+            next(err);
+        }
     });
 
 
