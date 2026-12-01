@@ -355,12 +355,17 @@ jobs:
           if [ "$IS_PROD" = "true" ]; then
             TARGET_URL="https://sra-pdf-renderer.vercel.app"
           fi
-          RESPONSE=$(curl -fsS "${TARGET_URL}/health/live")
-          echo "$RESPONSE"
-          if [[ "$RESPONSE" != *"\"status\":\"UP\""* ]]; then
-            echo "::error::PDF renderer health check failed: $RESPONSE"
-            exit 1
-          fi
+          RESPONSE=""
+          for _ in $(seq 1 6); do
+            RESPONSE=$(curl -fsS "${TARGET_URL}/health/live" || true)
+            if [[ "$RESPONSE" == *"\"status\":\"UP\""* ]]; then
+              echo "$RESPONSE"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::PDF renderer health check failed after retries: $RESPONSE"
+          exit 1
 
   deploy-backend:
     name: Deploy Backend to Vercel
@@ -424,12 +429,17 @@ jobs:
       - name: Verify Backend production health
         if: needs.changes.outputs.is_prod == 'true'
         run: |
-          RESPONSE=$(curl -fsS https://sra-backend-six.vercel.app/api/health)
-          echo "$RESPONSE"
-          if [[ "$RESPONSE" != *"\"success\":true"* ]]; then
-            echo "::error::Backend health check failed: $RESPONSE"
-            exit 1
-          fi
+          RESPONSE=""
+          for _ in $(seq 1 6); do
+            RESPONSE=$(curl -fsS https://sra-backend-six.vercel.app/api/health || true)
+            if [[ "$RESPONSE" == *"\"success\":true"* ]]; then
+              echo "$RESPONSE"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Backend health check failed after retries: $RESPONSE"
+          exit 1
 
   deploy-frontend:
     name: Deploy Frontend to Vercel
@@ -494,9 +504,16 @@ jobs:
         if: needs.changes.outputs.is_prod == 'true'
         run: |
           for route in "/" "/docs" "/docs/pipeline" "/changelog" "/robots.txt" "/sitemap.xml"; do
-            CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://sra-xi.vercel.app${route}")
+            CODE=""
+            for _ in $(seq 1 6); do
+              CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://sra-xi.vercel.app${route}")
+              if [ "$CODE" -eq 200 ]; then
+                break
+              fi
+              sleep 5
+            done
             if [ "$CODE" -ne 200 ]; then
-              echo "::error::Frontend route ${route} returned HTTP $CODE"
+              echo "::error::Frontend route ${route} returned HTTP $CODE after retries"
               exit 1
             fi
           done
