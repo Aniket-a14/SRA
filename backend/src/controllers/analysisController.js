@@ -1428,7 +1428,8 @@ export const reviewAnalysisBaseline = async (req, res, next) => {
             analysisId: req.params.id,
             userId: req.user.userId,
             decision: req.body.decision,
-            notes: req.body?.notes ?? null
+            notes: req.body?.notes ?? null,
+            expectedContentHash: req.body?.expectedContentHash ?? null
         });
         return successResponse(res, result, 'Baseline review recorded');
     } catch (error) {

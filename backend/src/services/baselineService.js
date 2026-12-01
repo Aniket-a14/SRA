@@ -84,9 +84,22 @@ export async function submitBaselineForReview({ analysisId, userId, notes = null
         throw error;
     }
 
-    const contentHash = stableJsonHash(analysis.resultJson);
-
     return client.$transaction(async (tx) => {
+        if (typeof tx.$queryRaw === 'function') {
+            await tx.$queryRaw`SELECT id FROM "Analysis" WHERE id = ${analysisId} FOR UPDATE`;
+        }
+        const lockedAnalysis = typeof tx.analysis?.findUnique === 'function'
+            ? await tx.analysis.findUnique({ where: { id: analysisId }, select: { resultJson: true, status: true, version: true, projectId: true } })
+            : null;
+        const effectiveAnalysis = lockedAnalysis || analysis;
+        if (effectiveAnalysis.status !== 'COMPLETED') {
+            const error = new Error('Only COMPLETED analyses can be submitted for baseline sign-off.');
+            error.statusCode = 400;
+            error.code = 'ANALYSIS_NOT_COMPLETED';
+            throw error;
+        }
+        const contentHash = stableJsonHash(effectiveAnalysis.resultJson);
+
         const existing = await tx.analysisBaseline.findUnique({ where: { analysisId } });
         if (existing?.state === 'APPROVED') {
             const error = new Error('Baseline is already APPROVED. Create a new version before editing or re-submitting.');
@@ -95,28 +108,51 @@ export async function submitBaselineForReview({ analysisId, userId, notes = null
             throw error;
         }
         const fromState = existing?.state || 'DRAFT';
-        const baseline = existing
-            ? await tx.analysisBaseline.update({
-                where: { id: existing.id },
-                data: {
-                    state: 'IN_REVIEW',
-                    submittedById: userId,
-                    notes: notes || existing.notes,
-                    contentHash,
-                    version: analysis.version
+        let baseline;
+        if (existing) {
+            if (typeof tx.analysisBaseline?.updateMany === 'function') {
+                const updatedCount = await tx.analysisBaseline.updateMany({
+                    where: { id: existing.id, state: fromState },
+                    data: {
+                        state: 'IN_REVIEW',
+                        submittedById: userId,
+                        notes: notes || existing.notes,
+                        contentHash,
+                        version: effectiveAnalysis.version
+                    }
+                });
+                if (updatedCount?.count === 0) {
+                    const error = new Error('Baseline state changed concurrently. Refresh and retry.');
+                    error.statusCode = 409;
+                    error.code = 'BASELINE_APPROVED';
+                    throw error;
                 }
-            })
-            : await tx.analysisBaseline.create({
+                baseline = await tx.analysisBaseline.findUnique({ where: { id: existing.id } });
+            } else {
+                baseline = await tx.analysisBaseline.update({
+                    where: { id: existing.id },
+                    data: {
+                        state: 'IN_REVIEW',
+                        submittedById: userId,
+                        notes: notes || existing.notes,
+                        contentHash,
+                        version: effectiveAnalysis.version
+                    }
+                });
+            }
+        } else {
+            baseline = await tx.analysisBaseline.create({
                 data: {
                     analysisId,
-                    projectId: analysis.projectId || null,
-                    version: analysis.version,
+                    projectId: effectiveAnalysis.projectId || null,
+                    version: effectiveAnalysis.version,
                     state: 'IN_REVIEW',
                     submittedById: userId,
                     notes,
                     contentHash
                 }
             });
+        }
 
         const event = await tx.baselineAuditEvent.create({
             data: {
@@ -134,7 +170,7 @@ export async function submitBaselineForReview({ analysisId, userId, notes = null
             action: 'BASELINE_SUBMITTED',
             resource: 'analysis',
             resourceId: analysisId,
-            metadata: { baselineId: baseline.id, version: analysis.version, contentHash }
+            metadata: { baselineId: baseline.id, version: effectiveAnalysis.version, contentHash }
         });
 
         return { baseline, event };
@@ -144,7 +180,7 @@ export async function submitBaselineForReview({ analysisId, userId, notes = null
 /**
  * Approve or request changes on a baseline (OWNER or Team ADMIN only via `canFinalize`).
  */
-export async function reviewBaseline({ analysisId, userId, decision, notes = null, client = prisma }) {
+export async function reviewBaseline({ analysisId, userId, decision, notes = null, expectedContentHash = null, client = prisma }) {
     const { analysis } = await assertAnalysisCapability(analysisId, userId, 'canFinalize');
     if (analysis.status !== 'COMPLETED') {
         const error = new Error('Only COMPLETED analyses can be reviewed for baseline sign-off.');
@@ -200,6 +236,12 @@ export async function reviewBaseline({ analysisId, userId, decision, notes = nul
             if (fromState !== 'IN_REVIEW') {
                 const error = new Error('Baseline must be in IN_REVIEW state before review decision.');
                 error.statusCode = 409;
+                throw error;
+            }
+            if (normalizedDecision === 'APPROVE' && expectedContentHash && existing.contentHash && existing.contentHash !== expectedContentHash) {
+                const error = new Error('Submitted baseline revision changed since you opened it. Refresh to review the latest submission before approving.');
+                error.statusCode = 409;
+                error.code = 'BASELINE_STALE';
                 throw error;
             }
             if (normalizedDecision === 'APPROVE' && existing.contentHash && existing.contentHash !== currentHash) {
@@ -311,7 +353,8 @@ export async function syncNormalizedRequirementLinks({ analysisId, projectId = n
         }).catch(() => [])
         : [];
     const mcpCheckedAt = new Map(mcpRows.map((r) => [`${r.reqId}\u0000${r.filePath}`, r.lastCheckedAt ? new Date(r.lastCheckedAt).getTime() : 0]));
-    const cliCheckedMs = traceability.generatedAt ? new Date(traceability.generatedAt).getTime() : Date.now();
+    const cliTs = traceability.generatedAt || traceability.updatedAt || null;
+    const cliCheckedMs = cliTs ? new Date(cliTs).getTime() : 0;
 
     let synced = 0;
     const desiredKeys = new Set();

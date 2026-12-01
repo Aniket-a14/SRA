@@ -20,6 +20,21 @@ const ALLOWED_CONTRACT_PATHS = new Set([
 const TEST_FILE_KINDS = new Set(['vitest', 'playwright', 'gherkin']);
 const PENDING_TEST_RE = /(SRA_STUB_PENDING|\btest\.todo\s*\(|\btest\.fixme\s*\(|\bit\.todo\s*\(|\bit\.skip\s*\(|\btest\.skip\s*\(|@todo\b|@skip\b)/;
 
+function hasUserImplementedTests(existingContent) {
+    if (typeof existingContent !== 'string') return false;
+    const executableLines = existingContent
+        .split(/\r?\n/)
+        .filter((line) => {
+            const trimmed = line.trim();
+            return trimmed && !trimmed.startsWith('//') && !trimmed.startsWith('#') && !trimmed.startsWith('/*') && !trimmed.startsWith('*');
+        })
+        .join('\n');
+    if (!PENDING_TEST_RE.test(executableLines)) {
+        return true;
+    }
+    return /\b(?:test|it)\s*\(/.test(executableLines);
+}
+
 async function resolveConfinedOutputPath(outDir, rawRelPath, { createDirs = false } = {}) {
     const relPath = String(rawRelPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
     if (!ALLOWED_CONTRACT_PATHS.has(relPath)) {
@@ -189,7 +204,7 @@ export async function generate(options = {}) {
             if (existing !== file.content) drifted.push(relPath);
             continue;
         }
-        if (!options.dryRun && !options.force && TEST_FILE_KINDS.has(file.kind) && existing !== null && !PENDING_TEST_RE.test(existing)) {
+        if (!options.dryRun && !options.force && TEST_FILE_KINDS.has(file.kind) && existing !== null && hasUserImplementedTests(existing)) {
             preserved.push(relPath);
             logger.info(`Preserved implemented test file ${relPath} (pass --force to overwrite)`);
             continue;

@@ -155,12 +155,12 @@ test('implemented after todo', () => {
             const stub = await fs.readFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), 'utf8');
             expect(stub).toContain('@sra-req VOL-1');
 
-            // User implements test and removes pending stub marker -> subsequent generate without --force preserves it
-            const customTest = "// @sra-req VOL-1\ntest('real volere test', () => { expect(1).toBe(1); });\n";
-            await fs.writeFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), customTest);
+            // User implements test while keeping the line-1 SRA banner comment (which itself mentions SRA_STUB_PENDING) -> preserved without --force
+            const bannerTest = `${stub.split('\n')[0]}\ntest('real volere test', () => { expect(1).toBe(1); });\n`;
+            await fs.writeFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), bannerTest);
             const regen = await generate({ offline: true, out: '.sra/generated' });
             expect(regen.preserved).toContain('tests/sra/requirements.spec.ts');
-            expect(await fs.readFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), 'utf8')).toBe(customTest);
+            expect(await fs.readFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), 'utf8')).toBe(bannerTest);
 
             // Requesting a mismatched --analysis ID fails instead of falling back silently
             const mismatch = await generate({ offline: true, analysis: '99999999-9999-4999-8999-999999999999' });

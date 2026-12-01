@@ -18,9 +18,26 @@ describe('Phase 6 CLI: Portable Backlog Export & GitHub Issues Dry-Run', () => {
             { analysisId: 'a-1', version: 2 }
         );
         expect(payload.title).toContain('[SRA:FR-42]');
+        expect(payload.body).toContain('<!-- sra-managed:start -->');
         expect(payload.body).toContain('<!-- sra-sync:a-1:FR-42 -->');
         expect(payload.body).toContain('Given invalid sig, return 401');
         expect(payload.labels).toEqual(['sra-requirement']);
+
+        // Re-syncing preserves checked checklist progress and manual notes outside managed markers
+        const existingBody = `${payload.body.replace('- [ ] Given invalid sig, return 401', '- [x] Given invalid sig, return 401')}\n\nManual engineer note: verified in staging.`;
+        const resynced = formatGitHubIssuePayload(
+            {
+                reqId: 'FR-42',
+                groupName: 'Payments',
+                sectionTitle: 'System Features',
+                priority: 'High',
+                text: 'Enforce HMAC verification.',
+                acceptanceCriteria: ['Given invalid sig, return 401']
+            },
+            { analysisId: 'a-1', version: 3, existingBody }
+        );
+        expect(resynced.body).toContain('- [x] Given invalid sig, return 401');
+        expect(resynced.body).toContain('Manual engineer note: verified in staging.');
     });
 
     test('issues export --offline writes CSV and JSON formats cleanly', async () => {

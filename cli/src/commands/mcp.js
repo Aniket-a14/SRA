@@ -31,8 +31,11 @@ export function buildCliMcpHandlers() {
                     requirements: extractCanonicalRequirements(doc),
                     resultJson: doc
                 };
-            } catch {
+            } catch (err) {
                 const local = await readSpec();
+                if (analysisId && local?.analysisId && local.analysisId !== analysisId) {
+                    throw err;
+                }
                 return {
                     analysisId: local.analysisId || analysisId,
                     title: local.projectTitle,
@@ -64,8 +67,11 @@ export function buildCliMcpHandlers() {
         async generateContracts({ analysisId, type = 'all' }) {
             try {
                 return unwrap(await api.get(`/api/analyze/${analysisId}/contracts?type=${encodeURIComponent(type)}`));
-            } catch {
+            } catch (err) {
                 const local = await readSpec();
+                if (analysisId && local?.analysisId && local.analysisId !== analysisId) {
+                    throw err;
+                }
                 return generateContractsBundle({
                     doc: { projectTitle: local.projectTitle, formatId: local.formatId, systemFeatures: local.features },
                     types: [type]

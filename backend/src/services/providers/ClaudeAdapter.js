@@ -49,14 +49,22 @@ export class ClaudeAdapter {
         }, signal ? { signal } : undefined).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
-        this.lastUsage = message?.usage
-            ? {
-                inputTokens: message.usage.input_tokens || 0,
-                outputTokens: message.usage.output_tokens || 0,
-                cachedTokens: message.usage.cache_read_input_tokens || 0,
+        if (message?.usage) {
+            const uncachedInput = Number(message.usage.input_tokens || 0);
+            const cacheRead = Number(message.usage.cache_read_input_tokens || 0);
+            const cacheWrite = Number(message.usage.cache_creation_input_tokens || 0);
+            this.lastUsage = {
+                // Normalize total input tokens (uncached + cache write + cache read) so cost
+                // estimation treats cachedTokens cleanly as a subset of inputTokens.
+                inputTokens: uncachedInput + cacheRead + cacheWrite,
+                outputTokens: Number(message.usage.output_tokens || 0),
+                cachedTokens: cacheRead,
+                cacheWriteTokens: cacheWrite,
                 usageSource: 'PROVIDER'
-            }
-            : null;
+            };
+        } else {
+            this.lastUsage = null;
+        }
 
         assertNotRefused(message, model);
         assertNotTruncated(message.stop_reason, {

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import pg from 'pg';
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
+import { failInterruptedJob } from './analysisJobState.js';
 
 export const POSTGRES_QUEUE_CHANNEL = 'sra_job_enqueued';
 
@@ -71,10 +72,24 @@ export async function claimNextPostgresWorkerJob({
     const claimToken = `${workerId}:${crypto.randomUUID()}`;
     return client.$transaction(async (tx) => {
         const rows = await tx.$queryRaw`
-            WITH reclaimed AS (
+            WITH dead_lettered AS (
+                UPDATE "worker_jobs"
+                SET "status" = 'DEAD',
+                    "deadLetterReason" = 'Worker lease expired on final attempt',
+                    "lockedBy" = NULL,
+                    "lockedUntil" = NULL,
+                    "updatedAt" = NOW()
+                WHERE "status" = 'CLAIMED'
+                  AND "lockedUntil" < NOW()
+                  AND "attempts" >= "maxAttempts"
+                RETURNING "id"
+            ),
+            reclaimed AS (
                 UPDATE "worker_jobs"
                 SET "status" = 'PENDING', "lockedBy" = NULL, "lockedUntil" = NULL
-                WHERE "status" = 'CLAIMED' AND "lockedUntil" < NOW()
+                WHERE "status" = 'CLAIMED'
+                  AND "lockedUntil" < NOW()
+                  AND "attempts" < "maxAttempts"
                 RETURNING "id"
             ),
             candidate AS (
@@ -180,6 +195,32 @@ export async function failPostgresWorkerJob(jobId, errorMessage, clientOrOpts = 
     });
 }
 
+export async function failDeadLetteredAnalyses(client = prisma) {
+    if (typeof client?.workerJob?.findMany !== 'function' || typeof client?.analysis?.findMany !== 'function') {
+        return 0;
+    }
+    const deadJobs = await client.workerJob.findMany({
+        where: { status: 'DEAD', analysisId: { not: null } },
+        select: { analysisId: true, deadLetterReason: true },
+        orderBy: { updatedAt: 'desc' },
+        take: 25
+    }).catch(() => []);
+    const ids = [...new Set(deadJobs.map((j) => j.analysisId).filter(Boolean))];
+    if (ids.length === 0) return 0;
+
+    const stuck = await client.analysis.findMany({
+        where: { id: { in: ids }, status: { in: ['PENDING', 'IN_PROGRESS'] } }
+    }).catch(() => []);
+    for (const row of stuck) {
+        const jobMeta = deadJobs.find((j) => j.analysisId === row.id);
+        await failInterruptedJob(
+            row,
+            jobMeta?.deadLetterReason || 'The background worker exhausted its retry attempts. Resume the analysis to continue.'
+        ).catch(() => {});
+    }
+    return stuck.length;
+}
+
 /**
  * Start a self-hosted Postgres LISTEN/NOTIFY + lease-recovery worker loop.
  * Idles at zero queries while awaiting notifications, with a 60s safety sweep for missed notifies.
@@ -209,6 +250,7 @@ export async function startPostgresWorkerLoop({
                 let job = null;
                 try {
                     job = await claimNextPostgresWorkerJob({ workerId });
+                    await failDeadLetteredAnalyses().catch(() => {});
                 } catch (claimErr) {
                     logger.error({ msg: '[PostgresWorker] Claim failure; will retry on sweep', error: claimErr.message });
                     break;

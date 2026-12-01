@@ -96,7 +96,14 @@ export function BaselineImpactBar({
     const handleReview = async (decision: "APPROVE" | "REQUEST_CHANGES") => {
         setBusy(true)
         try {
-            await reviewBaselineDecision(analysisId, token, decision, undefined, authFetch)
+            await reviewBaselineDecision(
+                analysisId,
+                token,
+                decision,
+                undefined,
+                authFetch,
+                decision === "APPROVE" ? baseline?.contentHash : undefined
+            )
             toast.success(decision === "APPROVE" ? "Baseline formally approved" : "Returned baseline to draft")
             await loadBaseline()
         } catch (err) {
@@ -143,9 +150,9 @@ export function BaselineImpactBar({
                     {state}
                 </span>
 
-                {canEdit && state === "DRAFT" && (
+                {canEdit && (state === "DRAFT" || (state === "IN_REVIEW" && baseline?.hashMatchesCurrent === false)) && (
                     <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" disabled={busy} onClick={handleSubmit}>
-                        Submit review
+                        {state === "IN_REVIEW" ? "Re-submit latest" : "Submit review"}
                     </Button>
                 )}
 

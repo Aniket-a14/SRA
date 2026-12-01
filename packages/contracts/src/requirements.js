@@ -183,7 +183,8 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                 continue;
             }
 
-            if (section.kind === 'user-stories' || section.kind === 'requirement-group' || section.kind === 'shell-list') {
+            const isNfrList = section.kind === 'list' && /nonFunctional|systemAttributes/i.test(section.id);
+            if (section.kind === 'user-stories' || section.kind === 'requirement-group' || section.kind === 'shell-list' || isNfrList) {
                 asArray(value).forEach((item) => {
                     pushItem(item, {
                         prefix: prefixForSection(section.id, section.kind),
@@ -193,7 +194,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                         groupName: section.title,
                         groupIndex: null,
                         kind: section.kind,
-                        category: section.kind === 'shell-list' ? 'non-functional' : 'functional'
+                        category: (section.kind === 'shell-list' || isNfrList) ? 'non-functional' : 'functional'
                     });
                 });
                 continue;

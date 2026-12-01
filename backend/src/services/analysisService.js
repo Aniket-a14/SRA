@@ -99,9 +99,11 @@ const invalidateUserAnalysesCache = async (userId) => {
  *   in-process runs (MOCK_QSTASH, tests), which have no platform time limit.
  */
 export const performAnalysis = (userId, text, projectId = null, parentId = null, rootId = null, settings = {}, analysisId = null, options = {}) =>
-    withWorkerBudget(options.budget, () => runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, options.budget));
+    withWorkerBudget(options.budget, () => runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, options.budget, options));
 
-async function runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, budget) {
+async function runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, budget, runOptions = {}) {
+    const executionToken = runOptions?.executionToken || null;
+    const executionSignal = runOptions?.signal || null;
     let resultJson;
     let analysisMeta = {};
     let finalIndustryAudit;
@@ -169,14 +171,21 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     };
 
     const persistCheckpointState = (durable, savedStage, nextMeta) => enqueueCheckpointWrite(async () => {
+        if (executionSignal?.aborted) {
+            throw Object.assign(new Error('Worker lease ownership lost before checkpoint write'), { statusCode: 409, code: 'LEASE_ABORTED' });
+        }
         if (hasCheckpointTable) {
-            // Fence against stale workers: only persist if this worker's dispatchId is still active
-            if (runDispatchId && typeof prisma.analysis.updateMany === 'function') {
+            // Fence against stale workers: only persist if this worker's dispatchId and executionToken are active
+            if ((runDispatchId || executionToken) && typeof prisma.analysis.updateMany === 'function') {
+                const andMeta = [
+                    ...(runDispatchId ? [{ metadata: { path: ['workerDispatchId'], equals: runDispatchId } }] : []),
+                    ...(executionToken ? [{ metadata: { path: ['workerExecutionToken'], equals: executionToken } }] : [])
+                ];
                 const { count } = await prisma.analysis.updateMany({
                     where: {
                         id: analysisId,
                         userId,
-                        metadata: { path: ['workerDispatchId'], equals: runDispatchId }
+                        ...(andMeta.length === 1 ? andMeta[0] : { AND: andMeta })
                     },
                     data: { stateVersion: { increment: 1 }, metadata: nextMeta }
                 });
@@ -268,6 +277,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             provider, apiKey, modelName, inputTokenLimit, outputTokenLimit, userId,
             analysisId: analysisId || null,
             projectId: projectId || null,
+            ...(executionSignal ? { signal: executionSignal } : {}),
             allowModelFallback: settings?.allowModelFallback === true,
             fallbackModels: settings?.fallbackModels,
             onModelFallback: ({ provider: nextProvider, modelName: nextModel, agent }) =>
@@ -318,6 +328,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     userId,
                     analysisId: analysisId || null,
                     projectId: projectId || null,
+                    ...(executionSignal ? { signal: executionSignal } : {}),
                     allowModelFallback: settings?.allowModelFallback === true,
                     fallbackModels: settings?.fallbackModels,
                     onModelFallback: providerConfig.onModelFallback
@@ -1020,6 +1031,17 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // fall back to was confirmed unreachable and has been removed.
         const existing = await tx.analysis.findUnique({ where: { id: analysisId } });
         if (!existing) throw new Error("Analysis ID not found during processing");
+        if (executionSignal?.aborted || (executionToken && existing.metadata?.workerExecutionToken && existing.metadata.workerExecutionToken !== executionToken)) {
+            throw Object.assign(new Error('Worker lease ownership lost before persisting final specification'), { statusCode: 409, code: 'LEASE_ABORTED' });
+        }
+
+        // Backfill projectId onto token usage events recorded before the deferred project existed
+        if (finalProjectId && typeof tx.tokenUsageEvent?.updateMany === 'function') {
+            await tx.tokenUsageEvent.updateMany({
+                where: { analysisId, projectId: null },
+                data: { projectId: finalProjectId }
+            }).catch(() => {});
+        }
 
         // We still need to calculate title if missing
         const title = resultJson.projectTitle || `Version ${existing.version}`;
@@ -1030,7 +1052,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             checkpoint: _checkpoint, failureReason: _failureReason, userFriendlyError: _userFriendlyError,
             failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage, resumable: _resumable,
             isPartial: _partial, diagramSummary: _diagramSummary,
-            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed,
+            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, workerExecutionToken: _execToken,
             checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed, ...existingMeta
         } = existing.metadata || {};
 

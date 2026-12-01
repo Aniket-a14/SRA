@@ -282,4 +282,46 @@ describe('Phase 2: Baseline Sign-off, Relational Traceability & Graph Impact', (
         expect(report.impactedEntities).toEqual([]);
         expect(report.impactedRequirements).toEqual([]);
     });
+
+    test('reviewBaseline rejects approval when expectedContentHash does not match resubmitted revision, and older CLI push preserves newer MCP evidence', async () => {
+        mockAssertCapability.mockResolvedValue({
+            analysis: { id: 'a-rev', projectId: 'p-1', version: 2, status: 'COMPLETED', resultJson: { projectTitle: 'Rev B' } }
+        });
+        const client = {
+            $transaction: async (fn) => fn(client),
+            analysis: { findUnique: async () => ({ status: 'COMPLETED', resultJson: { projectTitle: 'Rev B' } }) },
+            analysisBaseline: {
+                findUnique: async () => ({ id: 'b-1', analysisId: 'a-rev', state: 'IN_REVIEW', contentHash: 'hash-of-rev-b' })
+            }
+        };
+
+        await expect(reviewBaseline({
+            analysisId: 'a-rev',
+            userId: 'u-owner',
+            decision: 'APPROVE',
+            expectedContentHash: 'hash-of-rev-a',
+            client
+        })).rejects.toMatchObject({ statusCode: 409, code: 'BASELINE_STALE' });
+
+        // Older CLI traceability.updatedAt does not overwrite newer mcp-agent RequirementLink
+        const upserted = [];
+        const olderCliClient = {
+            analysis: { findUnique: async () => ({ projectId: 'p-1', resultJson: { formatId: 'ieee830', systemFeatures: [] } }) },
+            requirementLink: {
+                findMany: async () => [{ reqId: 'FR-1', filePath: 'src/a.js', lastCheckedAt: '2026-12-01T12:00:00Z' }],
+                upsert: async ({ create }) => { upserted.push(create); return create; },
+                deleteMany: async () => ({ count: 0 })
+            }
+        };
+        const syncRes = await syncNormalizedRequirementLinks({
+            analysisId: 'a-rev',
+            traceability: {
+                updatedAt: '2026-12-01T11:00:00Z',
+                groups: [{ id: 'FR-1', name: 'Auth', status: 'partial', verification_files: ['src/a.js'] }]
+            },
+            client: olderCliClient
+        });
+        expect(syncRes.synced).toBe(0);
+        expect(upserted).toHaveLength(0);
+    });
 });

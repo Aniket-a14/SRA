@@ -11,7 +11,7 @@ export const RATE_VERSION = MODEL_RATES.rateVersion || '2026-12';
  * Look up conservative estimated cost from static checked-in rates.
  * Returns null if no usage count is available (`UNAVAILABLE`), or 0 for free/local models.
  */
-export function estimateCallCostUsd({ provider, modelName, inputTokens = 0, outputTokens = 0, cachedTokens = 0, usageSource = 'PROVIDER' }) {
+export function estimateCallCostUsd({ provider, modelName, inputTokens = 0, outputTokens = 0, cachedTokens = 0, cacheWriteTokens = 0, usageSource = 'PROVIDER' }) {
     if (usageSource === 'UNAVAILABLE') return null;
     const upperProvider = String(provider || '').toUpperCase();
     const lowerModel = String(modelName || '').toLowerCase();
@@ -22,9 +22,13 @@ export function estimateCallCostUsd({ provider, modelName, inputTokens = 0, outp
     });
 
     if (!rule) return null;
-    const billableInput = Math.max(0, Number(inputTokens || 0) - Number(cachedTokens || 0));
-    const cachedDiscountInput = Math.max(0, Number(cachedTokens || 0)) * 0.25;
-    const inputCost = ((billableInput + cachedDiscountInput) / 1_000_000) * rule.inputPer1M;
+    const clampedCached = Math.max(0, Number(cachedTokens || 0));
+    const clampedWrite = Math.max(0, Number(cacheWriteTokens || 0));
+    const clampedInput = Math.max(0, Number(inputTokens || 0));
+    const uncachedInput = Math.max(0, clampedInput - clampedCached - clampedWrite);
+    const cachedDiscountInput = clampedCached * 0.25;
+    const writePremiumInput = clampedWrite * 1.25;
+    const inputCost = ((uncachedInput + cachedDiscountInput + writePremiumInput) / 1_000_000) * rule.inputPer1M;
     const outputCost = (Math.max(0, Number(outputTokens || 0)) / 1_000_000) * rule.outputPer1M;
     return Number((inputCost + outputCost).toFixed(6));
 }
@@ -52,7 +56,15 @@ export async function recordTokenUsage({
     const usageSource = usage?.usageSource || ((inputTokens > 0 || outputTokens > 0) ? 'PROVIDER' : 'UNAVAILABLE');
     const estimatedCostUsd = status === 'CACHE_HIT'
         ? 0
-        : estimateCallCostUsd({ provider, modelName, inputTokens, outputTokens, cachedTokens, usageSource });
+        : estimateCallCostUsd({
+            provider,
+            modelName,
+            inputTokens,
+            outputTokens,
+            cachedTokens,
+            cacheWriteTokens: Number(usage?.cacheWriteTokens || 0),
+            usageSource
+        });
 
     try {
         return await client.tokenUsageEvent.create({

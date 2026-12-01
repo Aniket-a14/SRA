@@ -143,4 +143,37 @@ describe('Phase 1: Canonical Requirement IDs & Deterministic Codegen', () => {
         expect(ids).toEqual(['FR-1', 'FR-1-2', 'FR-1-2-2']);
         expect(new Set(ids).size).toBe(3);
     });
+
+    test('quotes numeric-looking OpenAPI titles, aligns Prisma/SQL DDL columns, and includes Agile NFR lists', () => {
+        for (const numericTitle of ['1e3', '-42', '2026-12-01']) {
+            const yaml = buildContractsForAnalysis({ id: 'a-num', title: numericTitle, resultJson: { projectTitle: numericTitle } }, ['openapi'])
+                .files.find((f) => f.kind === 'openapi').content;
+            const parsed = loadYaml(yaml);
+            expect(typeof parsed.info.title).toBe('string');
+            expect(parsed.info.title).toBe(numericTitle);
+        }
+
+        const agileBundle = buildContractsForAnalysis({
+            id: 'a-agile',
+            resultJson: {
+                formatId: 'agile-prd',
+                userStories: [{ id: 'US-1', role: 'user', action: 'sign in', benefit: 'access dashboard' }],
+                nonFunctionalRequirements: ['P95 latency under 200ms'],
+                openQuestions: ['Should SSO be phase 2?']
+            }
+        }, ['tests']);
+        expect(agileBundle.requirements.map((r) => r.reqId)).toHaveLength(2);
+        expect(agileBundle.requirements.some((r) => r.text.includes('P95 latency'))).toBe(true);
+        expect(agileBundle.requirements.some((r) => r.text.includes('SSO'))).toBe(false);
+
+        const schemaBundle = buildContractsForAnalysis({
+            id: 'a-sql',
+            resultJson: { formatId: 'ieee830', systemFeatures: [{ name: 'Data', functionalRequirements: ['Entity: LedgerRow (amount_cents) stores ledger entries.'] }] }
+        }, ['schema']);
+        const prismaText = schemaBundle.files.find((f) => f.kind === 'prisma').content;
+        const sqlText = schemaBundle.files.find((f) => f.kind === 'sql').content;
+        expect(prismaText).toContain('@map("created_at") @db.Timestamptz(6)');
+        expect(prismaText).toContain('@db.Uuid');
+        expect(sqlText).toContain('"created_at" TIMESTAMPTZ(6)');
+    });
 });

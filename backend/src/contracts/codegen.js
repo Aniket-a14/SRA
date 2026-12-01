@@ -35,7 +35,7 @@ const formatYamlScalar = (val) => {
     if (typeof val === 'number' || typeof val === 'boolean') return String(val);
     const str = String(val);
     if (str === '') return '""';
-    if (/^[A-Za-z0-9_./:-]+$/.test(str) && !/^(true|false|null|yes|no|on|off|\d+(?:\.\d+)?)$/i.test(str)) {
+    if (/^[A-Za-z_][A-Za-z0-9_./:-]*$/.test(str) && !/^(true|false|null|yes|no|on|off)$/i.test(str)) {
         return str;
     }
     return JSON.stringify(str);
@@ -295,12 +295,12 @@ export function generateSchemaDraftContracts({ doc, formatSpec = null }) {
                 sqlLines.push(`-- @sra-req ${safeReqList}`);
             }
             prismaLines.push(`model ${entity.name}Draft {`);
-            prismaLines.push('  id        String   @id @default(uuid())');
+            prismaLines.push('  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid');
             for (const field of filteredFields) {
                 prismaLines.push(`  ${field}    String?`);
             }
-            prismaLines.push('  createdAt DateTime @default(now())');
-            prismaLines.push('  updatedAt DateTime @updatedAt');
+            prismaLines.push('  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)');
+            prismaLines.push('  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)');
             prismaLines.push(`  @@map("${tableName}")`);
             prismaLines.push('}');
             prismaLines.push('');
@@ -310,8 +310,8 @@ export function generateSchemaDraftContracts({ doc, formatSpec = null }) {
             for (const field of filteredFields) {
                 sqlLines.push(`  "${field}" TEXT,`);
             }
-            sqlLines.push('  "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),');
-            sqlLines.push('  "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()');
+            sqlLines.push('  "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT NOW(),');
+            sqlLines.push('  "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT NOW()');
             sqlLines.push(');');
             sqlLines.push('');
         }

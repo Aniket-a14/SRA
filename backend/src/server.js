@@ -45,9 +45,17 @@ if (SERVICE_ROLE !== 'api') {
                 const ownerToken = claimToken || job.lockedBy || workerId;
                 if (!analysisId || !userId) return;
 
+                const leaseAbort = new AbortController();
                 const leaseTimer = ownerToken
-                    ? setInterval(() => {
-                        extendPostgresWorkerJobLease({ jobId: job.id, claimToken: ownerToken }).catch(() => {});
+                    ? setInterval(async () => {
+                        try {
+                            const leaseRes = await extendPostgresWorkerJobLease({ jobId: job.id, claimToken: ownerToken });
+                            if (!leaseRes?.count) {
+                                leaseAbort.abort(new Error('Worker lease ownership lost'));
+                            }
+                        } catch {
+                            // Transient heartbeat query error will retry before TTL expires
+                        }
                     }, 30000)
                     : null;
                 leaseTimer?.unref?.();
@@ -119,7 +127,7 @@ if (SERVICE_ROLE !== 'api') {
                         data: {
                             status: 'IN_PROGRESS',
                             ...(hasStateVersion && { stateVersion: { increment: 1 } }),
-                            metadata: { ...metadata, workerDispatchClaimed: true }
+                            metadata: { ...metadata, workerDispatchClaimed: true, workerExecutionToken: ownerToken }
                         }
                     });
                     if (!claim?.count) {
@@ -133,7 +141,8 @@ if (SERVICE_ROLE !== 'api') {
                         row.parentId,
                         row.rootId,
                         metadata.promptSettings || {},
-                        analysisId
+                        analysisId,
+                        { executionToken: ownerToken, signal: leaseAbort.signal }
                     );
                 } finally {
                     if (leaseTimer) clearInterval(leaseTimer);

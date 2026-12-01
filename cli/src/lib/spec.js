@@ -40,18 +40,26 @@ function prefixForSection(sectionId = '', kind = '') {
 }
 
 export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
+    const sanitizeExplicit = (raw) => String(raw || '')
+        .trim()
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 64);
+
     if (item && typeof item === 'object' && item.description) {
-        const explicitOrEmbedded = item.reqId || item.id || extractEmbeddedReqId(String(item.description));
+        const rawId = item.reqId || item.id || extractEmbeddedReqId(String(item.description));
+        const cleanId = rawId ? sanitizeExplicit(rawId) : null;
         return {
             ...item,
-            ...(item.id ? {} : { id: explicitOrEmbedded || deterministicReqId(prefix, item.description, scopeKey) }),
+            id: cleanId || deterministicReqId(prefix, item.description, scopeKey),
             metadata: item.metadata || { verification_status: 'DRAFT_AI' }
         };
     }
     const description = reqToString(item);
     const embeddedId = extractEmbeddedReqId(description);
+    const cleanId = embeddedId ? sanitizeExplicit(embeddedId) : null;
     return {
-        id: embeddedId || deterministicReqId(prefix, description, scopeKey),
+        id: cleanId || deterministicReqId(prefix, description, scopeKey),
         description,
         metadata: { verification_status: 'DRAFT_AI' }
     };
@@ -206,6 +214,31 @@ function extractByShape(srs) {
     return features;
 }
 
+function deduplicateSpecRequirementIds(features) {
+    const used = new Set();
+    const reserve = (candidate) => {
+        if (!used.has(candidate)) {
+            used.add(candidate);
+            return candidate;
+        }
+        let suffix = 2;
+        while (used.has(`${candidate}-${suffix}`)) {
+            suffix += 1;
+        }
+        const unique = `${candidate}-${suffix}`;
+        used.add(unique);
+        return unique;
+    };
+
+    return features.map((feature) => ({
+        ...feature,
+        functionalRequirements: asArray(feature.functionalRequirements).map((req) => {
+            if (!req || typeof req !== 'object' || !req.id) return req;
+            return { ...req, id: reserve(req.id) };
+        })
+    }));
+}
+
 /**
  * Extract verifiable requirement groups from a generated spec.
  *
@@ -220,10 +253,10 @@ export function extractFeatures(srs, formatSpec = null) {
         // A descriptor that yields nothing means the stored document doesn't match the
         // format it claims (hand-edited, or generated before a spec change) — the shape
         // pass still finds the requirements rather than handing back an empty spec.
-        if (byDescriptor.length > 0) return byDescriptor;
+        if (byDescriptor.length > 0) return deduplicateSpecRequirementIds(byDescriptor);
     }
 
-    return extractByShape(srs);
+    return deduplicateSpecRequirementIds(extractByShape(srs));
 }
 
 /**

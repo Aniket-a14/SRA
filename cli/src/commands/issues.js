@@ -17,12 +17,32 @@ function assertValidRepo(repo) {
     return repo;
 }
 
-export function formatGitHubIssuePayload(req, { analysisId, version }) {
+export const SRA_MANAGED_START = '<!-- sra-managed:start -->';
+export const SRA_MANAGED_END = '<!-- sra-managed:end -->';
+
+export function formatGitHubIssuePayload(req, { analysisId, version, existingBody = null } = {}) {
     const scopeId = analysisId || 'local';
     const tag = `[SRA:${req.reqId}]`;
     const syncMarker = `<!-- sra-sync:${scopeId}:${req.reqId} -->`;
     const title = `${tag} ${req.groupName}: ${req.text.slice(0, 72)}`;
-    const body = [
+
+    const checkedCriteria = new Set();
+    let preservedNotes = '';
+    if (typeof existingBody === 'string' && existingBody) {
+        for (const m of existingBody.matchAll(/^- \[[xX]\]\s+(.+)$/gm)) {
+            checkedCriteria.add(m[1].trim());
+        }
+        const startIdx = existingBody.indexOf(SRA_MANAGED_START);
+        const endIdx = existingBody.indexOf(SRA_MANAGED_END);
+        if (startIdx !== -1 && endIdx > startIdx) {
+            const before = existingBody.slice(0, startIdx).trim();
+            const after = existingBody.slice(endIdx + SRA_MANAGED_END.length).trim();
+            preservedNotes = [before, after].filter(Boolean).join('\n\n');
+        }
+    }
+
+    const managedBlock = [
+        SRA_MANAGED_START,
         syncMarker,
         tag,
         '',
@@ -33,12 +53,19 @@ export function formatGitHubIssuePayload(req, { analysisId, version }) {
         '### Specification',
         req.text,
         ...(req.acceptanceCriteria?.length
-            ? ['', '### Acceptance Criteria', ...req.acceptanceCriteria.map((ac) => `- [ ] ${ac}`)]
+            ? [
+                '',
+                '### Acceptance Criteria',
+                ...req.acceptanceCriteria.map((ac) => `- [${checkedCriteria.has(ac.trim()) ? 'x' : ' '}] ${ac}`)
+            ]
             : []),
         '',
         '---',
-        '_Synced automatically via `@sra-srs/sra-cli`._'
+        '_Synced automatically via `@sra-srs/sra-cli`._',
+        SRA_MANAGED_END
     ].join('\n');
+
+    const body = preservedNotes ? `${managedBlock}\n\n${preservedNotes}` : managedBlock;
     return { title, body, labels: ['sra-requirement'] };
 }
 
@@ -179,10 +206,15 @@ export async function issues(action = 'export', options = {}) {
             page += 1;
         }
 
+        const canonicalRepo = repo.toLowerCase();
         const syncedLinks = [];
         for (const req of reqs) {
-            const payload = formatGitHubIssuePayload(req, { analysisId: syncScopeId, version: spec.version });
             const existing = existingByMarker.get(`${syncScopeId}:${req.reqId}`) || existingByProvenance.get(req.reqId);
+            const payload = formatGitHubIssuePayload(req, {
+                analysisId: syncScopeId,
+                version: spec.version,
+                existingBody: existing?.body || null
+            });
             let issueRes;
             if (existing) {
                 const { data } = await gh.patch(`/repos/${repo}/issues/${existing.number}`, {
@@ -197,7 +229,7 @@ export async function issues(action = 'export', options = {}) {
             syncedLinks.push({
                 reqId: req.reqId,
                 provider: 'GITHUB',
-                externalId: `${repo}#${issueRes.number}`,
+                externalId: `${canonicalRepo}#${issueRes.number}`,
                 externalUrl: issueRes.html_url,
                 state: String(issueRes.state || 'open').toUpperCase()
             });

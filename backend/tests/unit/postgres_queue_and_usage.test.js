@@ -165,4 +165,24 @@ describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () =>
         const failed = await failPostgresWorkerJob('job-1', 'boom', { claimToken: 'w-owner', client: fencedClient });
         expect(failed.status).toBe('FAILED');
     });
+
+    test('estimateCallCostUsd prices normalized Claude input + cacheWrite + cacheRead tokens without undercounting uncached input', () => {
+        // 100k uncached + 100k cacheRead + 100k cacheWrite -> normalized inputTokens=300k
+        const claudeCost = estimateCallCostUsd({
+            provider: 'CLAUDE',
+            modelName: 'claude-sonnet-4-6',
+            inputTokens: 300000,
+            cacheWriteTokens: 100000,
+            cachedTokens: 100000,
+            outputTokens: 0
+        });
+        expect(claudeCost).toBeGreaterThan(0);
+        const uncachedOnly = estimateCallCostUsd({
+            provider: 'CLAUDE',
+            modelName: 'claude-sonnet-4-6',
+            inputTokens: 100000,
+            outputTokens: 0
+        });
+        expect(claudeCost).toBeGreaterThan(uncachedOnly);
+    });
 });

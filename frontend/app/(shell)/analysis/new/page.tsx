@@ -170,19 +170,23 @@ function NewAnalysisContent() {
             if (artifact.warnings?.length) {
                 toast.warning(artifact.warnings[0])
             }
-            if (artifact.artifactId) {
-                setAttachedArtifactIds((prev) => [...new Set([...prev, artifact.artifactId!])])
-            }
             if (artifact.promptReadyText) {
-                setDescription(prev => {
-                    const base = prev.trim()
-                    const combined = base ? `${base}\n\n${artifact.promptReadyText}` : artifact.promptReadyText
-                    return combined.slice(0, 50000)
-                })
+                const currentBase = description.trim()
+                const nextCombined = currentBase ? `${currentBase}\n\n${artifact.promptReadyText}` : artifact.promptReadyText
+                if (nextCombined.length > 50000) {
+                    toast.error(`Attaching ${file.name} would exceed the 50,000-character limit (${nextCombined.length.toLocaleString()} chars). Trim existing text or upload a smaller brief.`)
+                    return
+                }
+                if (artifact.artifactId) {
+                    setAttachedArtifactIds((prev) => [...new Set([...prev, artifact.artifactId!])])
+                }
+                setDescription(nextCombined)
                 if (!projectName.trim()) {
                     setProjectName(file.name.replace(/\.[^.]+$/, ""))
                 }
                 toast.success(`Ingested ${file.name}`)
+            } else if (artifact.artifactId) {
+                setAttachedArtifactIds((prev) => [...new Set([...prev, artifact.artifactId!])])
             }
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to ingest brief file")

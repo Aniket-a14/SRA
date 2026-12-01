@@ -29,45 +29,61 @@ export async function processGitHubWebhookEvent({ eventName, deliveryId, payload
     const action = String(payload?.action || '').toLowerCase();
 
     if (eventName === 'issues' && payload?.issue?.number) {
-        const externalId = `${repoFullName}#${payload.issue.number}`;
+        const rawExternalId = `${repoFullName}#${payload.issue.number}`;
+        const externalId = `${String(repoFullName || '').trim().toLowerCase()}#${payload.issue.number}`;
         const links = typeof client?.externalWorkItemLink?.findMany === 'function'
-            ? await client.externalWorkItemLink.findMany({ where: { provider: 'GITHUB', externalId } })
+            ? await client.externalWorkItemLink.findMany({
+                where: {
+                    provider: 'GITHUB',
+                    ...(externalId !== rawExternalId ? { externalId: { in: [externalId, rawExternalId] } } : { externalId })
+                }
+            })
             : [];
 
         const incomingUpdatedAtRaw = payload.issue.updated_at ? new Date(payload.issue.updated_at) : null;
         const incomingUpdatedMs = incomingUpdatedAtRaw && !Number.isNaN(incomingUpdatedAtRaw.getTime())
             ? incomingUpdatedAtRaw.getTime()
             : null;
+        const nextState = payload.issue.state === 'closed' ? 'CLOSED' : 'OPEN';
 
         let updated = 0;
-        for (const link of links) {
-            if (deliveryId && link.lastWebhookDeliveryId === deliveryId) continue;
-            const prevUpdatedMs = link.metadata?.lastExternalUpdatedAt
-                ? new Date(link.metadata.lastExternalUpdatedAt).getTime()
-                : null;
-            if (incomingUpdatedMs !== null && prevUpdatedMs !== null && !Number.isNaN(prevUpdatedMs) && incomingUpdatedMs < prevUpdatedMs) {
-                continue;
-            }
-            const nextState = payload.issue.state === 'closed' ? 'CLOSED' : 'OPEN';
-            const nextMeta = {
-                ...(link.metadata || {}),
-                lastAction: action,
-                ...(incomingUpdatedMs !== null ? { lastExternalUpdatedAt: new Date(incomingUpdatedMs).toISOString() } : {})
-            };
-            if (typeof client.externalWorkItemLink?.updateMany === 'function') {
-                const res = await client.externalWorkItemLink.updateMany({
-                    where: {
-                        id: link.id,
-                        lastWebhookDeliveryId: link.lastWebhookDeliveryId ?? null
-                    },
-                    data: {
-                        state: nextState,
-                        lastWebhookDeliveryId: deliveryId || link.lastWebhookDeliveryId,
-                        metadata: nextMeta
+        for (const initialLink of links) {
+            let link = initialLink;
+            for (let attempt = 0; attempt < 2 && link; attempt += 1) {
+                if (deliveryId && link.lastWebhookDeliveryId === deliveryId) break;
+                const prevUpdatedMs = link.metadata?.lastExternalUpdatedAt
+                    ? new Date(link.metadata.lastExternalUpdatedAt).getTime()
+                    : null;
+                if (incomingUpdatedMs !== null && prevUpdatedMs !== null && !Number.isNaN(prevUpdatedMs) && incomingUpdatedMs < prevUpdatedMs) {
+                    break;
+                }
+                const nextMeta = {
+                    ...(link.metadata || {}),
+                    lastAction: action,
+                    ...(incomingUpdatedMs !== null ? { lastExternalUpdatedAt: new Date(incomingUpdatedMs).toISOString() } : {})
+                };
+                if (typeof client.externalWorkItemLink?.updateMany === 'function') {
+                    const res = await client.externalWorkItemLink.updateMany({
+                        where: {
+                            id: link.id,
+                            lastWebhookDeliveryId: link.lastWebhookDeliveryId ?? null
+                        },
+                        data: {
+                            state: nextState,
+                            lastWebhookDeliveryId: deliveryId || link.lastWebhookDeliveryId,
+                            metadata: nextMeta
+                        }
+                    });
+                    if (res?.count) {
+                        updated += 1;
+                        break;
                     }
-                });
-                if (res?.count) updated += 1;
-            } else {
+                    if (typeof client.externalWorkItemLink?.findUnique === 'function') {
+                        link = await client.externalWorkItemLink.findUnique({ where: { id: link.id } });
+                        continue;
+                    }
+                    break;
+                }
                 await client.externalWorkItemLink.update({
                     where: { id: link.id },
                     data: {
@@ -77,6 +93,7 @@ export async function processGitHubWebhookEvent({ eventName, deliveryId, payload
                     }
                 });
                 updated += 1;
+                break;
             }
         }
         return { handled: true, eventName, externalId, updated };

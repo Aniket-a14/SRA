@@ -157,6 +157,10 @@ export class BaseAgent {
     }
 
     async callLLM(prompt, temperature = 0.7, jsonMode = true, responseSchema = null, retries = 3, initialDelay = 5000, options = {}) {
+        if (this.providerConfig?.signal?.aborted) {
+            throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
+        }
+
         // Mock check first: reading this.modelName resolves the env-backed default, which
         // mock runs neither have nor need.
         if (process.env.MOCK_AI === 'true') {
@@ -198,6 +202,9 @@ export class BaseAgent {
         const hasDeclaredOutputFormat = /<output_format>/i.test(prompt);
 
         while (true) {
+            if (this.providerConfig?.signal?.aborted) {
+                throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
+            }
             this._syncFromProviderContext();
             // Set when the timeout wins the race below, so an abandoned stream stops consuming.
             let streamAbandoned = false;
@@ -259,7 +266,9 @@ export class BaseAgent {
                 };
 
                 const text = await withProviderDeadline(signal => {
-                    request.signal = signal;
+                    request.signal = this.providerConfig?.signal && typeof AbortSignal?.any === 'function'
+                        ? AbortSignal.any([signal, this.providerConfig.signal])
+                        : (this.providerConfig?.signal || signal);
                     return options.onStream ? consumeStream() : adapter.generateContent(request);
                 });
 

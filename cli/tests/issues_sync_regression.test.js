@@ -98,7 +98,8 @@ describe('Phase 6 CLI regression: GitHub issues sync pagination, PR exclusion, a
             expect(mockGhPost).toHaveBeenCalledWith('/repos/Aniket-a14/SRA/issues', expect.objectContaining({
                 title: expect.stringContaining('[SRA:FR-2]')
             }));
-            // Backend work-item link callback uses config.token cleanly
+            // Backend work-item link callback uses config.token and normalized lowercase externalId cleanly
+            expect(res.links[0].externalId).toBe('aniket-a14/sra#205');
             expect(mockApiPost).toHaveBeenCalledWith('/api/integrations/analyses/spec-B/work-items/links', {
                 links: res.links
             });

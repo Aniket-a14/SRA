@@ -216,12 +216,17 @@ export async function reviewBaselineDecision(
     token: string,
     decision: "APPROVE" | "REQUEST_CHANGES" | "REOPEN",
     notes?: string,
-    authFetch: AuthFetch = fetch
+    authFetch: AuthFetch = fetch,
+    expectedContentHash?: string
 ) {
     const res = await authFetch(`${BACKEND_URL}/analyze/${id}/baseline/review`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ decision, notes: notes || undefined })
+        body: JSON.stringify({
+            decision,
+            notes: notes || undefined,
+            ...(expectedContentHash ? { expectedContentHash } : {})
+        })
     });
     await handleResponse(res);
     return await res.json();

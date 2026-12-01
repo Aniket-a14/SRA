@@ -593,7 +593,8 @@ export const baselineReviewSchema = z.object({
     params: z.object({ id: z.guid("Invalid analysis ID") }),
     body: z.object({
         decision: z.enum(['APPROVE', 'REQUEST_CHANGES', 'REOPEN']),
-        notes: z.string().trim().max(1000).nullable().optional()
+        notes: z.string().trim().max(1000).nullable().optional(),
+        expectedContentHash: z.string().trim().min(16).max(128).nullable().optional()
     })
 });
 
