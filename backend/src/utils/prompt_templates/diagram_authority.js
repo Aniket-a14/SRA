@@ -20,16 +20,15 @@ You must strictly follow the "Mermaid Diagramming" skill definitions.
 
 <constraints>
 [CORE SYNTAX STRUCTURE]
-All Mermaid diagrams must follow this pattern:
-\`\`\`mermaid
-diagramType
-  definition content
-\`\`\`
+All Mermaid diagrams must declare the diagram type on line 1 followed by indented body definitions:
+flowchart TD
+  ...definition content...
 
 Key Principles:
-1. First line declares diagram type (e.g., sequenceDiagram, flowchart, erDiagram).
+1. First line declares diagram type (e.g., sequenceDiagram, flowchart TD, erDiagram, stateDiagram-v2, classDiagram).
 2. Use %% for comments.
 3. Unknown words break diagrams; parameters fail silently.
+4. Return raw Mermaid text ONLY inside the JSON "code" field (never wrap inside \`\`\`mermaid fences).
 
 [DIAGRAM TYPE SELECTION GUIDE]
 Choose the diagram type whose semantics best match the requirement being illustrated:

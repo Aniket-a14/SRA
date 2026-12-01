@@ -5,6 +5,7 @@ import { OUTPUT_TOKEN_LIMITS, TEMPERATURES } from '../utils/llmGenerationConfig.
 import { stringifyForPrompt } from '../utils/promptCompaction.js';
 import { sanitizePromptLabel, fillTemplate } from '../utils/promptSanitizer.js';
 import { ALIGNMENT_CHECK_FAILED } from '../utils/layer3Status.js';
+import { extractAnalysisModels, inspectDiagramSyntax } from '../utils/mermaidUtils.js';
 
 import { VERIFICATION_METHODS } from '../formats/schemaBuilder.js';
 
@@ -12,25 +13,6 @@ const AMBIGUOUS_WORDS = ['fast', 'easy', 'user-friendly', 'robust', 'scalable', 
 const AMBIGUITY_REGEX = new RegExp(`\\b(${AMBIGUOUS_WORDS.join('|')})\\b`, 'gi');
 const MEASURE_REGEX = /\d+|%|ms|seconds?|minutes?|hours?|concurrent|uptime|response time|requests?\/s|tps|sla/i;
 const VALID_VERIFICATION_SET = new Set(VERIFICATION_METHODS.map(m => m.toLowerCase()));
-
-const inspectDiagramSyntax = (code, key) => {
-    const trimmed = String(code || '').trim();
-    if (!trimmed) return ['Diagram code is empty.'];
-    const issues = [];
-    if (trimmed.startsWith('graph')) {
-        issues.push(`Legacy "graph" prefix in ${key}; use "flowchart" instead.`);
-    }
-    if (key === 'sequenceDiagram' && (/\b(?:activate|deactivate)\b/i.test(trimmed) || /->>[+-]|-->>[+-]/.test(trimmed))) {
-        issues.push('Sequence diagram contains forbidden activation markers (+/-/activate/deactivate).');
-    }
-    if (key === 'entityRelationshipDiagram') {
-        if (/\bNN\b/.test(trimmed)) issues.push('ERD contains invalid "NN" constraint (only PK, FK, UK are valid).');
-        if (trimmed.includes(' : ') && trimmed.indexOf(' : ') < trimmed.indexOf('--')) {
-            issues.push('ERD contains invalid colon placement inside relationship/attribute declaration.');
-        }
-    }
-    return issues;
-};
 
 const runDeterministicChecks = (analysis = {}, spec = null) => {
     let score = 100;
@@ -205,19 +187,21 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
     }
 
     // Universal diagram validation across fixed and dynamic diagrams
-    const models = analysis?.appendices?.analysisModels;
-    const diagramSectionId = spec && !spec.legacyPipeline ? 'appendices' : 'Appendices';
+    const models = extractAnalysisModels(analysis);
+    const diagSection = spec?.sections?.find((s) => s.kind === 'diagrams');
+    const diagramSectionId = spec && !spec.legacyPipeline ? (diagSection?.id || 'appendices') : 'Appendices';
     if (models && typeof models === 'object') {
         for (const key of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
-            if (models[key]?.code) {
-                for (const diagIssue of inspectDiagramSyntax(models[key].code, key)) {
+            const code = typeof models[key] === 'string' ? models[key] : models[key]?.code;
+            if (code) {
+                for (const diagIssue of inspectDiagramSyntax(code, key)) {
                     addFinding(diagramSectionId, 'MAJOR', 'DIAGRAM_SYNTAX', diagIssue, 5);
                 }
             }
         }
         if (Array.isArray(models.additionalDiagrams)) {
             models.additionalDiagrams.forEach((diag, idx) => {
-                if (diag?.code) {
+                if (typeof diag?.code === 'string') {
                     for (const diagIssue of inspectDiagramSyntax(diag.code, diag.type || `additional[${idx}]`)) {
                         addFinding(diagramSectionId, 'MINOR', 'DIAGRAM_SYNTAX', diagIssue, 3);
                     }

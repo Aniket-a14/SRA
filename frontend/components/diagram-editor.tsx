@@ -24,11 +24,12 @@ interface DiagramEditorProps {
     title: string
     initialCode: string
     syntaxExplanation?: string
+    canEdit?: boolean
     onSave: (newCode: string, options?: { inPlace?: boolean }) => Promise<void>
     onOpenChange?: (isOpen: boolean) => void
 }
 
-export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, onOpenChange }: DiagramEditorProps) {
+export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit = true, onSave, onOpenChange }: DiagramEditorProps) {
     const [open, setOpen] = useState(false)
     const [code, setCode] = useState(initialCode)
     const [isSaving, setIsSaving] = useState(false)
@@ -148,20 +149,18 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
         })
     }, [initialCode])
 
-    // Optimized Automatic Repair: Attempt to fix errors up to 3 times
+    // Automatic Repair: only attempt auto-heal when user has edit access so read-only viewers never trigger LLM/PUT mutations
     useEffect(() => {
-        if (lastError && !isRepairing && !failedCodes.has(code) && repairAttempts < 3) {
+        if (canEdit && lastError && !isRepairing && !failedCodes.has(code) && repairAttempts < 3) {
             console.log(`Auto-repairing diagram error (Attempt ${repairAttempts + 1}/3)...`)
-            // Defer to next tick to avoid cascading render warning
             Promise.resolve().then(() => {
                 setRepairAttempts(prev => prev + 1)
                 repairWithAI()
             })
         } else if (lastError && failedCodes.has(code)) {
-            // Standard loop prevention logging
             console.warn("Skipping repair for failed code.")
         }
-    }, [lastError, code, isRepairing, failedCodes, repairWithAI, repairAttempts])
+    }, [canEdit, lastError, code, isRepairing, failedCodes, repairWithAI, repairAttempts])
 
     return (
         <div className="space-y-4 h-full flex flex-col">
@@ -173,6 +172,7 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
                             <ExternalLink className="mr-2 h-4 w-4" />
                             Mermaid Live
                         </Button>
+                        {canEdit && (
                         <Sheet open={open} onOpenChange={handleOpenChange}>
                             <SheetTrigger asChild>
                                 <Button size="sm">
@@ -267,6 +267,7 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
                                 </div>
                             </SheetContent>
                         </Sheet>
+                        )}
                     </div>
                 </div>
             </div>
@@ -274,7 +275,7 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, onSave, o
             {/* Read-only view in the main flow */}
             <div className="flex-1 min-h-[300px] overflow-auto relative">
                 <MermaidRenderer
-                    key={initialCode.length}
+                    key={initialCode}
                     chart={initialCode}
                     title={title}
                     onError={(err) => setLastError(err)}

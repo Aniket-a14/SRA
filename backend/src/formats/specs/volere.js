@@ -18,7 +18,9 @@ export const volere = {
         ],
         [
             "nonFunctionalRequirements",
-            "projectIssues",
+            "projectIssues"
+        ],
+        [
             "appendices"
         ]
     ],

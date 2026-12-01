@@ -51,13 +51,13 @@ Modern enterprise software projects frequently fail or experience massive scope 
 The **SRA (Smart Requirements Analyzer)** platform re-engineers requirements engineering into a multi-layered manufacturing pipeline. Raw stakeholder intent is systematically ingested, validated across multi-agent systems, benchmarked against rigorous quality standards, refined through interactive human-in-the-loop loops, and indexed into a vector knowledge base for enterprise-wide reuse.
 
 \`\`\`mermaid
-graph LR
-    Intent[Raw Stakeholder Intent] --> L1[L1: Intake Mapping]
-    L1 --> L2[L2: Multi-Agent MAS]
-    L2 --> L3[L3: 6Cs & RAG Audit]
-    L3 --> L4[L4: Refinement Hub]
-    L4 --> L5[L5: Knowledge Index]
-    L5 --> Code[Traceable Production Code]
+flowchart LR
+    Intent["Raw Stakeholder Intent"] --> L1["L1: Gate & Intake"]
+    L1 --> L2["L2: QStash Multi-Agent DAG"]
+    L2 --> L3["L3: Reflection & CoT Adjudicator"]
+    L3 --> L4["L4: Yjs CRDT & Refinement"]
+    L4 --> L5["L5: Hybrid pgvector & Graph Index"]
+    L5 --> Code["Traceable Exports & CLI Sync"]
 \`\`\`
 
 #### Key Enterprise Capabilities:
@@ -197,15 +197,15 @@ sequenceDiagram
     participant PO as Product Owner Agent
     participant Arch as Systems Architect Agent
     participant Dev as Developer Agent
-    participant DB as Knowledge Base (RAG)
+    participant DB as Hybrid RAG (pgvector and Graph)
 
-    PO->>PO: Decompose Scope & User Classes
-    PO->>DB: Query Relevant Historical Chunks
-    DB-->>Arch: Vector Context (Interfaces & Schemas)
-    Arch->>Arch: Synthesize System Architecture & Entity Models
+    PO->>PO: Decompose Scope & Feature Candidates
+    PO->>DB: Dense + FTS + Trigram Hybrid Retrieval
+    DB-->>Arch: Ranked Context & Graph Relationships
+    Arch->>Arch: Synthesize Components, Data Model & Principles
     PO->>Dev: Functional Requirements Intent
     Arch->>Dev: Architectural Constraints & Schemas
-    Dev->>Dev: Sectional Document Synthesis (IEEE / ISO / Volere / PRD)
+    Dev->>Dev: Format Synthesis & Mermaid 12.4 Diagrams
 \`\`\`
 
 #### 1. Product Owner Agent

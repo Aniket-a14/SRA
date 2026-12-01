@@ -27,10 +27,11 @@ interface DFDDiagramSectionProps {
     description: string
     srsContent?: string
     settings?: ProviderModelSettings
+    canEdit?: boolean
     onUpdate?: (newData: DFDInput) => void
 }
 
-export function DFDDiagramSection({ data, projectTitle, description, srsContent, settings, onUpdate }: DFDDiagramSectionProps) {
+export function DFDDiagramSection({ data, projectTitle, description, srsContent, settings, canEdit = true, onUpdate }: DFDDiagramSectionProps) {
     const { token } = useAuth()
     const authFetch = useAuthFetch()
     const [isLoading, setIsLoading] = useState(false)
@@ -158,10 +159,12 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
                 </CardHeader>
                 <CardContent className="h-[200px] flex flex-col items-center justify-center gap-4">
                     <p className="text-sm text-muted-foreground">No DFD generated yet.</p>
-                    <Button onClick={handleGenerate} variant="outline" className="gap-2">
-                        <Network className="h-4 w-4" />
-                        Generate DFD
-                    </Button>
+                    {canEdit && (
+                        <Button onClick={handleGenerate} variant="outline" className="gap-2">
+                            <Network className="h-4 w-4" />
+                            Generate DFD
+                        </Button>
+                    )}
                 </CardContent>
             </Card>
         )
@@ -174,9 +177,11 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
                     <Network className="h-5 w-5 text-primary" />
                     Data Flow Diagram
                 </CardTitle>
-                <Button size="sm" variant="ghost" onClick={handleGenerate} title="Regenerate">
-                    <RefreshCw className="h-4 w-4 text-muted-foreground hover:text-primary" />
-                </Button>
+                {canEdit && (
+                    <Button size="sm" variant="ghost" onClick={handleGenerate} title="Regenerate">
+                        <RefreshCw className="h-4 w-4 text-muted-foreground hover:text-primary" />
+                    </Button>
+                )}
             </CardHeader>
             <CardContent className="p-0 sm:p-6 bg-muted/5 min-h-[400px]">
                 {structuredData ? (

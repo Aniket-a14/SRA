@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { describe, it, expect } from "vitest"
-import { MERMAID_BASE_CONFIG } from "./mermaid-config"
+import { MERMAID_BASE_CONFIG, sanitizeMermaidCode, resolveAnalysisModels } from "./mermaid-config"
 
 /**
  * The two export paths initialised mermaid with `securityLevel: "loose"`, and because
@@ -54,5 +54,25 @@ describe("mermaid configuration", () => {
     it("never sets securityLevel to anything but strict", () => {
         const loose = sources.filter((s) => /securityLevel\s*:\s*['"](?!strict)/.test(s.text)).map((s) => s.file)
         expect(loose).toEqual([])
+    })
+
+    it("sanitizes fences, legacy headers, and unsafe control bytes while preserving UTF-8 labels", () => {
+        const cleaned = sanitizeMermaidCode('```mermaid\ngraph TD\n  A["Latency ≤ 50ms — Check\x07"] --> B["Done"]\n```')
+        expect(cleaned).toBe('flowchart TD\n  A["Latency ≤ 50ms — Check"] --> B["Done"]')
+
+        const seq = sanitizeMermaidCode('sequenceDiagram\n  participant C as "Client"\n  activate C\n  C->>+S: Req\n  deactivate C')
+        expect(seq).toContain('participant C as Client')
+        expect(seq).toContain('C->>S: Req')
+        expect(seq).not.toMatch(/\bactivate\b|\bdeactivate\b/)
+    })
+
+    it("resolves analysisModels across appendices and top-level diagrams containers", () => {
+        expect(resolveAnalysisModels({ appendices: { analysisModels: { flowchartDiagram: "flowchart TD\nA-->B" } } })).toEqual({
+            flowchartDiagram: "flowchart TD\nA-->B",
+        })
+        expect(resolveAnalysisModels({ diagrams: { analysisModels: { sequenceDiagram: "sequenceDiagram\nA->>B: hi" } } })).toEqual({
+            sequenceDiagram: "sequenceDiagram\nA->>B: hi",
+        })
+        expect(resolveAnalysisModels({})).toBeUndefined()
     })
 })

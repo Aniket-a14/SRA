@@ -1,4 +1,5 @@
 import { Paragraph, TextRun } from "docx";
+import type { AnalysisResult } from "@/types/analysis";
 import type { BuildContext, DocBlock } from "./types";
 import {
     heading,
@@ -11,6 +12,7 @@ import {
     diagramCaption,
     getAdditionalDiagrams,
 } from "./blocks";
+import { resolveAnalysisModels } from "../mermaid-config";
 
 /**
  * System Features (IEEE §4-style). Each feature becomes a numbered subsection with
@@ -69,7 +71,7 @@ export function systemFeaturesSection(ctx: BuildContext, chapterNum: string): Do
  */
 export function analysisModelsSection(ctx: BuildContext, subLabel: string): DocBlock[] {
     const { data, images } = ctx;
-    const models = data.appendices?.analysisModels;
+    const models = resolveAnalysisModels(data) as NonNullable<AnalysisResult["appendices"]>["analysisModels"] | undefined;
     const blocks: DocBlock[] = [];
     if (!models) {
         blocks.push(...prose(""));

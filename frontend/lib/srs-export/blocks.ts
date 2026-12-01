@@ -13,6 +13,7 @@ import {
 import type { AnalysisResult, Requirement, GlossaryItem, RevisionHistoryItem, UserCharacteristic } from "@/types/analysis";
 import type { DocBlock, RequirementCounter } from "./types";
 import { toStr } from "./section-walker";
+import { resolveAnalysisModels } from "../mermaid-config";
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -363,7 +364,7 @@ export interface DynamicDiagram {
 }
 
 export const getAdditionalDiagrams = (data: AnalysisResult): DynamicDiagram[] => {
-    const models = data.appendices?.analysisModels as { additionalDiagrams?: DynamicDiagram[] } | undefined;
+    const models = resolveAnalysisModels(data) as { additionalDiagrams?: DynamicDiagram[] } | undefined;
     const list = models?.additionalDiagrams;
     if (!Array.isArray(list)) return [];
     return list.filter((d) => d && typeof d.code === "string" && d.code.trim().length > 0);

@@ -1,5 +1,6 @@
 import type { FormatSection, FormatField } from "@/lib/formats/types";
 import type { RequirementShell } from "@/lib/formats/types";
+import { resolveAnalysisModels } from "../mermaid-config";
 
 export type AnyData = Record<string, unknown>;
 
@@ -235,7 +236,7 @@ export function walkSection(section: FormatSection, data: AnyData, r: SectionRen
             break;
 
         case "diagrams": {
-            const models = ((data.appendices as AnyData)?.analysisModels || value) as AnyData | undefined;
+            const models = (resolveAnalysisModels(data) || value) as AnyData | undefined;
             lines.push(...r.diagramsBlock(models));
             break;
         }

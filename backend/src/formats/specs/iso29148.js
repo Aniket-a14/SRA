@@ -18,7 +18,9 @@ export const iso29148 = {
         [
             "systemAttributes",
             "verification",
-            "glossary",
+            "glossary"
+        ],
+        [
             "appendices"
         ]
     ],

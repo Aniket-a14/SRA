@@ -27,30 +27,40 @@ export function layoutDFDLevel(dfdLevel, direction = 'LR') {
     const nodeWidth = 240;
     const nodeHeight = 160;
 
+    const validNodeIds = new Set(dfdLevel.nodes.map((node) => node?.id).filter(Boolean));
     dfdLevel.nodes.forEach((node) => {
-        g.setNode(node.id, { width: nodeWidth, height: nodeHeight });
+        if (node?.id) g.setNode(node.id, { width: nodeWidth, height: nodeHeight });
     });
 
     dfdLevel.flows.forEach((flow) => {
-        g.setEdge(flow.from, flow.to);
+        if (flow?.from && flow?.to && validNodeIds.has(flow.from) && validNodeIds.has(flow.to)) {
+            g.setEdge(flow.from, flow.to);
+        }
     });
 
     dagre.layout(g);
 
-    const layoutedNodes = dfdLevel.nodes.map((node) => {
-        const pos = g.node(node.id);
+    const layoutedNodes = dfdLevel.nodes.map((node, index) => {
+        const pos = node?.id ? g.node(node.id) : null;
         return {
             ...node,
-            position: {
-                x: pos.x - nodeWidth / 2, // Convert center to top-left
-                y: pos.y - nodeHeight / 2,
-            },
+            position: pos
+                ? {
+                    x: pos.x - nodeWidth / 2, // Convert center to top-left
+                    y: pos.y - nodeHeight / 2,
+                }
+                : (node.position || { x: index * 280, y: 0 }),
         };
     });
+
+    const sanitizedFlows = dfdLevel.flows.filter(
+        (flow) => flow?.from && flow?.to && validNodeIds.has(flow.from) && validNodeIds.has(flow.to)
+    );
 
     return {
         ...dfdLevel,
         nodes: layoutedNodes,
+        flows: sanitizedFlows,
     };
 }
 

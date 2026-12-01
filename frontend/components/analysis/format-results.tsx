@@ -17,8 +17,14 @@ import {
 } from "@/lib/contracts/collab"
 import type { FormatSpec, FormatSection } from "@/lib/formats"
 import type { RequirementShell } from "@/lib/formats/types"
+import type { DFDInput } from "@/components/DFDViewer"
 
 const MermaidRenderer = dynamic(() => import("@/components/mermaid-renderer").then(m => m.MermaidRenderer), {
+    loading: () => <div className="h-[300px] w-full bg-muted/20 animate-pulse rounded-lg" />,
+    ssr: false,
+})
+
+const DFDViewer = dynamic(() => import("@/components/DFDViewer"), {
     loading: () => <div className="h-[300px] w-full bg-muted/20 animate-pulse rounded-lg" />,
     ssr: false,
 })
@@ -757,7 +763,7 @@ function LiveDiagramsEditor({
                             doc,
                             additionalMap,
                             "additionalDiagrams",
-                            { type: "flowchart", title: "New Model", code: "graph TD;\n  Start --> End;" },
+                            { type: "flowchart", title: "New Model", code: "flowchart TD\n  Start([Start]) --> End([Finish])" },
                             COLLAB_LOCAL_ORIGIN,
                         )
                     }
@@ -1074,6 +1080,11 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                             </ErrorBoundary>
                         )
                     })}
+                    {Boolean(models.dataFlowDiagram && typeof models.dataFlowDiagram === "object") && (
+                        <ErrorBoundary name="Data Flow Diagram">
+                            <DFDViewer data={models.dataFlowDiagram as DFDInput} />
+                        </ErrorBoundary>
+                    )}
                     {additional.map((d, i) => {
                         const code = diagramCode(d)
                         if (!code) return null

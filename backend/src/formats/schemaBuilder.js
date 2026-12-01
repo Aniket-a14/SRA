@@ -191,6 +191,9 @@ export const buildFormatSchema = (spec, sectionIds = null) => {
 
     for (const section of sections) {
         properties[section.id] = sectionSchema(section, spec);
+        if (section.kind === 'diagrams' && sectionIds?.includes(section.id)) {
+            required.push(section.id);
+        }
     }
 
     return {

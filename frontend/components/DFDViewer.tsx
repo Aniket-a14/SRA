@@ -170,6 +170,7 @@ const DiagramCanvas = ({ title, data, isExport = false }: DiagramCanvasProps) =>
     React.useEffect(() => {
         if (!data) return;
 
+        const validIds = new Set(data.nodes.map((node) => node.id).filter(Boolean));
         const initialNodes = data.nodes.map((node: DFDNode) => ({
             id: node.id,
             type: node.type,
@@ -179,7 +180,9 @@ const DiagramCanvas = ({ title, data, isExport = false }: DiagramCanvasProps) =>
             sourcePosition: Position.Right,
         }));
 
-        const initialEdges = data.flows.map((flow, i) => ({
+        const initialEdges = (data.flows || [])
+            .filter((flow) => validIds.has(flow.from) && validIds.has(flow.to))
+            .map((flow, i) => ({
             id: `e-${i}-${flow.from}-${flow.to}`,
             source: flow.from,
             target: flow.to,

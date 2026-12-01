@@ -1,6 +1,6 @@
 import type { AnalysisResult, Diagram } from '@/types/analysis';
 import type { DFDInput } from '@/components/DFDViewer';
-import { MERMAID_BASE_CONFIG } from './mermaid-config';
+import { MERMAID_BASE_CONFIG, sanitizeMermaidCode, enqueueMermaidRender, resolveAnalysisModels } from './mermaid-config';
 
 // Helper: Convert SVG string to PNG Blob (used by the bundle exporter)
 const svgToPng = (svgStr: string): Promise<Blob | null> => {
@@ -76,8 +76,10 @@ const getDiagramCode = (diagram: Diagram | string | null | undefined): string =>
 // -----------------------------------------------------------------------------
 export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Record<string, string>> => {
     const images: Record<string, string> = {};
-    if (!data.appendices?.analysisModels) return images;
+    const resolvedModels = resolveAnalysisModels(data) as NonNullable<AnalysisResult['appendices']>['analysisModels'] | undefined;
+    if (!resolvedModels) return images;
 
+    let container: HTMLDivElement | null = null;
     try {
         const { createRoot } = await import('react-dom/client');
         const { toPng } = await import('html-to-image');
@@ -86,19 +88,20 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
         const React = await import('react');
 
         // 1. Create Off-Screen Container (HIDDEN but in viewport)
-        const container = document.createElement('div');
-        container.style.position = 'fixed';
-        container.style.left = '0';
-        container.style.top = '0';
-        container.style.zIndex = '-9999'; // Behind everything
+        const host = document.createElement('div');
+        container = host;
+        host.style.position = 'fixed';
+        host.style.left = '0';
+        host.style.top = '0';
+        host.style.zIndex = '-9999'; // Behind everything
         // CRITICAL: Massive container to simply never clip content even if it's huge
-        container.style.width = '10000px';
-        container.style.height = '10000px';
-        container.style.backgroundColor = 'white';
+        host.style.width = '10000px';
+        host.style.height = '10000px';
+        host.style.backgroundColor = 'white';
         // CRITICAL: Opacity 1 ensures browser renders it cheaply but fully.
-        container.style.opacity = '1';
-        container.style.pointerEvents = 'none';
-        document.body.appendChild(container);
+        host.style.opacity = '1';
+        host.style.pointerEvents = 'none';
+        document.body.appendChild(host);
 
         // Helper: Capture any component
         const captureComponent = async (element: React.ReactElement, key: string, width = 1200, height = 800, isFlexible = false) => {
@@ -124,7 +127,7 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             wrapper.style.backgroundColor = 'white';
             wrapper.className = "export-wrapper relative";
 
-            container.appendChild(wrapper);
+            host.appendChild(wrapper);
             const root = createRoot(wrapper);
 
             root.render(element);
@@ -230,11 +233,11 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             }
 
             root.unmount();
-            container.removeChild(wrapper);
+            if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
             await new Promise(r => setTimeout(r, 100));
         };
 
-        const models = data.appendices.analysisModels;
+        const models = resolvedModels;
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const getCode = (d: any) => typeof d === 'string' ? d : d?.code;
@@ -302,10 +305,12 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             }
         }
 
-        document.body.removeChild(container);
-
     } catch (e) {
         console.error("Unified Image Export Failed", e);
+    } finally {
+        if (container && container.parentNode) {
+            container.parentNode.removeChild(container);
+        }
     }
 
     return images;
@@ -378,56 +383,68 @@ export const downloadBundle = async (
         const mermaidModule = await import('mermaid');
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         mermaid = (mermaidModule as any).default;
-        mermaid.initialize({ ...MERMAID_BASE_CONFIG, theme: 'base' });
     } catch (e) {
         console.warn("Mermaid failed to load", e);
     }
 
     const renderDiagram = async (code: string, id: string) => {
-        try {
-            if (!code || !mermaid) return null;
-            const uniqueId = `${id}-${Math.random().toString(36).substr(2, 9)}`;
+        const cleanCode = sanitizeMermaidCode(code);
+        if (!cleanCode || !mermaid) return null;
+        return enqueueMermaidRender(async () => {
+            mermaid.initialize({ ...MERMAID_BASE_CONFIG, theme: 'base' });
             const element = document.createElement('div');
             document.body.appendChild(element);
-            const { svg } = await mermaid.render(uniqueId, code, element);
-            document.body.removeChild(element);
-            return svg;
-        } catch (e) {
-            console.error(`Failed to render diagram ${id}`, e);
-            return null;
+            try {
+                if (typeof mermaid.parse === 'function') {
+                    await mermaid.parse(cleanCode);
+                }
+                const uniqueId = `${id}-${Math.random().toString(36).slice(2, 11)}`;
+                const { svg } = await mermaid.render(uniqueId, cleanCode, element);
+                return svg;
+            } catch (e) {
+                console.error(`Failed to render diagram ${id}`, e);
+                return null;
+            } finally {
+                if (element.parentNode) {
+                    element.parentNode.removeChild(element);
+                }
+            }
+        });
+    };
+
+    const addMermaidBundleEntry = async (folderPath: string, code: string, renderId: string) => {
+        const trimmed = code.trim();
+        if (!trimmed) return;
+        zip.file(`${folderPath}.mmd`, trimmed);
+        const svg = await renderDiagram(trimmed, renderId);
+        if (svg) {
+            zip.file(`${folderPath}.svg`, svg);
+            const png = await svgToPng(svg);
+            if (png) zip.file(`${folderPath}.png`, png);
         }
     };
 
-    const models = data.appendices?.analysisModels;
+    const models = resolveAnalysisModels(data) as NonNullable<AnalysisResult['appendices']>['analysisModels'] | undefined;
     if (models?.flowchartDiagram) {
-        zip.file("diagrams/flowchart.mmd", getDiagramCode(models.flowchartDiagram));
-        const svg = await renderDiagram(getDiagramCode(models.flowchartDiagram), 'flowchart');
-        if (svg) {
-            zip.file("diagrams/flowchart.svg", svg);
-            const png = await svgToPng(svg);
-            if (png) zip.file("diagrams/flowchart.png", png);
-        }
+        await addMermaidBundleEntry("diagrams/flowchart", getDiagramCode(models.flowchartDiagram), 'flowchart');
     }
     if (models?.sequenceDiagram) {
-        zip.file("diagrams/sequence.mmd", getDiagramCode(models.sequenceDiagram));
-        const svg = await renderDiagram(getDiagramCode(models.sequenceDiagram), 'sequence');
-        if (svg) {
-            zip.file("diagrams/sequence.svg", svg);
-            const png = await svgToPng(svg);
-            if (png) zip.file("diagrams/sequence.png", png);
-        }
+        await addMermaidBundleEntry("diagrams/sequence", getDiagramCode(models.sequenceDiagram), 'sequence');
+    }
+    if (models?.entityRelationshipDiagram) {
+        await addMermaidBundleEntry("diagrams/entity_relationship", getDiagramCode(models.entityRelationshipDiagram), 'erd');
     }
 
-    // 3. AI-selected dynamic diagrams — ship their raw Mermaid source too.
+    // 3. AI-selected dynamic diagrams — ship source + SVG + PNG cleanly.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const additional = (models as any)?.additionalDiagrams as Array<{ title?: string; type?: string; code?: string }> | undefined;
     if (Array.isArray(additional)) {
-        additional.forEach((d, i) => {
-            if (d?.code) {
-                const slug = (d.title || d.type || `diagram-${i}`).replace(/\s+/g, '_').toLowerCase();
-                zip.file(`diagrams/additional/${i}_${slug}.mmd`, d.code);
+        for (const [i, d] of additional.entries()) {
+            if (d?.code && typeof d.code === 'string' && d.code.trim()) {
+                const slug = (d.title || d.type || `diagram-${i}`).replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase();
+                await addMermaidBundleEntry(`diagrams/additional/${i}_${slug}`, d.code, `additional-${i}`);
             }
-        });
+        }
     }
 
     // 4. Raw JSON.

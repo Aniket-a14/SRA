@@ -1,6 +1,6 @@
 import type { AnalysisResult } from "@/types/analysis";
 import { getAdditionalDiagrams } from "./blocks";
-import { MERMAID_BASE_CONFIG } from "../mermaid-config";
+import { MERMAID_BASE_CONFIG, sanitizeMermaidCode, enqueueMermaidRender } from "../mermaid-config";
 
 /** Convert a rendered SVG string into a PNG data URL via an offscreen canvas. */
 const svgToPngDataUrl = (svg: string): Promise<string | null> =>
@@ -67,18 +67,26 @@ export async function captureDiagrams(data: AnalysisResult): Promise<Record<stri
             const mermaidModule = await import("mermaid");
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const mermaid = (mermaidModule as any).default;
-            mermaid.initialize({ ...MERMAID_BASE_CONFIG, theme: "base" });
 
-            for (let i = 0; i < dynamic.length; i++) {
-                try {
-                    const id = `sra-add-${i}-${Math.random().toString(36).slice(2, 8)}`;
-                    const { svg } = await mermaid.render(id, dynamic[i].code);
-                    const png = await svgToPngDataUrl(svg);
-                    if (png) images[`additional-${i}`] = png;
-                } catch (err) {
-                    console.warn(`[SRS Export] Dynamic diagram ${i} (${dynamic[i].type}) failed to render`, err);
+            await enqueueMermaidRender(async () => {
+                mermaid.initialize({ ...MERMAID_BASE_CONFIG, theme: "base" });
+
+                for (let i = 0; i < dynamic.length; i++) {
+                    try {
+                        const code = sanitizeMermaidCode(dynamic[i].code);
+                        if (!code) continue;
+                        if (typeof mermaid.parse === "function") {
+                            await mermaid.parse(code);
+                        }
+                        const id = `sra-add-${i}-${Math.random().toString(36).slice(2, 8)}`;
+                        const { svg } = await mermaid.render(id, code);
+                        const png = await svgToPngDataUrl(svg);
+                        if (png) images[`additional-${i}`] = png;
+                    } catch (err) {
+                        console.warn(`[SRS Export] Dynamic diagram ${i} (${dynamic[i].type}) failed to render`, err);
+                    }
                 }
-            }
+            });
         } catch (e) {
             console.error("[SRS Export] Mermaid load failed for dynamic diagrams", e);
         }

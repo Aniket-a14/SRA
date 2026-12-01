@@ -6,6 +6,7 @@ import { toLayer3Status } from '../utils/layer3Status.js';
 import { getLatestVersion } from '../utils/promptRegistry.js';
 import { extractGraph, traverseGraph } from './knowledge/graphService.js';
 import { validateAndAutoRepairDiagrams } from './pipeline/diagramRepair.js';
+import { extractAnalysisModels } from '../utils/mermaidUtils.js';
 import { runReflectionLoop } from './pipeline/reflectionStage.js';
 import { generateSrsSections } from './pipeline/developerStage.js';
 import { generateFormatDoc } from './pipeline/formatGenerator.js';
@@ -42,7 +43,7 @@ const AGENT_COOLDOWN_MS = 3000; // between sectional Developer generation calls
 const REFLECTION_LOOP_COOLDOWN_MS = 5000; // before the heavier Reviewer/Critic reflection pass
 
 const summarizeGeneratedDiagrams = (draft) => {
-    const models = draft?.appendices?.analysisModels || {};
+    const models = extractAnalysisModels(draft) || {};
     const fixed = ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram'];
     const fixedPresent = fixed.filter((key) => {
         const value = models[key];

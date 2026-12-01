@@ -1,0 +1,125 @@
+import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+
+const mockRepairDiagram = jest.fn();
+
+jest.unstable_mockModule('../../src/services/aiService.js', () => ({
+    repairDiagram: mockRepairDiagram
+}));
+
+const {
+    sanitizeMermaidCode,
+    inspectDiagramSyntax,
+    extractAnalysisModels,
+    validateAndAutoRepairDiagrams
+} = await import('../../src/services/pipeline/diagramRepair.js');
+const { getFormat, buildFormatSchema } = await import('../../src/formats/index.js');
+const { layoutDFDLevel } = await import('../../src/services/dfdLayoutService.js');
+
+describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () => {
+    beforeEach(() => {
+        mockRepairDiagram.mockReset();
+    });
+
+    it('gives Volere and ISO 29148 a dedicated appendices chunk and marks diagrams required for that chunk', () => {
+        for (const formatId of ['volere', 'iso29148']) {
+            const spec = getFormat(formatId);
+            expect(spec.chunks[spec.chunks.length - 1]).toEqual(['appendices']);
+            const schema = buildFormatSchema(spec, ['appendices']);
+            expect(schema.required).toContain('appendices');
+            expect(schema.properties.appendices).toBeDefined();
+        }
+    });
+
+    it('sanitizes fences, escaped newlines, legacy headers, sequence activations, and ERD NN deterministically while preserving UTF-8', () => {
+        const flow = sanitizeMermaidCode('```mermaid\ngraph TD\n  A["Start — Check (≤ 10ms)"] --> B["Done"]\n```');
+        expect(flow).toBe('flowchart TD\n  A["Start — Check (≤ 10ms)"] --> B["Done"]');
+
+        const escaped = sanitizeMermaidCode('stateDiagram\\n  [*] --> IDLE\\n  IDLE --> ACTIVE');
+        expect(escaped).toBe('stateDiagram-v2\n  [*] --> IDLE\n  IDLE --> ACTIVE');
+
+        const seq = sanitizeMermaidCode('sequenceDiagram\n  participant U as "User"\n  activate U\n  U->>+API: POST /pay\n  deactivate U');
+        expect(seq).toContain('participant U as User');
+        expect(seq).toContain('U->>API: POST /pay');
+        expect(seq).not.toMatch(/\bactivate\b|\bdeactivate\b/);
+
+        const erd = sanitizeMermaidCode('erDiagram\n  USER ||--o{ ORDER : "places"\n  USER {\n    string id PK, NOT NULL\n    string email NN\n  }');
+        expect(erd).not.toMatch(/\b(?:NN|NOT\s+NULL)\b/);
+        expect(erd).toContain('PK,');
+    });
+
+    it('accepts valid Mermaid 12 diagrams across all 11 allowed types', () => {
+        const validSamples = {
+            flowchart: 'flowchart TD\n  Start([Start]) --> End([End])',
+            sequenceDiagram: 'sequenceDiagram\n  participant U as User\n  participant API\n  U->>API: GET /status',
+            erDiagram: 'erDiagram\n  USER ||--o{ SESSION : "owns"',
+            'stateDiagram-v2': 'stateDiagram-v2\n  [*] --> PENDING\n  PENDING --> COMPLETED',
+            classDiagram: 'classDiagram\n  class Analysis {\n    +String id\n  }\n  Project <|-- Analysis',
+            journey: 'journey\n  title Checkout\n  section Pay\n    Confirm: 5: User',
+            gantt: 'gantt\n  dateFormat YYYY-MM-DD\n  title Delivery\n  section Core\n    Build :a1, 2026-12-01, 5d',
+            mindmap: 'mindmap\n  root((SRA))\n    Formats\n    Diagrams',
+            timeline: 'timeline\n  title Rollout\n  2026-Q4 : Production Launch',
+            quadrantChart: 'quadrantChart\n  title Impact\n  x-axis Low --> High\n  y-axis Low --> High\n  Feature A: [0.8, 0.9]',
+            requirementDiagram: 'requirementDiagram\n  requirement req1 {\n    id: 1\n    text: Fast sync\n    risk: medium\n    verifymethod: test\n  }'
+        };
+
+        for (const [type, code] of Object.entries(validSamples)) {
+            expect(inspectDiagramSyntax(code, type)).toEqual([]);
+        }
+    });
+
+    it('rejects prohibited diagram types, unbalanced blocks, reserved flowchart IDs, and unquoted ERD relation labels', () => {
+        expect(inspectDiagramSyntax('C4Context\n  Person(u, "User")')[0]).toMatch(/Unsupported or prohibited/i);
+        expect(inspectDiagramSyntax('flowchart TD\n  subgraph A\n    X --> Y')[0]).toMatch(/unclosed subgraph/i);
+        expect(inspectDiagramSyntax('flowchart TD\n  end[Finish] --> B')[0]).toMatch(/reserved keyword/i);
+        expect(inspectDiagramSyntax('erDiagram\n  USER ||--o{ ORDER : places an order')[0]).toMatch(/double quotes/i);
+        expect(inspectDiagramSyntax('classDiagram\n  class Order {\n    +id')[0]).toMatch(/unbalanced/i);
+    });
+
+    it('repairs deterministic defects without calling the LLM and invokes AI repair only when structural errors remain', async () => {
+        const srsDeterministicOnly = {
+            diagrams: {
+                analysisModels: {
+                    flowchartDiagram: { code: 'graph TD\n  A[Start] --> B[Done]' },
+                    sequenceDiagram: { code: 'sequenceDiagram\n  participant U as "User"\n  U->>+API: Ping' },
+                    entityRelationshipDiagram: { code: 'erDiagram\n  USER ||--o{ TOKEN : "owns"\n  USER {\n    string id PK NN\n  }' }
+                }
+            }
+        };
+
+        await validateAndAutoRepairDiagrams(srsDeterministicOnly, {});
+        expect(extractAnalysisModels(srsDeterministicOnly)).toBe(srsDeterministicOnly.diagrams.analysisModels);
+        expect(mockRepairDiagram).not.toHaveBeenCalled();
+        expect(srsDeterministicOnly.diagrams.analysisModels.flowchartDiagram.code.startsWith('flowchart TD')).toBe(true);
+        expect(srsDeterministicOnly.diagrams.analysisModels.sequenceDiagram.code).not.toContain('->>+');
+        expect(srsDeterministicOnly.diagrams.analysisModels.entityRelationshipDiagram.code).not.toContain('NN');
+
+        mockRepairDiagram.mockResolvedValueOnce('flowchart TD\n  subgraph S1\n    A --> B\n  end');
+        const srsStructuralError = {
+            appendices: {
+                analysisModels: {
+                    flowchartDiagram: { code: 'flowchart TD\n  subgraph S1\n    A --> B' }
+                }
+            }
+        };
+        await validateAndAutoRepairDiagrams(srsStructuralError, { modelProvider: 'GEMINI', modelName: 'gemini-3.5-flash-lite' });
+        expect(mockRepairDiagram).toHaveBeenCalledTimes(1);
+        expect(srsStructuralError.appendices.analysisModels.flowchartDiagram.code).toContain('end');
+    });
+
+    it('ignores dangling DFD edge endpoints safely in layoutDFDLevel', () => {
+        const layouted = layoutDFDLevel({
+            nodes: [
+                { id: 'EE1', type: 'external_entity', label: 'Commuter' },
+                { id: 'P0', type: 'process', label: 'RailPulse' }
+            ],
+            flows: [
+                { from: 'EE1', to: 'P0', label: 'Tap' },
+                { from: 'EE1', to: 'MISSING_NODE', label: 'Invalid' }
+            ]
+        }, 'LR');
+
+        expect(layouted.nodes).toHaveLength(2);
+        expect(layouted.nodes.every((n) => typeof n.position?.x === 'number' && typeof n.position?.y === 'number')).toBe(true);
+        expect(layouted.flows).toEqual([{ from: 'EE1', to: 'P0', label: 'Tap' }]);
+    });
+});

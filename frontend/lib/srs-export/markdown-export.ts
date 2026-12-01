@@ -147,6 +147,15 @@ class MarkdownRenderer implements SectionRenderer {
         push("System Architecture Flowchart", getDiagramCode(models.flowchartDiagram));
         push("Sequence Model", getDiagramCode(models.sequenceDiagram));
         push("Entity Relationship Model", getDiagramCode(models.entityRelationshipDiagram));
+        const additional = Array.isArray(models.additionalDiagrams) ? (models.additionalDiagrams as AnyData[]) : [];
+        additional.forEach((d, idx) => {
+            if (!d || typeof d !== "object") return;
+            const code = getDiagramCode(d);
+            if (!code.trim()) return;
+            const baseTitle = typeof d.title === "string" && d.title.trim() ? d.title.trim() : `Additional Diagram ${idx + 1}`;
+            const scope = typeof d.appliesTo === "string" && d.appliesTo.trim() ? ` (${d.appliesTo.trim()})` : "";
+            push(`${baseTitle}${scope}`, code);
+        });
         return lines;
     }
 }

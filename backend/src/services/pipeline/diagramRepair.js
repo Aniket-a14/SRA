@@ -1,110 +1,106 @@
 import logger from '../../config/logger.js';
 import { repairDiagram } from '../aiService.js';
+import {
+    ALLOWED_MERMAID_TYPES,
+    sanitizeMermaidCode,
+    inspectDiagramSyntax,
+    extractAnalysisModels
+} from '../../utils/mermaidUtils.js';
+
+export {
+    ALLOWED_MERMAID_TYPES,
+    sanitizeMermaidCode,
+    inspectDiagramSyntax,
+    extractAnalysisModels
+};
 
 /**
- * Heuristic pre-checks + AI self-repair for the Mermaid diagrams in an SRS draft, run BEFORE
- * the reflection loop scores the draft so a minor syntax slip (legacy `graph` prefix, bad ERD
- * colon/quoting, invalid keys) doesn't tank the quality audit. Mutates `srs` in place.
+ * Deterministic normalization + targeted AI self-repair for all Mermaid diagrams in an SRS draft,
+ * run BEFORE the reflection loop scores the draft. Applies zero-cost deterministic fixes first so
+ * minor syntax slips (`graph` prefix, stray sequence activations, `NN` ERD markers) do not waste
+ * an LLM call; calls `repairDiagram()` only if structural syntax defects still remain.
  *
- * Callers can checkpoint each repair so an invocation only repeats interrupted work.
- *
- * @param {object} srs - the assembled SRS draft (mutated in place)
+ * @param {object} srs - assembled SRS draft (mutated in place)
  * @param {object} settings - prompt/model settings forwarded to repairDiagram
  */
 export async function validateAndAutoRepairDiagrams(srs, settings, { completed = [], onCompleted } = {}) {
-    if (!srs.appendices?.analysisModels) return;
+    const models = extractAnalysisModels(srs);
+    if (!models) return;
 
     const saved = new Set(completed);
-    const markCompleted = async position => {
+    const markCompleted = async (position) => {
         saved.add(position);
         await onCompleted?.([...saved]);
     };
-    const models = srs.appendices.analysisModels;
-    const diagramTypes = [
-        { key: 'flowchartDiagram', name: 'Flowchart' },
-        { key: 'sequenceDiagram', name: 'Sequence Diagram' },
-        { key: 'entityRelationshipDiagram', name: 'Entity Relationship Diagram' }
+
+    const repairSlot = async ({ position, label, typeHint, rawCode, assign }) => {
+        if (saved.has(position)) return;
+        const original = typeof rawCode === 'string' ? rawCode.trim() : '';
+        if (!original) return;
+
+        const sanitized = sanitizeMermaidCode(original, typeHint);
+        if (sanitized && sanitized !== original) {
+            assign(sanitized);
+        }
+
+        const remainingIssues = inspectDiagramSyntax(sanitized || original, typeHint);
+        if (remainingIssues.length === 0) {
+            if (sanitized !== original) {
+                logger.info(`[Diagram Repair] Deterministically fixed ${label} without LLM call.`);
+                await markCompleted(position);
+            }
+            return;
+        }
+
+        const errorSummary = remainingIssues.join(' ');
+        logger.info(`[Diagram Repair] Auto-repairing ${label} via AI due to: ${errorSummary}`);
+        try {
+            const repaired = await repairDiagram(sanitized || original, errorSummary, settings);
+            if (repaired) {
+                assign(sanitizeMermaidCode(repaired, typeHint) || repaired);
+            }
+        } catch (err) {
+            if (err.invocationDeadline) throw err;
+            logger.warn(`[Diagram Repair] Repair failed for ${label}: ${err.message}`);
+        }
+        await markCompleted(position);
+    };
+
+    const canonicalSlots = [
+        { key: 'flowchartDiagram', name: 'Flowchart', typeHint: 'flowchartDiagram' },
+        { key: 'sequenceDiagram', name: 'Sequence Diagram', typeHint: 'sequenceDiagram' },
+        { key: 'entityRelationshipDiagram', name: 'Entity Relationship Diagram', typeHint: 'entityRelationshipDiagram' }
     ];
 
-    for (const { key, name } of diagramTypes) {
-        const position = `fixed:${key}`;
-        if (saved.has(position)) continue;
-        const diagram = models[key];
-        if (diagram && diagram.code) {
-            let needsRepair = false;
-            let heuristicError = "";
-            let code = diagram.code.trim();
+    for (const { key, name, typeHint } of canonicalSlots) {
+        const entry = models[key];
+        const rawCode = typeof entry === 'string' ? entry : entry?.code;
+        if (typeof rawCode !== 'string' || !rawCode.trim()) continue;
 
-            // 1. GLOBAL: Fix legacy 'graph' prefix for modern 'flowchart'
-            if (code.startsWith('graph')) {
-                code = code.replace(/^graph/, 'flowchart');
-                needsRepair = true;
-                heuristicError = "Legacy 'graph' prefix detected. Converted to 'flowchart'.";
+        await repairSlot({
+            position: `fixed:${key}`,
+            label: name,
+            typeHint,
+            rawCode,
+            assign: (nextCode) => {
+                if (typeof models[key] === 'string') models[key] = nextCode;
+                else models[key].code = nextCode;
             }
-
-            // 2. ERD SPECIFIC
-            if (key === 'entityRelationshipDiagram') {
-                if (code.includes(' : ') && code.indexOf(' : ') < code.indexOf('--')) {
-                    needsRepair = true;
-                    heuristicError = "Invalid ERD colon placement.";
-                }
-                if (code.includes(' : ') && !code.includes('"') && code.split(' : ')[1]?.includes(' ')) {
-                    needsRepair = true;
-                    heuristicError = "ERD labels with spaces must be quoted.";
-                }
-                if (/\b(NN)\b/.test(code)) {
-                    needsRepair = true;
-                    heuristicError = "Invalid ERD key 'NN' found.";
-                }
-            }
-
-            // 3. SEQUENCE SPECIFIC
-            if (key === 'sequenceDiagram') {
-                if (!code.includes('+') && !code.includes('-') && code.includes('->>')) {
-                    // Heuristic: If there are calls but no activations, it might be lower quality
-                    logger.debug("[Diagram Repair] Sequence diagram lacks activation markers. Proceeding but marking for potential UI improvement.");
-                }
-            }
-
-            if (needsRepair) {
-                logger.info(`[Diagram Repair] Auto-repairing ${name} due to: ${heuristicError}`);
-                try {
-                    const repaired = await repairDiagram(code, heuristicError, settings);
-                    if (repaired) diagram.code = repaired;
-                } catch (err) {
-                    if (err.invocationDeadline) throw err;
-                    logger.warn(`[Diagram Repair] Repair failed for ${name}: ${err.message}`);
-                }
-                await markCompleted(position);
-            }
-        }
+        });
     }
 
-    // AI-selected dynamic diagrams (any Mermaid type). We only apply the safe, generic
-    // heuristic (legacy `graph` → `flowchart`) here — the extended palette (state, class,
-    // journey, gantt, …) has no per-type heuristic yet, so we normalise and leave the rest
-    // to the renderer's own error handling rather than risk mangling valid syntax.
     if (Array.isArray(models.additionalDiagrams)) {
         for (const [index, diagram] of models.additionalDiagrams.entries()) {
-            const position = `extra:${index}`;
-            if (saved.has(position)) continue;
             if (!diagram || typeof diagram.code !== 'string' || !diagram.code.trim()) continue;
-            let code = diagram.code.trim();
-
-            if (code.startsWith('graph')) {
-                code = code.replace(/^graph/, 'flowchart');
-                const label = diagram.title || diagram.type || 'diagram';
-                logger.info(`[Diagram Repair] Normalised legacy 'graph' prefix in additional diagram: ${label}`);
-                try {
-                    const repaired = await repairDiagram(code, "Legacy 'graph' prefix detected. Converted to 'flowchart'.", settings);
-                    diagram.code = repaired || code;
-                } catch (err) {
-                    if (err.invocationDeadline) throw err;
-                    diagram.code = code;
-                    logger.warn(`[Diagram Repair] Repair failed for additional diagram ${label}: ${err.message}`);
+            await repairSlot({
+                position: `extra:${index}`,
+                label: diagram.title || diagram.type || `additional diagram #${index + 1}`,
+                typeHint: diagram.type || `additional[${index}]`,
+                rawCode: diagram.code,
+                assign: (nextCode) => {
+                    diagram.code = nextCode;
                 }
-                await markCompleted(position);
-            }
+            });
         }
     }
 }

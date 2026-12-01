@@ -22,6 +22,7 @@ interface AppendicesTabProps {
     projectTitle?: string
     productScope?: string
     srsContent: string
+    canEdit?: boolean
     onRefresh?: () => void
     onDiagramEditChange?: (isEditing: boolean) => void
 }
@@ -33,6 +34,7 @@ export const AppendicesTab = memo(function AppendicesTab({
     projectTitle,
     productScope,
     srsContent,
+    canEdit = true,
     onRefresh,
     onDiagramEditChange,
 }: AppendicesTabProps) {
@@ -119,6 +121,7 @@ export const AppendicesTab = memo(function AppendicesTab({
                     <ErrorBoundary name="Flowchart Diagram">
                         <DiagramEditor
                             title="Flowchart"
+                            canEdit={canEdit}
                             initialCode={typeof appendices?.analysisModels?.flowchartDiagram === 'string'
                                 ? appendices.analysisModels.flowchartDiagram
                                 : appendices?.analysisModels?.flowchartDiagram?.code || ""}
@@ -130,6 +133,7 @@ export const AppendicesTab = memo(function AppendicesTab({
                     <ErrorBoundary name="Sequence Diagram">
                         <DiagramEditor
                             title="Sequence Diagram"
+                            canEdit={canEdit}
                             initialCode={typeof appendices?.analysisModels?.sequenceDiagram === 'string'
                                 ? appendices.analysisModels.sequenceDiagram
                                 : appendices?.analysisModels?.sequenceDiagram?.code || ""}
@@ -148,6 +152,7 @@ export const AppendicesTab = memo(function AppendicesTab({
                         projectTitle={(projectTitle || "Specification").slice(0, 200)}
                         description={(productScope || projectTitle || "System requirements").slice(0, 10000)}
                         srsContent={srsContent}
+                        canEdit={canEdit}
                         onUpdate={async (newDfdInput) => {
                             const newDFD = {
                                 ...(typeof appendices?.analysisModels?.dataFlowDiagram === 'object' ? appendices.analysisModels.dataFlowDiagram : {}),
@@ -188,6 +193,7 @@ export const AppendicesTab = memo(function AppendicesTab({
                     <ErrorBoundary name="Entity Relationship Diagram">
                         <DiagramEditor
                             title="Entity Relationship Diagram"
+                            canEdit={canEdit}
                             initialCode={typeof appendices?.analysisModels?.entityRelationshipDiagram === 'string'
                                 ? appendices.analysisModels.entityRelationshipDiagram
                                 : appendices?.analysisModels?.entityRelationshipDiagram?.code || ""}
@@ -208,6 +214,7 @@ export const AppendicesTab = memo(function AppendicesTab({
                             <ErrorBoundary key={`add-diagram-${i}`} name={`${d.title} Diagram`}>
                                 <DiagramEditor
                                     title={`${d.title}${d.appliesTo ? ` — ${d.appliesTo}` : ""}`}
+                                    canEdit={canEdit}
                                     initialCode={d.code || ""}
                                     syntaxExplanation={d.caption}
                                     onSave={(newCode: string, options?: { inPlace?: boolean }) => handleAdditionalDiagramSave(i, newCode, options)}

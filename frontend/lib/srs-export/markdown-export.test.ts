@@ -39,4 +39,25 @@ describe("exportSrsToMarkdown", () => {
         expect(text).toContain("- **FR-1.1:** The system shall validate the 16-digit card number")
         expect(text).toContain("```mermaid\ngraph TD\n  A[Start] --> B[Process]\n```")
     })
+
+    it("exports additionalDiagrams inside markdown diagram blocks", () => {
+        const mockAnalysis = {
+            projectTitle: "RailPulse",
+            formatId: "volere",
+            appendices: {
+                analysisModels: {
+                    flowchartDiagram: { code: "flowchart TD\n  A --> B" },
+                    additionalDiagrams: [
+                        { type: "stateDiagram-v2", title: "Refund Lifecycle", appliesTo: "Refunds", code: "stateDiagram-v2\n  [*] --> PENDING\n  PENDING --> REFUNDED" }
+                    ]
+                }
+            }
+        } as unknown as AnalysisResult
+
+        const { text, filename } = exportSrsToMarkdown(mockAnalysis, "RailPulse", "volere")
+
+        expect(filename).toBe("RailPulse_VOLERE.md")
+        expect(text).toContain("### Refund Lifecycle (Refunds)")
+        expect(text).toContain("```mermaid\nstateDiagram-v2\n  [*] --> PENDING\n  PENDING --> REFUNDED\n```")
+    })
 })

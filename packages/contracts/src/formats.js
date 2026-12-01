@@ -89,7 +89,8 @@ export const iso29148 = {
     chunks: [
         ['introduction', 'references'],
         ['specificRequirements', 'systemFunctions'],
-        ['systemAttributes', 'verification', 'glossary', 'appendices'],
+        ['systemAttributes', 'verification', 'glossary'],
+        ['appendices'],
     ],
     sections: [
         {
@@ -160,7 +161,8 @@ export const volere = {
     chunks: [
         ['purpose', 'stakeholders', 'constraints', 'namingConventions'],
         ['functionalRequirements'],
-        ['nonFunctionalRequirements', 'projectIssues', 'appendices'],
+        ['nonFunctionalRequirements', 'projectIssues'],
+        ['appendices'],
     ],
     sections: [
         {

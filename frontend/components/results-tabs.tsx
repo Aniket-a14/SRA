@@ -264,6 +264,7 @@ export const ResultsTabs = memo(function ResultsTabs({
                   projectTitle={data.projectTitle}
                   productScope={currentData.introduction?.productScope}
                   srsContent={JSON.stringify(data)}
+                  canEdit={canEdit}
                   onRefresh={onRefresh}
                   onDiagramEditChange={onDiagramEditChange}
                 />
