@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { assertNotTruncated } from '../../utils/truncationError.js';
 import { parseRateLimitHeaders } from '../../utils/rateLimitHeaders.js';
+import { isTransientProviderError } from './errorClassifier.js';
 
 /**
  * Shared Chat Completions adapter for OpenAI-compatible providers (OpenAI, xAI Grok, Groq).
@@ -192,7 +193,7 @@ export class OpenAICompatibleAdapter {
         const status = error?.status ?? error?.statusCode;
         return {
             isRateLimit: status === 429,
-            isServerError: status >= 500 && status < 600,
+            isServerError: (status >= 500 && status < 600) || isTransientProviderError(error),
             isAuthError: status === 401 || status === 403,
             isPayloadTooLarge: status === 413
         };

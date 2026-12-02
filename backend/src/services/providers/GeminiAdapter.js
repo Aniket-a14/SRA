@@ -2,6 +2,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { genAI } from '../../config/gemini.js';
 import { getDefaultModel } from '../../config/models.js';
 import { assertNotTruncated } from '../../utils/truncationError.js';
+import { isTransientProviderError } from './errorClassifier.js';
 
 /** Resolved from GEMINI_MODEL_NAME at call time — no model id is hardcoded here. */
 const DEFAULT_MODEL = () => getDefaultModel('GEMINI');
@@ -128,7 +129,7 @@ export class GeminiAdapter {
         const status = error.status || error.errorCode || (error.message?.match(/\[(\d{3})(?:\s|\])/) || [])[1];
         return {
             isRateLimit: status == 429 || error.message?.includes('429') || error.message?.includes('Quota exceeded'),
-            isServerError: status >= 500 && status < 600,
+            isServerError: (status >= 500 && status < 600) || isTransientProviderError(error),
             isAuthError: status == 401 || status == 403 || error.message?.includes('API key')
         };
     }

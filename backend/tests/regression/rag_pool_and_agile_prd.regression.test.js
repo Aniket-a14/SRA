@@ -122,6 +122,8 @@ describe('Production E2E Regressions: RAG pooler serialization, Agile PRD schema
             expect(schema.required).toContain(sectionId);
         }
         expect(schema.properties.overview.required).toEqual(['vision', 'problem']);
+        expect(schema.properties.personas.items.required).toEqual(['name', 'description', 'goals']);
+        expect(schema.properties.glossary.items.required).toEqual(['term', 'definition']);
     });
 
     it('allocates srsShell headroom to ReviewerAgent and caps light-tier surgical refinement', async () => {

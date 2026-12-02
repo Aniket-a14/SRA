@@ -3,6 +3,7 @@ import { getDefaultModel } from '../../config/models.js';
 import { assertNotTruncated } from '../../utils/truncationError.js';
 import { parseRateLimitHeaders } from '../../utils/rateLimitHeaders.js';
 import { claudeRequestFields, assertNotRefused } from './claudeModelRules.js';
+import { isTransientProviderError } from './errorClassifier.js';
 
 /** No platform default — Claude is BYOK-only, so `modelName` must always come from the caller. */
 const DEFAULT_MODEL = () => getDefaultModel('CLAUDE');
@@ -163,7 +164,7 @@ export class ClaudeAdapter {
         const status = error.status;
         return {
             isRateLimit: status === 429,
-            isServerError: status >= 500 && status < 600,
+            isServerError: (status >= 500 && status < 600) || isTransientProviderError(error),
             isAuthError: status === 401 || status === 403
         };
     }
