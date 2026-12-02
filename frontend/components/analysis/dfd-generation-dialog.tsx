@@ -96,7 +96,7 @@ export function DFDGenerationDialog({
                     )}
                 </DialogTrigger>
             )}
-            <DialogContent className="max-w-[90vw] h-[90vh] flex flex-col">
+            <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-[90vw] h-[90vh] flex flex-col">
                 <DialogHeader>
                     <DialogTitle>Data Flow Diagram (Level 0 & 1)</DialogTitle>
                 </DialogHeader>

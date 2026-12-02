@@ -126,4 +126,32 @@ describe("BaselineImpactBar", () => {
         expect(mockFetchBaseline).toHaveBeenCalledTimes(2)
         expect(mockReviewBaseline).not.toHaveBeenCalled()
     })
+
+    test("renders Contracts modal with sm:max-w-4xl width override, scrollable body, and copy button", async () => {
+        mockFetchContracts.mockResolvedValueOnce({
+            files: [{ path: "openapi.yaml", kind: "yaml", content: "openapi: 3.1.0\n# long comment line" }]
+        })
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        Object.assign(navigator, { clipboard: { writeText } })
+
+        render(
+            <BaselineImpactBar
+                analysisId="a-1"
+                token="tok"
+                canEdit={true}
+                canFinalize={true}
+                isCompleted={true}
+            />
+        )
+
+        fireEvent.click(await screen.findByRole("button", { name: /Contracts/i }))
+        const title = await screen.findByText(/Deterministic Contracts & Test Scaffolds/)
+        const dialog = title.closest('[role="dialog"]')
+        expect(dialog?.className).toContain("sm:max-w-4xl")
+        expect(dialog?.className).toContain("overflow-hidden")
+
+        fireEvent.click(screen.getByRole("button", { name: /Copy/i }))
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith("openapi: 3.1.0\n# long comment line"))
+        expect(await screen.findByText("Copied")).toBeInTheDocument()
+    })
 })

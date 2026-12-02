@@ -46,7 +46,7 @@ export function TaskInspectorDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-2xl max-h-[85vh] p-0 overflow-hidden flex flex-col border border-foreground/10">
+            <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[85vh] p-0 overflow-hidden flex flex-col border border-foreground/10">
                 <DialogHeader className="px-6 py-4 border-b border-foreground/10 shrink-0">
                     <div className="flex items-center gap-2">
                         <div className="p-2 rounded-lg bg-primary/10 text-primary">

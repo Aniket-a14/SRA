@@ -9,7 +9,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog"
-import { CheckCircle2, Clock, FileCode2, GitBranch, ShieldCheck } from "lucide-react"
+import { Check, CheckCircle2, Clock, Copy, FileCode2, GitBranch, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
 import { useAuthFetch } from "@/lib/hooks"
 import {
@@ -61,7 +61,19 @@ export function BaselineImpactBar({
     const [impactReport, setImpactReport] = useState<ChangeImpactReport | null>(null)
     const [contractsOpen, setContractsOpen] = useState(false)
     const [contractsBundle, setContractsBundle] = useState<{ files: Array<{ path: string; kind: string; content: string }> } | null>(null)
+    const [copiedPath, setCopiedPath] = useState<string | null>(null)
     const requestSeqRef = useRef(0)
+
+    const handleCopyContract = useCallback(async (path: string, content: string) => {
+        try {
+            await navigator.clipboard.writeText(content)
+            setCopiedPath(path)
+            toast.success(`Copied ${path}`)
+            setTimeout(() => setCopiedPath((prev) => (prev === path ? null : prev)), 2000)
+        } catch {
+            toast.error("Failed to copy to clipboard")
+        }
+    }, [])
 
     const baseline = baselineState?.analysisId === analysisId ? baselineState.data : null
     const baselineError = baselineState?.analysisId === analysisId ? baselineState.error : false
@@ -236,14 +248,14 @@ export function BaselineImpactBar({
             </div>
 
             <Dialog open={impactOpen} onOpenChange={setImpactOpen}>
-                <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
-                    <DialogHeader>
+                <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[85vh] p-0 overflow-hidden flex flex-col gap-0">
+                    <DialogHeader className="px-6 pt-5 pb-4 pr-12 border-b border-foreground/10 shrink-0 text-left">
                         <DialogTitle>Graph Change Impact Preview</DialogTitle>
-                        <DialogDescription>
+                        <DialogDescription className="leading-relaxed break-words">
                             {impactReport?.disclaimer || "Candidate downstream impact derived from active Knowledge Graph edges and requirement links."}
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-4 text-xs">
+                    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4 text-xs min-w-0">
                         {(impactReport?.seedReqIds?.length || 0) > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-semibold">Seed Requirements:</span>
@@ -252,13 +264,13 @@ export function BaselineImpactBar({
                                 ))}
                             </div>
                         )}
-                        <div>
+                        <div className="min-w-0">
                             <h4 className="font-semibold mb-1.5">Impacted Entities ({impactReport?.impactedEntities?.length || 0})</h4>
-                            <div className="space-y-1">
+                            <div className="space-y-1.5">
                                 {(impactReport?.impactedEntities || []).map((e) => (
-                                    <div key={e.nodeId} className="p-2 border border-foreground/10 rounded flex items-center justify-between gap-2">
-                                        <span className="font-mono">{e.name} ({e.type})</span>
-                                        <span className="text-muted-foreground truncate">{e.path.join(" -> ")}</span>
+                                    <div key={e.nodeId} className="p-2.5 border border-foreground/10 rounded flex items-center justify-between gap-3 min-w-0">
+                                        <span className="font-mono shrink-0">{e.name} ({e.type})</span>
+                                        <span className="text-muted-foreground truncate min-w-0">{e.path.join(" -> ")}</span>
                                     </div>
                                 ))}
                                 {(impactReport?.impactedEntities?.length || 0) === 0 && (
@@ -266,13 +278,13 @@ export function BaselineImpactBar({
                                 )}
                             </div>
                         </div>
-                        <div>
+                        <div className="min-w-0">
                             <h4 className="font-semibold mb-1.5">Linked Repository Files ({impactReport?.impactedFiles?.length || 0})</h4>
-                            <div className="space-y-1">
+                            <div className="space-y-1.5">
                                 {(impactReport?.impactedFiles || []).map((f, i) => (
-                                    <div key={`${f.reqId}-${f.filePath}-${i}`} className="p-2 border border-foreground/10 rounded flex items-center justify-between font-mono">
-                                        <span>{f.reqId}: {f.filePath}</span>
-                                        <span className="text-muted-foreground">{f.status}</span>
+                                    <div key={`${f.reqId}-${f.filePath}-${i}`} className="p-2.5 border border-foreground/10 rounded flex items-center justify-between gap-3 font-mono min-w-0">
+                                        <span className="truncate min-w-0">{f.reqId}: {f.filePath}</span>
+                                        <span className="text-muted-foreground shrink-0">{f.status}</span>
                                     </div>
                                 ))}
                             </div>
@@ -282,23 +294,42 @@ export function BaselineImpactBar({
             </Dialog>
 
             <Dialog open={contractsOpen} onOpenChange={setContractsOpen}>
-                <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
-                    <DialogHeader>
+                <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-4xl max-h-[85vh] p-0 overflow-hidden flex flex-col gap-0">
+                    <DialogHeader className="px-6 pt-5 pb-4 pr-12 border-b border-foreground/10 shrink-0 text-left">
                         <DialogTitle>Deterministic Contracts &amp; Test Scaffolds</DialogTitle>
-                        <DialogDescription>
-                            Generated deterministically from specification requirements (run <code>sra generate</code> in CLI to write to your repo).
+                        <DialogDescription className="leading-relaxed break-words">
+                            Generated deterministically from specification requirements (run <code className="px-1 py-0.5 rounded bg-muted font-mono text-[11px]">sra generate</code> in CLI to write to your repo).
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-3 text-xs">
-                        {(contractsBundle?.files || []).map((file) => (
-                            <div key={file.path} className="border border-foreground/10 rounded overflow-hidden">
-                                <div className="px-3 py-1.5 bg-muted/40 border-b border-foreground/10 font-mono flex items-center justify-between">
-                                    <span>{file.path}</span>
-                                    <span className="text-muted-foreground uppercase">{file.kind}</span>
+                    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-3 text-xs min-w-0">
+                        {(contractsBundle?.files || []).length === 0 ? (
+                            <p className="text-muted-foreground py-6 text-center">No contract artifacts generated for this specification yet.</p>
+                        ) : (
+                            (contractsBundle?.files || []).map((file) => (
+                                <div key={file.path} className="w-full min-w-0 border border-foreground/10 rounded-md overflow-hidden bg-background">
+                                    <div className="px-3 py-2 bg-muted/40 border-b border-foreground/10 font-mono flex items-center justify-between gap-2 min-w-0">
+                                        <span className="truncate font-medium text-foreground">{file.path}</span>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <span className="text-[10px] text-muted-foreground uppercase px-1.5 py-0.5 rounded bg-background border border-foreground/10">{file.kind}</span>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                className="h-6 px-2 text-[11px] gap-1"
+                                                onClick={() => handleCopyContract(file.path, file.content)}
+                                            >
+                                                {copiedPath === file.path ? (
+                                                    <><Check className="h-3 w-3 text-emerald-600" /> Copied</>
+                                                ) : (
+                                                    <><Copy className="h-3 w-3" /> Copy</>
+                                                )}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    <pre className="p-3 overflow-x-auto max-w-full text-[11px] leading-relaxed max-h-64 font-mono bg-muted/15">{file.content}</pre>
                                 </div>
-                                <pre className="p-3 overflow-x-auto text-[11px] leading-relaxed max-h-56">{file.content}</pre>
-                            </div>
-                        ))}
+                            ))
+                        )}
                     </div>
                 </DialogContent>
             </Dialog>
