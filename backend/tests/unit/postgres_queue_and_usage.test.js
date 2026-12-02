@@ -1,6 +1,12 @@
-import { describe, test, expect } from '@jest/globals';
-import { estimateCallCostUsd, recordTokenUsage, getTokenUsageSummary } from '../../src/services/tokenUsageService.js';
-import {
+import { describe, test, expect, jest } from '@jest/globals';
+import { Prisma } from '../../src/generated/prisma/index.js';
+
+const mockPublishProgress = jest.fn().mockResolvedValue(undefined);
+jest.unstable_mockModule('../../src/services/progressService.js', () => ({
+    publishProgress: mockPublishProgress
+}));
+const { estimateCallCostUsd, recordTokenUsage, getTokenUsageSummary } = await import('../../src/services/tokenUsageService.js');
+const {
     resolveQueueDriver,
     enqueuePostgresWorkerJob,
     claimNextPostgresWorkerJob,
@@ -8,7 +14,7 @@ import {
     completePostgresWorkerJob,
     failPostgresWorkerJob,
     failDeadLetteredAnalyses
-} from '../../src/services/postgresWorkerQueue.js';
+} = await import('../../src/services/postgresWorkerQueue.js');
 
 describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () => {
     test('estimateCallCostUsd computes zero for OLLAMA/LOCAL and static rates for BYOK models', () => {
@@ -195,24 +201,51 @@ describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () =>
         expect(claudeCost).toBeGreaterThan(uncachedOnly);
     });
 
-    test('failDeadLetteredAnalyses only fails analyses whose active workerDispatchId matches the dead analysis.run job', async () => {
+    test('failDeadLetteredAnalyses selects only current dead analysis jobs before limiting its batch', async () => {
+        const queryRaw = jest.fn(async (parts, ...values) => {
+            const { text: sql } = Prisma.sql(parts, ...values);
+            expect(sql).toMatch(/JOIN\s+LATERAL[\s\S]*workerDispatchId[\s\S]*status" = 'DEAD'[\s\S]*LIMIT 500/);
+            return [{
+                id: 'a-stuck', status: 'IN_PROGRESS', stateVersion: 2,
+                metadata: { workerDispatchId: 'disp-current' }, deadLetterReason: 'current crash'
+            }];
+        });
+        const updateMany = jest.fn().mockResolvedValue({ count: 1 });
         const fakeClient = {
-            workerJob: {
-                findMany: async () => [
-                    { analysisId: 'a-resumed', idempotencyKey: 'disp-old', deadLetterReason: 'old crash' },
-                    { analysisId: 'a-stuck', idempotencyKey: 'disp-current', deadLetterReason: 'current crash' }
-                ]
-            },
-            analysis: {
-                findMany: async () => [
-                    { id: 'a-resumed', status: 'PENDING', metadata: { workerDispatchId: 'disp-new' } },
-                    { id: 'a-stuck', status: 'IN_PROGRESS', metadata: { workerDispatchId: 'disp-current' } }
-                ]
-            }
+            $queryRaw: queryRaw,
+            analysis: { updateMany }
         };
 
-        const count = await failDeadLetteredAnalyses(fakeClient);
-        // Mock analysis update inside failInterruptedJob checks real prisma; assert our dispatch filter skipped a-resumed cleanly
-        expect(count).toBe(1);
+        await expect(failDeadLetteredAnalyses(fakeClient)).resolves.toBe(1);
+        expect(queryRaw).toHaveBeenCalledTimes(1);
+        expect(updateMany).toHaveBeenCalledTimes(1);
+        expect(updateMany).toHaveBeenCalledWith({
+            where: { id: 'a-stuck', status: 'IN_PROGRESS', stateVersion: 2 },
+            data: expect.objectContaining({
+                status: 'FAILED', metadata: expect.objectContaining({ failureReason: 'current crash' })
+            })
+        });
+        expect(updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'a-resumed' })
+        }));
+    });
+
+    test('counts committed dead-letter failures even if progress publication rejects', async () => {
+        const updateMany = jest.fn()
+            .mockRejectedValueOnce(new Error('database disconnected'))
+            .mockResolvedValueOnce({ count: 0 })
+            .mockResolvedValueOnce({ count: 1 });
+        const fakeClient = {
+            $queryRaw: jest.fn().mockResolvedValue(
+                ['write-failed', 'superseded', 'committed'].map((id) => ({ id, status: 'PENDING', stateVersion: 0 }))
+            ),
+            analysis: { updateMany }
+        };
+        mockPublishProgress.mockRejectedValueOnce(new Error('progress disconnected'));
+
+        await expect(failDeadLetteredAnalyses(fakeClient)).resolves.toBe(1);
+        expect(updateMany).toHaveBeenCalledTimes(3);
+        expect(mockPublishProgress).toHaveBeenCalledTimes(1);
+        expect(mockPublishProgress).toHaveBeenCalledWith('committed', expect.objectContaining({ status: 'FAILED' }));
     });
 });

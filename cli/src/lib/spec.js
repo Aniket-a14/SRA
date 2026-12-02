@@ -71,7 +71,7 @@ export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
 }
 
 /** Reconstruct a canonical SRS document shape from local `sra.spec.json` for offline extraction/codegen. */
-export function specToDocFallback(spec) {
+export function specToDocFallback(spec, formatSpec = null) {
     const doc = {
         ...(spec?.sections && typeof spec.sections === 'object' ? spec.sections : {}),
         projectTitle: spec?.projectTitle,
@@ -82,18 +82,36 @@ export function specToDocFallback(spec) {
         nonFunctionalRequirements: spec?.nonFunctionalRequirements || spec?.sections?.nonFunctionalRequirements || {},
         otherRequirements: spec?.otherRequirements || spec?.sections?.otherRequirements || []
     };
-    for (const feature of spec?.features || []) {
+    const declaredKinds = new Map(asArray(formatSpec?.sections).map((section) => [section.id, section.kind]));
+    const featureListSections = new Set(
+        [...declaredKinds].filter(([, kind]) => kind === 'feature-list').map(([id]) => id)
+    );
+    // Old sync versions stored an additional remote copy. Recognize it even when
+    // the format descriptor is unavailable and all of its local features were removed.
+    for (const [id, value] of Object.entries(spec?.sections || {})) {
+        if (!declaredKinds.has(id) && asArray(value).some(looksLikeFeature)) featureListSections.add(id);
+    }
+    const features = asArray(spec?.features);
+    for (const feature of features) {
+        if (!feature.source?.kind || feature.source.kind === 'feature-list') {
+            featureListSections.add(feature.source?.section || 'systemFeatures');
+        }
+    }
+    for (const id of featureListSections) doc[id] = [];
+
+    for (const feature of features) {
         const sectionId = feature.source?.section || 'systemFeatures';
-        if (feature.source?.kind === 'feature-list' || !feature.source?.kind) {
-            if (!Array.isArray(doc[sectionId])) doc[sectionId] = [];
+        const requirements = [...asArray(feature.functionalRequirements)];
+        if (featureListSections.has(sectionId)) {
             doc[sectionId].push({
                 id: feature.id,
                 name: feature.name,
                 description: feature.description,
-                functionalRequirements: feature.functionalRequirements || []
+                ...(feature.priority ? { priority: feature.priority } : {}),
+                functionalRequirements: requirements
             });
         } else {
-            doc[sectionId] = feature.functionalRequirements || [];
+            doc[sectionId] = requirements;
         }
     }
     return doc;
@@ -101,10 +119,11 @@ export function specToDocFallback(spec) {
 
 const looksLikeFeature = (f) => f && typeof f === 'object' && ('functionalRequirements' in f || 'requirements' in f);
 
-const makeEntry = ({ id, name, description = '', requirements, section, index = null, kind }) => ({
+const makeEntry = ({ id, name, description = '', priority, requirements, section, index = null, kind }) => ({
     id: id || deterministicReqId('FEAT', name || `${section}:${index ?? 0}`, section || 'default'),
     name,
     description,
+    ...(priority ? { priority } : {}),
     functionalRequirements: requirements,
     status: 'pending',
     verification_files: [],
@@ -144,6 +163,7 @@ function extractByDescriptor(srs, formatSpec) {
                     id: f.id,
                     name: groupName,
                     description: f.description || '',
+                    priority: f.priority,
                     requirements,
                     section: section.id,
                     index,
@@ -204,6 +224,7 @@ function extractByShape(srs) {
                 id: f.id,
                 name,
                 description: f.description || '',
+                priority: f.priority,
                 requirements,
                 section: key,
                 index,

@@ -113,7 +113,7 @@ function extractExplicitEndpoints(doc, requirements) {
                 continue;
             }
             const rawPath = rawToken.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
-            const key = `${method} ${rawPath}`;
+            const key = `${method} ${rawPath} ${reqId}`;
             if (seen.has(key)) continue;
             seen.add(key);
             endpoints.push({ method, path: rawPath, reqId, sourceLabel, summary: text.slice(0, 140) });
@@ -151,23 +151,35 @@ export function generateOpenApiContract({ doc, formatSpec = null, analysisMeta =
 
     const paths = {};
     const shapeToPath = new Map();
-    const reqIds = [];
+    const operations = new Map();
+    const reqIds = new Set();
     for (const ep of endpoints) {
-        reqIds.push(ep.reqId);
+        reqIds.add(ep.reqId);
         const shapeKey = ep.path.replace(/\{[A-Za-z0-9_-]+\}/g, '{}');
         const canonicalPath = shapeToPath.get(shapeKey) || ep.path;
         if (!shapeToPath.has(shapeKey)) shapeToPath.set(shapeKey, canonicalPath);
+        const operationKey = `${ep.method} ${canonicalPath}`;
+        if (!operations.has(operationKey)) {
+            operations.set(operationKey, { method: ep.method, canonicalPath, endpoints: [] });
+        }
+        operations.get(operationKey).endpoints.push(ep);
+    }
+
+    for (const { method, canonicalPath, endpoints: declarations } of operations.values()) {
         if (!paths[canonicalPath]) paths[canonicalPath] = {};
         const paramNames = [...new Set([...canonicalPath.matchAll(/\{([A-Za-z0-9_-]+)\}/g)].map((m) => m[1]))];
-        const opSuffix = fnv1aHex(`${ep.method}:${canonicalPath}`).slice(0, 6).toLowerCase();
+        const opSuffix = fnv1aHex(`${method}:${canonicalPath}`).slice(0, 6).toLowerCase();
+        const operationReqIds = [...new Set(declarations.map((ep) => ep.reqId))];
         const operation = {
-            operationId: `${ep.method}_${slugify(canonicalPath, 34)}_${opSuffix}`,
-            summary: ep.summary,
-            tags: [ep.sourceLabel || 'api'],
-            'x-sra-req-id': ep.reqId,
+            operationId: `${method}_${slugify(canonicalPath, 34)}_${opSuffix}`,
+            summary: [...new Set(declarations.map((ep) => ep.summary))].join(' | '),
+            tags: [...new Set(declarations.map((ep) => ep.sourceLabel || 'api'))],
+            // Keep the original scalar extension for consumers of single-ID operations.
+            'x-sra-req-id': operationReqIds[0],
+            ...(operationReqIds.length > 1 ? { 'x-sra-req-ids': operationReqIds } : {}),
             'x-sra-source': 'declared',
             responses: {
-                200: { description: `Successful response for ${ep.reqId}` },
+                200: { description: `Successful response for ${operationReqIds.join(', ')}` },
                 400: { description: 'Validation error' },
                 401: { description: 'Authentication required' }
             }
@@ -180,11 +192,11 @@ export function generateOpenApiContract({ doc, formatSpec = null, analysisMeta =
                 schema: { type: 'string' }
             }));
         }
-        paths[canonicalPath][ep.method] = operation;
+        paths[canonicalPath][method] = operation;
     }
 
     const pendingInterfaces = requirements
-        .filter((r) => /\b(?:interface|interfaces|api|endpoint|endpoints|webhook|webhooks|sync|auth)\b/i.test(`${r.sectionId} ${r.text}`) && !reqIds.includes(r.reqId))
+        .filter((r) => /\b(?:interface|interfaces|api|endpoint|endpoints|webhook|webhooks|sync|auth)\b/i.test(`${r.sectionId} ${r.text}`) && !reqIds.has(r.reqId))
         .map((r) => ({ reqId: r.reqId, summary: r.text.slice(0, 120) }));
 
     const specObject = sortObjectDeep({
@@ -222,7 +234,7 @@ export function generateOpenApiContract({ doc, formatSpec = null, analysisMeta =
         path: 'openapi.yaml',
         kind: 'openapi',
         content: `${header}\n${toDeterministicYaml(specObject)}\n`,
-        reqIds: [...new Set(reqIds)]
+        reqIds: [...reqIds]
     };
 }
 

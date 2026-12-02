@@ -7,6 +7,7 @@ const mockCreate = jest.fn();
 const mockUpdate = jest.fn();
 const mockUpdateMany = jest.fn();
 const mockDeleteMany = jest.fn();
+const mockQueryRaw = jest.fn();
 
 const mockChatMessageFindUnique = jest.fn();
 const mockChatMessageFindFirst = jest.fn();
@@ -46,7 +47,8 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
         user: {
             findMany: jest.fn().mockResolvedValue([])
         },
-        $transaction: jest.fn(async (fn) => fn(txClient))
+        $transaction: jest.fn(async (fn) => fn(txClient)),
+        $queryRaw: mockQueryRaw
     }
 }));
 
@@ -262,7 +264,7 @@ describe('Asynchronous Persistent Task Execution & Cross-Device Sync Suite', () 
 
     it('Criterion 5: Stale Task Detection & Recovery - reconcileStaleInProgress cleans up stuck PENDING and IN_PROGRESS tasks', async () => {
         const updatedAt = new Date('2026-11-29T00:00:00Z');
-        mockFindMany.mockResolvedValue([{ id: 'a1', userId: 'u1', status: 'PENDING', updatedAt }]);
+        mockQueryRaw.mockResolvedValueOnce([{ id: 'a1', userId: 'u1', status: 'PENDING', updatedAt }]);
         mockUpdateMany.mockResolvedValue({ count: 1 });
 
         expect(await reconcileStaleInProgress()).toBe(1);

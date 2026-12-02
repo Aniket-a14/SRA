@@ -33,6 +33,10 @@ async function writeAuditLogSafe(client, { userId, action, resource, resourceId,
     }).catch(() => {});
 }
 
+function lockAnalysisRow(tx, analysisId) {
+    return tx.$queryRaw`SELECT id FROM "Analysis" WHERE id = ${analysisId} FOR UPDATE`;
+}
+
 /**
  * Fetch current baseline state + immutable audit events for an analysis (VIEWER+).
  */
@@ -87,7 +91,7 @@ export async function submitBaselineForReview({ analysisId, userId, notes = null
 
     return client.$transaction(async (tx) => {
         if (typeof tx.$queryRaw === 'function') {
-            await tx.$queryRaw`SELECT id FROM "Analysis" WHERE id = ${analysisId} FOR UPDATE`;
+            await lockAnalysisRow(tx, analysisId);
         }
         const lockedAnalysis = typeof tx.analysis?.findUnique === 'function'
             ? await tx.analysis.findUnique({ where: { id: analysisId }, select: { resultJson: true, status: true, version: true, projectId: true } })
@@ -198,7 +202,7 @@ export async function reviewBaseline({ analysisId, userId, decision, notes = nul
 
     return client.$transaction(async (tx) => {
         if (typeof tx.$queryRaw === 'function') {
-            await tx.$queryRaw`SELECT id FROM "Analysis" WHERE id = ${analysisId} FOR UPDATE`;
+            await lockAnalysisRow(tx, analysisId);
         }
         const lockedAnalysis = typeof tx.analysis?.findUnique === 'function'
             ? await tx.analysis.findUnique({ where: { id: analysisId }, select: { resultJson: true, status: true } })
@@ -495,34 +499,29 @@ export async function upsertRequirementLinksForAnalysis({
 }) {
     const { analysis } = await assertAnalysisAccess(analysisId, userId, 'EDITOR');
     const cleanLinks = Array.isArray(links) ? links : [];
-    const results = [];
 
-    for (const item of cleanLinks) {
-        const reqId = String(item?.reqId || '').trim();
-        const filePath = String(item?.filePath || '').trim();
-        if (!reqId || !filePath) continue;
-        const status = TRACE_STATUS_MAP[item?.status] || 'VERIFIED';
+    return client.$transaction(async (tx) => {
+        // CLI sync holds the same lock while reading and replacing traceability evidence.
+        await lockAnalysisRow(tx, analysisId);
+        const results = [];
+        for (const item of cleanLinks) {
+            const reqId = String(item?.reqId || '').trim();
+            const filePath = String(item?.filePath || '').trim();
+            if (!reqId || !filePath) continue;
 
-        const upserted = await client.requirementLink.upsert({
-            where: { analysisId_reqId_filePath: { analysisId, reqId, filePath } },
-            create: {
-                analysisId,
+            const evidence = {
                 projectId: analysis.projectId || null,
-                reqId,
-                filePath,
-                status,
+                status: TRACE_STATUS_MAP[item?.status] || 'VERIFIED',
                 evidenceType,
                 lastCheckedAt: new Date()
-            },
-            update: {
-                projectId: analysis.projectId || null,
-                status,
-                evidenceType,
-                lastCheckedAt: new Date()
-            }
-        });
-        results.push(upserted);
-    }
-
-    return { analysisId, upsertedCount: results.length, links: results };
+            };
+            const upserted = await tx.requirementLink.upsert({
+                where: { analysisId_reqId_filePath: { analysisId, reqId, filePath } },
+                create: { analysisId, reqId, filePath, ...evidence },
+                update: evidence
+            });
+            results.push(upserted);
+        }
+        return { analysisId, upsertedCount: results.length, links: results };
+    });
 }

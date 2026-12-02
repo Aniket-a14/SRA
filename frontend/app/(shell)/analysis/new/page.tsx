@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
@@ -50,6 +50,13 @@ interface ProviderKeyLite {
     availableModels?: { id: string; label: string }[] | null
 }
 
+interface BriefAttachment {
+    readonly id: number
+    artifactId: string | null
+    name: string
+    promptText?: string
+}
+
 function canonicalProvider(provider: string | undefined): string {
     const value = (provider || "").toUpperCase()
     if (value === "GOOGLE" || value === "GEMINI") return "GEMINI"
@@ -80,9 +87,19 @@ function deriveName(text: string): string {
     return words.length > 60 ? words.slice(0, 60) : words
 }
 
-function serializedBriefLength(description: string, projectTitle = ""): number {
-    const cleanTitle = projectTitle.trim() || deriveName(description) || "Project"
-    const combined = `Project: ${cleanTitle}\n\nDescription:\n${description}`
+function composeBrief(notes: string, attachments: BriefAttachment[]): string {
+    return [notes, ...attachments.map(({ promptText }) => promptText ?? "")]
+        .map(text => text.trim())
+        .filter(Boolean)
+        .join("\n\n")
+}
+
+function resolveBriefTitle(title: string, description: string): string {
+    return title.trim() || deriveName(description) || "Untitled System"
+}
+
+function serializedBriefLength(description: string, projectTitle: string): number {
+    const combined = `Project: ${projectTitle}\n\nDescription:\n${description}`
     const words = combined.split(/\s+/).filter(Boolean)
     return JSON.stringify(words).length
 }
@@ -137,16 +154,13 @@ function NewAnalysisContent() {
     } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
     const [isIngesting, setIsIngesting] = useState(false)
-    const [attachedArtifacts, setAttachedArtifacts] = useState<Array<{ id: string; name: string; promptText?: string }>>([])
-    const attachedArtifactIds = useMemo(() => attachedArtifacts.map((a) => a.id), [attachedArtifacts])
-    const descriptionRef = useRef(description)
-    const projectNameRef = useRef(projectName)
-    useEffect(() => {
-        descriptionRef.current = description
-    }, [description])
-    useEffect(() => {
-        projectNameRef.current = projectName
-    }, [projectName])
+    const [attachedArtifacts, setAttachedArtifacts] = useState<BriefAttachment[]>([])
+    const briefText = useMemo(() => composeBrief(description, attachedArtifacts), [description, attachedArtifacts])
+    const nextAttachmentId = useRef(0)
+    const committedBrief = useRef({ description, projectName, attachedArtifacts })
+    useLayoutEffect(() => {
+        committedBrief.current = { description, projectName, attachedArtifacts }
+    }, [description, projectName, attachedArtifacts])
     const fileInputRef = useRef<HTMLInputElement>(null)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -154,7 +168,7 @@ function NewAnalysisContent() {
     const handleAttachBrief = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0]
         e.target.value = ""
-        if (!file || !token || isAnalyzing) return
+        if (!file || !token || isAnalyzing || isIngesting) return
         if (attachedArtifacts.length >= 10) {
             toast.error("Maximum of 10 attached brief artifacts reached. Remove one before adding another.")
             return
@@ -190,36 +204,31 @@ function NewAnalysisContent() {
             if (artifact.warnings?.length) {
                 toast.warning(artifact.warnings[0])
             }
-            if (artifact.promptReadyText) {
-                const promptText = artifact.promptReadyText
-                const currentBase = descriptionRef.current.trim()
-                const nextCandidate = currentBase ? `${currentBase}\n\n${promptText}` : promptText
-                const serializedLen = serializedBriefLength(nextCandidate, projectNameRef.current)
-                if (nextCandidate.length > 50000 || serializedLen > 50000) {
-                    toast.error(`Attaching ${file.name} would exceed the 50,000-character generation limit (${Math.max(nextCandidate.length, serializedLen).toLocaleString()} serialized chars). Trim existing text or upload a smaller brief.`)
+            if (!artifact.promptReadyText && !artifact.artifactId) return
+
+            const committed = committedBrief.current
+            if (artifact.artifactId && committed.attachedArtifacts.some(a => a.artifactId === artifact.artifactId)) return
+            const attachment: BriefAttachment = {
+                id: nextAttachmentId.current++,
+                artifactId: artifact.artifactId,
+                name: file.name,
+                promptText: artifact.promptReadyText || undefined,
+            }
+            const nextAttachments = [...committed.attachedArtifacts, attachment]
+            if (attachment.promptText) {
+                const filenameTitle = file.name.replace(/\.[^.]+$/, "").trim()
+                const committedTitle = committed.projectName.trim()
+                const nextCandidate = composeBrief(committed.description, nextAttachments)
+                const effectiveTitle = resolveBriefTitle(committedTitle || filenameTitle, nextCandidate)
+                const length = Math.max(nextCandidate.length, serializedBriefLength(nextCandidate, effectiveTitle))
+                if (length > 50000) {
+                    toast.error(`Attaching ${file.name} would exceed the 50,000-character generation limit (${length.toLocaleString()} characters). Trim existing text or upload a smaller brief.`)
                     return
                 }
-                if (artifact.artifactId) {
-                    setAttachedArtifacts((prev) => (
-                        prev.some((a) => a.id === artifact.artifactId) || prev.length >= 10
-                            ? prev
-                            : [...prev, { id: artifact.artifactId!, name: file.name, promptText }]
-                    ))
-                }
-                setDescription((prev) => {
-                    const liveBase = prev.trim()
-                    const candidate = liveBase ? `${liveBase}\n\n${promptText}` : promptText
-                    return candidate.length <= 50000 && serializedBriefLength(candidate, projectNameRef.current) <= 50000 ? candidate : prev
-                })
-                setProjectName((prev) => (prev.trim() ? prev : file.name.replace(/\.[^.]+$/, "")))
+                if (!committedTitle && filenameTitle) setProjectName(filenameTitle)
                 toast.success(`Ingested ${file.name}`)
-            } else if (artifact.artifactId) {
-                setAttachedArtifacts((prev) => (
-                    prev.some((a) => a.id === artifact.artifactId) || prev.length >= 10
-                        ? prev
-                        : [...prev, { id: artifact.artifactId!, name: file.name }]
-                ))
             }
+            setAttachedArtifacts(nextAttachments)
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to ingest brief file")
         } finally {
@@ -357,12 +366,13 @@ function NewAnalysisContent() {
             toast.error("Choose at least one approved fallback model, or turn automatic fallback off.")
             return
         }
-        const desc = description.trim()
+        const desc = briefText
         if (!desc) {
             toast.error("Describe what the system should do to get started.")
             return
         }
-        const effectiveName = projectName.trim() || deriveName(desc) || "Untitled System"
+        const effectiveName = resolveBriefTitle(projectName, desc)
+        const attachedArtifactIds = attachedArtifacts.flatMap(a => a.artifactId ? [a.artifactId] : [])
         const snapshotTeamId = targetTeamId
 
         setIsAnalyzing(true)
@@ -505,11 +515,41 @@ function NewAnalysisContent() {
                         onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.shiftKey) {
                                 e.preventDefault()
-                                if (!isAnalyzing && description.trim()) handleAnalyze()
+                                if (!isAnalyzing && briefText) handleAnalyze()
                             }
                         }}
                         className="w-full resize-none bg-transparent px-4 pt-1 pb-2 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/60 min-h-[64px]"
                     />
+
+                    {attachedArtifacts.map(attachment => (
+                        <div key={attachment.id} className="mx-4 mb-2 overflow-hidden rounded-lg border border-foreground/10">
+                            <div className="flex items-center justify-between gap-2 bg-muted/30 px-3 py-1.5">
+                                <span className="truncate text-xs text-muted-foreground">{attachment.name}</span>
+                                <button
+                                    type="button"
+                                    aria-label={`Remove ${attachment.name}`}
+                                    disabled={isAnalyzing}
+                                    className="rounded px-1.5 text-muted-foreground hover:text-foreground"
+                                    onClick={() => setAttachedArtifacts(prev => prev.filter(a => a.id !== attachment.id))}
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            {attachment.promptText !== undefined && (
+                                <textarea
+                                    aria-label={attachment.name}
+                                    value={attachment.promptText}
+                                    disabled={isAnalyzing}
+                                    rows={3}
+                                    onChange={e => {
+                                        const promptText = e.target.value
+                                        setAttachedArtifacts(prev => prev.map(a => a.id === attachment.id ? { ...a, promptText } : a))
+                                    }}
+                                    className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed"
+                                />
+                            )}
+                        </div>
+                    ))}
 
                     <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-t border-foreground/[0.06]">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -753,6 +793,7 @@ function NewAnalysisContent() {
                                 type="file"
                                 accept=".pdf,.docx,.md,.txt,.png,.jpg,.jpeg,.webp"
                                 className="hidden"
+                                disabled={isIngesting || isAnalyzing}
                                 onChange={handleAttachBrief}
                             />
                             <Button
@@ -768,30 +809,6 @@ function NewAnalysisContent() {
                                 {isIngesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
                             </Button>
 
-                            {attachedArtifacts.length > 0 && (
-                                <div className="flex items-center gap-1 flex-wrap">
-                                    {attachedArtifacts.map((art) => (
-                                        <span key={art.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted text-[11px] font-mono max-w-[140px]">
-                                            <span className="truncate">{art.name}</span>
-                                            <button
-                                                type="button"
-                                                aria-label={`Remove ${art.name}`}
-                                                className="text-muted-foreground hover:text-foreground"
-                                                onClick={() => {
-                                                    setAttachedArtifacts((prev) => prev.filter((a) => a.id !== art.id))
-                                                    if (art.promptText) {
-                                                        const block = art.promptText
-                                                        setDescription((prev) => prev.replace(block, "").replace(/\n{3,}/g, "\n\n").trim())
-                                                    }
-                                                }}
-                                            >
-                                                ×
-                                            </button>
-                                        </span>
-                                    ))}
-                                </div>
-                            )}
-
                             <span className="hidden sm:inline text-[11px] text-muted-foreground/60 font-mono truncate">
                                 Enter to send · Shift+Enter for a new line
                             </span>
@@ -801,7 +818,7 @@ function NewAnalysisContent() {
                             size="icon"
                             className="h-8 w-8 rounded-full bg-foreground hover:bg-foreground/90 text-background shrink-0 disabled:opacity-40"
                             onClick={handleAnalyze}
-                            disabled={isAnalyzing || isIngesting || !description.trim() || (Boolean(token) && (projectLoading || !modelUsable))
+                            disabled={isAnalyzing || isIngesting || !briefText || (Boolean(token) && (projectLoading || !modelUsable))
                                 || (settings.allowModelFallback === true && eligibleFallbackModels.length === 0)}
                             aria-label="Start analysis"
                         >

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import pg from 'pg';
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
-import { failInterruptedJob } from './analysisJobState.js';
+import { currentAnalysisWorkerJob, failInterruptedJob } from './analysisJobState.js';
 
 export const POSTGRES_QUEUE_CHANNEL = 'sra_job_enqueued';
 
@@ -198,41 +198,32 @@ export async function failPostgresWorkerJob(jobId, errorMessage, clientOrOpts = 
 }
 
 export async function failDeadLetteredAnalyses(client = prisma) {
-    if (typeof client?.workerJob?.findMany !== 'function' || typeof client?.analysis?.findMany !== 'function') {
-        return 0;
-    }
-    const stuck = await client.analysis.findMany({
-        where: { status: { in: ['PENDING', 'IN_PROGRESS'] } },
-        orderBy: { updatedAt: 'asc' },
-        take: 500
-    }).catch(() => []);
-    const activeIds = stuck.map((a) => a.id).filter(Boolean);
-    if (activeIds.length === 0) return 0;
-
-    const deadJobs = await client.workerJob.findMany({
-        where: {
-            status: 'DEAD',
-            jobType: { in: ['analysis.run', 'analysis.continuation'] },
-            analysisId: { in: activeIds }
-        },
-        select: { analysisId: true, idempotencyKey: true, deadLetterReason: true },
-        orderBy: { updatedAt: 'desc' }
-    }).catch(() => []);
-    if (deadJobs.length === 0) return 0;
+    // Match the current dead-lettered dispatch before limiting the batch.
+    const stuck = await client.$queryRaw`
+        SELECT a."id", a."userId", a."status", a."updatedAt", a."stateVersion", a."resultQuality",
+               a."metadata", current_job."deadLetterReason"
+        FROM "Analysis" a
+        JOIN ${currentAnalysisWorkerJob}
+        WHERE a."status" IN ('PENDING', 'IN_PROGRESS')
+          AND current_job."status" = 'DEAD'
+        ORDER BY a."updatedAt", a."id"
+        LIMIT 500
+    `.catch((error) => {
+        logger.warn({ msg: '[PostgresWorker] Could not read dead-lettered analyses', error: error.message });
+        return [];
+    });
 
     let failedCount = 0;
     for (const row of stuck) {
-        const activeDispatchId = row.metadata?.workerDispatchId || null;
-        const jobMeta = deadJobs.find((j) => (
-            j.analysisId === row.id
-            && (!activeDispatchId || j.idempotencyKey === activeDispatchId)
-        ));
-        if (!jobMeta) continue;
-        await failInterruptedJob(
-            row,
-            jobMeta.deadLetterReason || 'The background worker exhausted its retry attempts. Resume the analysis to continue.'
-        ).catch(() => {});
-        failedCount += 1;
+        try {
+            failedCount += await failInterruptedJob(
+                row,
+                row.deadLetterReason || 'The background worker exhausted its retry attempts. Resume the analysis to continue.',
+                client
+            );
+        } catch (error) {
+            logger.warn({ msg: '[PostgresWorker] Could not fail dead-lettered analysis', analysisId: row.id, error: error.message });
+        }
     }
     return failedCount;
 }

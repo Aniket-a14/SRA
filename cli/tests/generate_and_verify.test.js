@@ -203,14 +203,30 @@ test('real test with URL string containing double slash', () => {
   expect(endpoint).toContain('https://');
 });
 
-describe.skip('skipped suite', () => {
+describe.skip(
+  'skipped suite',
+  () => {
   // @sra-req FR-SKIP-SUITE
   test('descendant of skipped suite', () => {
     expect(1).toBe(1);
   });
 });
 
-// @sra-req FR-AFTER-SKIP
+const multiline = \`
+// @sra-req FR-TEMPLATE-DECOY
+test('text that looks like a test', () => {
+  expect(true).toBe(true);
+});
+\`;
+const nested = \`outer \${\`
+// @sra-req FR-NESTED-TEMPLATE-DECOY
+test('nested fixture', () => { expect(true).toBe(true); });
+\`}\`;
+const quotes = /['"]/;
+
+/**
+ * @sra-req FR-AFTER-SKIP
+ */
 test('sibling test after closed skipped suite', () => {
   const decoy = '// @sra-req FR-DECOY';
   void decoy;
@@ -222,6 +238,10 @@ test('sibling test after closed skipped suite', () => {
   Scenario: Custom token
     Given custom setup
     Then custom holds
+  @123 @sra-req 456
+  Scenario: Numeric requirement IDs
+    Given numeric setup
+    Then numeric scenario holds
 `);
             const report = await verifyTestCoverage([
                 {
@@ -232,7 +252,11 @@ test('sibling test after closed skipped suite', () => {
                         { id: 'FR-SKIP-SUITE', description: 'Skipped suite' },
                         { id: 'FR-AFTER-SKIP', description: 'Sibling after skip' },
                         { id: 'FR-DECOY', description: 'String decoy tag' },
-                        { id: 'REQ_CUSTOM', description: 'Custom Gherkin token' }
+                        { id: 'FR-TEMPLATE-DECOY', description: 'Multiline fixture decoy tag' },
+                        { id: 'FR-NESTED-TEMPLATE-DECOY', description: 'Nested multiline fixture decoy tag' },
+                        { id: 'REQ_CUSTOM', description: 'Custom Gherkin token' },
+                        { id: '123', description: 'Numeric Gherkin token' },
+                        { id: '456', description: 'Numeric @sra-req token' }
                     ]
                 }
             ], [tmpDir]);
@@ -242,7 +266,11 @@ test('sibling test after closed skipped suite', () => {
             expect(byId['FR-SKIP-SUITE']).toBe('scaffolded');
             expect(byId['FR-AFTER-SKIP']).toBe('implemented');
             expect(byId['FR-DECOY']).toBe('untested');
+            expect(byId['FR-TEMPLATE-DECOY']).toBe('untested');
+            expect(byId['FR-NESTED-TEMPLATE-DECOY']).toBe('untested');
             expect(byId['REQ_CUSTOM']).toBe('implemented');
+            expect(byId['123']).toBe('implemented');
+            expect(byId['456']).toBe('implemented');
         } finally {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }
@@ -305,6 +333,59 @@ test('sibling test after closed skipped suite', () => {
             const addedDrift = await generate({ offline: true, tests: 'vitest', check: true });
             expect(addedDrift.inSync).toBe(false);
             expect(addedDrift.drifted).toContain('tests/sra/requirements.spec.ts');
+        } finally {
+            process.exitCode = 0;
+            process.chdir(prevCwd);
+            await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test('generation preserves mixed implemented and pending tests and accepts generated numeric tags during drift checks', async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-modified-stubs-'));
+        const prevCwd = process.cwd();
+        process.chdir(tmpDir);
+        try {
+            const spec = {
+                formatId: 'ieee830',
+                projectTitle: 'Contract tests',
+                features: [{ name: 'Core', functionalRequirements: [
+                    { id: '123', description: 'Check a numeric ID.' },
+                    { id: 'FR-2', description: 'Implement a second workflow.' }
+                ] }]
+            };
+            await fs.writeFile('sra.spec.json', JSON.stringify(spec));
+            const options = { offline: true, tests: 'vitest,gherkin' };
+            await generate(options);
+            const jsPath = '.sra/generated/tests/sra/requirements.spec.ts';
+            const featurePath = '.sra/generated/tests/sra/requirements.feature';
+            const originalJs = await fs.readFile(jsPath, 'utf8');
+            const originalFeature = await fs.readFile(featurePath, 'utf8');
+            expect(originalFeature).toContain('@123');
+
+            const implementedJs = originalJs.replace(/^ {2}test\.todo\("\[123\][^\n]+$/m,
+                '  test.only("Implement 123", () => { expect(1).toBe(1); });');
+            expect(implementedJs).toContain('test.todo');
+            expect(implementedJs).toContain('test.only');
+            await fs.writeFile(jsPath, implementedJs);
+            await fs.writeFile(featurePath, originalFeature.replace('    # SRA_STUB_PENDING\n', ''));
+
+            const check = await generate({ ...options, check: true });
+            expect(check.inSync).toBe(true);
+            expect(check.preserved).toEqual(expect.arrayContaining(['tests/sra/requirements.spec.ts', 'tests/sra/requirements.feature']));
+            await generate(options);
+            expect(await fs.readFile(jsPath, 'utf8')).toBe(implementedJs);
+
+            await fs.writeFile(jsPath, originalJs);
+            spec.features[0].functionalRequirements[1].description = 'Regenerate the untouched second stub.';
+            await fs.writeFile('sra.spec.json', JSON.stringify(spec));
+            const regenerated = await generate(options);
+            expect(regenerated.files).toContain('tests/sra/requirements.spec.ts');
+            expect(await fs.readFile(jsPath, 'utf8')).toContain('Regenerate the untouched second stub.');
+
+            const inProgressTest = `${originalJs}\ntest.only(`;
+            await fs.writeFile(jsPath, inProgressTest);
+            expect((await generate(options)).preserved).toContain('tests/sra/requirements.spec.ts');
+            expect(await fs.readFile(jsPath, 'utf8')).toBe(inProgressTest);
         } finally {
             process.exitCode = 0;
             process.chdir(prevCwd);

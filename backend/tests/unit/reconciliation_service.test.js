@@ -1,14 +1,21 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { Prisma } from '../../src/generated/prisma/index.js';
 
-const mockFindMany = jest.fn();
+const mockQueryRaw = jest.fn();
 const mockUpdateMany = jest.fn();
 const mockDeleteMany = jest.fn();
 const mockAuditDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockWarn = jest.fn();
+
+jest.unstable_mockModule('../../src/config/logger.js', () => ({
+    default: { info: jest.fn(), warn: mockWarn, error: jest.fn(), debug: jest.fn() },
+    REDACTED_PATHS: []
+}));
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
+        $queryRaw: mockQueryRaw,
         analysis: {
-            findMany: mockFindMany,
             updateMany: mockUpdateMany,
             deleteMany: mockDeleteMany
         },
@@ -34,12 +41,13 @@ const {
 
 const staleRow = {
     id: 'a1', userId: 'u1', status: 'IN_PROGRESS', updatedAt: new Date('2026-11-29T00:00:00Z'),
+    stateVersion: 7,
     metadata: { checkpoint: { poOutput: { features: [] } }, promptSettings: { format: 'ieee830' } }
 };
 
 describe('reconciliationService', () => {
     beforeEach(() => {
-        mockFindMany.mockReset().mockResolvedValue([]);
+        mockQueryRaw.mockReset().mockResolvedValue([]);
         mockUpdateMany.mockReset();
         mockDeleteMany.mockReset();
         mockAuditDeleteMany.mockReset();
@@ -49,19 +57,19 @@ describe('reconciliationService', () => {
 
     describe('reconcileStaleInProgress', () => {
         it('fails stale rows and preserves their saved work for resume', async () => {
-            mockFindMany.mockResolvedValue([staleRow]);
+            mockQueryRaw.mockResolvedValue([staleRow]);
             mockUpdateMany.mockResolvedValue({ count: 1 });
 
             expect(await reconcileStaleInProgress()).toBe(1);
-            const query = mockFindMany.mock.calls[0][0];
-            expect(query.where.status).toEqual({ in: ['PENDING', 'IN_PROGRESS'] });
-            const deltaMs = Date.now() - query.where.updatedAt.lt.getTime();
+            const { text, values: [staleBefore] } = Prisma.sql(...mockQueryRaw.mock.calls[0]);
+            expect(text).toContain('a."status" IN (\'PENDING\', \'IN_PROGRESS\')');
+            const deltaMs = Date.now() - staleBefore.getTime();
             expect(deltaMs).toBeGreaterThanOrEqual(STALE_IN_PROGRESS_THRESHOLD_MS - 1000);
             expect(deltaMs).toBeLessThan(STALE_IN_PROGRESS_THRESHOLD_MS + 5000);
             expect(mockUpdateMany).toHaveBeenCalledWith({
                 where: {
                     id: staleRow.id, userId: staleRow.userId, status: staleRow.status,
-                    updatedAt: staleRow.updatedAt, metadata: { equals: staleRow.metadata }
+                    stateVersion: staleRow.stateVersion
                 },
                 data: expect.objectContaining({
                     status: 'FAILED', resultQuality: 'NONE',
@@ -71,7 +79,7 @@ describe('reconciliationService', () => {
         });
 
         it('skips a worker that updated the row after the stale scan', async () => {
-            mockFindMany.mockResolvedValue([staleRow]);
+            mockQueryRaw.mockResolvedValue([staleRow]);
             mockUpdateMany.mockResolvedValue({ count: 0 });
             expect(await reconcileStaleInProgress()).toBe(0);
         });
@@ -79,6 +87,27 @@ describe('reconciliationService', () => {
         it('is a no-op when nothing is stale', async () => {
             mockUpdateMany.mockResolvedValue({ count: 0 });
             expect(await reconcileStaleInProgress()).toBe(0);
+        });
+
+        it('excludes worker-owned jobs, including expired claims, before limiting the sweep', async () => {
+            mockQueryRaw.mockImplementationOnce(async (parts, ...values) => {
+                const { text: sql } = Prisma.sql(parts, ...values);
+                expect(sql).toMatch(/LEFT JOIN\s+LATERAL[\s\S]*workerDispatchId[\s\S]*status" NOT IN \('PENDING', 'FAILED', 'CLAIMED', 'DEAD'\)[\s\S]*LIMIT 100/);
+                return [{ ...staleRow, id: 'abandoned-after-100-protected' }];
+            });
+            mockUpdateMany.mockResolvedValue({ count: 1 });
+            await expect(reconcileStaleInProgress()).resolves.toBe(1);
+            expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+            expect(mockUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ id: 'abandoned-after-100-protected' })
+            }));
+        });
+
+        it('defers failure when PostgreSQL cannot verify which analyses have a job', async () => {
+            mockQueryRaw.mockRejectedValueOnce(new Error('worker job lookup failed'));
+            await expect(reconcileStaleInProgress()).resolves.toBe(0);
+            expect(mockWarn).toHaveBeenCalledWith(expect.objectContaining({ error: 'worker job lookup failed' }));
+            expect(mockUpdateMany).not.toHaveBeenCalled();
         });
     });
 
@@ -99,7 +128,7 @@ describe('reconciliationService', () => {
 
     describe('runReconciliation', () => {
         it('runs both sweeps and reports a combined summary', async () => {
-            mockFindMany.mockResolvedValue([staleRow]);
+            mockQueryRaw.mockResolvedValue([staleRow]);
             mockUpdateMany.mockResolvedValue({ count: 1 });
             mockDeleteMany.mockResolvedValue({ count: 4 });
 

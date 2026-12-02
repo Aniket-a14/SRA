@@ -561,7 +561,7 @@ export const updateAnalysis = async (req, res, next) => {
                 projectId: currentAnalysis.projectId,
                 metadata: newMetadata
             }));
-            if (metadata?.cliTraceability) {
+            if (newMetadata.cliTraceability) {
                 await syncNormalizedRequirementLinks({
                     analysisId: created.id,
                     projectId: currentAnalysis.projectId,

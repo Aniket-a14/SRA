@@ -4,7 +4,7 @@ import { purgeExpiredDeletions } from './auth/accountDeletionService.js';
 import { reconcileOutboxEvents } from './outboxRelayService.js';
 
 import {
-    ACTIVE_ANALYSIS_STATES, STALE_IN_PROGRESS_THRESHOLD_MS, JOB_INTERRUPTED, failInterruptedJob
+    STALE_IN_PROGRESS_THRESHOLD_MS, JOB_INTERRUPTED, currentAnalysisWorkerJob, failInterruptedJob
 } from './analysisJobState.js';
 
 export { STALE_IN_PROGRESS_THRESHOLD_MS };
@@ -21,35 +21,25 @@ export const reconcileStaleInProgress = async () => {
 
     // Update a bounded batch. Each write compares its snapshot so a worker that
     // made progress or was resumed after the read keeps ownership of its row.
-    const stale = await prisma.analysis.findMany({
-        where: { status: { in: ACTIVE_ANALYSIS_STATES }, updatedAt: { lt: staleBefore } },
-        select: { id: true, userId: true, status: true, updatedAt: true, resultQuality: true, metadata: true },
-        orderBy: { updatedAt: 'asc' },
-        take: 100
+    // All claims belong to the PostgreSQL worker, which reclaims expired leases
+    // with attempts remaining and dead-letters exhausted ones. Exclude owned
+    // rows before the limit so they cannot block later abandoned analyses.
+    const stale = await prisma.$queryRaw`
+        SELECT a."id", a."userId", a."status", a."updatedAt", a."stateVersion", a."resultQuality", a."metadata"
+        FROM "Analysis" a
+        LEFT JOIN ${currentAnalysisWorkerJob}
+        WHERE a."status" IN ('PENDING', 'IN_PROGRESS')
+          AND a."updatedAt" < ${staleBefore}
+          AND (current_job."status" IS NULL OR current_job."status" NOT IN ('PENDING', 'FAILED', 'CLAIMED', 'DEAD'))
+        ORDER BY a."updatedAt", a."id"
+        LIMIT 100
+    `.catch((error) => {
+        logger.warn({ msg: '[Reconciliation] Could not verify stale analysis dispatches', error: error.message });
+        return [];
     });
-    let activeDispatchIds = new Set();
-    const dispatchCandidates = stale.map((a) => a.metadata?.workerDispatchId).filter(Boolean);
-    if (dispatchCandidates.length > 0 && typeof prisma.workerJob?.findMany === 'function') {
-        const now = new Date();
-        const liveJobs = await prisma.workerJob.findMany({
-            where: {
-                idempotencyKey: { in: dispatchCandidates },
-                OR: [
-                    { status: { in: ['PENDING', 'FAILED'] } },
-                    { status: 'CLAIMED', lockedUntil: { gt: now } }
-                ]
-            },
-            select: { idempotencyKey: true }
-        }).catch(() => []);
-        activeDispatchIds = new Set(liveJobs.map((j) => j.idempotencyKey));
-    }
 
     let count = 0;
     for (const analysis of stale) {
-        const dispatchId = analysis.metadata?.workerDispatchId;
-        if (dispatchId && activeDispatchIds.has(dispatchId)) {
-            continue;
-        }
         count += await failInterruptedJob(analysis, JOB_INTERRUPTED);
     }
 

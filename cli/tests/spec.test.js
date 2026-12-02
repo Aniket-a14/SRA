@@ -1,5 +1,8 @@
-import { describe, test, expect } from '@jest/globals';
-import { extractFeatures, mergeLocalState, normalizeRequirement, reqToString } from '../src/lib/spec.js';
+import { describe, test, expect, jest } from '@jest/globals';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { extractFeatures, mergeLocalState, normalizeRequirement, reqToString, specToDocFallback } from '../src/lib/spec.js';
 
 const ieeeDescriptor = {
     id: 'ieee830',
@@ -28,6 +31,94 @@ const volereDescriptor = {
         { id: 'lookAndFeel', number: '10', title: 'Look and Feel', kind: 'requirement-group' }
     ]
 };
+
+describe('offline feature-list reconstruction', () => {
+    test('sync stores feature-list requirements once and offline consumers use local edits', async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-feature-sync-'));
+        const prevCwd = process.cwd();
+        process.chdir(tmpDir);
+        try {
+            const resultJson = {
+                projectTitle: 'Synchronization',
+                formatId: 'ieee830',
+                introduction: { purpose: 'Explain synchronization.' },
+                systemFeatures: [
+                    { name: 'Keep', functionalRequirements: ['FR-1: GET /old'] },
+                    { name: 'Remove', functionalRequirements: ['FR-2: GET /removed'] }
+                ]
+            };
+            const get = jest.fn()
+                .mockResolvedValueOnce({ data: { id: 'sync-1', version: 2, resultJson } })
+                .mockResolvedValueOnce({ data: ieeeDescriptor });
+            jest.unstable_mockModule('../src/api/api-client.js', () => ({
+                api: { get },
+                describeError: (error) => error.message
+            }));
+            jest.unstable_mockModule('../src/config/config-manager.js', () => ({
+                configManager: { load: async () => ({ analysisId: 'sync-1' }) }
+            }));
+            const { sync } = await import('../src/commands/sync.js');
+            const { generate } = await import('../src/commands/generate.js');
+            const { verifyTestCoverage } = await import('../src/commands/check.js');
+            const { issues } = await import('../src/commands/issues.js');
+
+            await sync();
+            const spec = JSON.parse(await fs.readFile('sra.spec.json', 'utf8'));
+            expect(spec.sections).toEqual({ introduction: resultJson.introduction });
+            expect(spec.features).toHaveLength(2);
+
+            const [feature] = spec.features;
+            feature.functionalRequirements[0].description = 'GET /updated';
+            spec.features = [feature];
+            await fs.writeFile('sra.spec.json', JSON.stringify(spec));
+            await generate({ offline: true, openapi: true });
+            const contract = await fs.readFile('.sra/generated/openapi.yaml', 'utf8');
+            expect(contract).toContain('/updated');
+            expect(contract).not.toMatch(/\/old|\/removed/);
+            expect((await verifyTestCoverage(spec, [])).items.map(({ reqId }) => reqId)).toEqual(['FR-1']);
+            expect(await issues('export', { offline: true, format: 'json', out: 'issues.json' }))
+                .toMatchObject({ count: 1, items: [expect.objectContaining({ reqId: 'FR-1', text: 'GET /updated' })] });
+        } finally {
+            process.exitCode = 0;
+            process.chdir(prevCwd);
+            await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test('rebuilds a legacy synced feature section from edited local features without mutating the spec', () => {
+        const remote = {
+            introduction: { purpose: 'Keep unrelated sections.' },
+            systemFeatures: [
+                { id: 'FEAT-1', name: 'Current', priority: 'High', functionalRequirements: ['FR-1: Old wording.'] },
+                { id: 'FEAT-2', name: 'Removed', functionalRequirements: ['FR-2: Remove this remotely synced requirement.'] }
+            ]
+        };
+        const [first] = extractFeatures(remote, ieeeDescriptor);
+        first.functionalRequirements[0].description = 'Edited locally.';
+        const spec = { formatId: 'ieee830', sections: remote, features: [first] };
+        const snapshot = structuredClone(spec);
+
+        const doc = specToDocFallback(spec, ieeeDescriptor);
+        expect(doc.introduction).toEqual(remote.introduction);
+        expect(doc.systemFeatures).toEqual([expect.objectContaining({
+            id: 'FEAT-1',
+            priority: 'High',
+            functionalRequirements: [expect.objectContaining({ id: 'FR-1', description: 'Edited locally.' })]
+        })]);
+        expect(specToDocFallback(spec, ieeeDescriptor)).toEqual(doc);
+        expect(spec).toEqual(snapshot);
+        expect(specToDocFallback({ ...spec, features: [] }, ieeeDescriptor).systemFeatures).toEqual([]);
+    });
+
+    test('discards a legacy feature-list section from an unavailable format descriptor', () => {
+        const spec = {
+            formatId: 'legacy',
+            sections: { workflows: [{ name: 'Removed', requirements: ['Old requirement.'] }] },
+            features: []
+        };
+        expect(specToDocFallback(spec, null).workflows).toEqual([]);
+    });
+});
 
 describe('reqToString', () => {
     test('passes strings through', () => {

@@ -2,6 +2,7 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
 const mockPrisma = {
     analysis: { update: jest.fn() },
+    requirementLink: { upsert: jest.fn() },
     $transaction: jest.fn((callback) => callback(mockPrisma))
 };
 
@@ -96,6 +97,42 @@ describe('updateAnalysis control flags', () => {
         await updateAnalysis(req, respond(), jest.fn());
 
         expect(checkAlignment).not.toHaveBeenCalled();
+    });
+
+    test('a content-only save copies inherited traceability into the new version link rows', async () => {
+        const traceability = {
+            groups: [{
+                status: 'verified',
+                requirements: [{ reqId: 'FR-1' }],
+                verification_files: ['tests/auth.test.js']
+            }]
+        };
+        getAnalysisById.mockResolvedValue({
+            ...existing,
+            projectId: 'project-1',
+            metadata: { cliTraceability: traceability }
+        });
+        const res = respond();
+        const next = jest.fn();
+
+        await updateAnalysis({
+            params: { id: 'analysis-1' },
+            user: { userId: 'user-1' },
+            body: { skipAlignment: true, projectTitle: 'Renamed' }
+        }, res, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.body.data).toMatchObject({ id: 'new-id', metadata: { cliTraceability: traceability } });
+        expect(mockPrisma.requirementLink.upsert).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.requirementLink.upsert).toHaveBeenCalledWith(expect.objectContaining({
+            create: expect.objectContaining({
+                analysisId: 'new-id',
+                projectId: 'project-1',
+                reqId: 'FR-1',
+                filePath: 'tests/auth.test.js',
+                evidenceType: 'cli-check'
+            })
+        }));
     });
 
     test('without skipAlignment the alignment check still runs', async () => {

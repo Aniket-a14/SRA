@@ -131,22 +131,24 @@ export function BaselineImpactBar({
     }
 
     const handleReview = async (decision: "APPROVE" | "REQUEST_CHANGES") => {
-        if (decision === "APPROVE") {
-            const baselineTs = baseline?.analysisUpdatedAt ? new Date(baseline.analysisUpdatedAt).getTime() : null
-            const renderedTs = renderedUpdatedAt ? new Date(renderedUpdatedAt).getTime() : null
-            const staleRenderedRevision = (
-                baseline?.hashMatchesCurrent === false
-                || (baselineTs !== null && renderedTs !== null && baselineTs !== renderedTs)
-            )
-            if (staleRenderedRevision) {
-                await onRefreshAnalysis?.()
-                await loadBaseline()
-                toast.error("Specification changed since this page loaded. Document refreshed; review the latest revision before approving.")
-                return
-            }
-        }
         setBusy(true)
         try {
+            if (decision === "APPROVE") {
+                const baselineTs = baseline?.analysisUpdatedAt ? new Date(baseline.analysisUpdatedAt).getTime() : null
+                const renderedTs = renderedUpdatedAt ? new Date(renderedUpdatedAt).getTime() : null
+                const staleRenderedRevision = (
+                    baseline?.hashMatchesCurrent === false
+                    || (baselineTs !== null && renderedTs !== null && baselineTs !== renderedTs)
+                )
+                if (staleRenderedRevision) {
+                    await onRefreshAnalysis?.()
+                    if (!await loadBaseline()) {
+                        throw new Error("Could not refresh the baseline. Review the latest revision before approving.")
+                    }
+                    toast.error("Specification changed since this page loaded. Document refreshed; review the latest revision before approving.")
+                    return
+                }
+            }
             await reviewBaselineDecision(
                 analysisId,
                 token,

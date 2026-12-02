@@ -72,6 +72,7 @@ sra reverse --notes "Internal billing tool for the finance team."
 | `sra reverse` | Generates a specification from the codebase in this directory. |
 | `sra sync` | Pulls the latest document into `sra.spec.json`. |
 | `sra check` | Verifies requirements trace to files in the working tree. |
+| `sra generate` | Generates OpenAPI, schema drafts, and test scaffolds from a specification. |
 | `sra review` | Steps through requirements and records a human decision on each. |
 | `sra push` | Publishes verification results and review decisions. |
 | `sra status` | Shows the linked analysis; `--watch` follows a running one. |
@@ -145,6 +146,14 @@ state would corrupt the document with a section the format does not define.
 Either way, the web app renders the traceability for every format. Updates are in place by
 default and skip the paid alignment check, since a verification push changes no requirement
 content; `--new-version` records the results as a new version instead.
+
+### `sra generate`
+
+Offline generation reads feature-list requirements from `features` in `sra.spec.json`.
+Local edits and deletions apply even if an older sync also saved the feature list in `sections`.
+
+When several requirements declare the same HTTP method and path shape, the OpenAPI operation
+retains the first requirement in `x-sra-req-id` and lists all associated IDs in `x-sra-req-ids`.
 
 ---
 

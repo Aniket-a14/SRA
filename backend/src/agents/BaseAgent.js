@@ -83,6 +83,12 @@ const MOCK_TEXT_RESPONSE = "This is a mocked text response.";
 const recentTokenWindows = new Map();
 export const _clearTokenWindowCache = () => recentTokenWindows.clear();
 
+function assertExecutionLease(signal) {
+    if (signal?.aborted) {
+        throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
+    }
+}
+
 export class BaseAgent {
     /**
      * @param {string} name - agent display name, used only for logging
@@ -161,10 +167,7 @@ export class BaseAgent {
     }
 
     async callLLM(prompt, temperature = 0.7, jsonMode = true, responseSchema = null, retries = 3, initialDelay = 5000, options = {}) {
-        const execSignal = this._executionSignal || this._providerContext?.signal || null;
-        if (execSignal?.aborted) {
-            throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
-        }
+        assertExecutionLease(this._executionSignal || this._providerContext?.signal);
 
         // Mock check first: reading this.modelName resolves the env-backed default, which
         // mock runs neither have nor need.
@@ -207,10 +210,9 @@ export class BaseAgent {
         const hasDeclaredOutputFormat = /<output_format>/i.test(prompt);
 
         while (true) {
-            if (this.providerConfig?.signal?.aborted) {
-                throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
-            }
             this._syncFromProviderContext();
+            const execSignal = this._executionSignal;
+            assertExecutionLease(execSignal);
             // Set when the timeout wins the race below, so an abandoned stream stops consuming.
             let streamAbandoned = false;
             const adapter = this.getAdapter();
@@ -221,12 +223,13 @@ export class BaseAgent {
             const effectivePrompt = (jsonMode && responseSchema && this.provider !== 'GEMINI' && !hasDeclaredOutputFormat)
                 ? `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>${correctionSuffix}`
                 : `${prompt}${correctionSuffix}`;
+            const inputChars = effectivePrompt.length + (options.systemInstruction?.length || 0);
 
             const windowKey = `${this.userId || 'anon'}:${this.provider}:${this.modelName}`;
             const tokenWindow = recentTokenWindows.get(windowKey);
             if (tokenWindow && tokenWindow.tokenResetsAt > Date.now() && tokenWindow.tokensRemaining !== null) {
                 // JSON-heavy prompts tokenize ~3.2 chars/token; pad +800 for minor variance + output headroom.
-                const estimatedInputTokens = Math.ceil(((options.systemInstruction?.length || 0) + (effectivePrompt?.length || 0)) / 3.2);
+                const estimatedInputTokens = Math.ceil(inputChars / 3.2);
                 if (estimatedInputTokens + 800 > tokenWindow.tokensRemaining) {
                     const waitMs = Math.min(65000, Math.max(1000, tokenWindow.tokenResetsAt - Date.now() + 500));
                     logger.info({
@@ -241,6 +244,7 @@ export class BaseAgent {
                 }
             }
 
+            assertExecutionLease(execSignal);
             try {
                 const request = {
                     prompt: effectivePrompt,
@@ -271,7 +275,6 @@ export class BaseAgent {
                 };
 
                 const text = await withProviderDeadline(signal => {
-                    const execSignal = this._executionSignal || this._providerContext?.signal || null;
                     request.signal = execSignal && typeof AbortSignal?.any === 'function'
                         ? AbortSignal.any([signal, execSignal])
                         : (execSignal || signal);
@@ -289,7 +292,7 @@ export class BaseAgent {
                 if (process.env.MOCK_AI !== 'true') {
                     const fallbackEstimate = !adapter.lastUsage && typeof text === 'string'
                         ? {
-                            inputTokens: Math.ceil((prompt?.length || 0) / 4),
+                            inputTokens: Math.ceil(inputChars / 4),
                             outputTokens: Math.ceil(text.length / 4),
                             cachedTokens: 0,
                             usageSource: 'ESTIMATED'
@@ -355,16 +358,17 @@ export class BaseAgent {
 
             } catch (error) {
                 streamAbandoned = true;
-                if (error.invocationDeadline) {
-                    options.onStream?.({ type: 'reset' });
-                    throw error;
-                }
                 // Already final — thrown by the validation block above after its own
                 // correction retry. Not a network/provider failure, so none of the
                 // classify/retry/fallback logic below applies; rethrow as-is rather than
                 // letting it fall into the generic wrapped-Error path at the bottom, which
                 // would strip its statusCode/code.
                 if (error.code === 'AI_STRUCTURED_OUTPUT_INVALID') throw error;
+                assertExecutionLease(execSignal);
+                if (error.invocationDeadline) {
+                    options.onStream?.({ type: 'reset' });
+                    throw error;
+                }
 
                 const isTimeout = error.message === "AI Request Timeout";
                 const { isRateLimit, isServerError, isAuthError, isPayloadTooLarge } = isTimeout ? {} : adapter.classifyError(error);

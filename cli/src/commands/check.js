@@ -6,13 +6,18 @@ import { readSpec, writeSpec, specToDocFallback, SPEC_FILE, reqToString } from '
 import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
 import { scanCodebase, findEvidence, extractTerms } from '../lib/scanner.js';
+import {
+    JS_TEST_START_RE,
+    PENDING_JS_TEST_RE,
+    extractCommentRequirementTags,
+    extractGherkinRequirementTags,
+    scanJsTestSource
+} from '../lib/testSource.js';
 
 const TEST_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.feature']);
 const TEST_IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage']);
-const PENDING_CALL_RE = /(\btest\.todo\s*\(|\btest\.fixme\s*\(|\bit\.todo\s*\(|\bit\.skip\s*\(|\btest\.skip\s*\()/;
 const ASSERTION_RE = /(expect\s*\(|assert\b|should\.|Given\s+|When\s+|Then\s+)/i;
-const JS_TEST_START_RE = /^\s*(?:test|it)(?:\.(?:only|skip|todo|fixme|concurrent))?\s*\(/;
-const SKIPPED_SUITE_RE = /^\s*describe\.(?:skip|todo|fixme)\s*\(/;
+const SKIPPED_GHERKIN_TAGS = new Set(['todo', 'skip', 'pending', 'wip', 'slow', 'smoke', 'only', 'sra-req']);
 
 function stripQuotedText(line) {
     return line
@@ -20,118 +25,31 @@ function stripQuotedText(line) {
         .replace(/'[^']*'|"[^"]*"|`[^`]*`/g, ' ');
 }
 
-function stripJsStringsAndComments(source) {
-    let out = '';
-    let i = 0;
-    let inSingle = false;
-    let inDouble = false;
-    let inTemplate = false;
-    let inLineComment = false;
-    let inBlockComment = false;
-    while (i < source.length) {
-        const ch = source[i];
-        const next = source[i + 1];
-        if (inLineComment) {
-            if (ch === '\n') {
-                inLineComment = false;
-                out += '\n';
-            } else {
-                out += ' ';
-            }
-            i += 1;
-            continue;
-        }
-        if (inBlockComment) {
-            if (ch === '*' && next === '/') {
-                inBlockComment = false;
-                out += '  ';
-                i += 2;
-            } else {
-                out += ch === '\n' ? '\n' : ' ';
-                i += 1;
-            }
-            continue;
-        }
-        if (inSingle || inDouble || inTemplate) {
-            if (ch === '\\') {
-                out += '  ';
-                i += 2;
-                continue;
-            }
-            if ((inSingle && ch === "'") || (inDouble && ch === '"') || (inTemplate && ch === '`')) {
-                inSingle = false;
-                inDouble = false;
-                inTemplate = false;
-            }
-            out += ch === '\n' ? '\n' : ' ';
-            i += 1;
-            continue;
-        }
-        if (ch === '/' && next === '/') {
-            inLineComment = true;
-            out += '  ';
-            i += 2;
-            continue;
-        }
-        if (ch === '/' && next === '*') {
-            inBlockComment = true;
-            out += '  ';
-            i += 2;
-            continue;
-        }
-        if (ch === "'") { inSingle = true; out += ' '; i += 1; continue; }
-        if (ch === '"') { inDouble = true; out += ' '; i += 1; continue; }
-        if (ch === '`') { inTemplate = true; out += ' '; i += 1; continue; }
-        out += ch;
-        i += 1;
-    }
-    return out;
-}
-
-function isInsideSkippedSuite(lines, lineIdx) {
+function findSkippedSuiteLines(codeLines) {
+    const code = codeLines.join('\n');
+    const skippedOpeners = new Set(
+        [...code.matchAll(/\bdescribe\s*\.\s*(?:skip|todo|fixme)\s*\(/g)]
+            .map((match) => match.index + match[0].length - 1)
+    );
+    const parentheses = [];
+    const skippedLines = new Set();
     let depth = 0;
-    let minDepth = 0;
-    for (let j = lineIdx - 1; j >= 0; j -= 1) {
-        const clean = stripJsStringsAndComments(lines[j]);
-        for (let k = clean.length - 1; k >= 0; k -= 1) {
-            if (clean[k] === '}') depth += 1;
-            else if (clean[k] === '{') depth -= 1;
-        }
-        if (depth < minDepth) {
-            minDepth = depth;
-            if (SKIPPED_SUITE_RE.test(clean)) {
-                return true;
-            }
+    let line = 0;
+    // The skipped suite spans its entire argument list, even when the declaration,
+    // suite title, and callback start occupy different lines.
+    for (const token of code.matchAll(/[()\n]/g)) {
+        if (token[0] === '(') {
+            const skipped = skippedOpeners.has(token.index);
+            parentheses.push(skipped);
+            if (skipped) depth += 1;
+        } else if (token[0] === ')') {
+            if (parentheses.pop()) depth -= 1;
+        } else {
+            line += 1;
+            if (depth > 0) skippedLines.add(line);
         }
     }
-    return false;
-}
-
-const SKIPPED_GHERKIN_TAGS = new Set(['todo', 'skip', 'pending', 'wip', 'slow', 'smoke', 'only', 'sra-req']);
-
-function extractCommentText(line) {
-    let inSingle = false;
-    let inDouble = false;
-    let inTemplate = false;
-    for (let i = 0; i < line.length; i += 1) {
-        const ch = line[i];
-        const next = line[i + 1];
-        if (inSingle || inDouble || inTemplate) {
-            if (ch === '\\') { i += 1; continue; }
-            if ((inSingle && ch === "'") || (inDouble && ch === '"') || (inTemplate && ch === '`')) {
-                inSingle = false;
-                inDouble = false;
-                inTemplate = false;
-            }
-            continue;
-        }
-        if (ch === '/' && next === '/') return line.slice(i);
-        if (ch === '/' && next === '*') return line.slice(i);
-        if (ch === "'") inSingle = true;
-        else if (ch === '"') inDouble = true;
-        else if (ch === '`') inTemplate = true;
-    }
-    return '';
+    return skippedLines;
 }
 
 function extractFeatureTagBlocks(lines) {
@@ -143,12 +61,8 @@ function extractFeatureTagBlocks(lines) {
         if (!trimmed) continue;
         if (trimmed.startsWith('@')) {
             if (/@(?:todo|skip|pending)\b/i.test(trimmed)) pendingFlag = true;
-            for (const m of trimmed.matchAll(/@sra-req\s+([A-Za-z][A-Za-z0-9._-]*)|@([A-Za-z][A-Za-z0-9._-]*)/g)) {
-                const rawTag = m[1] || m[2];
-                if (rawTag && !SKIPPED_GHERKIN_TAGS.has(rawTag.toLowerCase())) {
-                    pendingTags.push(rawTag);
-                }
-            }
+            pendingTags.push(...extractGherkinRequirementTags(trimmed)
+                .filter((id) => !SKIPPED_GHERKIN_TAGS.has(id.toLowerCase())));
             continue;
         }
         if (/^(?:Scenario|Scenario Outline|Background):/i.test(trimmed)) {
@@ -174,35 +88,25 @@ function extractFeatureTagBlocks(lines) {
     return blocks;
 }
 
-function extractScopedJsTestBlock(lines, tagLineIndex) {
+function extractScopedJsTestBlock(codeLines, comments, tagLineIndex) {
     let cursor = tagLineIndex + 1;
-    while (cursor < lines.length) {
-        const trimmed = lines[cursor].trim();
-        if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) {
-            cursor += 1;
-            continue;
-        }
-        break;
-    }
+    while (cursor < codeLines.length && !codeLines[cursor].trim()) cursor += 1;
 
-    const startsExternalTest = cursor < lines.length && JS_TEST_START_RE.test(lines[cursor]);
+    const startsExternalTest = cursor < codeLines.length && JS_TEST_START_RE.test(codeLines[cursor]);
     const startIdx = startsExternalTest ? cursor : tagLineIndex + 1;
     let braceDepth = 0;
-    let enteredBlock = false;
     let parenDepth = 0;
     let enteredCall = false;
     let endIdx = startIdx;
 
-    for (let j = startIdx; j < lines.length; j += 1) {
-        const clean = stripQuotedText(lines[j]).replace(/\/\/.*$/, '');
-        if (!startsExternalTest && j > startIdx && (/@sra-req\b/.test(lines[j]) || JS_TEST_START_RE.test(lines[j]))) {
-            endIdx = j - 1;
+    for (let j = startIdx; j < codeLines.length; j += 1) {
+        const clean = codeLines[j];
+        if (!startsExternalTest && j > startIdx && (extractCommentRequirementTags(comments[j]).length > 0 || JS_TEST_START_RE.test(clean))) {
             break;
         }
         for (const ch of clean) {
             if (ch === '{') {
                 braceDepth += 1;
-                enteredBlock = true;
             } else if (ch === '}') {
                 braceDepth -= 1;
             } else if (ch === '(') {
@@ -216,15 +120,12 @@ function extractScopedJsTestBlock(lines, tagLineIndex) {
         if (!startsExternalTest && braceDepth < 0) {
             break;
         }
-        if (startsExternalTest && enteredBlock && braceDepth <= 0) {
-            break;
-        }
-        if (startsExternalTest && !enteredBlock && enteredCall && parenDepth <= 0) {
+        if (startsExternalTest && enteredCall && parenDepth <= 0) {
             break;
         }
     }
 
-    return lines.slice(startIdx, endIdx + 1).join('\n');
+    return { startIdx, endIdx };
 }
 
 async function collectTestFiles(dir, acc = []) {
@@ -266,22 +167,11 @@ export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
         } catch {
             continue;
         }
-        const lines = content.split(/\r?\n/);
+        const lines = content.split(/\r\n?|[\n\u2028\u2029]/);
         const relFile = path.relative(process.cwd(), filePath);
-        const stripExecutableSource = (raw, isFeature) => {
-            if (isFeature) {
-                return raw
-                    .split(/\r?\n/)
-                    .filter((l) => !l.trim().startsWith('#'))
-                    .map((l) => stripQuotedText(l))
-                    .join('\n');
-            }
-            return stripJsStringsAndComments(raw);
-        };
-        const recordEvidence = (reqId, blockText, forcePending = false, isFeature = false) => {
-            const executable = stripExecutableSource(blockText, isFeature);
+        const recordEvidence = (reqId, blockText, executable, forcePending, isFeature) => {
             const hasPendingMarker = blockText.includes('SRA_STUB_PENDING');
-            const isPending = forcePending || hasPendingMarker || (!isFeature && PENDING_CALL_RE.test(executable));
+            const isPending = forcePending || hasPendingMarker || (!isFeature && PENDING_JS_TEST_RE.test(executable));
             const hasAssertion = ASSERTION_RE.test(executable);
             const state = !isPending && hasAssertion ? 'implemented' : 'scaffolded';
             const prev = reqEvidence.get(reqId);
@@ -292,24 +182,30 @@ export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
 
         if (filePath.endsWith('.feature')) {
             for (const block of extractFeatureTagBlocks(lines)) {
-                recordEvidence(block.reqId, block.blockText, block.forcePending, true);
+                const executable = block.blockText
+                    .split(/\r?\n/)
+                    .filter((line) => !line.trim().startsWith('#'))
+                    .map(stripQuotedText)
+                    .join('\n');
+                recordEvidence(block.reqId, block.blockText, executable, block.forcePending, true);
             }
             continue;
         }
 
+        const testSource = scanJsTestSource(lines, filePath);
+        if (!testSource) continue;
+        const { code, comments } = testSource;
+        const skippedLines = findSkippedSuiteLines(code);
         for (let i = 0; i < lines.length; i += 1) {
-            const commentSegment = extractCommentText(lines[i]);
-            if (!commentSegment) continue;
-            const tagMatches = [...commentSegment.matchAll(/@sra-req\s+([A-Za-z0-9._-]+)/g)];
-            if (tagMatches.length === 0) continue;
-            const blockText = extractScopedJsTestBlock(lines, i);
-            const hasAttachedTestDecl = blockText
-                .split(/\r?\n/)
-                .some((blkLine) => JS_TEST_START_RE.test(stripJsStringsAndComments(blkLine)));
-            if (!hasAttachedTestDecl) continue;
-            const inSkippedSuite = isInsideSkippedSuite(lines, i);
-            for (const match of tagMatches) {
-                recordEvidence(match[1], blockText, inSkippedSuite, false);
+            const reqIds = extractCommentRequirementTags(comments[i]);
+            if (reqIds.length === 0) continue;
+            const { startIdx, endIdx } = extractScopedJsTestBlock(code, comments, i);
+            const executableLines = code.slice(startIdx, endIdx + 1);
+            if (!executableLines.some((line) => JS_TEST_START_RE.test(line))) continue;
+            const blockText = lines.slice(startIdx, endIdx + 1).join('\n');
+            const executable = executableLines.join('\n');
+            for (const reqId of reqIds) {
+                recordEvidence(reqId, blockText, executable, skippedLines.has(startIdx), false);
             }
         }
     }
@@ -336,7 +232,7 @@ export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
 
     if (isSpecObject) {
         const formatSpec = getFallbackFormatSpec(specOrFeatures.formatId || 'ieee830');
-        const canonical = extractCanonicalRequirements(specToDocFallback(specOrFeatures), formatSpec);
+        const canonical = extractCanonicalRequirements(specToDocFallback(specOrFeatures, formatSpec), formatSpec);
         for (const req of canonical) {
             if (!req?.reqId || seenIds.has(req.reqId)) continue;
             seenIds.add(req.reqId);

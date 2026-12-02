@@ -62,7 +62,7 @@ jest.unstable_mockModule('@upstash/qstash', () => ({
 // Read at module scope by queueService, so it has to exist before the import.
 process.env.BACKEND_URL = 'https://backend.test';
 
-const { addAnalysisJob, resumeAnalysisJob } = await import('../../src/services/queueService.js');
+const { addAnalysisJob, enqueueContinuation, resumeAnalysisJob } = await import('../../src/services/queueService.js');
 
 describe('analyses list cache invalidation on create', () => {
     const USER = 'user-1';
@@ -213,4 +213,18 @@ describe('analyses list cache invalidation on create', () => {
         expect(newModelHash).not.toBe(originalHash);
     });
 
+});
+
+it('does not queue a fallback if a different execution owns the dispatch by handoff time', async () => {
+    findUnique.mockResolvedValue({
+        id: 'a1', status: 'IN_PROGRESS', metadata: { workerDispatchId: 'dispatch-1', workerExecutionToken: 'owner-2' }
+    });
+
+    await expect(enqueueContinuation({
+        analysisId: 'a1',
+        userId: 'user-1',
+        expectedWorker: { dispatchId: 'dispatch-1', executionToken: 'owner-1' }
+    }, 'quota_fallback')).rejects.toMatchObject({ code: 'LEASE_ABORTED', statusCode: 409 });
+    expect(analysisUpdate).not.toHaveBeenCalled();
+    expect(publishJSON).not.toHaveBeenCalled();
 });

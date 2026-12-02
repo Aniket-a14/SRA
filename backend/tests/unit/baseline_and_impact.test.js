@@ -252,12 +252,31 @@ describe('Phase 2: Baseline Sign-off, Relational Traceability & Graph Impact', (
         expect(deleteCalls[0]).toEqual({ where: { analysisId: 'a-prune', evidenceType: 'cli-check' } });
 
         mockAssertAccess.mockResolvedValue({ analysis: { id: 'a-prune', projectId: 'p-1' } });
-        const linkRes = await upsertRequirementLinksForAnalysis({
+        const lockStarted = Promise.withResolvers();
+        const lockResult = Promise.withResolvers();
+        const tx = {
+            $queryRaw: jest.fn(() => {
+                lockStarted.resolve();
+                return lockResult.promise;
+            }),
+            requirementLink: { upsert: jest.fn(fakeClient.requirementLink.upsert) }
+        };
+        fakeClient.$transaction = jest.fn(async (run) => run(tx));
+        const write = upsertRequirementLinksForAnalysis({
             analysisId: 'a-prune',
             userId: 'u-editor',
             links: [{ reqId: 'FR-9', filePath: 'src/checkout.ts', status: 'VERIFIED' }],
             client: fakeClient
         });
+        // Race with the write so a missing lock fails immediately instead of hanging.
+        await expect(Promise.race([lockStarted.promise, write])).resolves.toBeUndefined();
+        expect(fakeClient.$transaction).toHaveBeenCalledTimes(1);
+        expect(tx.$queryRaw).toHaveBeenCalledWith([expect.stringContaining('SELECT id FROM "Analysis" WHERE id = '), ' FOR UPDATE'], 'a-prune');
+        expect(tx.requirementLink.upsert).not.toHaveBeenCalled();
+        lockResult.resolve([{ id: 'a-prune' }]);
+
+        const linkRes = await write;
+        expect(tx.requirementLink.upsert).toHaveBeenCalledTimes(1);
         expect(linkRes.upsertedCount).toBe(1);
         expect(upserted[0]).toMatchObject({ reqId: 'FR-9', filePath: 'src/checkout.ts', evidenceType: 'mcp-agent' });
     });

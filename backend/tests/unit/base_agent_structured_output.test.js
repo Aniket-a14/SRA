@@ -1,6 +1,9 @@
-import { describe, it, expect, afterEach } from '@jest/globals';
+import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import { SchemaType } from '@google/generative-ai';
-import { BaseAgent, _clearTokenWindowCache } from '../../src/agents/BaseAgent.js';
+
+const recordTokenUsage = jest.fn();
+jest.unstable_mockModule('../../src/services/tokenUsageService.js', () => ({ recordTokenUsage }));
+const { BaseAgent, _clearTokenWindowCache } = await import('../../src/agents/BaseAgent.js');
 
 /**
  * Gemini's `responseSchema` only constrains Gemini itself — OpenAI/Claude/Grok output was
@@ -140,6 +143,67 @@ describe('BaseAgent.callLLM — structured output validation', () => {
         expect(captured[0]).toContain('"title": string');
         expect(captured[0]).toContain('"count": number');
         expect(captured[0]).toContain('"tags?": [string]');
+    });
+
+    it('estimates usage from the system instruction, schema guidance, and correction sent on each request', async () => {
+        process.env.MOCK_AI = 'false';
+        const agent = new BaseAgent('Test Agent', { provider: 'groq', modelName: 'test-model' });
+        const adapter = {
+            generateContent: jest.fn()
+                .mockResolvedValueOnce('{"title":"Spec"}')
+                .mockResolvedValueOnce('{"title":"Spec","count":2}')
+        };
+        agent.getAdapter = () => adapter;
+
+        await agent.callLLM('Spec', 0.2, true, TEST_SCHEMA, 0, 10, { systemInstruction: 'a'.repeat(4000) });
+
+        expect(adapter.generateContent.mock.calls[0][0].prompt).toContain('<output_format>');
+        expect(adapter.generateContent.mock.calls[1][0].prompt).toContain('OUTPUT CORRECTION REQUIRED');
+        expect(recordTokenUsage).toHaveBeenCalledTimes(2);
+        for (const [index, [request]] of adapter.generateContent.mock.calls.entries()) {
+            expect(recordTokenUsage).toHaveBeenNthCalledWith(index + 1, expect.objectContaining({
+                usage: expect.objectContaining({
+                    inputTokens: Math.ceil((request.prompt.length + request.systemInstruction.length) / 4),
+                    usageSource: 'ESTIMATED'
+                })
+            }));
+        }
+    });
+
+    it('keeps the prompt-only estimate and prefers actual provider usage when available', async () => {
+        process.env.MOCK_AI = 'false';
+        const agent = new BaseAgent('Test Agent', { provider: 'gemini', modelName: 'test-model' });
+        const adapter = { generateContent: jest.fn().mockResolvedValue('Done') };
+        agent.getAdapter = () => adapter;
+
+        await agent.callLLM('Spec', 0.2, false);
+        expect(recordTokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({
+            usage: { inputTokens: 1, outputTokens: 1, cachedTokens: 0, usageSource: 'ESTIMATED' }
+        }));
+
+        adapter.lastUsage = { inputTokens: 10, outputTokens: 2, usageSource: 'PROVIDER' };
+        await agent.callLLM('Spec', 0.2, false, null, 0, 10, { systemInstruction: 'a'.repeat(4000) });
+        expect(recordTokenUsage).toHaveBeenLastCalledWith(expect.objectContaining({ usage: adapter.lastUsage }));
+    });
+
+    it.each(['before', 'during'])('keeps the lease-abort outcome if execution is cancelled %s the provider call', async (when) => {
+        process.env.MOCK_AI = 'false';
+        const controller = new AbortController();
+        const agent = new BaseAgent('Test Agent', { provider: 'gemini', modelName: 'test-model', signal: controller.signal });
+        const adapter = {
+            generateContent: jest.fn(async ({ signal }) => {
+                controller.abort();
+                signal.throwIfAborted();
+            }),
+            classifyError: jest.fn(() => ({}))
+        };
+        agent.getAdapter = () => adapter;
+        if (when === 'before') controller.abort();
+
+        await expect(agent.callLLM('Spec')).rejects.toMatchObject({ code: 'LEASE_ABORTED', statusCode: 409 });
+        expect(adapter.generateContent).toHaveBeenCalledTimes(when === 'during' ? 1 : 0);
+        expect(adapter.classifyError).not.toHaveBeenCalled();
+        expect(recordTokenUsage).not.toHaveBeenCalled();
     });
 
     it('paces subsequent call when previous rateLimit reported insufficient remaining tokens', async () => {

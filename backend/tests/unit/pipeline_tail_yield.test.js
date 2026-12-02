@@ -18,27 +18,51 @@ const mockAnalysisUpdate = jest.fn(async ({ data }) => {
     if (data.metadata) analysisRow.metadata = data.metadata;
     return data;
 });
+const mockAnalysisUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+const mockTokenUsageBackfill = jest.fn().mockResolvedValue({ count: 1 });
+const mockCheckpointWrite = jest.fn();
+const mockLockFailedRow = jest.fn(async () => [analysisRow]);
+const mockTransactionCommitted = jest.fn();
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
-        $transaction: jest.fn(async (cb) => cb({
-            analysis: {
-                findUnique: jest.fn(async () => ({ id: 'a1', title: null, metadata: analysisRow.metadata })),
-                findFirst: jest.fn(),
-                update: mockCompletionUpdate,
-                updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-                delete: jest.fn(),
-                deleteMany: jest.fn().mockResolvedValue({ count: 0 })
-            },
-            project: { create: jest.fn(async () => ({ id: 'p1' })), findFirst: jest.fn() },
-            knowledgeChunk: { createMany: jest.fn(), deleteMany: jest.fn() }
-        })),
+        $transaction: jest.fn(async (cb) => {
+            let aborted;
+            const result = await cb({
+                $queryRaw: mockLockFailedRow,
+                analysis: {
+                    findUnique: jest.fn(async () => ({ id: 'a1', title: null, metadata: analysisRow.metadata })),
+                    findFirst: jest.fn(),
+                    update: mockCompletionUpdate,
+                    updateMany: mockAnalysisUpdateMany,
+                    delete: jest.fn(),
+                    deleteMany: jest.fn().mockResolvedValue({ count: 0 })
+                },
+                analysisCheckpoint: { upsert: mockCheckpointWrite },
+                tokenUsageEvent: {
+                    updateMany: async (options) => {
+                        try {
+                            return await mockTokenUsageBackfill(options);
+                        } catch (error) {
+                            aborted = error;
+                            throw error;
+                        }
+                    }
+                },
+                project: { create: jest.fn(async () => ({ id: 'p1' })), findFirst: jest.fn() },
+                knowledgeChunk: { createMany: jest.fn(), deleteMany: jest.fn() }
+            });
+            if (aborted) throw aborted;
+            mockTransactionCommitted();
+            return result;
+        }),
         $queryRaw: jest.fn().mockResolvedValue([]),
         analysis: {
             findUnique: jest.fn(async () => analysisRow),
             update: mockAnalysisUpdate,
-            updateMany: jest.fn().mockResolvedValue({ count: 1 })
+            updateMany: mockAnalysisUpdateMany
         },
+        tokenUsageEvent: { updateMany: mockTokenUsageBackfill },
         user: { findUnique: jest.fn().mockResolvedValue({ id: 'u1', name: 'Tester' }) }
     }
 }));
@@ -79,9 +103,8 @@ jest.unstable_mockModule('../../src/services/queueService.js', () => ({
 jest.unstable_mockModule('../../src/config/redis.js', () => ({
     getRedisClient: jest.fn(() => null)
 }));
-jest.unstable_mockModule('../../src/services/progressService.js', () => ({
-    publishProgress: jest.fn().mockResolvedValue(undefined)
-}));
+const mockPublishProgress = jest.fn().mockResolvedValue(undefined);
+jest.unstable_mockModule('../../src/services/progressService.js', () => ({ publishProgress: mockPublishProgress }));
 
 jest.unstable_mockModule('../../src/services/knowledge/ragService.js', () => ({
     retrieveContext: jest.fn().mockResolvedValue([]),
@@ -106,13 +129,18 @@ jest.unstable_mockModule('../../src/services/qualityService.js', () => ({
 
 const { performAnalysis } = await import('../../src/services/analysisService.js');
 const { createStageBudget, STAGE_COST_MS } = await import('../../src/services/pipelineBudget.js');
+const { default: prisma } = await import('../../src/config/prisma.js');
 
-const run = (budget, settings = {}) => performAnalysis(
-    'u1', 'build a leave tracker', 'p1', null, 'r1', settings, 'a1', { budget }
+const run = (budget, settings = {}, options = {}) => performAnalysis(
+    'u1', 'build a leave tracker', 'p1', null, 'r1', settings, 'a1', { budget, ...options }
 );
 
 beforeEach(() => {
     analysisRow.metadata = {};
+    delete prisma.analysisCheckpoint;
+    mockAnalysisUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+    mockTokenUsageBackfill.mockReset().mockResolvedValue({ count: 1 });
+    mockCheckpointWrite.mockReset().mockResolvedValue({});
     mockAnalysisUpdate.mockClear();
     mockCompletionUpdate.mockClear();
     mockGenerateSrsSections.mockClear();
@@ -262,6 +290,59 @@ describe('performAnalysis — yielding in the tail', () => {
         }));
     });
 
+    it('commits completion before backfilling usage and still publishes completion if backfill fails', async () => {
+        mockTokenUsageBackfill.mockRejectedValueOnce(new Error('token usage write rejected'));
+
+        await expect(run(createStageBudget(240000))).resolves.toMatchObject({ status: 'COMPLETED' });
+        expect(mockTokenUsageBackfill).toHaveBeenCalledWith({
+            where: { analysisId: 'a1', projectId: null },
+            data: { projectId: 'p1' }
+        });
+        expect(mockTransactionCommitted.mock.invocationCallOrder[0])
+            .toBeLessThan(mockTokenUsageBackfill.mock.invocationCallOrder[0]);
+        expect(mockPublishProgress).toHaveBeenCalledWith('a1', expect.objectContaining({
+            status: 'COMPLETED', terminal: true
+        }));
+    });
+
+    it('persists failure separately from checkpoint errors and publishes the terminal status', async () => {
+        const saved = { poOutput: {}, archDone: true, ragContext: '' };
+        prisma.analysisCheckpoint = {
+            findUnique: jest.fn().mockResolvedValue({ payload: saved, stage: 'architect_complete' }),
+            upsert: mockCheckpointWrite
+        };
+        mockGenerateSrsSections.mockRejectedValueOnce(new Error('generation failed'));
+        mockCheckpointWrite.mockRejectedValueOnce(new Error('checkpoint write rejected'));
+
+        await expect(run(createStageBudget(240000))).rejects.toMatchObject({ alreadyPersistedFailure: true });
+        expect(mockAnalysisUpdate).toHaveBeenCalledWith({
+            where: { id: 'a1' }, data: expect.objectContaining({ status: 'FAILED' })
+        });
+        expect(mockCheckpointWrite).toHaveBeenCalledTimes(1);
+        expect(mockAnalysisUpdate.mock.invocationCallOrder.at(-1))
+            .toBeLessThan(mockCheckpointWrite.mock.invocationCallOrder[0]);
+        expect(mockPublishProgress).toHaveBeenCalledWith('a1', expect.objectContaining({
+            status: 'FAILED', terminal: true
+        }));
+    });
+
+    it('leaves a resumed analysis checkpoint untouched after the original failure commits', async () => {
+        prisma.analysisCheckpoint = {
+            findUnique: jest.fn().mockResolvedValue({
+                payload: { poOutput: {}, archDone: true, ragContext: '' },
+                stage: 'architect_complete'
+            }),
+            upsert: mockCheckpointWrite
+        };
+        mockGenerateSrsSections.mockRejectedValueOnce(new Error('generation failed'));
+        mockLockFailedRow.mockResolvedValueOnce([]);
+
+        await expect(run(createStageBudget(240000))).rejects.toMatchObject({ alreadyPersistedFailure: true });
+        const [sql] = mockLockFailedRow.mock.calls[0];
+        expect(sql.join('?')).toMatch(/"status" = 'FAILED'[\s\S]*"metadata" = \?::jsonb[\s\S]*FOR UPDATE/);
+        expect(mockCheckpointWrite).not.toHaveBeenCalled();
+    });
+
     it('resolves the default "latest" prompt version to a concrete one', async () => {
         await run(createStageBudget(240000));
         const { promptVersion } = mockRecordQualityMetric.mock.calls[0][0];
@@ -333,6 +414,29 @@ describe('performAnalysis — yielding in the tail', () => {
         const lastCall = mockAnalysisUpdate.mock.calls.at(-1)[0];
         expect(lastCall.data.status).not.toBe('IN_PROGRESS');
         expect(lastCall.data.metadata.promptSettings?.modelName).not.toBe('gpt-backup');
+    });
+
+    it('checks both ownership values on the quota fallback and skips a superseded continuation', async () => {
+        analysisRow.metadata = { workerDispatchId: 'dispatch-1', workerExecutionToken: 'owner-1' };
+        mockReflectionLoop.mockRejectedValueOnce(Object.assign(new Error('daily quota exhausted'), {
+            quotaExhausted: true
+        }));
+        mockSelectNextFallbackModel.mockResolvedValueOnce({ provider: 'OPENAI', modelName: 'gpt-backup' });
+        mockAnalysisUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+        await expect(run(createStageBudget(240000), { allowModelFallback: true }, { executionToken: 'owner-1' }))
+            .rejects.toMatchObject({ code: 'LEASE_ABORTED', statusCode: 409 });
+
+        expect(mockAnalysisUpdateMany).toHaveBeenCalledTimes(1);
+        expect(mockAnalysisUpdateMany).toHaveBeenCalledWith({
+            where: { id: 'a1', status: 'IN_PROGRESS', AND: [
+                { metadata: { path: ['workerDispatchId'], equals: 'dispatch-1' } },
+                { metadata: { path: ['workerExecutionToken'], equals: 'owner-1' } }
+            ] },
+            data: expect.objectContaining({ status: 'IN_PROGRESS' })
+        });
+        expect(mockEnqueueContinuation).not.toHaveBeenCalled();
+        expect(mockAnalysisUpdate.mock.calls.some(([{ data }]) => data.status)).toBe(false);
     });
 
     it('keeps an exhausted fallback chain resumable with its checkpoint', async () => {

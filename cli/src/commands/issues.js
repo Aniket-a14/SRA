@@ -113,10 +113,8 @@ export async function issues(action = 'export', options = {}) {
                 process.exitCode = 1;
                 return null;
             }
-            const reqs = extractCanonicalRequirements(
-                specToDocFallback(spec),
-                getFallbackFormatSpec(spec.formatId || 'ieee830')
-            );
+            const formatSpec = getFallbackFormatSpec(spec.formatId || 'ieee830');
+            const reqs = extractCanonicalRequirements(specToDocFallback(spec, formatSpec), formatSpec);
             if (format === 'csv') {
                 const escapeCell = (val) => {
                     const raw = String(val ?? '').replace(/\r?\n/g, ' ');
@@ -169,10 +167,8 @@ export async function issues(action = 'export', options = {}) {
             process.exitCode = 1;
             return null;
         }
-        const reqs = extractCanonicalRequirements(
-            specToDocFallback(spec),
-            getFallbackFormatSpec(spec.formatId || 'ieee830')
-        );
+        const formatSpec = getFallbackFormatSpec(spec.formatId || 'ieee830');
+        const reqs = extractCanonicalRequirements(specToDocFallback(spec, formatSpec), formatSpec);
         const syncScopeId = spec.analysisId || analysisId || 'local';
 
         if (options.dryRun) {

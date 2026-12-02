@@ -22,7 +22,7 @@ import {
 
 import { withProviderDeadline, withWorkerBudget } from '../utils/providerDeadline.js';
 import {
-    failInterruptedJob, failureDetails, HANDOFF_FAILED, STALE_IN_PROGRESS_THRESHOLD_MS
+    failInterruptedJob, failureDetails, HANDOFF_FAILED, leaseAborted, STALE_IN_PROGRESS_THRESHOLD_MS
 } from './analysisJobState.js';
 import { resolveQueueDriver, enqueuePostgresWorkerJob } from './postgresWorkerQueue.js';
 
@@ -365,6 +365,17 @@ export const enqueueContinuation = async (payload, stage) => {
     const driver = resolveQueueDriver();
     const useMockQueue = driver === 'local' || (driver === 'qstash' && process.env.NODE_ENV === 'development');
     if (driver === 'qstash' && !useMockQueue && !BACKEND_URL) throw new Error("BACKEND_URL is not defined");
+    const expectedWorker = payload.expectedWorker;
+    const row = (!useMockQueue || expectedWorker)
+        ? await prisma.analysis.findUnique({ where: { id: payload.analysisId } })
+        : null;
+    if (expectedWorker && (
+        row?.status !== 'IN_PROGRESS'
+        || (expectedWorker.dispatchId && row.metadata?.workerDispatchId !== expectedWorker.dispatchId)
+        || (expectedWorker.executionToken && row.metadata?.workerExecutionToken !== expectedWorker.executionToken)
+    )) {
+        throw leaseAborted('Worker lease ownership lost before preparing continuation');
+    }
     if (useMockQueue) {
         log.info({ msg: "MOCK_QSTASH: continuing analysis in-process", analysisId: payload.analysisId, stage });
         const { performAnalysis } = await import('./analysisService.js');
@@ -376,7 +387,6 @@ export const enqueueContinuation = async (payload, stage) => {
     }
 
     const dispatchId = crypto.randomUUID();
-    const row = await prisma.analysis.findUnique({ where: { id: payload.analysisId } });
     if (!row || row.status !== 'IN_PROGRESS') {
         throw new Error('Analysis is no longer active.');
     }
