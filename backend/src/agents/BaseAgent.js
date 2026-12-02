@@ -55,6 +55,38 @@ const MOCK_JSON_RESPONSE = {
                 syntaxExplanation: "Mock data model",
                 code: "erDiagram\n  USER ||--o{ PROJECT : owns",
                 caption: "Mock data relationships"
+            },
+            dataFlowDiagram: {
+                syntaxExplanation: "Multi-level Gane-Sarson DFD",
+                caption: "Multi-Level Data Flow Diagram",
+                levels: [
+                    {
+                        level: 0,
+                        title: "Context Diagram (Level 0)",
+                        nodes: [
+                            { id: "EE1", type: "external_entity", label: "End User" },
+                            { id: "P0", type: "process", label: "Mocked Project" }
+                        ],
+                        flows: [
+                            { from: "EE1", to: "P0", label: "User Request" },
+                            { from: "P0", to: "EE1", label: "System Response" }
+                        ]
+                    },
+                    {
+                        level: 1,
+                        title: "System Process Decomposition (Level 1)",
+                        nodes: [
+                            { id: "EE1", type: "external_entity", label: "End User" },
+                            { id: "P1", type: "process", label: "Process Request" },
+                            { id: "D1", type: "data_store", label: "Primary DB" }
+                        ],
+                        flows: [
+                            { from: "EE1", to: "P1", label: "User Request" },
+                            { from: "P1", to: "D1", label: "Persist State" },
+                            { from: "P1", to: "EE1", label: "System Response" }
+                        ]
+                    }
+                ]
             }
         },
         tbdList: []

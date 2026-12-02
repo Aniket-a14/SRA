@@ -2,6 +2,7 @@ import logger from '../../config/logger.js';
 import { lookupRefinement, storeRefinement } from '../knowledge/semanticPipelineCache.js';
 import { normalizeFormatDoc } from '../../formats/normalize.js';
 import { compactFormatPriorSections } from '../../utils/promptCompaction.js';
+import { attachMermaidToDfd, normalizeDfdLevels } from '../../utils/dfdMermaid.js';
 
 export const MAX_LOOPS = 2;
 export const QUALITY_THRESHOLD = 85;
@@ -42,6 +43,14 @@ export const mergeRefinedAppendices = (draft, refined) => {
         if (!models[key]?.code?.trim() && before[key]?.code) models[key] = before[key];
     }
 
+    if (after.dataFlowDiagram && normalizeDfdLevels(after.dataFlowDiagram).length > 0) {
+        models.dataFlowDiagram = typeof after.dataFlowDiagram === 'object'
+            ? attachMermaidToDfd(after.dataFlowDiagram)
+            : after.dataFlowDiagram;
+    } else if (before.dataFlowDiagram) {
+        models.dataFlowDiagram = before.dataFlowDiagram;
+    }
+
     if (!Array.isArray(after.additionalDiagrams) || after.additionalDiagrams.length === 0) {
         if (Array.isArray(before.additionalDiagrams)) models.additionalDiagrams = before.additionalDiagrams;
     }
@@ -76,7 +85,7 @@ const IEEE_ALIAS_MAP = new Map([
 
 function inferLegacyTarget(issueText = '') {
     const lower = String(issueText || '').toLowerCase();
-    if (/diagram|flowchart|erd|sequence|tbd|appendix|appendices/.test(lower)) return 'Appendices';
+    if (/diagram|dfd|data flow|flowchart|erd|sequence|tbd|appendix|appendices/.test(lower)) return 'Appendices';
     if (/requirement|security|performance|nfr|interface|glossary|scalab|uptime/.test(lower)) return 'Requirements';
     if (/feature|function|stimulus|behavior|behaviour/.test(lower)) return 'Features';
     return 'Shell';
@@ -101,7 +110,7 @@ function inferFormatTargetSection(item, spec) {
         }
     }
 
-    if (/diagram|flowchart|erd|sequence|appendix|appendices/.test(combined)) {
+    if (/diagram|dfd|data flow|flowchart|erd|sequence|appendix|appendices/.test(combined)) {
         const diagSec = sections.find((s) => s.kind === 'diagrams' || s.id === 'appendices');
         if (diagSec) return diagSec.id;
     }

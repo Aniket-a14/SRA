@@ -31,6 +31,20 @@ const draftWithDiagrams = () => ({
             flowchartDiagram: diagram('flowchart TD\n A --> B'),
             sequenceDiagram: diagram('sequenceDiagram\n A->>B: hi'),
             entityRelationshipDiagram: diagram('erDiagram\n USER ||--o{ LEAVE : "files"'),
+            dataFlowDiagram: {
+                caption: 'Multi-Level DFD',
+                levels: [
+                    {
+                        level: 0,
+                        title: 'Context Diagram (Level 0)',
+                        nodes: [
+                            { id: 'EE1', type: 'external_entity', label: 'Employee' },
+                            { id: 'P0', type: 'process', label: 'Leave Tracker' }
+                        ],
+                        flows: [{ from: 'EE1', to: 'P0', label: 'Leave Request' }]
+                    }
+                ]
+            },
             additionalDiagrams: [{ type: 'stateDiagram-v2', title: 'Leave states', code: 'stateDiagram-v2\n [*] --> Draft' }]
         },
         tbdList: ['Retention period']
@@ -110,6 +124,53 @@ describe('generateAppendices — diagram contract', () => {
         expect(callLLM).toHaveBeenCalledTimes(2);
         expect(events.map((event) => event.type)).toEqual(['delta', 'reset', 'delta']);
     });
+
+    it('compiles structured multi-level dataFlowDiagram returned inside generateAppendices directly into Mermaid', async () => {
+        const agent = new DeveloperAgent();
+        jest.spyOn(agent, 'callLLM').mockResolvedValueOnce({
+            appendices: {
+                analysisModels: {
+                    flowchartDiagram: diagram('flowchart TD\n A --> B'),
+                    sequenceDiagram: diagram('sequenceDiagram\n A->>B: hi'),
+                    entityRelationshipDiagram: diagram('erDiagram\n USER ||--o{ LEAVE : "files"'),
+                    dataFlowDiagram: {
+                        caption: 'Leave DFD',
+                        levels: [
+                            {
+                                level: 0,
+                                title: 'Context',
+                                nodes: [
+                                    { id: 'EE1', type: 'external_entity', label: 'Staff' },
+                                    { id: 'P0', type: 'process', label: 'Leave System' }
+                                ],
+                                flows: [{ from: 'EE1', to: 'P0', label: 'Apply Leave' }]
+                            },
+                            {
+                                level: 1,
+                                title: 'Level 1',
+                                nodes: [
+                                    { id: 'P1', type: 'process', label: 'Approve Leave' },
+                                    { id: 'D1', type: 'data_store', label: 'Leave Ledger' }
+                                ],
+                                flows: [{ from: 'P1', to: 'D1', label: 'Write Balance' }]
+                            }
+                        ]
+                    }
+                },
+                tbdList: []
+            }
+        });
+
+        const result = await agent.generateAppendices('input', {}, {}, {}, {
+            appendicesSystemInstruction: 'system'
+        });
+
+        const dfd = result.appendices.analysisModels.dataFlowDiagram;
+        expect(dfd.renderer).toBe('mermaid');
+        expect(dfd.levels).toHaveLength(2);
+        expect(dfd.dfd_level_0.mermaidCode).toContain('flowchart LR');
+        expect(dfd.dfd_level_1.mermaidCode).toContain('D1[("D1: Leave Ledger")]:::dataStore');
+    });
 });
 
 describe('SRSAppendicesSchema — required diagram fields', () => {
@@ -121,7 +182,8 @@ describe('SRSAppendicesSchema — required diagram fields', () => {
         expect(models.required).toEqual(expect.arrayContaining([
             'flowchartDiagram',
             'sequenceDiagram',
-            'entityRelationshipDiagram'
+            'entityRelationshipDiagram',
+            'dataFlowDiagram'
         ]));
         for (const diagramKey of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
             expect(models.properties[diagramKey].required).toEqual(
@@ -216,6 +278,7 @@ describe('runReflectionLoop — refining the Appendices', () => {
         expect(models.flowchartDiagram.code).toBeTruthy();
         expect(models.sequenceDiagram.code).toBeTruthy();
         expect(models.entityRelationshipDiagram.code).toBeTruthy();
+        expect(models.dataFlowDiagram.levels).toHaveLength(1);
         expect(models.additionalDiagrams).toHaveLength(1);
     });
 });

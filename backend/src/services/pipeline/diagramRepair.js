@@ -6,6 +6,7 @@ import {
     inspectDiagramSyntax,
     extractAnalysisModels
 } from '../../utils/mermaidUtils.js';
+import { attachMermaidToDfd, normalizeDfdLevels } from '../../utils/dfdMermaid.js';
 
 export {
     ALLOWED_MERMAID_TYPES,
@@ -85,6 +86,27 @@ export async function validateAndAutoRepairDiagrams(srs, settings, { completed =
             assign: (nextCode) => {
                 if (typeof models[key] === 'string') models[key] = nextCode;
                 else models[key].code = nextCode;
+            }
+        });
+    }
+
+    if (models.dataFlowDiagram && typeof models.dataFlowDiagram === 'object') {
+        models.dataFlowDiagram = attachMermaidToDfd(models.dataFlowDiagram);
+        for (const lvl of normalizeDfdLevels(models.dataFlowDiagram)) {
+            if (!lvl.mermaidCode) continue;
+            const issues = inspectDiagramSyntax(lvl.mermaidCode, 'flowchartDiagram');
+            if (issues.length > 0) {
+                logger.warn(`[Diagram Repair] Compiled DFD Level ${lvl.level} warning: ${issues.join(' ')}`);
+            }
+        }
+    } else if (typeof models.dataFlowDiagram === 'string' && models.dataFlowDiagram.trim()) {
+        await repairSlot({
+            position: 'fixed:dataFlowDiagram',
+            label: 'Data Flow Diagram',
+            typeHint: 'flowchartDiagram',
+            rawCode: models.dataFlowDiagram,
+            assign: (nextCode) => {
+                models.dataFlowDiagram = nextCode;
             }
         });
     }

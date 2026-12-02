@@ -1,4 +1,5 @@
 import { SchemaType } from '@google/generative-ai';
+import { DFDAnalysisModelSchema } from '../utils/aiSchemas.js';
 
 const STR = { type: SchemaType.STRING };
 const STR_ARRAY = { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } };
@@ -27,6 +28,7 @@ const DIAGRAMS_SCHEMA = {
                 flowchartDiagram: diagramObject,
                 sequenceDiagram: diagramObject,
                 entityRelationshipDiagram: diagramObject,
+                dataFlowDiagram: DFDAnalysisModelSchema,
                 additionalDiagrams,
             },
         },

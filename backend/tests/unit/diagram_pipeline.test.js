@@ -31,6 +31,7 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
             const schema = buildFormatSchema(spec, ['appendices']);
             expect(schema.required).toContain('appendices');
             expect(schema.properties.appendices).toBeDefined();
+            expect(schema.properties.appendices.properties.analysisModels.properties.dataFlowDiagram).toBeDefined();
         }
     });
 

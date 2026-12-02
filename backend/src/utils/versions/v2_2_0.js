@@ -139,7 +139,7 @@ ${personaInstruction}
 </role>
 
 <task>
-Generate the IEEE 830 Section 8 Appendices for **${projectName}** (prefix **${projectPrefix}-**): canonical Mermaid diagrams (flowchartDiagram, sequenceDiagram, entityRelationshipDiagram), fitting additionalDiagrams, and tbdList.
+Generate the IEEE 830 Section 8 Appendices for **${projectName}** (prefix **${projectPrefix}-**): canonical Mermaid diagrams (flowchartDiagram, sequenceDiagram, entityRelationshipDiagram), multi-level Gane-Sarson Data Flow Diagram (dataFlowDiagram with levels 0, 1, and optional level 2 sub-process decomposition), fitting additionalDiagrams, and tbdList.
 </task>
 
 <constraints>
@@ -153,8 +153,9 @@ Generate the IEEE 830 Section 8 Appendices for **${projectName}** (prefix **${pr
 </input_integrity>
 
 <diagram_selection_policy>
-1. Always provide canonical flowchartDiagram, sequenceDiagram, and entityRelationshipDiagram.
-2. Add 2-4 additionalDiagrams only when another Mermaid type (stateDiagram-v2, classDiagram, journey, erDiagram, flowchart, sequenceDiagram) communicates a key workflow or lifecycle better.
+1. Always provide canonical flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, and structured multi-level dataFlowDiagram.
+2. For dataFlowDiagram, provide "levels" containing Level 0 (single P0 + external entities EE*), Level 1 (4-7 balanced processes P1..Pn + data stores D* + EE*), and Level 2 (decomposing the most complex P1 into sub-processes P1.1.. with parentProcessId "P1"). Keep node labels concise (2-5 words).
+3. Add 2-4 additionalDiagrams only when another Mermaid type (stateDiagram-v2, classDiagram, journey, erDiagram, flowchart, sequenceDiagram) communicates a key workflow or lifecycle better.
 </diagram_selection_policy>
 
 <diagram_rendering_rules>
@@ -180,8 +181,9 @@ Return VALID JSON ONLY. No markdown wrappers. No explanations.
 <diagram_selection_policy>
 1. Do NOT force every system into the same diagram set. Choose the diagram whose semantics
    actually match what each significant feature or user requirement (URS) expresses.
-2. Always provide the canonical flowchartDiagram, sequenceDiagram, and entityRelationshipDiagram
-   when they add value (they underpin downstream export and editing).
+2. Always provide the canonical flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, and
+   multi-level Gane-Sarson dataFlowDiagram (levels 0, 1, and optional level 2 sub-process breakdown)
+   when they add value (they underpin downstream viewing, Mermaid compilation, and export).
 3. Beyond those, for each major feature/URS that a different diagram type would communicate more
    faithfully, add an entry to appendices.analysisModels.additionalDiagrams with:
    - "type": the Mermaid diagram type (one of: flowchart, sequenceDiagram, erDiagram, stateDiagram-v2,
@@ -251,10 +253,12 @@ ${diagramAuthority ? `\n${diagramAuthority}` : ""}
 
 [7] GLOSSARY: All domain terms, acronyms, abbreviations.`,
     appendices: `[8] APPENDICES
-- analysisModels: Structural models for the system. The canonical trio is flowchartDiagram,
-  sequenceDiagram, entityRelationshipDiagram — each an object with "syntaxExplanation", "code",
-  "caption". ADDITIONALLY, select the most appropriate Mermaid diagram type(s) for the system's
-  key features and populate "additionalDiagrams" (see <diagram_selection_policy>).
+- analysisModels: Structural models for the system. Include flowchartDiagram, sequenceDiagram,
+  entityRelationshipDiagram (each with "syntaxExplanation", "code", "caption"), AND
+  dataFlowDiagram (multi-level Gane-Sarson graph with "levels": Level 0 Context P0+EE*,
+  Level 1 Decomposition P1..Pn+D*, and Level 2 sub-processes P1.1.. with "parentProcessId",
+  plus "syntaxExplanation" and "caption"). ADDITIONALLY, select the most appropriate Mermaid
+  diagram type(s) for the system's key features and populate "additionalDiagrams" (see <diagram_selection_policy>).
 - tbdList: Numbered list of unresolved TBD references.`
   };
 

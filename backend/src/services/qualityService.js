@@ -6,6 +6,7 @@ import { stringifyForPrompt } from '../utils/promptCompaction.js';
 import { sanitizePromptLabel, fillTemplate } from '../utils/promptSanitizer.js';
 import { ALIGNMENT_CHECK_FAILED } from '../utils/layer3Status.js';
 import { extractAnalysisModels, inspectDiagramSyntax } from '../utils/mermaidUtils.js';
+import { normalizeDfdLevels } from '../utils/dfdMermaid.js';
 
 import { VERIFICATION_METHODS } from '../formats/schemaBuilder.js';
 
@@ -205,6 +206,15 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
             if (code) {
                 for (const diagIssue of inspectDiagramSyntax(code, key)) {
                     addFinding(diagramSectionId, 'MAJOR', 'DIAGRAM_SYNTAX', diagIssue, 5);
+                }
+            }
+        }
+        if (models.dataFlowDiagram) {
+            for (const lvl of normalizeDfdLevels(models.dataFlowDiagram)) {
+                if (lvl.mermaidCode) {
+                    for (const diagIssue of inspectDiagramSyntax(lvl.mermaidCode, 'flowchartDiagram')) {
+                        addFinding(diagramSectionId, 'MAJOR', 'DIAGRAM_SYNTAX', `DFD Level ${lvl.level}: ${diagIssue}`, 5);
+                    }
                 }
             }
         }

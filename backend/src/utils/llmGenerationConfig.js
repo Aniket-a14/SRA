@@ -20,7 +20,7 @@ const TUNED_BUDGETS = Object.freeze({
     srsShell: 8192,
     srsFeatures: 16384,
     srsRequirements: 20000,
-    srsAppendices: 12000,
+    srsAppendices: 15000,
     srsRefinement: 18000,
 });
 

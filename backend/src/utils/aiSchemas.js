@@ -338,6 +338,54 @@ export const SRSRequirementsSchema = {
     ]
 };
 
+export const DFDAnalysisModelSchema = {
+    type: SchemaType.OBJECT,
+    description: "Multi-level Gane-Sarson Data Flow Diagram (Level 0 Context, Level 1 Decomposition, optional Level 2 sub-processes).",
+    properties: {
+        syntaxExplanation: { type: SchemaType.STRING },
+        caption: { type: SchemaType.STRING },
+        levels: {
+            type: SchemaType.ARRAY,
+            description: "Ordered DFD levels starting at level 0 (Context), level 1 (System Decomposition), and optional level 2 sub-process breakdowns.",
+            items: {
+                type: SchemaType.OBJECT,
+                properties: {
+                    level: { type: SchemaType.INTEGER },
+                    title: { type: SchemaType.STRING },
+                    parentProcessId: { type: SchemaType.STRING },
+                    direction: { type: SchemaType.STRING },
+                    nodes: {
+                        type: SchemaType.ARRAY,
+                        items: {
+                            type: SchemaType.OBJECT,
+                            properties: {
+                                id: { type: SchemaType.STRING },
+                                type: { type: SchemaType.STRING, description: "external_entity | process | data_store" },
+                                label: { type: SchemaType.STRING }
+                            },
+                            required: ["id", "type", "label"]
+                        }
+                    },
+                    flows: {
+                        type: SchemaType.ARRAY,
+                        items: {
+                            type: SchemaType.OBJECT,
+                            properties: {
+                                from: { type: SchemaType.STRING },
+                                to: { type: SchemaType.STRING },
+                                label: { type: SchemaType.STRING }
+                            },
+                            required: ["from", "to", "label"]
+                        }
+                    }
+                },
+                required: ["level", "title", "nodes", "flows"]
+            }
+        }
+    },
+    required: ["levels", "caption"]
+};
+
 export const SRSAppendicesSchema = {
     type: SchemaType.OBJECT,
     description: "SRS Appendices containing structural technical diagrams and TBD lists.",
@@ -347,7 +395,7 @@ export const SRSAppendicesSchema = {
             properties: {
                 analysisModels: {
                     type: SchemaType.OBJECT,
-                    description: "Structural Mermaid diagrams for the architecture.",
+                    description: "Structural Mermaid diagrams and multi-level DFDs for the architecture.",
                     properties: {
                         flowchartDiagram: {
                             type: SchemaType.OBJECT,
@@ -376,6 +424,7 @@ export const SRSAppendicesSchema = {
                             },
                             required: ["syntaxExplanation", "code", "caption"]
                         },
+                        dataFlowDiagram: DFDAnalysisModelSchema,
                         additionalDiagrams: {
                             type: SchemaType.ARRAY,
                             description: "AI-selected diagrams: for each key feature/URS, the most fitting Mermaid diagram type.",
@@ -392,7 +441,7 @@ export const SRSAppendicesSchema = {
                             }
                         }
                     },
-                    required: ["flowchartDiagram", "sequenceDiagram", "entityRelationshipDiagram"]
+                    required: ["flowchartDiagram", "sequenceDiagram", "entityRelationshipDiagram", "dataFlowDiagram"]
                 },
                 tbdList: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }
             },
@@ -522,6 +571,7 @@ export const SRSSchema = {
                                 caption: { type: SchemaType.STRING }
                             }
                         },
+                        dataFlowDiagram: DFDAnalysisModelSchema,
                         additionalDiagrams: {
                             type: SchemaType.ARRAY,
                             description: "AI-selected diagrams: for each key feature/URS, the most fitting Mermaid diagram type.",

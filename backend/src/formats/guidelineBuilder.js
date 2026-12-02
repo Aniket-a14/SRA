@@ -35,7 +35,7 @@ const KIND_SHAPE = {
     'user-stories': 'an array of { role, action, benefit, acceptanceCriteria[] }',
     'issues': 'an array of { issue, type, impact }',
     'glossary': 'an array of { term, definition }',
-    'diagrams': 'an object { analysisModels: { flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, additionalDiagrams[] }, tbdList[] }',
+    'diagrams': 'an object { analysisModels: { flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, dataFlowDiagram: { levels: [{ level, title, parentProcessId?, direction?, nodes: [{ id, type, label }], flows: [{ from, to, label }] }], caption, syntaxExplanation }, additionalDiagrams[] }, tbdList[] }',
 };
 
 const FIELD_SHAPE = {

@@ -12,6 +12,7 @@ import { toLayer3Status } from '../utils/layer3Status.js';
 import { getLatestVersion } from '../utils/promptRegistry.js';
 import { extractGraph, traverseGraph } from './knowledge/graphService.js';
 import { validateAndAutoRepairDiagrams } from './pipeline/diagramRepair.js';
+import { normalizeDfdLevels } from '../utils/dfdMermaid.js';
 import { extractAnalysisModels } from '../utils/mermaidUtils.js';
 import { runReflectionLoop } from './pipeline/reflectionStage.js';
 import { generateSrsSections } from './pipeline/developerStage.js';
@@ -55,14 +56,16 @@ const summarizeGeneratedDiagrams = (draft) => {
         const value = models[key];
         return typeof value === 'string' ? value.trim().length > 0 : Boolean(value?.code?.trim());
     });
+    const dfdLevels = models.dataFlowDiagram ? normalizeDfdLevels(models.dataFlowDiagram).length : 0;
     const additional = Array.isArray(models.additionalDiagrams)
         ? models.additionalDiagrams.filter((diagram) => typeof diagram?.code === 'string' && diagram.code.trim()).length
         : 0;
 
     return {
-        fixed: fixedPresent,
+        fixed: dfdLevels > 0 ? [...fixedPresent, 'dataFlowDiagram'] : fixedPresent,
+        dfdLevels,
         additional,
-        total: fixedPresent.length + additional
+        total: fixedPresent.length + (dfdLevels > 0 ? 1 : 0) + additional
     };
 };
 

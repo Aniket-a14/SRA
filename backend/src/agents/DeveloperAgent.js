@@ -3,6 +3,7 @@ import logger from '../config/logger.js';
 import { constructMasterPrompt } from '../utils/prompts.js';
 import { SRSShellSchema, SRSFeaturesSchema, SRSRequirementsSchema, SRSAppendicesSchema } from '../utils/aiSchemas.js';
 import { buildFormatSchema, buildFormatGuidelines } from '../formats/index.js';
+import { attachMermaidToDfd } from '../utils/dfdMermaid.js';
 import { TEMPERATURES } from '../utils/llmGenerationConfig.js';
 import {
   stringifyForPrompt,
@@ -33,6 +34,10 @@ These rules govern ALL Mermaid diagram generation. Violations will produce inval
 8. Flowchart IDs: NEVER use 'end', 'subgraph', or 'class' as IDs. Use alphanumeric only. Labels with spaces must be double-quoted: 'id["My Label"]'.
 9. NO PARENTHESES in node IDs. Use double quotes for labels with special characters.
 10. Limit ERDs to top 10-12 core entities to prevent output truncation.
+11. Multi-Level DFD (dataFlowDiagram): Provide structured Gane-Sarson levels array:
+   - Level 0 (Context): Exactly one process P0 paired with External Entities (EE1, EE2...) — NO data stores.
+   - Level 1 (Decomposition): Preserve every EE* from Level 0, decompose P0 into 5-7 processes (P1..Pn), and add Data Stores (D1..Dk). Never connect EE directly to D.
+   - Level 2 (Sub-Process Decomposition): Decompose the most complex Level 1 process (e.g. P1 -> P1.1, P1.2, P1.3 with parentProcessId "P1"), preserving its balanced external inputs/outputs.
 </diagram_rules>
 `;
 
@@ -41,6 +46,15 @@ const REQUIRED_APPENDIX_DIAGRAMS = [
   'sequenceDiagram',
   'entityRelationshipDiagram'
 ];
+
+const compileAppendicesDfd = (payload) => {
+  if (!payload || typeof payload !== 'object') return payload;
+  const models = payload.appendices?.analysisModels || payload.diagrams?.analysisModels;
+  if (models?.dataFlowDiagram && typeof models.dataFlowDiagram === 'object') {
+    models.dataFlowDiagram = attachMermaidToDfd(models.dataFlowDiagram);
+  }
+  return payload;
+};
 
 export const hasCompleteAppendices = (candidate) => {
   const models = candidate?.appendices?.analysisModels;
@@ -279,8 +293,9 @@ Generate the appendices containing:
 1. A flowchart diagram showing the primary system workflow.
 2. A sequence diagram showing a core user interaction flow.
 3. An entity relationship diagram showing the data model.
-4. A TBD list collecting all unresolved items from the SRS.
-Each diagram must include "syntaxExplanation", "code", and "caption".
+4. A multi-level Gane-Sarson Data Flow Diagram (dataFlowDiagram) with Level 0 (Context), Level 1 (Process Decomposition), and Level 2 (Sub-Process Decomposition of the primary process) in structured "levels" JSON.
+5. A TBD list collecting all unresolved items from the SRS.
+Each Mermaid diagram must include "syntaxExplanation", "code", and "caption". dataFlowDiagram must include "syntaxExplanation", "caption", and "levels".
 </task>
 
 <constraints>
@@ -314,7 +329,7 @@ ${rawInput}
     });
 
     const firstAttempt = await call(prompt);
-    if (hasCompleteAppendices(firstAttempt)) return firstAttempt;
+    if (hasCompleteAppendices(firstAttempt)) return compileAppendicesDfd(firstAttempt);
 
     // Non-Gemini providers receive the schema as prompt guidance rather than a provider-level
     // response constraint. Recover once from an incomplete object instead of silently persisting
@@ -324,17 +339,18 @@ ${rawInput}
     const recovery = await call(`${prompt}
 
 <recovery>
-The previous response was incomplete. It did not contain non-empty code for all three required
+The previous response was incomplete. It did not contain non-empty code for all required
 diagrams. Return a complete JSON object with appendices.analysisModels.flowchartDiagram,
-appendices.analysisModels.sequenceDiagram, and appendices.analysisModels.entityRelationshipDiagram.
-Each must contain non-empty syntaxExplanation, code, and caption fields. Do not omit any required
-field and do not return Mermaid outside the JSON object's code fields.
+appendices.analysisModels.sequenceDiagram, appendices.analysisModels.entityRelationshipDiagram,
+and appendices.analysisModels.dataFlowDiagram (containing balanced Level 0, Level 1, and Level 2 levels).
+Each code-based diagram must contain non-empty syntaxExplanation, code, and caption fields.
+Do not omit any required field and do not return Mermaid outside the JSON object's code fields.
 </recovery>`);
 
     if (!hasCompleteAppendices(recovery)) {
       throw new Error('Appendices generation returned an incomplete required diagram set.');
     }
-    return recovery;
+    return compileAppendicesDfd(recovery);
   }
 
   async generateSRS(requirements, architecture, settings = {}) {
@@ -417,11 +433,12 @@ ${rawInput}
 </input>
 `;
 
-    return this.callLLM(prompt, TEMPERATURES.developer, true, schema, 3, 5000, {
+    const result = await this.callLLM(prompt, TEMPERATURES.developer, true, schema, 3, 5000, {
       systemInstruction,
       maxOutputTokens: this.tokenLimits.srsRequirements,
       onStream: settings.onStream
     });
+    return compileAppendicesDfd(result);
   }
 
   /**
