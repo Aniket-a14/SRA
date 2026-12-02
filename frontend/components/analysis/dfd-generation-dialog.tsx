@@ -149,10 +149,10 @@ export function DFDGenerationDialog({
                 <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
                     <DialogTitle className="flex items-center gap-2">
                         <Network className="h-5 w-5 text-primary" />
-                        Multi-Level Data Flow Diagram (Mermaid)
+                        {data ? "Data Flow Diagram Explorer & Customizer" : "Multi-Level Data Flow Diagram (Mermaid)"}
                     </DialogTitle>
                     <DialogDescription>
-                        Generate hierarchical Gane-Sarson DFDs from Level 0 Context through Level 1 and Level 2+ sub-process decompositions.
+                        Explore the specification’s hierarchical Gane-Sarson DFDs or regenerate with custom depth, layout direction, and subsystem focus.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -263,7 +263,7 @@ export function DFDGenerationDialog({
 
                 <DialogFooter className="px-6 py-3 border-t bg-muted/10 shrink-0 flex flex-wrap items-center justify-between gap-2 sm:justify-between">
                     <div className="flex items-center gap-2">
-                        {data && (
+                        {data && canSave && (
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -300,20 +300,22 @@ export function DFDGenerationDialog({
                                 {savedJustNow ? "Saved to Spec" : "Save to Specification"}
                             </Button>
                         )}
-                        <Button
-                            type="button"
-                            size="sm"
-                            className="gap-1.5"
-                            onClick={handleGenerate}
-                            disabled={isLoading || isSaving}
-                        >
-                            {isLoading ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                                <RefreshCw className="h-3.5 w-3.5" />
-                            )}
-                            {data ? "Regenerate DFD" : "Generate DFD"}
-                        </Button>
+                        {(!initialData || canSave) && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                className="gap-1.5"
+                                onClick={handleGenerate}
+                                disabled={isLoading || isSaving}
+                            >
+                                {isLoading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                    <RefreshCw className="h-3.5 w-3.5" />
+                                )}
+                                {data ? "Regenerate DFD" : "Generate DFD"}
+                            </Button>
+                        )}
                     </div>
                 </DialogFooter>
             </DialogContent>

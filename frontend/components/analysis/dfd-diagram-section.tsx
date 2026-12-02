@@ -2,8 +2,7 @@
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Network, RefreshCw } from "lucide-react"
+import { RefreshCw, Network } from "lucide-react"
 import { toast } from "sonner"
 import { generateDFD } from "@/lib/analysis-api"
 import { useAuth } from "@/lib/auth-context"
@@ -53,6 +52,10 @@ export function DFDDiagramSection({
     const effectiveData = localData || (data as DFDInput | string | null | undefined)
     const normalizedLevels = normalizeDfdLevels(effectiveData)
     const isEmpty = normalizedLevels.length === 0
+    const syntaxExplanation =
+        typeof effectiveData === "object" && effectiveData !== null && "syntaxExplanation" in effectiveData
+            ? String((effectiveData as { syntaxExplanation?: string }).syntaxExplanation || "").trim()
+            : ""
 
     const handleGenerate = async () => {
         if (!token) return
@@ -85,99 +88,86 @@ export function DFDDiagramSection({
         }
     }
 
-    if (isLoading) {
-        return (
-            <Card className="bg-card border-border overflow-hidden">
-                <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3 border-b border-border/60">
-                    <CardTitle className="flex items-center gap-2 text-lg">
-                        <Network className="h-5 w-5 text-primary" />
-                        Data Flow Diagram
-                    </CardTitle>
-                    <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-                        Generating L0–L{maxLevel}
-                    </span>
-                </CardHeader>
-                <CardContent className="p-4 sm:p-6 bg-muted/5">
-                    <DfdLoadingState maxLevel={maxLevel} />
-                </CardContent>
-            </Card>
-        )
-    }
+    const header = (
+        <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                    <h3 className="text-lg font-medium">Data Flow Diagram</h3>
+                    {!isEmpty && !isLoading && (
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground border border-foreground/10 rounded px-1.5 py-0.5 bg-muted/30">
+                            L0–L{normalizedLevels[normalizedLevels.length - 1]?.level ?? 0}
+                        </span>
+                    )}
+                </div>
 
-    if (isEmpty) {
-        return (
-            <Card className="bg-card border-dashed">
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-lg">
-                        <Network className="h-5 w-5 text-primary" />
-                        Data Flow Diagram
-                    </CardTitle>
-                </CardHeader>
-                <CardContent className="h-[220px] flex flex-col items-center justify-center gap-4">
-                    <p className="text-sm text-muted-foreground">No DFD generated yet.</p>
-                    {canEdit && (
-                        <div className="flex flex-wrap items-center justify-center gap-2">
+                {canEdit && (
+                    <div className="flex items-center gap-2">
+                        <div className="inline-flex items-center rounded-md border border-foreground/10 bg-muted/20 p-0.5">
                             {([1, 2, 3] as const).map((lvl) => (
                                 <Button
                                     key={lvl}
                                     type="button"
                                     size="sm"
-                                    variant={maxLevel === lvl ? "default" : "outline"}
-                                    className="h-8 px-2.5 text-xs"
+                                    variant={maxLevel === lvl ? "secondary" : "ghost"}
+                                    className="h-6 px-2 text-[11px]"
                                     onClick={() => setMaxLevel(lvl)}
+                                    disabled={isLoading}
+                                    title={`Generate Level 0 through Level ${lvl}`}
                                 >
                                     L0–L{lvl}
                                 </Button>
                             ))}
-                            <Button onClick={handleGenerate} variant="outline" className="gap-2">
-                                <Network className="h-4 w-4" />
-                                Generate DFD
-                            </Button>
                         </div>
-                    )}
-                </CardContent>
-            </Card>
-        )
-    }
-
-    return (
-        <Card className="bg-card border-border overflow-hidden">
-            <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 pb-3">
-                <CardTitle className="flex items-center gap-2 text-lg">
-                    <Network className="h-5 w-5 text-primary" />
-                    Data Flow Diagram
-                </CardTitle>
-                {canEdit && (
-                    <div className="flex items-center gap-1.5">
-                        {([1, 2, 3] as const).map((lvl) => (
-                            <Button
-                                key={lvl}
-                                type="button"
-                                size="sm"
-                                variant={maxLevel === lvl ? "secondary" : "ghost"}
-                                className="h-7 px-2 text-xs"
-                                onClick={() => setMaxLevel(lvl)}
-                                title={`Generate up to Level ${lvl}`}
-                            >
-                                L0–L{lvl}
-                            </Button>
-                        ))}
                         <Button
                             size="sm"
                             variant="outline"
                             onClick={handleGenerate}
-                            title="Regenerate DFD"
-                            className="h-7 gap-1.5 text-xs"
+                            disabled={isLoading}
+                            title={isEmpty ? "Generate DFD" : "Regenerate DFD with selected depth"}
+                            className="h-8 gap-1.5 text-xs"
                         >
-                            <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
-                            Regenerate
+                            {isEmpty ? (
+                                <Network className="h-3.5 w-3.5" />
+                            ) : (
+                                <RefreshCw className="h-3.5 w-3.5" />
+                            )}
+                            {isEmpty ? "Generate DFD" : "Regenerate"}
                         </Button>
                     </div>
                 )}
-            </CardHeader>
-            <CardContent className="p-3 sm:p-6 bg-muted/5">
-                <DFDViewer data={effectiveData} />
-            </CardContent>
-        </Card>
+            </div>
+            {syntaxExplanation && !isLoading && (
+                <p className="text-xs text-muted-foreground">{syntaxExplanation}</p>
+            )}
+        </div>
+    )
+
+    if (isLoading) {
+        return (
+            <div className="space-y-4">
+                {header}
+                <DfdLoadingState maxLevel={maxLevel} />
+            </div>
+        )
+    }
+
+    if (isEmpty) {
+        return (
+            <div className="space-y-4">
+                {header}
+                <div className="rounded-lg border border-dashed border-foreground/15 bg-card/50 p-8 text-center space-y-3">
+                    <p className="text-sm text-muted-foreground">
+                        No Data Flow Diagram included in this legacy specification. Generate Level 0–{maxLevel} Mermaid models above.
+                    </p>
+                </div>
+            </div>
+        )
+    }
+
+    return (
+        <div className="space-y-4">
+            {header}
+            <DFDViewer data={effectiveData} />
+        </div>
     )
 }

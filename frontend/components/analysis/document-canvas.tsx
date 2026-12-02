@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 import { useAuthFetch } from "@/lib/hooks"
 import { PrintCoverPage } from "@/components/analysis/print-cover-page"
 import { updateAnalysis } from "@/lib/analysis-api"
+import { normalizeDfdLevels, type DFDInput } from "@/lib/dfd-mermaid"
 import type { Analysis, SystemFeature } from "@/types/analysis"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { SourcesPanel } from "@/components/analysis/sources-panel"
@@ -142,6 +143,19 @@ export function DocumentCanvas({
         [nativeSpec],
     )
     const projectTitle = liveAnalysis.projectTitle || liveAnalysis.title || "Project_Context"
+    const existingDfd =
+        liveAnalysis.appendices?.analysisModels?.dataFlowDiagram ||
+        liveAnalysis.resultJson?.appendices?.analysisModels?.dataFlowDiagram ||
+        null
+    const existingDfdLevels = React.useMemo(
+        () => normalizeDfdLevels(existingDfd as DFDInput | string | null | undefined),
+        [existingDfd]
+    )
+    const hasExistingDfd = existingDfdLevels.length > 0
+    const dfdMaxLevelLabel = hasExistingDfd
+        ? `L0–L${existingDfdLevels[existingDfdLevels.length - 1]?.level ?? 0}`
+        : null
+
     const canFinalizeDoc = collab.role === "OWNER" && !collab.isFinalized
 
     const saveTextExport = async (
@@ -173,10 +187,15 @@ export function DocumentCanvas({
                         size="sm"
                         className="h-7 text-xs gap-1.5 border-foreground/20 hover:bg-foreground/5 rounded-full"
                         onClick={() => setIsDfdOpen(true)}
-                        disabled={!collab.canEdit}
+                        disabled={!collab.canEdit && !hasExistingDfd}
                     >
-                        <Network className="h-3.5 w-3.5 text-indigo-500" />
-                        <span>Generate DFD</span>
+                        <Network className="h-3.5 w-3.5 text-muted-foreground" />
+                        <span>{hasExistingDfd ? "DFD Explorer" : "Generate DFD"}</span>
+                        {dfdMaxLevelLabel && (
+                            <span className="font-mono text-[10px] text-muted-foreground border-l border-foreground/15 pl-1.5">
+                                {dfdMaxLevelLabel}
+                            </span>
+                        )}
                     </Button>
 
                     <CollabPresenceBar
