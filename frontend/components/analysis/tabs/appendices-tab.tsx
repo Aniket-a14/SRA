@@ -31,9 +31,6 @@ export const AppendicesTab = memo(function AppendicesTab({
     appendices,
     glossary,
     analysisId,
-    projectTitle,
-    productScope,
-    srsContent,
     canEdit = true,
     onRefresh,
     onDiagramEditChange,
@@ -149,42 +146,6 @@ export const AppendicesTab = memo(function AppendicesTab({
                   <ErrorBoundary name="Data Flow Diagram">
                     <DFDDiagramSection
                         data={appendices?.analysisModels?.dataFlowDiagram}
-                        projectTitle={(projectTitle || "Specification").slice(0, 200)}
-                        description={(productScope || projectTitle || "System requirements").slice(0, 10000)}
-                        srsContent={srsContent}
-                        canEdit={canEdit}
-                        onUpdate={async (newDfdInput) => {
-                            const newDFD = {
-                                ...(typeof appendices?.analysisModels?.dataFlowDiagram === 'object' ? appendices.analysisModels.dataFlowDiagram : {}),
-                                ...newDfdInput,
-                                caption: "Data Flow Diagram"
-                            };
-
-                            try {
-                                const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}`, {
-                                    method: "PUT",
-                                    body: JSON.stringify({
-                                        appendices: {
-                                            ...appendices,
-                                            analysisModels: {
-                                                ...appendices?.analysisModels,
-                                                dataFlowDiagram: newDFD
-                                            }
-                                        },
-                                        skipAlignment: true,
-                                        inPlace: true
-                                    })
-                                })
-                                if (res.ok) {
-                                    onRefresh?.();
-                                } else {
-                                    toast.error("Failed to save generated DFD");
-                                }
-                            } catch (e) {
-                                console.error(e);
-                                toast.error("Failed to save generated DFD");
-                            }
-                        }}
                     />
                   </ErrorBoundary>
                 </div>

@@ -21,7 +21,6 @@ import { cn } from "@/lib/utils"
 import { useAuthFetch } from "@/lib/hooks"
 import { PrintCoverPage } from "@/components/analysis/print-cover-page"
 import { updateAnalysis } from "@/lib/analysis-api"
-import { normalizeDfdLevels, type DFDInput } from "@/lib/dfd-mermaid"
 import type { Analysis, SystemFeature } from "@/types/analysis"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { SourcesPanel } from "@/components/analysis/sources-panel"
@@ -33,7 +32,6 @@ import { useCollabDocument } from "@/lib/collab/use-collab-document"
 import * as React from "react"
 
 const TaskInspectorDialog = dynamic(() => import("@/components/analysis/task-inspector-dialog").then(mod => mod.TaskInspectorDialog))
-const DFDGenerationDialog = dynamic(() => import("@/components/analysis/dfd-generation-dialog").then(mod => mod.DFDGenerationDialog))
 const ShareProjectDialog = dynamic(() => import("@/components/collab/share-project-dialog").then(mod => mod.ShareProjectDialog))
 const ReviewCommentsSheet = dynamic(() => import("@/components/collab/review-comments-sheet").then(mod => mod.ReviewCommentsSheet))
 
@@ -82,7 +80,6 @@ export function DocumentCanvas({
 }: DocumentCanvasProps) {
     const authFetch = useAuthFetch()
     const [isInspectorOpen, setIsInspectorOpen] = React.useState(false)
-    const [isDfdOpen, setIsDfdOpen] = React.useState(false)
     const [isShareOpen, setIsShareOpen] = React.useState(false)
     const [isCommentsOpen, setIsCommentsOpen] = React.useState(false)
     const [openCommentsCount, setOpenCommentsCount] = React.useState(0)
@@ -143,19 +140,6 @@ export function DocumentCanvas({
         [nativeSpec],
     )
     const projectTitle = liveAnalysis.projectTitle || liveAnalysis.title || "Project_Context"
-    const existingDfd =
-        liveAnalysis.appendices?.analysisModels?.dataFlowDiagram ||
-        liveAnalysis.resultJson?.appendices?.analysisModels?.dataFlowDiagram ||
-        null
-    const existingDfdLevels = React.useMemo(
-        () => normalizeDfdLevels(existingDfd as DFDInput | string | null | undefined),
-        [existingDfd]
-    )
-    const hasExistingDfd = existingDfdLevels.length > 0
-    const dfdMaxLevelLabel = hasExistingDfd
-        ? `L0–L${existingDfdLevels[existingDfdLevels.length - 1]?.level ?? 0}`
-        : null
-
     const canFinalizeDoc = collab.role === "OWNER" && !collab.isFinalized
 
     const saveTextExport = async (
@@ -182,22 +166,6 @@ export function DocumentCanvas({
                 with the document rather than in the outer page chrome. */}
             <div className="border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex items-center justify-between gap-3 shrink-0 bg-muted/5">
                 <div className="flex items-center gap-2">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs gap-1.5 border-foreground/20 hover:bg-foreground/5 rounded-full"
-                        onClick={() => setIsDfdOpen(true)}
-                        disabled={!collab.canEdit && !hasExistingDfd}
-                    >
-                        <Network className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span>{hasExistingDfd ? "DFD Explorer" : "Generate DFD"}</span>
-                        {dfdMaxLevelLabel && (
-                            <span className="font-mono text-[10px] text-muted-foreground border-l border-foreground/15 pl-1.5">
-                                {dfdMaxLevelLabel}
-                            </span>
-                        )}
-                    </Button>
-
                     <CollabPresenceBar
                         peers={collab.peers}
                         currentUserId={currentUserId}
@@ -637,52 +605,6 @@ export function DocumentCanvas({
                     analysis={liveAnalysis}
                     open={isInspectorOpen}
                     onOpenChange={setIsInspectorOpen}
-                />
-            )}
-
-            {/* DFD Generator Dialog — mounted lazily so JSON.stringify never runs on every document render */}
-            {isDfdOpen && (
-                <DFDGenerationDialog
-                    projectName={projectTitle.slice(0, 200)}
-                    description={(liveAnalysis.inputText || projectTitle || "System requirements").slice(0, 10000)}
-                    srsContent={JSON.stringify(liveAnalysis.resultJson || liveAnalysis)}
-                    settings={liveAnalysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
-                    initialData={
-                        (liveAnalysis.appendices?.analysisModels?.dataFlowDiagram ||
-                            liveAnalysis.resultJson?.appendices?.analysisModels?.dataFlowDiagram ||
-                            null) as import("@/components/DFDViewer").DFDInput | null
-                    }
-                    canSave={collab.canEdit && !collab.isFinalized}
-                    onSave={async (newDfdInput) => {
-                        const existingAppendices =
-                            liveAnalysis.appendices || liveAnalysis.resultJson?.appendices
-                        const existingDfd = existingAppendices?.analysisModels?.dataFlowDiagram
-                        const mergedDfd = {
-                            ...(typeof existingDfd === "object" && existingDfd !== null ? existingDfd : {}),
-                            ...newDfdInput,
-                            caption: "Data Flow Diagram",
-                        }
-                        await updateAnalysis(
-                            analysisId,
-                            token,
-                            {
-                                appendices: {
-                                    ...existingAppendices,
-                                    analysisModels: {
-                                        ...existingAppendices?.analysisModels,
-                                        dataFlowDiagram: mergedDfd,
-                                    },
-                                },
-                                skipAlignment: true,
-                                inPlace: true,
-                            },
-                            authFetch
-                        )
-                        onRefresh?.()
-                    }}
-                    open={isDfdOpen}
-                    onOpenChange={setIsDfdOpen}
-                    trigger={null}
                 />
             )}
 

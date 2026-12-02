@@ -2,19 +2,13 @@
 
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import {
-    Network,
-    Terminal,
-    Sparkles
-} from "lucide-react"
+import { Terminal, Sparkles } from "lucide-react"
 
 interface NextActionsPanelProps {
-    onOpenDfdDialog: () => void
     onOpenCliTraceability: () => void
 }
 
 export function NextActionsPanel({
-    onOpenDfdDialog,
     onOpenCliTraceability,
 }: NextActionsPanelProps) {
     return (
@@ -28,18 +22,6 @@ export function NextActionsPanel({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                    {/* Action 1: Generate DFD */}
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs gap-1.5 border-foreground/15 hover:bg-foreground/5"
-                        onClick={onOpenDfdDialog}
-                    >
-                        <Network className="h-3.5 w-3.5 text-indigo-500" />
-                        <span>Generate DFD</span>
-                    </Button>
-
-                    {/* Action 2: SRA CLI Traceability */}
                     <Button
                         variant="outline"
                         size="sm"

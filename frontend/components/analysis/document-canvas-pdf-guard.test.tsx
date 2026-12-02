@@ -73,9 +73,6 @@ vi.mock("@/components/analysis/cli-traceability-panel", () => ({
 vi.mock("@/components/analysis/task-inspector-dialog", () => ({
     TaskInspectorDialog: () => null,
 }));
-vi.mock("@/components/analysis/dfd-generation-dialog", () => ({
-    DFDGenerationDialog: () => null,
-}));
 vi.mock("@/components/analysis/print-cover-page", () => ({
     PrintCoverPage: () => null,
 }));
