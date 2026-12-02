@@ -318,4 +318,19 @@ describe('mergeLocalState', () => {
     test('leaves entries with no prior counterpart untouched', () => {
         expect(mergeLocalState(fresh, [])).toEqual(fresh);
     });
+
+    test('clears deleted flat requirement sections during offline reconstruction while preserving unrelated sections', () => {
+        const spec = {
+            projectTitle: 'Agile App',
+            formatId: 'agile-prd',
+            sections: {
+                problemStatement: 'Keep this prose section.',
+                userStories: [{ id: 'US-OLD', role: 'User', action: 'old', benefit: 'stale' }]
+            },
+            features: []
+        };
+        const reconstructed = specToDocFallback(spec, agileDescriptor);
+        expect(reconstructed.problemStatement).toBe('Keep this prose section.');
+        expect(reconstructed.userStories).toEqual([]);
+    });
 });

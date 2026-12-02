@@ -71,6 +71,9 @@ export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
 }
 
 /** Reconstruct a canonical SRS document shape from local `sra.spec.json` for offline extraction/codegen. */
+const FLAT_RECONSTRUCTED_KINDS = new Set(['user-stories', 'requirement-group', 'shell-list']);
+
+/** Construct a fallback SRS document from local `spec` features without mutating `spec`. */
 export function specToDocFallback(spec, formatSpec = null) {
     const doc = {
         ...(spec?.sections && typeof spec.sections === 'object' ? spec.sections : {}),
@@ -86,6 +89,9 @@ export function specToDocFallback(spec, formatSpec = null) {
     const featureListSections = new Set(
         [...declaredKinds].filter(([, kind]) => kind === 'feature-list').map(([id]) => id)
     );
+    const flatRequirementSections = new Set(
+        [...declaredKinds].filter(([, kind]) => FLAT_RECONSTRUCTED_KINDS.has(kind)).map(([id]) => id)
+    );
     // Old sync versions stored an additional remote copy. Recognize it even when
     // the format descriptor is unavailable and all of its local features were removed.
     for (const [id, value] of Object.entries(spec?.sections || {})) {
@@ -95,9 +101,12 @@ export function specToDocFallback(spec, formatSpec = null) {
     for (const feature of features) {
         if (!feature.source?.kind || feature.source.kind === 'feature-list') {
             featureListSections.add(feature.source?.section || 'systemFeatures');
+        } else if (FLAT_RECONSTRUCTED_KINDS.has(feature.source.kind) && feature.source?.section) {
+            flatRequirementSections.add(feature.source.section);
         }
     }
     for (const id of featureListSections) doc[id] = [];
+    for (const id of flatRequirementSections) doc[id] = [];
 
     for (const feature of features) {
         const sectionId = feature.source?.section || 'systemFeatures';
@@ -110,6 +119,8 @@ export function specToDocFallback(spec, formatSpec = null) {
                 ...(feature.priority ? { priority: feature.priority } : {}),
                 functionalRequirements: requirements
             });
+        } else if (flatRequirementSections.has(sectionId)) {
+            doc[sectionId] = [...asArray(doc[sectionId]), ...requirements];
         } else {
             doc[sectionId] = requirements;
         }

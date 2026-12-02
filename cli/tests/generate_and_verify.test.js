@@ -392,4 +392,50 @@ test('sibling test after closed skipped suite', () => {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }
     });
+
+    test('verifyTestCoverage recognizes tags inside enclosing tests and parameterized test.each cases', async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-interior-each-'));
+        try {
+            await fs.writeFile(path.join(tmpDir, 'interior.spec.ts'), `
+test('works inside body', () => {
+  // @sra-req FR-INTERIOR
+  expect(1).toBe(1);
+});
+
+test.skip('skipped interior test', () => {
+  // @sra-req FR-SKIP-INTERIOR
+  expect(1).toBe(1);
+});
+
+// @sra-req FR-OUTSIDE
+expect(1).toBe(1);
+`);
+            await fs.writeFile(path.join(tmpDir, 'each.spec.ts'), `
+// @sra-req FR-EACH
+test.each([[1], [2]])('parameterized row %s', (value) => {
+  expect(value).toBeGreaterThan(0);
+});
+`);
+
+            const report = await verifyTestCoverage([
+                {
+                    name: 'Suite',
+                    functionalRequirements: [
+                        { id: 'FR-INTERIOR', description: 'Interior tag' },
+                        { id: 'FR-SKIP-INTERIOR', description: 'Skipped interior tag' },
+                        { id: 'FR-OUTSIDE', description: 'Top-level assertion outside test' },
+                        { id: 'FR-EACH', description: 'Parameterized each test' }
+                    ]
+                }
+            ], [tmpDir]);
+
+            const stateOf = (id) => report.items.find((r) => r.reqId === id)?.state;
+            expect(stateOf('FR-INTERIOR')).toBe('implemented');
+            expect(stateOf('FR-SKIP-INTERIOR')).toBe('scaffolded');
+            expect(stateOf('FR-OUTSIDE')).toBe('untested');
+            expect(stateOf('FR-EACH')).toBe('implemented');
+        } finally {
+            await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+    });
 });

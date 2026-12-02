@@ -98,6 +98,8 @@ function resolveBriefTitle(title: string, description: string): string {
     return title.trim() || deriveName(description) || "Untitled System"
 }
 
+const MAX_BRIEF_LENGTH = 50000
+
 function serializedBriefLength(description: string, projectTitle: string): number {
     const combined = `Project: ${projectTitle}\n\nDescription:\n${description}`
     const words = combined.split(/\s+/).filter(Boolean)
@@ -221,7 +223,7 @@ function NewAnalysisContent() {
                 const nextCandidate = composeBrief(committed.description, nextAttachments)
                 const effectiveTitle = resolveBriefTitle(committedTitle || filenameTitle, nextCandidate)
                 const length = Math.max(nextCandidate.length, serializedBriefLength(nextCandidate, effectiveTitle))
-                if (length > 50000) {
+                if (length > MAX_BRIEF_LENGTH) {
                     toast.error(`Attaching ${file.name} would exceed the 50,000-character generation limit (${length.toLocaleString()} characters). Trim existing text or upload a smaller brief.`)
                     return
                 }
@@ -372,6 +374,11 @@ function NewAnalysisContent() {
             return
         }
         const effectiveName = resolveBriefTitle(projectName, desc)
+        const length = Math.max(desc.length, serializedBriefLength(desc, effectiveName))
+        if (length > MAX_BRIEF_LENGTH) {
+            toast.error(`Your brief exceeds the 50,000-character generation limit (${length.toLocaleString()} characters). Shorten your brief or remove an attachment before starting analysis.`)
+            return
+        }
         const attachedArtifactIds = attachedArtifacts.flatMap(a => a.artifactId ? [a.artifactId] : [])
         const snapshotTeamId = targetTeamId
 

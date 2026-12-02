@@ -88,12 +88,60 @@ function extractFeatureTagBlocks(lines) {
     return blocks;
 }
 
+function hasChainedCallAfterClose(codeLines, lineIdx, charIdx) {
+    const rest = codeLines[lineIdx].slice(charIdx + 1).trimStart();
+    if (rest.length > 0) return rest.startsWith('(');
+    for (let k = lineIdx + 1; k < codeLines.length; k += 1) {
+        const next = codeLines[k].trimStart();
+        if (next.length > 0) return next.startsWith('(');
+    }
+    return false;
+}
+
+/** Map each source line index inside a `test(...)` / `it(...)` call to its declaration line. */
+function findEnclosingTestStarts(codeLines) {
+    const enclosing = new Map();
+    const stack = [];
+    let parenDepth = 0;
+
+    for (let lineIdx = 0; lineIdx < codeLines.length; lineIdx += 1) {
+        const line = codeLines[lineIdx];
+        if (stack.length > 0) enclosing.set(lineIdx, stack[stack.length - 1].startLine);
+        let pendingStart = JS_TEST_START_RE.test(line) ? { startLine: lineIdx, isEach: /\.\s*each\b/.test(line) } : null;
+
+        for (let chIdx = 0; chIdx < line.length; chIdx += 1) {
+            const ch = line[chIdx];
+            if (ch === '(') {
+                if (pendingStart) {
+                    stack.push({ ...pendingStart, targetDepth: parenDepth });
+                    pendingStart = null;
+                    if (!enclosing.has(lineIdx)) enclosing.set(lineIdx, lineIdx);
+                }
+                parenDepth += 1;
+            } else if (ch === ')') {
+                parenDepth -= 1;
+                const top = stack[stack.length - 1];
+                if (top && parenDepth === top.targetDepth) {
+                    if (top.isEach && hasChainedCallAfterClose(codeLines, lineIdx, chIdx)) {
+                        // Keep the frame alive for `test.each(table)(name, fn)`'s callback call.
+                        top.isEach = false;
+                    } else {
+                        stack.pop();
+                    }
+                }
+            }
+        }
+    }
+    return enclosing;
+}
+
 function extractScopedJsTestBlock(codeLines, comments, tagLineIndex) {
     let cursor = tagLineIndex + 1;
     while (cursor < codeLines.length && !codeLines[cursor].trim()) cursor += 1;
 
     const startsExternalTest = cursor < codeLines.length && JS_TEST_START_RE.test(codeLines[cursor]);
     const startIdx = startsExternalTest ? cursor : tagLineIndex + 1;
+    let isEachCall = startsExternalTest && /\.\s*each\b/.test(codeLines[startIdx]);
     let braceDepth = 0;
     let parenDepth = 0;
     let enteredCall = false;
@@ -104,7 +152,9 @@ function extractScopedJsTestBlock(codeLines, comments, tagLineIndex) {
         if (!startsExternalTest && j > startIdx && (extractCommentRequirementTags(comments[j]).length > 0 || JS_TEST_START_RE.test(clean))) {
             break;
         }
-        for (const ch of clean) {
+        let stoppedEarly = false;
+        for (let chIdx = 0; chIdx < clean.length; chIdx += 1) {
+            const ch = clean[chIdx];
             if (ch === '{') {
                 braceDepth += 1;
             } else if (ch === '}') {
@@ -114,13 +164,21 @@ function extractScopedJsTestBlock(codeLines, comments, tagLineIndex) {
                 enteredCall = true;
             } else if (ch === ')') {
                 parenDepth -= 1;
+                if (startsExternalTest && enteredCall && parenDepth <= 0) {
+                    if (isEachCall && hasChainedCallAfterClose(codeLines, j, chIdx)) {
+                        isEachCall = false;
+                        enteredCall = false;
+                    } else {
+                        stoppedEarly = true;
+                    }
+                }
             }
         }
         endIdx = j;
         if (!startsExternalTest && braceDepth < 0) {
             break;
         }
-        if (startsExternalTest && enteredCall && parenDepth <= 0) {
+        if (stoppedEarly) {
             break;
         }
     }
@@ -196,16 +254,20 @@ export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
         if (!testSource) continue;
         const { code, comments } = testSource;
         const skippedLines = findSkippedSuiteLines(code);
+        const enclosingTestStarts = findEnclosingTestStarts(code);
         for (let i = 0; i < lines.length; i += 1) {
             const reqIds = extractCommentRequirementTags(comments[i]);
             if (reqIds.length === 0) continue;
             const { startIdx, endIdx } = extractScopedJsTestBlock(code, comments, i);
+            const enclosingStart = enclosingTestStarts.get(i);
             const executableLines = code.slice(startIdx, endIdx + 1);
-            if (!executableLines.some((line) => JS_TEST_START_RE.test(line))) continue;
+            if (!executableLines.some((line) => JS_TEST_START_RE.test(line)) && enclosingStart === undefined) continue;
             const blockText = lines.slice(startIdx, endIdx + 1).join('\n');
             const executable = executableLines.join('\n');
+            const forcePending = skippedLines.has(startIdx)
+                || (enclosingStart !== undefined && (skippedLines.has(enclosingStart) || PENDING_JS_TEST_RE.test(code[enclosingStart])));
             for (const reqId of reqIds) {
-                recordEvidence(reqId, blockText, executable, skippedLines.has(startIdx), false);
+                recordEvidence(reqId, blockText, executable, forcePending, false);
             }
         }
     }

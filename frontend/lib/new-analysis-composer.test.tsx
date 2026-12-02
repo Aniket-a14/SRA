@@ -110,4 +110,21 @@ describe("new analysis composer brief attachments", () => {
         const request = mocks.fetch.mock.calls.find(([url]) => url.endsWith("/analyze"))?.[1]
         expect(JSON.parse(request.body).srsData.details.projectName.content).toBe("Short title")
     })
+
+    test("blocks submission and preserves text when edited brief exceeds 50,000 characters", async () => {
+        mocks.ingest.mockResolvedValueOnce({ artifactId: "short-art", promptReadyText: "Short initial attachment" })
+        const { container } = render(<NewAnalysisPage />)
+        upload(container, "brief.txt")
+        await screen.findByRole("button", { name: "Remove brief.txt" })
+
+        const notes = screen.getByPlaceholderText("Describe what the system should do…")
+        const hugeNotes = "a".repeat(50_010)
+        fireEvent.change(notes, { target: { value: hugeNotes } })
+
+        fireEvent.click(screen.getByRole("button", { name: "Start analysis" }))
+
+        expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("50,000-character generation limit"))
+        expect(mocks.fetch.mock.calls.filter(([url]) => url.endsWith("/analyze"))).toHaveLength(0)
+        expect(notes).toHaveValue(hugeNotes)
+    })
 })

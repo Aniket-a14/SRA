@@ -178,18 +178,23 @@ export const retrieveContext = async (queryText, options = {}) => {
             `;
         };
 
-        const runDenseTx = (exactScan) => (
+        const runBoundedRagTx = (work) => (
             typeof prisma.$transaction === 'function'
-                ? prisma.$transaction(
-                    (tx) => runDenseSearch(tx, exactScan),
-                    { maxWait: DEFAULT_RAG_DB_MAX_WAIT_MS, timeout: DEFAULT_RAG_DB_TX_TIMEOUT_MS }
-                )
-                : runDenseSearch(prisma, exactScan)
+                ? prisma.$transaction(async (tx) => {
+                    if (typeof tx.$executeRawUnsafe === 'function') {
+                        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '${DEFAULT_RAG_DB_TX_TIMEOUT_MS}'`).catch(() => {});
+                        await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '3000'").catch(() => {});
+                    }
+                    return work(tx);
+                }, { maxWait: DEFAULT_RAG_DB_MAX_WAIT_MS, timeout: DEFAULT_RAG_DB_TX_TIMEOUT_MS })
+                : work(prisma)
         );
 
-        const runSparseSearch = () => (
+        const runDenseTx = (exactScan) => runBoundedRagTx((db) => runDenseSearch(db, exactScan));
+
+        const runSparseQuery = (db) => (
             sparseQueryInput.length > 2
-                ? prisma.$queryRaw`
+                ? db.$queryRaw`
                     SELECT
                         kc.id,
                         kc.hash,
@@ -218,7 +223,13 @@ export const retrieveContext = async (queryText, options = {}) => {
                     AND ${visibilitySql}
                     ORDER BY "lexicalRank" DESC
                     LIMIT ${overfetchLimit};
-                `.catch(() => [])
+                `
+                : Promise.resolve([])
+        );
+
+        const runSparseSearch = () => (
+            sparseQueryInput.length > 2
+                ? runBoundedRagTx((db) => runSparseQuery(db)).catch(() => [])
                 : Promise.resolve([])
         );
 

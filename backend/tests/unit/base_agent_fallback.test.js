@@ -1,9 +1,16 @@
 import { describe, it, expect, jest, afterEach } from '@jest/globals';
 
 const mockSelectNextFallbackModel = jest.fn();
+const mockRecordTokenUsage = jest.fn();
 
 jest.unstable_mockModule('../../src/services/providers/modelFallbackService.js', () => ({
     selectNextFallbackModel: mockSelectNextFallbackModel
+}));
+
+jest.unstable_mockModule('../../src/services/tokenUsageService.js', () => ({
+    recordTokenUsage: mockRecordTokenUsage,
+    backfillAnalysisTokenUsage: jest.fn(),
+    resolveModelPricing: jest.fn()
 }));
 
 const { BaseAgent } = await import('../../src/agents/BaseAgent.js');
@@ -173,5 +180,32 @@ describe('BaseAgent.callLLM — provider fallback', () => {
         expect(result).toBe('recovered');
         expect(state.calls).toBe(2);
         expect(state.adapters).toEqual(['GEMINI:gemini-3.5-flash', 'CLAUDE:claude-backup']);
+    });
+
+    it('attributes token usage to the attempt-start provider and model even if shared fields mutate mid-flight', async () => {
+        process.env.MOCK_AI = 'false';
+        mockRecordTokenUsage.mockClear();
+        const agent = new BaseAgent('Test Agent', {
+            provider: 'GEMINI',
+            modelName: 'gemini-3.5-flash',
+            apiKey: 'gemini-key',
+            userId: 'u1'
+        });
+        agent.getAdapter = () => ({
+            generateContent: async () => {
+                // Simulate a sibling concurrent call mutating the shared agent instance via fallback.
+                agent.provider = 'CLAUDE';
+                agent.modelName = 'claude-backup';
+                return 'ok';
+            },
+            lastUsage: { inputTokens: 10, outputTokens: 20, cachedTokens: 0, usageSource: 'PROVIDER' },
+            classifyError: () => ({ isRateLimit: false, isServerError: false, isAuthError: false })
+        });
+
+        await agent.callLLM('prompt', 0.2, false, null, 3);
+        expect(mockRecordTokenUsage).toHaveBeenCalledWith(expect.objectContaining({
+            provider: 'GEMINI',
+            modelName: 'gemini-3.5-flash'
+        }));
     });
 });

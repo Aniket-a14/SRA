@@ -217,15 +217,19 @@ export class BaseAgent {
             let streamAbandoned = false;
             const adapter = this.getAdapter();
             const callStartedAt = new Date();
+            // Snapshot provider/model for this attempt so a concurrent fallback on a shared
+            // agent instance (e.g. parallel feature workers) cannot relabel this call's ledger row.
+            const callProvider = this.provider;
+            const callModelName = this.modelName;
 
             // Inject compact schema guidance dynamically per iteration so both initial non-Gemini
             // calls AND mid-call fallbacks from Gemini receive the output contract cleanly.
-            const effectivePrompt = (jsonMode && responseSchema && this.provider !== 'GEMINI' && !hasDeclaredOutputFormat)
+            const effectivePrompt = (jsonMode && responseSchema && callProvider !== 'GEMINI' && !hasDeclaredOutputFormat)
                 ? `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>${correctionSuffix}`
                 : `${prompt}${correctionSuffix}`;
             const inputChars = effectivePrompt.length + (options.systemInstruction?.length || 0);
 
-            const windowKey = `${this.userId || 'anon'}:${this.provider}:${this.modelName}`;
+            const windowKey = `${this.userId || 'anon'}:${callProvider}:${callModelName}`;
             const tokenWindow = recentTokenWindows.get(windowKey);
             if (tokenWindow && tokenWindow.tokenResetsAt > Date.now() && tokenWindow.tokensRemaining !== null) {
                 // JSON-heavy prompts tokenize ~3.2 chars/token; pad +800 for minor variance + output headroom.
@@ -234,8 +238,8 @@ export class BaseAgent {
                     const waitMs = Math.min(65000, Math.max(1000, tokenWindow.tokenResetsAt - Date.now() + 500));
                     logger.info({
                         msg: `[${this.name}] Pacing request for provider token window`,
-                        provider: this.provider,
-                        model: this.modelName,
+                        provider: callProvider,
+                        model: callModelName,
                         estimatedInputTokens,
                         tokensRemaining: tokenWindow.tokensRemaining,
                         waitMs
@@ -248,7 +252,7 @@ export class BaseAgent {
             try {
                 const request = {
                     prompt: effectivePrompt,
-                    modelName: this.modelName,
+                    modelName: callModelName,
                     systemInstruction: options.systemInstruction,
                     temperature,
                     // Clamped to the model's real ceiling: a budget above it is rejected by
@@ -284,8 +288,8 @@ export class BaseAgent {
                 // Observation of the call, never part of it — see modelQuotaService.
                 void recordUsage({
                     userId: this.userId,
-                    provider: this.provider,
-                    modelName: this.modelName,
+                    provider: callProvider,
+                    modelName: callModelName,
                     rateLimit: adapter.lastRateLimit,
                     callStartedAt
                 });
@@ -303,8 +307,8 @@ export class BaseAgent {
                         projectId: options.projectId || this.projectId || null,
                         analysisId: options.analysisId || this.analysisId || null,
                         stage: options.stage || this.name,
-                        provider: this.provider,
-                        modelName: this.modelName,
+                        provider: callProvider,
+                        modelName: callModelName,
                         usage: fallbackEstimate,
                         latencyMs: Date.now() - callStartedAt,
                         status: 'SUCCESS'

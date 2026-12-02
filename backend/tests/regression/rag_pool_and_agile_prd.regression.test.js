@@ -110,7 +110,8 @@ describe('Production E2E Regressions: RAG pooler serialization, Agile PRD schema
         expect(mockEmbedText).toHaveBeenCalledTimes(8);
         expect(peakInFlightDbOps).toBe(1);
         expect(mockLoggerError).not.toHaveBeenCalled();
-        expect(txOptionsSeen.length).toBeGreaterThanOrEqual(8);
+        // Both dense and sparse search execute inside bounded $transaction slots (8 dense + 8 sparse).
+        expect(txOptionsSeen.length).toBeGreaterThanOrEqual(16);
         expect(txOptionsSeen[0]).toEqual({ maxWait: 15000, timeout: 15000 });
     });
 

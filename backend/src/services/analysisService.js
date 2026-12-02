@@ -198,22 +198,30 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             throw leaseAborted('Worker lease ownership lost before checkpoint write');
         }
         if (hasCheckpointTable) {
-            // Fence against stale workers: only persist if this worker's dispatchId and executionToken are active
-            if (executionFence.length > 0 && typeof prisma.analysis.updateMany === 'function') {
-                const { count } = await prisma.analysis.updateMany({
-                    where: { ...ownedAnalysisWhere, userId },
-                    data: { stateVersion: { increment: 1 }, metadata: nextMeta }
-                });
-                if (!count) {
-                    throw leaseAborted('Analysis dispatch was superseded before checkpoint write');
+            const writeCheckpointed = async (tx) => {
+                // Fence against stale workers inside one transaction so a stalled worker cannot
+                // pass the lease check and then overwrite a replacement worker's checkpoint.
+                if (executionFence.length > 0 && typeof tx.analysis?.updateMany === 'function') {
+                    const { count } = await tx.analysis.updateMany({
+                        where: { ...ownedAnalysisWhere, userId },
+                        data: { stateVersion: { increment: 1 }, metadata: nextMeta }
+                    });
+                    if (!count) {
+                        throw leaseAborted('Analysis dispatch was superseded before checkpoint write');
+                    }
+                } else {
+                    await tx.analysis.update({
+                        where: { id: analysisId },
+                        data: { stateVersion: { increment: 1 }, metadata: nextMeta }
+                    });
                 }
+                await upsertCheckpoint(tx, durable, savedStage);
+            };
+            if (typeof prisma.$transaction === 'function') {
+                await prisma.$transaction(writeCheckpointed);
             } else {
-                await prisma.analysis.update({
-                    where: { id: analysisId },
-                    data: { stateVersion: { increment: 1 }, metadata: nextMeta }
-                });
+                await writeCheckpointed(prisma);
             }
-            await upsertCheckpoint(prisma, durable, savedStage);
             return;
         }
         await prisma.analysis.update({

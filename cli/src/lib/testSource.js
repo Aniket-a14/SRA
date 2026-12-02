@@ -1,9 +1,8 @@
 import { parse, tokTypes } from '@babel/parser';
 
-const TEST_CALL = String.raw`(?:test|it)\s*(?:\.\s*(?:only|concurrent)\s*)*`;
-export const JS_TEST_START_RE = new RegExp(String.raw`^\s*${TEST_CALL}(?:\.\s*(?:skip|todo|fixme)\s*)?\(`);
-export const RUNNABLE_JS_TEST_RE = new RegExp(String.raw`\b${TEST_CALL}\(`);
-export const PENDING_JS_TEST_RE = new RegExp(String.raw`\b${TEST_CALL}\.\s*(?:skip|todo|fixme)\s*\(`);
+export const JS_TEST_START_RE = /^\s*(?:test|it)(?:\s*\.\s*(?:only|concurrent|skip|todo|fixme|each))*\s*(?:\(|`)/;
+export const RUNNABLE_JS_TEST_RE = /\b(?:test|it)(?:\s*\.\s*(?:only|concurrent))*(?:\s*\.\s*each)?\s*(?:\(|`)/;
+export const PENDING_JS_TEST_RE = /\b(?:test|it)(?:\s*\.\s*(?:only|concurrent|each))*\s*\.\s*(?:skip|todo|fixme)(?:\s*\.\s*each)?\s*(?:\(|`)/;
 
 const REQUIREMENT_ID = '[A-Za-z0-9._-]+';
 const COMMENT_TAG_RE = new RegExp(String.raw`@sra-req\s+(${REQUIREMENT_ID})`, 'g');
