@@ -20,6 +20,7 @@ import { useAuth } from "@/lib/auth-context"
 import { useAuthFetch } from "@/lib/hooks"
 import { resolveDefaultProviderSettings, type ProviderModelSettings } from "@/lib/default-provider"
 import DFDViewer, { type DFDDirection, type DFDInput } from "@/components/DFDViewer"
+import { DfdLoadingState } from "@/components/analysis/dfd-loading-state"
 
 interface BaseDFDGenerationDialogProps {
     projectName: string
@@ -253,14 +254,7 @@ export function DFDGenerationDialog({
                         </div>
                     )}
 
-                    {isLoading && (
-                        <div className="flex flex-col items-center justify-center py-16 gap-3 rounded-lg border bg-muted/10">
-                            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                            <p className="text-sm text-muted-foreground">
-                                Generating Level 0 through Level {maxLevel} Mermaid DFDs...
-                            </p>
-                        </div>
-                    )}
+                    {isLoading && <DfdLoadingState maxLevel={maxLevel} />}
 
                     {data && !isLoading && (
                         <DFDViewer data={data} />
