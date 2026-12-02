@@ -142,10 +142,12 @@ const fieldSchema = (field) => {
 
 const groupSchema = (section) => {
     const properties = {};
+    const required = [];
     for (const field of section.fields || []) {
         properties[field.id] = fieldSchema(field);
+        required.push(field.id);
     }
-    return { type: SchemaType.OBJECT, properties };
+    return { type: SchemaType.OBJECT, properties, ...(required.length ? { required } : {}) };
 };
 
 /** Map one section descriptor to its Gemini schema fragment. */
@@ -191,7 +193,7 @@ export const buildFormatSchema = (spec, sectionIds = null) => {
 
     for (const section of sections) {
         properties[section.id] = sectionSchema(section, spec);
-        if (section.kind === 'diagrams' && sectionIds?.includes(section.id)) {
+        if (Array.isArray(sectionIds) && sectionIds.includes(section.id)) {
             required.push(section.id);
         }
     }

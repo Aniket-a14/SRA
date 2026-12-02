@@ -78,7 +78,9 @@ ${stringifyForPrompt(ReviewSchema)}
 `;
 
     return this.callLLM(prompt, TEMPERATURES.critic, true, ReviewSchema, 3, 5000, {
-      maxOutputTokens: this.tokenLimits.mediumJson
+      // Reasoning models spend private thinking tokens out of maxOutputTokens; srsShell avoids
+      // starving short critique JSON under the scaled mediumJson ceiling.
+      maxOutputTokens: this.tokenLimits.srsShell
     });
   }
 }

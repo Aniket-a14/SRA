@@ -152,4 +152,26 @@ describe('BaseAgent.callLLM — provider fallback', () => {
         expect(secondResult).toBe('second-call-result');
         expect(mockSelectNextFallbackModel).toHaveBeenCalledTimes(1);
     });
+
+    it('falls back immediately on a provider timeout when allowModelFallback is enabled', async () => {
+        process.env.MOCK_AI = 'false';
+        mockSelectNextFallbackModel.mockResolvedValueOnce({
+            provider: 'CLAUDE', modelName: 'claude-backup', apiKey: 'claude-key',
+            inputTokenLimit: 2000, outputTokenLimit: 1000
+        });
+        const timeoutErr = Object.assign(new Error('AI Request Timeout'), {
+            code: 'PROVIDER_TIMEOUT',
+            invocationDeadline: false
+        });
+        const { agent, state } = agentWithFailure(
+            timeoutErr,
+            { isRateLimit: false, isServerError: false, isAuthError: false },
+            { failures: 1 }
+        );
+
+        const result = await agent.callLLM('prompt', 0.2, false, null, 3);
+        expect(result).toBe('recovered');
+        expect(state.calls).toBe(2);
+        expect(state.adapters).toEqual(['GEMINI:gemini-3.5-flash', 'CLAUDE:claude-backup']);
+    });
 });

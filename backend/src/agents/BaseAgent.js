@@ -399,11 +399,12 @@ export class BaseAgent {
                     throw buildExhaustedQuotaError(error, this.modelName);
                 }
 
-                // Windowed rate limits and timeouts back off against the same provider
-                // first — a per-minute window clears in seconds, and a slow call may
-                // already be mid-generation, so switching provider mid-flight buys nothing.
-                if ((isRateLimit || isTimeout) && attempt < retries) {
-                    const retryAfterMs = isRateLimit ? parseRetryAfterMs(error) : null;
+                // Windowed rate limits back off against the same provider first — a per-minute
+                // window clears in seconds. Timeouts wait until fallback check below when enabled,
+                // so a stalled model switches to the approved fallback rather than burning another
+                // full attempt budget on the same endpoint.
+                if (isRateLimit && attempt < retries) {
+                    const retryAfterMs = parseRetryAfterMs(error);
                     const jitter = delay * 0.2 * (Math.random() * 2 - 1);
                     const finalDelay = retryAfterMs !== null
                         ? retryAfterMs
@@ -411,7 +412,7 @@ export class BaseAgent {
 
                     logger.warn({
                         msg: `[${this.name}] LLM Retry`,
-                        reason: isTimeout ? 'Timeout' : 'Rate Limit',
+                        reason: 'Rate Limit',
                         provider: this.provider,
                         attempt: attempt + 1,
                         retries,
@@ -432,7 +433,7 @@ export class BaseAgent {
                 // (or, for auth, uselessly repeating a call against) the same provider —
                 // an overloaded provider is unlikely to recover in the next few seconds,
                 // and a rejected key never will.
-                if ((isServerError || isAuthError || isRateLimit || isPayloadTooLarge) && this.allowModelFallback) {
+                if ((isServerError || isAuthError || isRateLimit || isPayloadTooLarge || isTimeout) && this.allowModelFallback) {
                     const candidate = await selectNextFallbackModel(
                         this.userId,
                         { allowModelFallback: true, fallbackModels: this.fallbackModels, modelProvider: this.provider, modelName: this.modelName },
@@ -447,7 +448,7 @@ export class BaseAgent {
                             msg: `[${this.name}] Falling back to next approved provider`,
                             from: `${this.provider}:${this.modelName}`,
                             to: `${candidate.provider}:${candidate.modelName}`,
-                            reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : isPayloadTooLarge ? 'payload_too_large' : 'rate_limit'
+                            reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : isPayloadTooLarge ? 'payload_too_large' : isTimeout ? 'timeout' : 'rate_limit'
                         });
                         attempted.push({ provider: candidate.provider, modelName: candidate.modelName });
                         this.provider = candidate.provider;
@@ -476,15 +477,15 @@ export class BaseAgent {
                     }
                 }
 
-                // Last resort for a server error when no fallback is configured/available —
+                // Last resort for a server error or timeout when no fallback is configured/available —
                 // preserves today's same-provider retry behavior for single-key users.
-                if (isServerError && attempt < retries) {
+                if ((isServerError || isTimeout) && attempt < retries) {
                     const jitter = delay * 0.2 * (Math.random() * 2 - 1);
                     const finalDelay = Math.max(1000, delay + jitter);
 
                     logger.warn({
                         msg: `[${this.name}] LLM Retry`,
-                        reason: 'Server Error',
+                        reason: isTimeout ? 'Timeout' : 'Server Error',
                         provider: this.provider,
                         attempt: attempt + 1,
                         retries,
