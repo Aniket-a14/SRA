@@ -1,6 +1,8 @@
 import { analyzeText } from './aiService.js';
 import { asAiSettings } from './providers/providerKeyService.js';
-import { layoutAllDFD } from './dfdLayoutService.js';
+import { attachMermaidToDfd, normalizeDirection } from '../utils/dfdMermaid.js';
+import { inspectDiagramSyntax } from '../utils/mermaidUtils.js';
+import logger from '../config/logger.js';
 import { FEATURE_EXPANSION_PROMPT, DFD_STRUCT_GEN_PROMPT } from '../utils/prompts.js';
 import { stringifyForPrompt } from '../utils/promptCompaction.js';
 import { fillTemplate } from '../utils/promptSanitizer.js';
@@ -46,26 +48,54 @@ export async function expandFeatureContent(name, prompt, settings = {}, provider
 }
 
 /**
- * Generate a Data Flow Diagram structure and apply auto-layout. Returns the analyzeText result
- * with `result.srs` laid out (dagre positions) when generation succeeded.
+ * Generate a multi-level Data Flow Diagram structure (Level 0, Level 1, and optional Level 2+)
+ * and deterministically compile each level to validated Mermaid 12.4 flowchart syntax.
  */
-export async function generateDfdStructure(projectName, description, srsContent, settings = {}, providerConfig) {
+export async function generateDfdStructure(
+    projectName,
+    description,
+    srsContent,
+    settings = {},
+    providerConfig,
+    options = {}
+) {
     // Same reasoning as expandFeatureContent: a client-supplied settings.systemPrompt must
     // never reach analyzeText, so it's discarded explicitly rather than relying on this
     // function's own systemPrompt (below) being spread later in the object literal.
     const { systemPrompt: _clientSystemPrompt, ...safeSettings } = settings;
 
-    // The project name is user-supplied, and it already travels in the user turn below. Keeping
-    // it out of the system prompt entirely is stronger than sanitising it on the way in: there
-    // is no longer a path from request input to the system role to get wrong.
-    const systemPrompt = fillTemplate(
+    const requestedMaxLevel = Number.isInteger(Number(options?.maxLevel))
+        ? Math.min(3, Math.max(1, Number(options.maxLevel)))
+        : 1;
+    const requestedDirection = options?.direction
+        ? normalizeDirection(options.direction, 'LR')
+        : null;
+    const focusProcess = typeof options?.focusProcess === 'string'
+        ? options.focusProcess.trim().slice(0, 200)
+        : '';
+
+    // Keep user-supplied strings (projectName, focusProcess) out of systemPrompt so
+    // prompt-injection boundaries stay airtight; pass only fixed literals / enums into it.
+    let systemPrompt = fillTemplate(
         DFD_STRUCT_GEN_PROMPT,
         '{{projectName}}',
         'the project named in the user message'
     );
+    systemPrompt = systemPrompt
+        .replace(/\{\{maxLevel\}\}/g, String(requestedMaxLevel))
+        .replace(/\{\{direction\}\}/g, requestedDirection || 'LR');
+
+    const userLines = [
+        `Project: ${projectName}`,
+        `Description: ${description}`,
+        `Target Max DFD Level: Level ${requestedMaxLevel} (generate all levels from Level 0 through Level ${requestedMaxLevel})`,
+        ...(requestedDirection ? [`Preferred Flowchart Direction: ${requestedDirection}`] : []),
+        ...(focusProcess ? [`Focus Subsystem/Process for deeper decomposition: ${focusProcess}`] : []),
+        `SRS Content Reference: ${stringifyForPrompt(srsContent || 'N/A', 12000)}`,
+    ];
 
     const result = await analyzeText(
-        `Project: ${projectName}\nDescription: ${description}\nSRS Content Reference: ${stringifyForPrompt(srsContent || "N/A", 12000)}`,
+        userLines.join('\n'),
         {
             ...safeSettings,
             ...asAiSettings(providerConfig),
@@ -79,7 +109,19 @@ export async function generateDfdStructure(projectName, description, srsContent,
     if (result.error) throw new Error(result.error);
 
     if (result.success && result.srs) {
-        result.srs = layoutAllDFD(result.srs);
+        const compiled = attachMermaidToDfd(
+            result.srs,
+            requestedDirection ? { direction: requestedDirection } : {}
+        );
+        if (Array.isArray(compiled?.levels)) {
+            for (const lvl of compiled.levels) {
+                const issues = inspectDiagramSyntax(lvl.mermaidCode, 'flowchartDiagram');
+                if (issues.length > 0) {
+                    logger.warn({ level: lvl.level, issues }, 'Compiled DFD Mermaid reported syntax warnings');
+                }
+            }
+        }
+        result.srs = compiled;
     }
     return result;
 }

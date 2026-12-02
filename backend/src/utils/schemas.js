@@ -57,17 +57,38 @@ export const DiagramSchema = z.object({
     syntaxExplanation: z.string().optional(),
 });
 
+const DfdLevelSchema = z.union([
+    z.object({
+        level: z.number().optional(),
+        title: z.string().optional(),
+        parentProcessId: z.string().nullable().optional(),
+        direction: z.string().optional(),
+        nodes: z.array(z.any()).optional(),
+        flows: z.array(z.any()).optional(),
+        mermaidCode: z.string().optional(),
+    }).passthrough(),
+    z.string(),
+]);
+
 export const AnalysisModelsSchema = z.object({
     flowchartDiagram: z.union([DiagramSchema, z.string()]).optional(),
     sequenceDiagram: z.union([DiagramSchema, z.string()]).optional(),
     entityRelationshipDiagram: z.union([DiagramSchema, z.string()]).optional(),
     dataFlowDiagram: z.union([
         z.object({
-            level0: z.string(),
-            level1: z.string(),
-            caption: z.string(),
+            renderer: z.string().optional(),
+            levels: z.array(DfdLevelSchema).optional(),
+            dfd_level_0: DfdLevelSchema.optional(),
+            dfd_level_1: DfdLevelSchema.optional(),
+            dfd_level_2: DfdLevelSchema.optional(),
+            dfd_level_3: DfdLevelSchema.optional(),
+            level0: z.string().optional(),
+            level1: z.string().optional(),
+            level2: z.string().optional(),
+            level3: z.string().optional(),
+            caption: z.string().optional(),
             syntaxExplanation: z.string().optional(),
-        }),
+        }).passthrough(),
         DiagramSchema,
         z.string(),
     ]).optional(),

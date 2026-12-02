@@ -10,14 +10,18 @@ import { generateDFD } from "@/lib/analysis-api"
 import { useAuth } from "@/lib/auth-context"
 import { useAuthFetch } from "@/lib/hooks"
 import { resolveDefaultProviderSettings, type ProviderModelSettings } from "@/lib/default-provider"
-// import DFDViewer, { DFDInput } from "@/components/DFDViewer" // STATIC
-import dynamic from 'next/dynamic'
-import { DFDInput } from "@/components/DFDViewer" // Type only
-import { Diagram } from "@/types/analysis"
+import dynamic from "next/dynamic"
+import type { DFDInput } from "@/components/DFDViewer"
+import { normalizeDfdLevels } from "@/lib/dfd-mermaid"
+import type { Diagram } from "@/types/analysis"
 
-const DFDViewer = dynamic(() => import('@/components/DFDViewer'), {
-    loading: () => <div className="h-[400px] w-full flex items-center justify-center bg-muted/5 animate-pulse">Loading Diagram...</div>,
-    ssr: false // React Flow is client-side only
+const DFDViewer = dynamic(() => import("@/components/DFDViewer"), {
+    loading: () => (
+        <div className="h-[400px] w-full flex items-center justify-center bg-muted/5 animate-pulse">
+            Loading DFD...
+        </div>
+    ),
+    ssr: false, // Mermaid uses DOM measurement APIs
 })
 
 interface DFDDiagramSectionProps {
@@ -31,26 +35,32 @@ interface DFDDiagramSectionProps {
     onUpdate?: (newData: DFDInput) => void
 }
 
-export function DFDDiagramSection({ data, projectTitle, description, srsContent, settings, canEdit = true, onUpdate }: DFDDiagramSectionProps) {
+export function DFDDiagramSection({
+    data,
+    projectTitle,
+    description,
+    srsContent,
+    settings,
+    canEdit = true,
+    onUpdate,
+}: DFDDiagramSectionProps) {
     const { token } = useAuth()
     const authFetch = useAuthFetch()
     const [isLoading, setIsLoading] = useState(false)
     const [localData, setLocalData] = useState<DFDInput | null>(null)
+    const [maxLevel, setMaxLevel] = useState<1 | 2 | 3>(2)
     const [loadingPhase, setLoadingPhase] = useState(0)
 
     const loadingPhases = [
         { icon: <Sparkles className="h-5 w-5" />, text: "Contextualizing Requirements..." },
         { icon: <Binary className="h-5 w-5" />, text: "Extracting Data Entities..." },
-        { icon: <Network className="h-5 w-5" />, text: "Architecting Data Flow Levels..." },
-        { icon: <Shapes className="h-5 w-5" />, text: "Compiling Visual Model..." }
+        { icon: <Network className="h-5 w-5" />, text: `Architecting Level 0–${maxLevel} Flows...` },
+        { icon: <Shapes className="h-5 w-5" />, text: "Compiling Mermaid DFD..." },
     ]
 
-    // Detect if we have new structured data
-    const isStructured = data !== null && data !== undefined && typeof data === 'object' && ('dfd_level_0' in data || 'dfd_level_1' in data);
-    const structuredData = localData || (isStructured ? (data as DFDInput) : null);
-
-    // Detect if empty
-    const isEmpty = !structuredData && (!data || (typeof data === 'string' && data.length < 10) || (typeof data === 'object' && Object.keys(data).length === 0));
+    const effectiveData = localData || (data as DFDInput | string | null | undefined)
+    const normalizedLevels = normalizeDfdLevels(effectiveData)
+    const isEmpty = normalizedLevels.length === 0
 
     const handleGenerate = async () => {
         if (!token) return
@@ -58,28 +68,29 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
         setIsLoading(true)
         setLoadingPhase(0)
 
-        // Cycle through phases
         const phaseInterval = setInterval(() => {
-            setLoadingPhase(prev => (prev + 1) % loadingPhases.length)
+            setLoadingPhase((prev) => (prev + 1) % loadingPhases.length)
         }, 2500)
 
         try {
             const resolvedSettings = await resolveDefaultProviderSettings(authFetch, settings)
-            const result = await generateDFD(token, {
-                projectName: projectTitle,
-                description,
-                srsContent,
-                ...(resolvedSettings ? { settings: resolvedSettings } : {}),
-            }, authFetch)
+            const result = await generateDFD(
+                token,
+                {
+                    projectName: projectTitle,
+                    description,
+                    srsContent,
+                    maxLevel,
+                    ...(resolvedSettings ? { settings: resolvedSettings } : {}),
+                },
+                authFetch
+            )
 
-            // Optimistic Update
-            setLocalData(result);
-
-            // Call parent update to save to DB
+            setLocalData(result)
             if (onUpdate) {
-                onUpdate(result);
+                onUpdate(result)
             }
-            toast.success("DFD Generated Successfully")
+            toast.success(`Generated Mermaid DFD (Level 0 to Level ${maxLevel})`)
         } catch (err) {
             console.error("[DFD] Generation failed:", err)
             toast.error("Failed to generate DFD")
@@ -134,7 +145,7 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
                             </motion.p>
                         </AnimatePresence>
                         <p className="text-xs text-slate-500 uppercase tracking-widest font-bold">
-                            AI Engine Engaged
+                            Mermaid DFD Compiler
                         </p>
                     </div>
                 </div>
@@ -148,7 +159,7 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
         )
     }
 
-    if (isEmpty && !structuredData) {
+    if (isEmpty) {
         return (
             <Card className="bg-card border-dashed">
                 <CardHeader>
@@ -157,13 +168,27 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
                         Data Flow Diagram
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="h-[200px] flex flex-col items-center justify-center gap-4">
+                <CardContent className="h-[220px] flex flex-col items-center justify-center gap-4">
                     <p className="text-sm text-muted-foreground">No DFD generated yet.</p>
                     {canEdit && (
-                        <Button onClick={handleGenerate} variant="outline" className="gap-2">
-                            <Network className="h-4 w-4" />
-                            Generate DFD
-                        </Button>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                            {([1, 2, 3] as const).map((lvl) => (
+                                <Button
+                                    key={lvl}
+                                    type="button"
+                                    size="sm"
+                                    variant={maxLevel === lvl ? "default" : "outline"}
+                                    className="h-8 px-2.5 text-xs"
+                                    onClick={() => setMaxLevel(lvl)}
+                                >
+                                    L0–L{lvl}
+                                </Button>
+                            ))}
+                            <Button onClick={handleGenerate} variant="outline" className="gap-2">
+                                <Network className="h-4 w-4" />
+                                Generate DFD
+                            </Button>
+                        </div>
                     )}
                 </CardContent>
             </Card>
@@ -172,29 +197,41 @@ export function DFDDiagramSection({ data, projectTitle, description, srsContent,
 
     return (
         <Card className="bg-card border-border overflow-hidden">
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 pb-3">
                 <CardTitle className="flex items-center gap-2 text-lg">
                     <Network className="h-5 w-5 text-primary" />
                     Data Flow Diagram
                 </CardTitle>
                 {canEdit && (
-                    <Button size="sm" variant="ghost" onClick={handleGenerate} title="Regenerate">
-                        <RefreshCw className="h-4 w-4 text-muted-foreground hover:text-primary" />
-                    </Button>
-                )}
-            </CardHeader>
-            <CardContent className="p-0 sm:p-6 bg-muted/5 min-h-[400px]">
-                {structuredData ? (
-                    <DFDViewer data={structuredData} />
-                ) : (
-                    <div className="p-8 text-center text-muted-foreground">
-                        <p>Legacy format detected. Please regenerate to view in React Flow.</p>
-                        <Button onClick={handleGenerate} variant="outline" className="mt-4 gap-2">
-                            <RefreshCw className="h-4 w-4" />
-                            Regenerate as React Flow
+                    <div className="flex items-center gap-1.5">
+                        {([1, 2, 3] as const).map((lvl) => (
+                            <Button
+                                key={lvl}
+                                type="button"
+                                size="sm"
+                                variant={maxLevel === lvl ? "secondary" : "ghost"}
+                                className="h-7 px-2 text-xs"
+                                onClick={() => setMaxLevel(lvl)}
+                                title={`Generate up to Level ${lvl}`}
+                            >
+                                L0–L{lvl}
+                            </Button>
+                        ))}
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={handleGenerate}
+                            title="Regenerate DFD"
+                            className="h-7 gap-1.5 text-xs"
+                        >
+                            <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+                            Regenerate
                         </Button>
                     </div>
                 )}
+            </CardHeader>
+            <CardContent className="p-3 sm:p-6 bg-muted/5">
+                <DFDViewer data={effectiveData} />
             </CardContent>
         </Card>
     )

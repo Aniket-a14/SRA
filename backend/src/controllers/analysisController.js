@@ -1293,7 +1293,7 @@ export const repairDiagram = async (req, res, _next) => {
 
 export const generateDFD = async (req, res, next) => {
     try {
-        const { projectName, description, srsContent, settings } = req.body;
+        const { projectName, description, srsContent, maxLevel, direction, focusProcess, settings } = req.body;
 
         if (!projectName || !description) {
             const err = new Error('Project Name and Description are required');
@@ -1306,7 +1306,8 @@ export const generateDFD = async (req, res, next) => {
             description,
             srsContent,
             settings,
-            await resolveProviderForUser(req.user.userId, settings)
+            await resolveProviderForUser(req.user.userId, settings),
+            { maxLevel, direction, focusProcess }
         );
         res.json(result);
     } catch (error) {

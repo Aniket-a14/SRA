@@ -246,7 +246,7 @@
 .delay-600 { animation-delay: 600ms; }
 .animate-on-scroll { opacity: 0; }
 
-/* @xyflow/react (DFD viewer) control overrides */
+/* @xyflow/react (Knowledge Graph viewer) control overrides */
 .react-flow__controls {
   @apply !bg-card/80 !backdrop-blur-md !border-border/50 !rounded-xl !shadow-lg !overflow-hidden;
 }

@@ -628,6 +628,39 @@ export function DocumentCanvas({
                     description={(liveAnalysis.inputText || projectTitle || "System requirements").slice(0, 10000)}
                     srsContent={JSON.stringify(liveAnalysis.resultJson || liveAnalysis)}
                     settings={liveAnalysis.metadata?.promptSettings as { modelProvider?: string; modelName?: string } | undefined}
+                    initialData={
+                        (liveAnalysis.appendices?.analysisModels?.dataFlowDiagram ||
+                            liveAnalysis.resultJson?.appendices?.analysisModels?.dataFlowDiagram ||
+                            null) as import("@/components/DFDViewer").DFDInput | null
+                    }
+                    canSave={collab.canEdit && !collab.isFinalized}
+                    onSave={async (newDfdInput) => {
+                        const existingAppendices =
+                            liveAnalysis.appendices || liveAnalysis.resultJson?.appendices
+                        const existingDfd = existingAppendices?.analysisModels?.dataFlowDiagram
+                        const mergedDfd = {
+                            ...(typeof existingDfd === "object" && existingDfd !== null ? existingDfd : {}),
+                            ...newDfdInput,
+                            caption: "Data Flow Diagram",
+                        }
+                        await updateAnalysis(
+                            analysisId,
+                            token,
+                            {
+                                appendices: {
+                                    ...existingAppendices,
+                                    analysisModels: {
+                                        ...existingAppendices?.analysisModels,
+                                        dataFlowDiagram: mergedDfd,
+                                    },
+                                },
+                                skipAlignment: true,
+                                inPlace: true,
+                            },
+                            authFetch
+                        )
+                        onRefresh?.()
+                    }}
                     open={isDfdOpen}
                     onOpenChange={setIsDfdOpen}
                     trigger={null}

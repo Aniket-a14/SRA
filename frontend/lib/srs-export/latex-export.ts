@@ -445,11 +445,16 @@ class LatexRenderer implements SectionRenderer {
         };
         pushDiagram("flowchart", "System Architecture Flowchart", "Flowchart Model (Mermaid Source)", getDiagramCode(models.flowchartDiagram));
         pushDiagram("sequence", "Transaction Sequence Diagram", "Sequence Model (Mermaid Source)", getDiagramCode(models.sequenceDiagram));
-        if (this.diagramFiles["dataFlowLevel0"]) {
-            pushDiagram("dataFlowLevel0", "Data Flow Diagram --- Level 0 (Context)", "Context Data Flow Diagram", "");
-        }
-        if (this.diagramFiles["dataFlowLevel1"]) {
-            pushDiagram("dataFlowLevel1", "Data Flow Diagram --- Level 1", "Level 1 Data Flow Diagram", "");
+        const dfdFileKeys = Object.keys(this.diagramFiles)
+            .filter((k) => /^dataFlowLevel\d+$/i.test(k))
+            .sort((a, b) => Number(a.replace(/\D+/g, "")) - Number(b.replace(/\D+/g, "")));
+        for (const key of dfdFileKeys) {
+            const lvlNum = Number(key.replace(/\D+/g, ""));
+            if (lvlNum === 0) {
+                pushDiagram(key, "Data Flow Diagram --- Level 0 (Context)", "Context Data Flow Diagram", "");
+            } else {
+                pushDiagram(key, `Data Flow Diagram --- Level ${lvlNum}`, `Level ${lvlNum} Data Flow Diagram`, "");
+            }
         }
         pushDiagram("entityRelationship", "Entity Relationship Diagram", "Entity Relationship Model (Mermaid Source)", getDiagramCode(models.entityRelationshipDiagram));
 

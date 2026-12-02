@@ -1,321 +1,225 @@
 "use client"
 
-import React, { useRef } from 'react';
-import { Layers, Download } from 'lucide-react';
-import { toPng } from 'html-to-image';
-import { Button } from '@/components/ui/button';
-import { ErrorBoundary } from '@/components/error-boundary';
+import React, { useMemo, useState } from "react"
+import { Code2, ArrowLeftRight, ArrowDownUp, Layers } from "lucide-react"
+import { MermaidRenderer } from "@/components/mermaid-renderer"
+import { ErrorBoundary } from "@/components/error-boundary"
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import {
-    ReactFlow,
-    Background,
-    Controls,
-    useNodesState,
-    useEdgesState,
-    MarkerType,
-    NodeProps,
-    Node,
-    Edge,
-    Handle,
-    Position,
-    ReactFlowProvider,
-    useReactFlow,
-} from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-// import * as dagre from '@dagrejs/dagre'; // Removed top-level import to avoid require error
+    normalizeDfdLevels,
+    type DFDDirection,
+    type DFDFlow,
+    type DFDInput,
+    type DFDLevel,
+    type DFDNode,
+    type NormalizedDFDLevel,
+} from "@/lib/dfd-mermaid"
 
-// -----------------------------------------------------------------------------
-// 0. SHARED TYPES
-// -----------------------------------------------------------------------------
+export type { DFDDirection, DFDFlow, DFDInput, DFDLevel, DFDNode, NormalizedDFDLevel }
 
-interface DFDNodeData extends Record<string, unknown> {
-    label: string;
+interface DFDViewerProps {
+    data: DFDInput | string | null | undefined
+    isExport?: boolean
+    className?: string
 }
 
-type DFDNodeType = Node<DFDNodeData>;
+export const DFDViewer = ({ data, isExport = false, className }: DFDViewerProps) => {
+    const [directionOverride, setDirectionOverride] = useState<"auto" | DFDDirection>("auto")
+    const [activeTab, setActiveTab] = useState<string>("all")
+    const [openSourceKeys, setOpenSourceKeys] = useState<Record<string, boolean>>({})
 
-// -----------------------------------------------------------------------------
-import { motion } from 'framer-motion';
-import { DIAGRAM_EDGE_THEME } from '@/lib/diagram-theme';
+    const levels = useMemo(
+        () =>
+            normalizeDfdLevels(data, {
+                direction: directionOverride === "auto" ? undefined : directionOverride,
+            }),
+        [data, directionOverride]
+    )
 
-// ... (keep nodeTypes as is)
+    if (!data || levels.length === 0) {
+        return <div className="text-sm text-muted-foreground italic p-4">No DFD data available</div>
+    }
 
-// Process Node: Gane-Sarson Style (Rounded corners, thick borders)
-const ProcessNode = ({ data }: NodeProps<DFDNodeType>) => {
-    return (
-        <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            whileHover={{ scale: 1.05 }}
-            transition={{ duration: 0.3, type: "spring", stiffness: 300, damping: 20 }}
-            className="flex flex-col items-center justify-center p-3 rounded-2xl bg-white border-[2.5px] border-blue-600 shadow-sm w-[140px] h-[140px] hover:shadow-blue-200/50 hover:shadow-2xl transition-all duration-300 group relative"
-        >
-            <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-blue-600 text-[10px] text-white px-2 py-0.5 rounded-full font-bold uppercase tracking-tighter">
-                Process
+    if (isExport) {
+        return (
+            <div className={cn("space-y-6 w-full", className)}>
+                {levels.map((lvl) => (
+                    <div key={lvl.key} className="space-y-2 w-full">
+                        <h3 className="text-sm font-semibold text-black">{lvl.title}</h3>
+                        <MermaidRenderer
+                            chart={lvl.mermaidCode}
+                            title={lvl.title}
+                            isExport
+                            variant="inline"
+                        />
+                    </div>
+                ))}
             </div>
+        )
+    }
 
-            <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-blue-600 !border-white" />
-            <Handle type="target" position={Position.Left} className="!w-2 !h-2 !bg-blue-600 !border-white" />
+    const visibleLevels =
+        activeTab === "all"
+            ? levels
+            : levels.filter((lvl) => lvl.key === activeTab)
+    const renderedLevels = visibleLevels.length > 0 ? visibleLevels : levels
 
-            <div className="text-center text-xs font-bold text-slate-900 leading-tight px-1 group-hover:scale-110 transition-transform">
-                {data.label}
-            </div>
-
-            <Handle type="source" position={Position.Right} className="!w-2 !h-2 !bg-blue-600 !border-white" />
-            <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-blue-600 !border-white" />
-        </motion.div>
-    );
-};
-
-// External Entity Node: Professional, Solid, Square
-const ExternalEntityNode = ({ data }: NodeProps<DFDNodeType>) => {
-    return (
-        <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            whileHover={{ y: -5 }}
-            transition={{ duration: 0.4 }}
-            className="flex flex-col items-center justify-center px-5 py-4 rounded-md bg-slate-900 border-[2px] border-slate-900 shadow-md min-w-[150px] hover:bg-slate-800 transition-all duration-300 relative"
-        >
-            <div className="absolute -top-2.5 left-4 bg-slate-400 text-[9px] text-white px-1.5 py-0.5 rounded font-black uppercase italic">
-                External
-            </div>
-
-            <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-slate-400 !border-slate-900" />
-            <Handle type="target" position={Position.Left} className="!w-2 !h-2 !bg-slate-400 !border-slate-900" />
-
-            <div className="text-center font-black text-white uppercase text-[11px] tracking-widest leading-none">
-                {data.label}
-            </div>
-
-            <Handle type="source" position={Position.Right} className="!w-2 !h-2 !bg-slate-400 !border-slate-900" />
-            <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-slate-400 !border-slate-900" />
-        </motion.div>
-    );
-};
-
-// Data Store Node: Open-ended Parallel Lines
-const DataStoreNode = ({ data }: NodeProps<DFDNodeType>) => {
-    return (
-        <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            whileHover={{ boxShadow: "0 10px 25px -5px rgba(16, 185, 129, 0.2)" }}
-            className="relative flex items-center justify-center px-8 py-5 min-w-[180px] bg-emerald-50 border-y-[3px] border-emerald-600 shadow-sm hover:bg-emerald-100 transition-colors group"
-        >
-            <div className="absolute left-0 top-0 bottom-0 w-1 bg-emerald-600"></div>
-
-            <div className="text-center text-[11px] font-black text-emerald-900 uppercase tracking-wider">
-                {data.label}
-            </div>
-
-            <Handle type="target" position={Position.Left} className="!w-2 !h-2 !bg-emerald-600 !border-white" />
-            <Handle type="source" position={Position.Right} className="!w-2 !h-2 !bg-emerald-600 !border-white" />
-        </motion.div>
-    );
-};
-
-const nodeTypes = {
-    process: ProcessNode,
-    external_entity: ExternalEntityNode,
-    data_store: DataStoreNode,
-};
-
-// -----------------------------------------------------------------------------
-// 2. TYPES & INTERFACES
-// -----------------------------------------------------------------------------
-
-type DFDNode = {
-    id: string;
-    type: 'process' | 'external_entity' | 'data_store';
-    label: string;
-    position?: { x: number; y: number };
-};
-
-type DFDFlow = {
-    from: string;
-    to: string;
-    label: string;
-};
-
-type DFDLevel = {
-    nodes: DFDNode[];
-    flows: DFDFlow[];
-};
-
-export type DFDInput = {
-    dfd_level_0?: DFDLevel;
-    dfd_level_1?: DFDLevel;
-};
-
-// -----------------------------------------------------------------------------
-// 3. HELPER: DATA MAPPING
-// -----------------------------------------------------------------------------
-
-// -----------------------------------------------------------------------------
-// 3. HELPER: DATA MAPPING & LAYOUT (DAGRE)
-// -----------------------------------------------------------------------------
-
-interface DiagramCanvasProps {
-    title: string;
-    data: DFDLevel | undefined;
-    isExport?: boolean;
-}
-
-const DiagramCanvas = ({ title, data, isExport = false }: DiagramCanvasProps) => {
-    const [nodes, setNodes, onNodesChange] = useNodesState<DFDNodeType>([]);
-    const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const { fitView } = useReactFlow();
-
-    React.useEffect(() => {
-        if (!data) return;
-
-        const validIds = new Set(data.nodes.map((node) => node.id).filter(Boolean));
-        const initialNodes = data.nodes.map((node: DFDNode) => ({
-            id: node.id,
-            type: node.type,
-            data: { label: node.label },
-            position: node.position || { x: 0, y: 0 },
-            targetPosition: Position.Left,
-            sourcePosition: Position.Right,
-        }));
-
-        const initialEdges = (data.flows || [])
-            .filter((flow) => validIds.has(flow.from) && validIds.has(flow.to))
-            .map((flow, i) => ({
-            id: `e-${i}-${flow.from}-${flow.to}`,
-            source: flow.from,
-            target: flow.to,
-            label: flow.label,
-            type: 'smoothstep',
-            animated: true,
-            markerEnd: {
-                type: MarkerType.ArrowClosed,
-                color: DIAGRAM_EDGE_THEME.arrowColor,
-                width: 20,
-                height: 20
-            },
-            style: { stroke: DIAGRAM_EDGE_THEME.edgeStroke, strokeWidth: 2.5 },
-            labelStyle: { fill: DIAGRAM_EDGE_THEME.labelText, fontWeight: 800, fontSize: 10 },
-            labelBgStyle: { fill: DIAGRAM_EDGE_THEME.labelBackground, fillOpacity: 0.9, rx: 4 }
-        }));
-
-        setNodes(initialNodes);
-        setEdges(initialEdges);
-
-        // Optional: fitView after a short delay to ensure rendering is complete
-        const timer = setTimeout(() => {
-            fitView({ padding: 0.2 });
-        }, 100);
-        return () => clearTimeout(timer);
-    }, [data, setNodes, setEdges, fitView]);
-
-    const exportToImage = async () => {
-        if (!containerRef.current) return;
-
-        try {
-            const dataUrl = await toPng(containerRef.current, {
-                backgroundColor: DIAGRAM_EDGE_THEME.canvasExportBackground,
-                quality: 1,
-                pixelRatio: 2, // Retína quality
-            });
-
-            const link = document.createElement('a');
-            link.download = `sra-dfd-${title.toLowerCase().replace(/\s+/g, '-')}.png`;
-            link.href = dataUrl;
-            link.click();
-            // toast.success("Image exported successfully!");
-        } catch (err) {
-            console.error("Export failed:", err);
-            // toast.error("Failed to export image");
-        }
-    };
-
-    if (!data) return null;
+    const toggleSource = (key: string) => {
+        setOpenSourceKeys((prev) => ({ ...prev, [key]: !prev[key] }))
+    }
 
     return (
-        <div className={`w-full border border-slate-200 bg-white rounded-xl overflow-hidden flex flex-col transition-all duration-500 shadow-sm ${isExport ? 'min-h-[800px] border-0' : 'h-[600px] mb-8'}`}>
-            {!isExport && (
-                <div className="px-6 py-4 border-b flex items-center justify-between transition-colors bg-slate-50 border-slate-200">
-                    <span className="font-bold text-slate-800 tracking-tight">{title}</span>
-                    <div className="flex items-center gap-3">
-                        {!isExport && (
+        <div className={cn("space-y-4 w-full min-w-0", className)}>
+            {/* Top Controls: Level Switcher + Direction + Legend */}
+            <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="DFD Levels">
+                        {levels.length > 1 && (
                             <Button
-                                variant="ghost"
+                                type="button"
                                 size="sm"
-                                onClick={exportToImage}
-                                className="h-7 gap-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-all rounded-lg"
+                                variant={activeTab === "all" ? "default" : "outline"}
+                                className="h-7 px-2.5 text-xs gap-1.5"
+                                onClick={() => setActiveTab("all")}
                             >
-                                <Download className="h-3.5 w-3.5" />
-                                <span className="text-[10px] font-bold uppercase tracking-tight">Export PNG</span>
+                                <Layers className="h-3.5 w-3.5" />
+                                All Levels ({levels.length})
                             </Button>
                         )}
-                        <div className="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest transition-all bg-blue-100 text-blue-700">
-                            Interactive
-                        </div>
+                        {levels.map((lvl) => (
+                            <Button
+                                key={lvl.key}
+                                type="button"
+                                size="sm"
+                                variant={activeTab === lvl.key || (levels.length === 1 && activeTab === "all") ? "default" : "outline"}
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => setActiveTab(lvl.key)}
+                            >
+                                Level {lvl.level}
+                                {lvl.parentProcessId ? ` (${lvl.parentProcessId})` : ""}
+                            </Button>
+                        ))}
+                    </div>
+
+                    <div className="flex items-center gap-1" role="group" aria-label="Flowchart Direction">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={directionOverride === "auto" ? "secondary" : "ghost"}
+                            className="h-7 px-2 text-xs"
+                            onClick={() => setDirectionOverride("auto")}
+                            title="Use default direction per level"
+                        >
+                            Auto
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={directionOverride === "LR" ? "secondary" : "ghost"}
+                            className="h-7 px-2 text-xs gap-1"
+                            onClick={() => setDirectionOverride("LR")}
+                            title="Left to Right layout"
+                        >
+                            <ArrowLeftRight className="h-3 w-3" />
+                            LR
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={directionOverride === "TB" ? "secondary" : "ghost"}
+                            className="h-7 px-2 text-xs gap-1"
+                            onClick={() => setDirectionOverride("TB")}
+                            title="Top to Bottom layout"
+                        >
+                            <ArrowDownUp className="h-3 w-3" />
+                            TB
+                        </Button>
                     </div>
                 </div>
-            )}
-            <div ref={containerRef} className="flex-1 w-full h-full relative overflow-hidden bg-white">
-                <ReactFlow
-                    nodes={nodes}
-                    edges={edges}
-                    onNodesChange={onNodesChange}
-                    onEdgesChange={onEdgesChange}
-                    nodeTypes={nodeTypes}
-                    fitView
-                    fitViewOptions={{ padding: 0.1 }}
-                    attributionPosition="bottom-right"
-                    minZoom={0.1}
-                    maxZoom={2}
-                    nodesConnectable={false}
-                >
-                    <Background color={DIAGRAM_EDGE_THEME.gridDot} gap={16} />
-                    {!isExport && <Controls />}
-                </ReactFlow>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-block h-2.5 w-3.5 rounded-[2px] border border-slate-800 bg-slate-100" />
+                        External Entity
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-block h-2.5 w-4 rounded-full border border-blue-600 bg-blue-50" />
+                        Process
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-block h-2.5 w-3.5 rounded-sm border-y border-emerald-600 bg-emerald-50" />
+                        Data Store
+                    </span>
+                    <span className="ml-auto font-mono text-[10px] uppercase tracking-wider text-muted-foreground/80">
+                        Mermaid Gane-Sarson DFD
+                    </span>
+                </div>
+            </div>
+
+            {/* Level Diagrams */}
+            <div className="space-y-6">
+                {renderedLevels.map((lvl) => {
+                    const isSourceOpen = Boolean(openSourceKeys[lvl.key])
+                    return (
+                        <ErrorBoundary key={lvl.key} name={lvl.title}>
+                            <div className="rounded-lg border border-border bg-card overflow-hidden">
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-border bg-muted/20">
+                                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                        <span className="inline-flex items-center rounded bg-primary/10 px-2 py-0.5 text-[11px] font-mono font-semibold text-primary">
+                                            L{lvl.level}
+                                        </span>
+                                        <h3 className="text-sm font-semibold text-foreground truncate">
+                                            {lvl.title}
+                                        </h3>
+                                        {lvl.parentProcessId && (
+                                            <span className="text-xs font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                                                Parent: {lvl.parentProcessId}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                        {lvl.nodes.length > 0 && (
+                                            <span className="text-[11px] font-mono text-muted-foreground">
+                                                {lvl.nodes.length} nodes · {lvl.flows.length} flows
+                                            </span>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 px-2 text-xs gap-1"
+                                            onClick={() => toggleSource(lvl.key)}
+                                        >
+                                            <Code2 className="h-3.5 w-3.5" />
+                                            {isSourceOpen ? "Hide Source" : "Mermaid Source"}
+                                        </Button>
+                                    </div>
+                                </div>
+
+                                <div className="p-3 sm:p-4">
+                                    <MermaidRenderer
+                                        chart={lvl.mermaidCode}
+                                        title={lvl.title}
+                                        variant="fluid"
+                                    />
+                                </div>
+
+                                {isSourceOpen && (
+                                    <div className="border-t border-border bg-muted/30 p-3">
+                                        <pre className="text-xs font-mono overflow-x-auto whitespace-pre-wrap text-foreground/90">
+                                            {lvl.mermaidCode}
+                                        </pre>
+                                    </div>
+                                )}
+                            </div>
+                        </ErrorBoundary>
+                    )
+                })}
             </div>
         </div>
-    );
-};
+    )
+}
 
-export const DFDViewer = ({ data, isExport = false }: { data: DFDInput; isExport?: boolean }) => {
-    if (!data) return <div className="text-gray-500 italic">No DFD data available</div>;
-
-    return (
-        <div className={`w-full flex flex-col ${isExport ? 'h-full gap-0' : 'gap-8 px-4 py-6'}`}>
-            {!isExport && (
-                <div className="flex items-center justify-end mb-2">
-                    <div className="text-[10px] text-slate-400 font-medium uppercase tracking-[0.2em] flex items-center gap-2 mr-2">
-                        <Layers className="h-3 w-3" />
-                        Analysis Fidelity
-                    </div>
-                </div>
-            )}
-
-            {data.dfd_level_0 && (
-                <ErrorBoundary name="DFD Level 0 Diagram">
-                    <ReactFlowProvider>
-                        <DiagramCanvas
-                            title="DFD Level 0 (Context Diagram)"
-                            data={data.dfd_level_0}
-                            isExport={isExport}
-                        />
-                    </ReactFlowProvider>
-                </ErrorBoundary>
-            )}
-            {data.dfd_level_1 && (
-                <ErrorBoundary name="DFD Level 1 Diagram">
-                    <ReactFlowProvider>
-                        <DiagramCanvas
-                            title="DFD Level 1 (Decomposition)"
-                            data={data.dfd_level_1}
-                            isExport={isExport}
-                        />
-                    </ReactFlowProvider>
-                </ErrorBoundary>
-            )}
-        </div>
-    );
-};
-
-export default DFDViewer;
+export default DFDViewer

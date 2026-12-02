@@ -90,13 +90,22 @@ export function analysisModelsSection(ctx: BuildContext, subLabel: string): DocB
         blocks.push(...figure(images, "sequence", `Figure ${subLabel}.${sub}`, diagramCaption(models.sequenceDiagram, "System Sequence Diagram"), diagramCode(models.sequenceDiagram)));
     }
     if (models.dataFlowDiagram) {
-        if (images["dataFlowLevel0"]) {
-            blocks.push(heading(nextSub(), "Data Flow Diagram — Level 0 (Context)", 3));
-            blocks.push(...figure(images, "dataFlowLevel0", `Figure ${subLabel}.${sub}`, "Context Data Flow Diagram"));
-        }
-        if (images["dataFlowLevel1"]) {
-            blocks.push(heading(nextSub(), "Data Flow Diagram — Level 1", 3));
-            blocks.push(...figure(images, "dataFlowLevel1", `Figure ${subLabel}.${sub}`, "Level 1 Data Flow Diagram"));
+        const dfdKeys = Object.keys(images)
+            .filter((k) => /^dataFlowLevel\d+$/i.test(k))
+            .sort((a, b) => Number(a.replace(/\D+/g, "")) - Number(b.replace(/\D+/g, "")));
+
+        for (const key of dfdKeys) {
+            const lvlNum = Number(key.replace(/\D+/g, ""));
+            const headingTitle =
+                lvlNum === 0
+                    ? "Data Flow Diagram — Level 0 (Context)"
+                    : `Data Flow Diagram — Level ${lvlNum}`;
+            const captionText =
+                lvlNum === 0
+                    ? "Context Data Flow Diagram"
+                    : `Level ${lvlNum} Data Flow Diagram`;
+            blocks.push(heading(nextSub(), headingTitle, 3));
+            blocks.push(...figure(images, key, `Figure ${subLabel}.${sub}`, captionText));
         }
     }
     if (models.entityRelationshipDiagram) {

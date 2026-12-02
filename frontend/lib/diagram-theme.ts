@@ -1,10 +1,8 @@
 /**
- * Shared React Flow edge/grid styling for the DFD and knowledge-graph canvases
- * (DFDViewer.tsx, knowledge-graph-tab.tsx). Both independently hardcoded the same slate
- * palette — centralized here so the two diagrams can't silently drift apart. React Flow
- * styles edges/markers via inline SVG attributes, which don't resolve CSS custom
- * properties reliably across export (toPng) — so these stay literal hex rather than
- * `var(--token)`, unlike the rest of the app's semantic-token styling.
+ * Shared React Flow edge/grid styling for the interactive knowledge-graph canvas
+ * (`knowledge-graph-tab.tsx`). React Flow styles edges/markers via inline SVG
+ * attributes, which don't resolve CSS custom properties reliably across export (toPng)
+ * — so these stay literal hex rather than `var(--token)`.
  */
 export const DIAGRAM_EDGE_THEME = {
     arrowColor: '#334155',       // slate-700 — arrowhead marker

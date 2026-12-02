@@ -11,6 +11,9 @@ export async function generateDFD(
         projectName: string;
         description: string;
         srsContent?: string;
+        maxLevel?: number;
+        direction?: "LR" | "TB";
+        focusProcess?: string;
         settings?: { modelProvider?: string; modelName?: string };
     },
     authFetch: AuthFetch = fetch

@@ -13,7 +13,11 @@ const {
     validateAndAutoRepairDiagrams
 } = await import('../../src/services/pipeline/diagramRepair.js');
 const { getFormat, buildFormatSchema } = await import('../../src/formats/index.js');
-const { layoutDFDLevel } = await import('../../src/services/dfdLayoutService.js');
+const {
+    compileDfdLevelToMermaid,
+    normalizeDfdLevels,
+    attachMermaidToDfd
+} = await import('../../src/utils/dfdMermaid.js');
 
 describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () => {
     beforeEach(() => {
@@ -106,20 +110,84 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
         expect(srsStructuralError.appendices.analysisModels.flowchartDiagram.code).toContain('end');
     });
 
-    it('ignores dangling DFD edge endpoints safely in layoutDFDLevel', () => {
-        const layouted = layoutDFDLevel({
-            nodes: [
-                { id: 'EE1', type: 'external_entity', label: 'Commuter' },
-                { id: 'P0', type: 'process', label: 'RailPulse' }
-            ],
-            flows: [
-                { from: 'EE1', to: 'P0', label: 'Tap' },
-                { from: 'EE1', to: 'MISSING_NODE', label: 'Invalid' }
+    it('ignores dangling DFD edge endpoints and compiles multi-level DFDs cleanly to valid Mermaid', () => {
+        const attached = attachMermaidToDfd({
+            levels: [
+                {
+                    level: 0,
+                    title: 'Context Diagram (Level 0)',
+                    nodes: [
+                        { id: 'EE1', type: 'external_entity', label: 'Commuter' },
+                        { id: 'P0', type: 'process', label: 'RailPulse "Live" <Core>' }
+                    ],
+                    flows: [
+                        { from: 'EE1', to: 'P0', label: 'Tap & Ride' },
+                        { from: 'EE1', to: 'MISSING_NODE', label: 'Invalid' }
+                    ]
+                },
+                {
+                    level: 1,
+                    title: 'System Decomposition (Level 1)',
+                    nodes: [
+                        { id: 'EE1', type: 'external_entity', label: 'Commuter' },
+                        { id: 'P1', type: 'process', label: 'Process Fare' },
+                        { id: 'D1', type: 'data_store', label: 'Ledger DB' }
+                    ],
+                    flows: [
+                        { from: 'EE1', to: 'P1', label: 'Card Token' },
+                        { from: 'P1', to: 'D1', label: 'Fare Entry' }
+                    ]
+                },
+                {
+                    level: 2,
+                    parentProcessId: 'P1',
+                    title: 'Level 2: Process Fare',
+                    nodes: [
+                        { id: 'P1.1', type: 'process', label: 'Validate Token' },
+                        { id: 'D1', type: 'data_store', label: 'Ledger DB' }
+                    ],
+                    flows: [
+                        { from: 'P1.1', to: 'D1', label: 'Check Balance' }
+                    ]
+                }
             ]
-        }, 'LR');
+        });
 
-        expect(layouted.nodes).toHaveLength(2);
-        expect(layouted.nodes.every((n) => typeof n.position?.x === 'number' && typeof n.position?.y === 'number')).toBe(true);
-        expect(layouted.flows).toEqual([{ from: 'EE1', to: 'P0', label: 'Tap' }]);
+        expect(attached.renderer).toBe('mermaid');
+        expect(attached.levels).toHaveLength(3);
+        expect(attached.dfd_level_0.flows).toEqual([{ from: 'EE1', to: 'P0', label: 'Tap & Ride' }]);
+        expect(attached.dfd_level_2.parentProcessId).toBe('P1');
+
+        for (const lvl of attached.levels) {
+            expect(inspectDiagramSyntax(lvl.mermaidCode, 'flowchartDiagram')).toEqual([]);
+        }
+        expect(attached.dfd_level_0.mermaidCode).toContain('flowchart LR');
+        expect(attached.dfd_level_0.mermaidCode).not.toContain('MISSING_NODE');
+        expect(attached.dfd_level_2.mermaidCode).toContain('P1_1(["P1.1: Validate Token"]):::processNode');
+    });
+
+    it('normalizes legacy { dfd_level_0, dfd_level_1 } JSON into ordered Mermaid levels seamlessly', () => {
+        const normalized = normalizeDfdLevels({
+            dfd_level_1: {
+                nodes: [
+                    { id: 'P1', type: 'process', label: 'Ingest' },
+                    { id: 'D1', type: 'data_store', label: 'Store' }
+                ],
+                flows: [{ from: 'P1', to: 'D1', label: 'Save' }]
+            },
+            dfd_level_0: {
+                nodes: [
+                    { id: 'end', type: 'external_entity', label: 'Client' },
+                    { id: 'P0', type: 'process', label: 'Portal' }
+                ],
+                flows: [{ from: 'end', to: 'P0', label: 'Submit' }]
+            }
+        });
+
+        expect(normalized.map((l) => l.level)).toEqual([0, 1]);
+        expect(normalized[0].mermaidCode).toContain('dfd_end');
+        expect(inspectDiagramSyntax(normalized[0].mermaidCode, 'flowchartDiagram')).toEqual([]);
+        expect(inspectDiagramSyntax(normalized[1].mermaidCode, 'flowchartDiagram')).toEqual([]);
+        expect(compileDfdLevelToMermaid({ nodes: [], flows: [] })).toBe('');
     });
 });

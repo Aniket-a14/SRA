@@ -1,5 +1,5 @@
 import type { AnalysisResult, Diagram } from '@/types/analysis';
-import type { DFDInput } from '@/components/DFDViewer';
+import { normalizeDfdLevels, type DFDInput } from '@/lib/dfd-mermaid';
 import { MERMAID_BASE_CONFIG, sanitizeMermaidCode, enqueueMermaidRender, resolveAnalysisModels } from './mermaid-config';
 
 // Helper: Convert SVG string to PNG Blob (used by the bundle exporter)
@@ -83,7 +83,6 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
     try {
         const { createRoot } = await import('react-dom/client');
         const { toPng } = await import('html-to-image');
-        const { DFDViewer } = await import('@/components/DFDViewer');
         const { MermaidRenderer } = await import('@/components/mermaid-renderer');
         const React = await import('react');
 
@@ -272,36 +271,20 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             );
         }
 
-        // 4. DFD (React Flow)
+        // 4. DFD (Multi-Level Mermaid)
         if (models.dataFlowDiagram) {
-            const dfdObj = models.dataFlowDiagram;
-            const isDfdJson = typeof dfdObj === 'object' && dfdObj !== null && ('dfd_level_0' in dfdObj || 'dfd_level_1' in dfdObj);
-
-            if (isDfdJson) {
-                const structuredDfd = dfdObj as DFDInput;
-                if (structuredDfd.dfd_level_0) {
-                    await captureComponent(
-                        React.createElement(DFDViewer, { data: { dfd_level_0: structuredDfd.dfd_level_0 }, isExport: true }),
-                        'dataFlowLevel0',
-                        1600, 1000, false
-                    );
-                }
-                if (structuredDfd.dfd_level_1) {
-                    await captureComponent(
-                        React.createElement(DFDViewer, { data: { dfd_level_1: structuredDfd.dfd_level_1 }, isExport: true }),
-                        'dataFlowLevel1',
-                        1600, 1200, false
-                    );
-                }
-            } else {
-                const legacyCode = getCode(dfdObj);
-                if (legacyCode) {
-                    await captureComponent(
-                        React.createElement(MermaidRenderer, { chart: legacyCode, title: "Data Flow Diagram", isExport: true }),
-                        'dataFlowLevel0',
-                        1200, 800, true
-                    );
-                }
+            const dfdLevels = normalizeDfdLevels(models.dataFlowDiagram as DFDInput | string);
+            for (const lvl of dfdLevels) {
+                if (!lvl.mermaidCode) continue;
+                await captureComponent(
+                    React.createElement(MermaidRenderer, {
+                        chart: lvl.mermaidCode,
+                        title: lvl.title,
+                        isExport: true,
+                    }),
+                    lvl.exportKey,
+                    1200, 800, true
+                );
             }
         }
 
@@ -433,6 +416,14 @@ export const downloadBundle = async (
     }
     if (models?.entityRelationshipDiagram) {
         await addMermaidBundleEntry("diagrams/entity_relationship", getDiagramCode(models.entityRelationshipDiagram), 'erd');
+    }
+    if (models?.dataFlowDiagram) {
+        const dfdLevels = normalizeDfdLevels(models.dataFlowDiagram as DFDInput | string);
+        for (const lvl of dfdLevels) {
+            if (lvl.mermaidCode) {
+                await addMermaidBundleEntry(`diagrams/dfd_level_${lvl.level}`, lvl.mermaidCode, `dfd-level-${lvl.level}`);
+            }
+        }
     }
 
     // 3. AI-selected dynamic diagrams — ship source + SVG + PNG cleanly.

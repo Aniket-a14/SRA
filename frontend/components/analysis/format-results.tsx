@@ -1080,9 +1080,9 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                             </ErrorBoundary>
                         )
                     })}
-                    {Boolean(models.dataFlowDiagram && typeof models.dataFlowDiagram === "object") && (
+                    {Boolean(models.dataFlowDiagram) && (
                         <ErrorBoundary name="Data Flow Diagram">
-                            <DFDViewer data={models.dataFlowDiagram as DFDInput} />
+                            <DFDViewer data={models.dataFlowDiagram as DFDInput | string} />
                         </ErrorBoundary>
                     )}
                     {additional.map((d, i) => {

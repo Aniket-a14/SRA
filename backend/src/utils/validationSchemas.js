@@ -304,6 +304,9 @@ export const generateDFDSchema = z.object({
         projectName: z.string().min(1, "Project name is required").max(200),
         description: z.string().min(1, "Description is required").max(10000),
         srsContent: z.any().optional(),
+        maxLevel: z.number().int().min(1).max(3).optional(),
+        direction: z.enum(['LR', 'TB']).optional(),
+        focusProcess: z.string().max(200).optional(),
         settings: clientAiSettingsSchema.optional()
     })
 });
