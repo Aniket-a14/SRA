@@ -12,7 +12,9 @@ const cleanSingleLine = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ').
 const cleanCommentId = (value) => String(value ?? 'REQ').replace(/[^A-Za-z0-9._-]/g, '-');
 const RESERVED_SCHEMA_FIELDS = new Set(['id', 'created_at', 'updated_at', 'createdat', 'updatedat']);
 
-const ENDPOINT_PATTERN = /\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/[A-Za-z0-9._~!$&'()*+,;=:@{}/-]+)/g;
+const ENDPOINT_PATTERN = /\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S+)/g;
+const VALID_PATH_TOKEN_RE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/{}-]*$/;
+const VALID_PERCENT_ESCAPE_RE = /%(?![0-9A-Fa-f]{2})/;
 const PRISMA_STOP_WORDS = new Set([
     'api', 'http', 'https', 'json', 'yaml', 'jwt', 'oauth', 'rbac', 'srs', 'ieee', 'iso',
     'volere', 'agile', 'prd', 'crud', 'rest', 'grpc', 'sql', 'pdf', 'docx', 'ui', 'ux',
@@ -105,7 +107,11 @@ function extractExplicitEndpoints(doc, requirements) {
         let match;
         while ((match = ENDPOINT_PATTERN.exec(text)) !== null) {
             const method = match[1].toLowerCase();
-            const rawPath = match[2].replace(/[.,;)]+$/, '').replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
+            const rawToken = match[2].replace(/[.,;)]+$/, '');
+            if (!VALID_PATH_TOKEN_RE.test(rawToken) || VALID_PERCENT_ESCAPE_RE.test(rawToken)) {
+                continue;
+            }
+            const rawPath = rawToken.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
             const key = `${method} ${rawPath}`;
             if (seen.has(key)) continue;
             seen.add(key);
@@ -143,14 +149,18 @@ export function generateOpenApiContract({ doc, formatSpec = null, analysisMeta =
     const version = String(analysisMeta?.version ? `1.0.${analysisMeta.version}` : '1.0.0');
 
     const paths = {};
+    const shapeToPath = new Map();
     const reqIds = [];
     for (const ep of endpoints) {
         reqIds.push(ep.reqId);
-        if (!paths[ep.path]) paths[ep.path] = {};
-        const paramNames = [...new Set([...ep.path.matchAll(/\{([A-Za-z0-9_-]+)\}/g)].map((m) => m[1]))];
-        const opSuffix = fnv1aHex(`${ep.method}:${ep.path}`).slice(0, 6).toLowerCase();
+        const shapeKey = ep.path.replace(/\{[A-Za-z0-9_-]+\}/g, '{}');
+        const canonicalPath = shapeToPath.get(shapeKey) || ep.path;
+        if (!shapeToPath.has(shapeKey)) shapeToPath.set(shapeKey, canonicalPath);
+        if (!paths[canonicalPath]) paths[canonicalPath] = {};
+        const paramNames = [...new Set([...canonicalPath.matchAll(/\{([A-Za-z0-9_-]+)\}/g)].map((m) => m[1]))];
+        const opSuffix = fnv1aHex(`${ep.method}:${canonicalPath}`).slice(0, 6).toLowerCase();
         const operation = {
-            operationId: `${ep.method}_${slugify(ep.path, 34)}_${opSuffix}`,
+            operationId: `${ep.method}_${slugify(canonicalPath, 34)}_${opSuffix}`,
             summary: ep.summary,
             tags: [ep.sourceLabel || 'api'],
             'x-sra-req-id': ep.reqId,
@@ -169,7 +179,7 @@ export function generateOpenApiContract({ doc, formatSpec = null, analysisMeta =
                 schema: { type: 'string' }
             }));
         }
-        paths[ep.path][ep.method] = operation;
+        paths[canonicalPath][ep.method] = operation;
     }
 
     const pendingInterfaces = requirements
@@ -426,7 +436,12 @@ export function generateTestStubContracts({ doc, formatSpec = null, testTargets 
  * Generate the full requested bundle of deterministic contracts & test stubs.
  */
 export function generateContractsBundle({ doc, formatSpec = null, analysisMeta = {}, types = ['all'] }) {
-    const requested = new Set(Array.isArray(types) ? types : [types]);
+    const rawSelectors = Array.isArray(types) ? types : [types];
+    const normalizedSelectors = rawSelectors
+        .flatMap((entry) => String(entry || '').split(','))
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+    const requested = new Set(normalizedSelectors.length > 0 ? normalizedSelectors : ['all']);
     const includeAll = requested.has('all');
     const files = [];
 

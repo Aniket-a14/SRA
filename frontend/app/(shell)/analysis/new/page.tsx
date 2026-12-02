@@ -130,7 +130,12 @@ function NewAnalysisContent() {
     } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
     const [isIngesting, setIsIngesting] = useState(false)
-    const [attachedArtifactIds, setAttachedArtifactIds] = useState<string[]>([])
+    const [attachedArtifacts, setAttachedArtifacts] = useState<Array<{ id: string; name: string }>>([])
+    const attachedArtifactIds = useMemo(() => attachedArtifacts.map((a) => a.id), [attachedArtifacts])
+    const descriptionRef = useRef(description)
+    useEffect(() => {
+        descriptionRef.current = description
+    }, [description])
     const fileInputRef = useRef<HTMLInputElement>(null)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -139,6 +144,10 @@ function NewAnalysisContent() {
         const file = e.target.files?.[0]
         e.target.value = ""
         if (!file || !token || isAnalyzing) return
+        if (attachedArtifacts.length >= 10) {
+            toast.error("Maximum of 10 attached brief artifacts reached. Remove one before adding another.")
+            return
+        }
         const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || ""
         const isLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(backendUrl)
         const maxHostedBinaryBytes = Math.floor(3.2 * 1024 * 1024)
@@ -171,22 +180,32 @@ function NewAnalysisContent() {
                 toast.warning(artifact.warnings[0])
             }
             if (artifact.promptReadyText) {
-                const currentBase = description.trim()
-                const nextCombined = currentBase ? `${currentBase}\n\n${artifact.promptReadyText}` : artifact.promptReadyText
-                if (nextCombined.length > 50000) {
-                    toast.error(`Attaching ${file.name} would exceed the 50,000-character limit (${nextCombined.length.toLocaleString()} chars). Trim existing text or upload a smaller brief.`)
+                const currentBase = descriptionRef.current.trim()
+                const nextCombinedLen = currentBase ? currentBase.length + 2 + artifact.promptReadyText.length : artifact.promptReadyText.length
+                if (nextCombinedLen > 50000) {
+                    toast.error(`Attaching ${file.name} would exceed the 50,000-character limit (${nextCombinedLen.toLocaleString()} chars). Trim existing text or upload a smaller brief.`)
                     return
                 }
                 if (artifact.artifactId) {
-                    setAttachedArtifactIds((prev) => [...new Set([...prev, artifact.artifactId!])])
+                    setAttachedArtifacts((prev) => (
+                        prev.some((a) => a.id === artifact.artifactId) || prev.length >= 10
+                            ? prev
+                            : [...prev, { id: artifact.artifactId!, name: file.name }]
+                    ))
                 }
-                setDescription(nextCombined)
-                if (!projectName.trim()) {
-                    setProjectName(file.name.replace(/\.[^.]+$/, ""))
-                }
+                setDescription((prev) => {
+                    const liveBase = prev.trim()
+                    const candidate = liveBase ? `${liveBase}\n\n${artifact.promptReadyText}` : artifact.promptReadyText!
+                    return candidate.length <= 50000 ? candidate : prev
+                })
+                setProjectName((prev) => (prev.trim() ? prev : file.name.replace(/\.[^.]+$/, "")))
                 toast.success(`Ingested ${file.name}`)
             } else if (artifact.artifactId) {
-                setAttachedArtifactIds((prev) => [...new Set([...prev, artifact.artifactId!])])
+                setAttachedArtifacts((prev) => (
+                    prev.some((a) => a.id === artifact.artifactId) || prev.length >= 10
+                        ? prev
+                        : [...prev, { id: artifact.artifactId!, name: file.name }]
+                ))
             }
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to ingest brief file")
@@ -729,12 +748,30 @@ function NewAnalysisContent() {
                                 size="icon"
                                 className="h-7 w-7 rounded-full text-muted-foreground"
                                 onClick={() => fileInputRef.current?.click()}
-                                disabled={isIngesting || isAnalyzing || !token}
+                                disabled={isIngesting || isAnalyzing || !token || attachedArtifacts.length >= 10}
                                 aria-label="Attach PDF, DOCX, or architecture image"
-                                title="Attach PDF, DOCX, Markdown, or diagram image"
+                                title={attachedArtifacts.length >= 10 ? "Maximum 10 attachments reached" : "Attach PDF, DOCX, Markdown, or diagram image"}
                             >
                                 {isIngesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
                             </Button>
+
+                            {attachedArtifacts.length > 0 && (
+                                <div className="flex items-center gap-1 flex-wrap">
+                                    {attachedArtifacts.map((art) => (
+                                        <span key={art.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted text-[11px] font-mono max-w-[140px]">
+                                            <span className="truncate">{art.name}</span>
+                                            <button
+                                                type="button"
+                                                aria-label={`Remove ${art.name}`}
+                                                className="text-muted-foreground hover:text-foreground"
+                                                onClick={() => setAttachedArtifacts((prev) => prev.filter((a) => a.id !== art.id))}
+                                            >
+                                                ×
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
 
                             <span className="hidden sm:inline text-[11px] text-muted-foreground/60 font-mono truncate">
                                 Enter to send · Shift+Enter for a new line

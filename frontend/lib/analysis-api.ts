@@ -137,6 +137,7 @@ export interface BaselineStateResponse {
     analysisId: string;
     projectId: string | null;
     version: number;
+    analysisUpdatedAt?: string | null;
     state: "DRAFT" | "IN_REVIEW" | "APPROVED" | "SUPERSEDED";
     baselineId: string | null;
     submittedById: string | null;

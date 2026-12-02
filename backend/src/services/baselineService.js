@@ -59,6 +59,7 @@ export async function getBaselineForAnalysis({ analysisId, userId, client = pris
         analysisId,
         projectId: analysis.projectId || null,
         version: analysis.version,
+        analysisUpdatedAt: analysis.updatedAt ? new Date(analysis.updatedAt).toISOString() : null,
         state: baseline?.state || 'DRAFT',
         baselineId: baseline?.id || null,
         submittedById: baseline?.submittedById || null,

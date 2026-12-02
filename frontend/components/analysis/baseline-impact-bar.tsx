@@ -28,6 +28,8 @@ interface BaselineImpactBarProps {
     canEdit: boolean
     canFinalize: boolean
     isCompleted: boolean
+    renderedUpdatedAt?: string | null
+    onRefreshAnalysis?: () => Promise<unknown> | void
 }
 
 const STATE_BADGE: Record<string, string> = {
@@ -43,7 +45,9 @@ export function BaselineImpactBar({
     token,
     canEdit,
     canFinalize,
-    isCompleted
+    isCompleted,
+    renderedUpdatedAt = null,
+    onRefreshAnalysis
 }: BaselineImpactBarProps) {
     const authFetch = useAuthFetch()
     const [baselineState, setBaselineState] = useState<{
@@ -127,6 +131,20 @@ export function BaselineImpactBar({
     }
 
     const handleReview = async (decision: "APPROVE" | "REQUEST_CHANGES") => {
+        if (decision === "APPROVE") {
+            const baselineTs = baseline?.analysisUpdatedAt ? new Date(baseline.analysisUpdatedAt).getTime() : null
+            const renderedTs = renderedUpdatedAt ? new Date(renderedUpdatedAt).getTime() : null
+            const staleRenderedRevision = (
+                baseline?.hashMatchesCurrent === false
+                || (baselineTs !== null && renderedTs !== null && baselineTs !== renderedTs)
+            )
+            if (staleRenderedRevision) {
+                await onRefreshAnalysis?.()
+                await loadBaseline()
+                toast.error("Specification changed since this page loaded. Document refreshed; review the latest revision before approving.")
+                return
+            }
+        }
         setBusy(true)
         try {
             await reviewBaselineDecision(

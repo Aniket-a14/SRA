@@ -228,4 +228,57 @@ describe.skip('skipped suite', () => {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }
     });
+
+    test('normalizeRequirement preserves Agile story ID/criteria and verifyTestCoverage includes NFR IDs + untouched Gherkin drift', async () => {
+        const story = normalizeRequirement({
+            id: 'US-1',
+            role: 'reviewer',
+            action: 'approve baselines',
+            benefit: 'contracts stay locked',
+            acceptanceCriteria: ['Given IN_REVIEW, approve succeeds']
+        }, 'userStories:User Stories', 'US');
+        expect(story.id).toBe('US-1');
+        expect(story.acceptanceCriteria).toEqual(['Given IN_REVIEW, approve succeeds']);
+
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-gherkin-nfr-'));
+        const prevCwd = process.cwd();
+        process.chdir(tmpDir);
+        try {
+            const specObj = {
+                projectTitle: 'Gherkin Drift App',
+                formatId: 'ieee830',
+                features: [
+                    {
+                        id: 'FEAT-1',
+                        name: 'Core',
+                        functionalRequirements: [{ id: 'FR-1', description: 'Original description.' }]
+                    }
+                ],
+                nonFunctionalRequirements: {
+                    securityRequirements: ['NFR-SEC-1: Encrypt all tokens at rest.']
+                }
+            };
+            await fs.writeFile('sra.spec.json', JSON.stringify(specObj));
+
+            await generate({ offline: true, tests: 'gherkin' });
+            const initialCheck = await generate({ offline: true, tests: 'gherkin', check: true });
+            expect(initialCheck.inSync).toBe(true);
+
+            // Change requirement wording while Gherkin stub is still untouched (SRA_STUB_PENDING in # comment)
+            specObj.features[0].functionalRequirements[0].description = 'Updated requirement wording.';
+            await fs.writeFile('sra.spec.json', JSON.stringify(specObj));
+            const driftedCheck = await generate({ offline: true, tests: 'gherkin', check: true });
+            expect(driftedCheck.inSync).toBe(false);
+            expect(driftedCheck.drifted).toContain('tests/sra/requirements.feature');
+
+            const cov = await verifyTestCoverage(specObj, [path.join(tmpDir, '.sra/generated')]);
+            const byId = Object.fromEntries(cov.items.map((it) => [it.reqId, it.state]));
+            expect(byId['FR-1']).toBe('scaffolded');
+            expect(byId['NFR-SEC-1']).toBe('scaffolded');
+        } finally {
+            process.exitCode = 0;
+            process.chdir(prevCwd);
+            await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+    });
 });

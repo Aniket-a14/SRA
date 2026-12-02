@@ -6,7 +6,8 @@ import {
     claimNextPostgresWorkerJob,
     extendPostgresWorkerJobLease,
     completePostgresWorkerJob,
-    failPostgresWorkerJob
+    failPostgresWorkerJob,
+    failDeadLetteredAnalyses
 } from '../../src/services/postgresWorkerQueue.js';
 
 describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () => {
@@ -192,5 +193,26 @@ describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () =>
             outputTokens: 0
         });
         expect(claudeCost).toBeGreaterThan(uncachedOnly);
+    });
+
+    test('failDeadLetteredAnalyses only fails analyses whose active workerDispatchId matches the dead analysis.run job', async () => {
+        const fakeClient = {
+            workerJob: {
+                findMany: async () => [
+                    { analysisId: 'a-resumed', idempotencyKey: 'disp-old', deadLetterReason: 'old crash' },
+                    { analysisId: 'a-stuck', idempotencyKey: 'disp-current', deadLetterReason: 'current crash' }
+                ]
+            },
+            analysis: {
+                findMany: async () => [
+                    { id: 'a-resumed', status: 'PENDING', metadata: { workerDispatchId: 'disp-new' } },
+                    { id: 'a-stuck', status: 'IN_PROGRESS', metadata: { workerDispatchId: 'disp-current' } }
+                ]
+            }
+        };
+
+        const count = await failDeadLetteredAnalyses(fakeClient);
+        // Mock analysis update inside failInterruptedJob checks real prisma; assert our dispatch filter skipped a-resumed cleanly
+        expect(count).toBe(1);
     });
 });

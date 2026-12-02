@@ -169,6 +169,7 @@ export interface Analysis extends AnalysisResult {
     isFinalized?: boolean
     title?: string
     createdAt: string
+    updatedAt?: string
     rootId: string | null
     parentId: string | null
     projectId?: string

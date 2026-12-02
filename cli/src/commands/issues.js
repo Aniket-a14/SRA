@@ -3,13 +3,20 @@ import path from 'path';
 import axios from 'axios';
 import { api, describeError } from '../api/api-client.js';
 import { configManager } from '../config/config-manager.js';
-import { readSpec } from '../lib/spec.js';
+import { readSpec, specToDocFallback } from '../lib/spec.js';
 import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
 import { logger } from '../utils/logger.js';
 
 export const SRA_PR_COMMENT_MARKER = '<!-- sra-pr-bot -->';
 const VALID_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function sanitizeGitHubError(err, fallback = 'GitHub API request failed') {
+    const status = err?.response?.status;
+    const rawMsg = err?.response?.data?.message || err?.message || fallback;
+    const cleanMsg = String(rawMsg).replace(/(Bearer\s+|token\s+|gh[pousr]_)[A-Za-z0-9._-]+/gi, '[REDACTED]');
+    return status ? `GitHub API error (HTTP ${status}): ${cleanMsg}` : cleanMsg;
+}
 
 function assertValidRepo(repo) {
     if (!repo || !VALID_REPO_RE.test(repo)) {
@@ -39,6 +46,8 @@ export function formatGitHubIssuePayload(req, { analysisId, version, existingBod
             const before = existingBody.slice(0, startIdx).trim();
             const after = existingBody.slice(endIdx + SRA_MANAGED_END.length).trim();
             preservedNotes = [before, after].filter(Boolean).join('\n\n');
+        } else {
+            preservedNotes = existingBody.trim();
         }
     }
 
@@ -104,11 +113,10 @@ export async function issues(action = 'export', options = {}) {
                 process.exitCode = 1;
                 return null;
             }
-            const reqs = extractCanonicalRequirements({
-                projectTitle: spec.projectTitle,
-                formatId: spec.formatId,
-                systemFeatures: spec.features
-            }, getFallbackFormatSpec(spec.formatId || 'ieee830'));
+            const reqs = extractCanonicalRequirements(
+                specToDocFallback(spec),
+                getFallbackFormatSpec(spec.formatId || 'ieee830')
+            );
             if (format === 'csv') {
                 const escapeCell = (val) => {
                     const raw = String(val ?? '').replace(/\r?\n/g, ' ');
@@ -161,11 +169,10 @@ export async function issues(action = 'export', options = {}) {
             process.exitCode = 1;
             return null;
         }
-        const reqs = extractCanonicalRequirements({
-            projectTitle: spec.projectTitle,
-            formatId: spec.formatId,
-            systemFeatures: spec.features
-        }, getFallbackFormatSpec(spec.formatId || 'ieee830'));
+        const reqs = extractCanonicalRequirements(
+            specToDocFallback(spec),
+            getFallbackFormatSpec(spec.formatId || 'ieee830')
+        );
         const syncScopeId = spec.analysisId || analysisId || 'local';
 
         if (options.dryRun) {
@@ -193,65 +200,71 @@ export async function issues(action = 'export', options = {}) {
         const existingByMarker = new Map();
         const existingByProvenance = new Map();
         const expectedProvenance = `**Analysis**: \`${syncScopeId}\``;
+        const canonicalRepo = repo.toLowerCase();
+        const syncedLinks = [];
         let page = 1;
         const maxPages = 50;
         let truncatedListing = false;
-        while (page <= maxPages) {
-            const { data: pageIssues } = await gh.get(`/repos/${repo}/issues?state=all&per_page=100&page=${page}`);
-            const list = Array.isArray(pageIssues) ? pageIssues : [];
-            for (const iss of list) {
-                if (iss?.pull_request) continue;
-                const body = String(iss.body || '');
-                const markerMatch = body.match(/<!--\s*sra-sync:([^:]+):([^\s>]+)\s*-->/);
-                if (markerMatch) {
-                    existingByMarker.set(`${markerMatch[1]}:${markerMatch[2]}`, iss);
-                    continue;
+        try {
+            while (page <= maxPages) {
+                const { data: pageIssues } = await gh.get(`/repos/${repo}/issues?state=all&per_page=100&page=${page}`);
+                const list = Array.isArray(pageIssues) ? pageIssues : [];
+                for (const iss of list) {
+                    if (iss?.pull_request) continue;
+                    const body = String(iss.body || '');
+                    const markerMatch = body.match(/<!--\s*sra-sync:([^:]+):([^\s>]+)\s*-->/);
+                    if (markerMatch) {
+                        existingByMarker.set(`${markerMatch[1]}:${markerMatch[2]}`, iss);
+                        continue;
+                    }
+                    const titleMatch = String(iss.title || '').match(/\[SRA:([^\]]+)\]/);
+                    if (titleMatch && body.includes(expectedProvenance) && !existingByProvenance.has(titleMatch[1])) {
+                        existingByProvenance.set(titleMatch[1], iss);
+                    }
                 }
-                const titleMatch = String(iss.title || '').match(/\[SRA:([^\]]+)\]/);
-                if (titleMatch && body.includes(expectedProvenance) && !existingByProvenance.has(titleMatch[1])) {
-                    existingByProvenance.set(titleMatch[1], iss);
+                if (list.length < 100) break;
+                if (page === maxPages) {
+                    truncatedListing = true;
+                    break;
                 }
+                page += 1;
             }
-            if (list.length < 100) break;
-            if (page === maxPages) {
-                truncatedListing = true;
-                break;
+            if (truncatedListing) {
+                logger.error(`Aborted sync on ${repo}: existing GitHub issues exceed ${maxPages * 100} items; refusing partial discovery to avoid duplicate issues.`);
+                process.exitCode = 1;
+                return null;
             }
-            page += 1;
-        }
-        if (truncatedListing) {
-            logger.error(`Aborted sync on ${repo}: existing GitHub issues exceed ${maxPages * 100} items; refusing partial discovery to avoid duplicate issues.`);
+
+            for (const req of reqs) {
+                const existing = existingByMarker.get(`${syncScopeId}:${req.reqId}`) || existingByProvenance.get(req.reqId);
+                const payload = formatGitHubIssuePayload(req, {
+                    analysisId: syncScopeId,
+                    version: spec.version,
+                    existingBody: existing?.body || null
+                });
+                let issueRes;
+                if (existing) {
+                    const { data } = await gh.patch(`/repos/${repo}/issues/${existing.number}`, {
+                        title: payload.title,
+                        body: payload.body
+                    });
+                    issueRes = data;
+                } else {
+                    const { data } = await gh.post(`/repos/${repo}/issues`, payload);
+                    issueRes = data;
+                }
+                syncedLinks.push({
+                    reqId: req.reqId,
+                    provider: 'GITHUB',
+                    externalId: `${canonicalRepo}#${issueRes.number}`,
+                    externalUrl: issueRes.html_url,
+                    state: String(issueRes.state || 'open').toUpperCase()
+                });
+            }
+        } catch (ghErr) {
+            logger.error(`Failed syncing GitHub issues for ${repo}`, sanitizeGitHubError(ghErr));
             process.exitCode = 1;
             return null;
-        }
-
-        const canonicalRepo = repo.toLowerCase();
-        const syncedLinks = [];
-        for (const req of reqs) {
-            const existing = existingByMarker.get(`${syncScopeId}:${req.reqId}`) || existingByProvenance.get(req.reqId);
-            const payload = formatGitHubIssuePayload(req, {
-                analysisId: syncScopeId,
-                version: spec.version,
-                existingBody: existing?.body || null
-            });
-            let issueRes;
-            if (existing) {
-                const { data } = await gh.patch(`/repos/${repo}/issues/${existing.number}`, {
-                    title: payload.title,
-                    body: payload.body
-                });
-                issueRes = data;
-            } else {
-                const { data } = await gh.post(`/repos/${repo}/issues`, payload);
-                issueRes = data;
-            }
-            syncedLinks.push({
-                reqId: req.reqId,
-                provider: 'GITHUB',
-                externalId: `${canonicalRepo}#${issueRes.number}`,
-                externalUrl: issueRes.html_url,
-                state: String(issueRes.state || 'open').toUpperCase()
-            });
         }
 
         const linkAnalysisId = spec.analysisId || analysisId;
@@ -315,17 +328,23 @@ export async function issues(action = 'export', options = {}) {
 
         let prior = null;
         let commentPage = 1;
-        while (commentPage <= 20) {
-            const { data: comments } = await gh.get(`/repos/${repo}/issues/${prNumber}/comments?per_page=100&page=${commentPage}`);
-            const list = Array.isArray(comments) ? comments : [];
-            prior = list.find((c) => String(c.body || '').includes(SRA_PR_COMMENT_MARKER)) || null;
-            if (prior || list.length < 100) break;
-            commentPage += 1;
-        }
-        if (prior) {
-            await gh.patch(`/repos/${repo}/issues/comments/${prior.id}`, { body });
-        } else {
-            await gh.post(`/repos/${repo}/issues/${prNumber}/comments`, { body });
+        try {
+            while (commentPage <= 20) {
+                const { data: comments } = await gh.get(`/repos/${repo}/issues/${prNumber}/comments?per_page=100&page=${commentPage}`);
+                const list = Array.isArray(comments) ? comments : [];
+                prior = list.find((c) => String(c.body || '').includes(SRA_PR_COMMENT_MARKER)) || null;
+                if (prior || list.length < 100) break;
+                commentPage += 1;
+            }
+            if (prior) {
+                await gh.patch(`/repos/${repo}/issues/comments/${prior.id}`, { body });
+            } else {
+                await gh.post(`/repos/${repo}/issues/${prNumber}/comments`, { body });
+            }
+        } catch (ghErr) {
+            logger.error(`Failed updating PR #${prNumber} comment in ${repo}`, sanitizeGitHubError(ghErr));
+            process.exitCode = 1;
+            return null;
         }
         logger.success(`Updated PR #${prNumber} traceability summary in ${repo}.`);
         return { repo, prNumber, updated: Boolean(prior) };

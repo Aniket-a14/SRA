@@ -741,6 +741,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             throw new Error(response.error || "AI Analysis execution failed to return valid SRS");
         }
     } catch (caught) {
+        if (caught?.code === 'LEASE_ABORTED' || executionSignal?.aborted) {
+            logger.warn({ msg: '[Worker] Superseded worker execution stopped cleanly without mutating active run', analysisId, runDispatchId });
+            throw Object.assign(
+                caught instanceof Error ? caught : new Error('Worker lease ownership lost'),
+                { code: 'LEASE_ABORTED', supersededExecution: true, statusCode: 409 }
+            );
+        }
         const budgetStopped = caught?.paused || caught?.invocationDeadline;
         if (budgetStopped && isResume && !madeProgress && canRetryWithoutProgress) {
             // Allow one fresh invocation at this exact checkpoint, then require a new
@@ -901,6 +908,55 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 ? 'Every approved fallback model was unavailable or out of quota. Add another approved model and resume.'
                 : failureReason;
             const { checkpointStage: _clearedStage, checkpoint: _dropLegacy, ...cleanPersistedMeta } = persistedMeta;
+            const failedData = {
+                status: 'FAILED',
+                resultQuality,
+                stateVersion: { increment: 1 },
+                title: failedDraft?.projectTitle || 'Analysis failed',
+                ...(failedDraft && {
+                    resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
+                }),
+                metadata: {
+                    ...cleanPersistedMeta,
+                    ...analysisMeta,
+                    ...(hasCheckpointTable ? {} : { checkpoint }),
+                    resumable,
+                    ...(lastSavedStage && { failedStage: lastSavedStage }),
+                    failureReason,
+                    userFriendlyError,
+                    failureCode: failure.code,
+                    retryable: failure.retryable,
+                    isPartial: Boolean(failedDraft),
+                    ...(failedDraft && { diagramSummary: summarizeGeneratedDiagrams(failedDraft) })
+                }
+            };
+            const fenceAndMeta = [
+                ...(runDispatchId ? [{ metadata: { path: ['workerDispatchId'], equals: runDispatchId } }] : []),
+                ...(executionToken ? [{ metadata: { path: ['workerExecutionToken'], equals: executionToken } }] : [])
+            ];
+            let persistedFailure = true;
+            if (fenceAndMeta.length > 0 && typeof prisma.analysis.updateMany === 'function') {
+                const { count } = await prisma.analysis.updateMany({
+                    where: {
+                        id: analysisId,
+                        ...(fenceAndMeta.length === 1 ? fenceAndMeta[0] : { AND: fenceAndMeta })
+                    },
+                    data: failedData
+                });
+                persistedFailure = count > 0;
+            } else {
+                await prisma.analysis.update({
+                    where: { id: analysisId },
+                    data: failedData
+                });
+            }
+            if (!persistedFailure) {
+                throw Object.assign(new Error('Worker lease ownership lost before persisting failure'), {
+                    code: 'LEASE_ABORTED',
+                    supersededExecution: true,
+                    statusCode: 409
+                });
+            }
             if (hasCheckpointTable && Object.keys(checkpoint || {}).length > 0) {
                 await prisma.analysisCheckpoint.upsert({
                     where: { analysisId },
@@ -908,31 +964,6 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     update: { stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint }
                 }).catch(() => {});
             }
-            await prisma.analysis.update({
-                where: { id: analysisId },
-                data: {
-                    status: 'FAILED',
-                    resultQuality,
-                    stateVersion: { increment: 1 },
-                    title: failedDraft?.projectTitle || 'Analysis failed',
-                    ...(failedDraft && {
-                        resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
-                    }),
-                    metadata: {
-                        ...cleanPersistedMeta,
-                        ...analysisMeta,
-                        ...(hasCheckpointTable ? {} : { checkpoint }),
-                        resumable,
-                        ...(lastSavedStage && { failedStage: lastSavedStage }),
-                        failureReason,
-                        userFriendlyError,
-                        failureCode: failure.code,
-                        retryable: failure.retryable,
-                        isPartial: Boolean(failedDraft),
-                        ...(failedDraft && { diagramSummary: summarizeGeneratedDiagrams(failedDraft) })
-                    }
-                }
-            });
             await invalidateUserAnalysesCache(userId);
             emitProgress('failed', userFriendlyError, {
                 terminal: true, status: 'FAILED', resultQuality, resumable,

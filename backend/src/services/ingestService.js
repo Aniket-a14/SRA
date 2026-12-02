@@ -248,7 +248,12 @@ async function extractPdfSegments(buffer) {
         warnings.push('No selectable text layer detected in PDF (likely scanned images). Attach individual PNG/JPEG pages or paste key text.');
     }
 
-    const combined = segments.map((s) => `[Page ${s.page}] ${s.text}`).join('\n\n').slice(0, MAX_EXTRACTED_CHARS);
+    const rawCombined = segments.map((s) => `[Page ${s.page}] ${s.text}`).join('\n\n');
+    const wasTruncated = rawCombined.length > MAX_EXTRACTED_CHARS;
+    if (wasTruncated) {
+        warnings.push(`Extracted PDF text exceeded ${MAX_EXTRACTED_CHARS.toLocaleString()} characters and was truncated.`);
+    }
+    const combined = rawCombined.slice(0, MAX_EXTRACTED_CHARS);
     return {
         extractionStatus: segments.length > 0 ? (warnings.length > 0 ? 'PARTIAL' : 'EXTRACTED') : 'PARTIAL',
         extractedText: combined,
@@ -314,15 +319,25 @@ export async function ingestBriefArtifact({
             err.statusCode = 400;
             throw err;
         }
-        extractedText = buffer.toString('utf8').slice(0, MAX_EXTRACTED_CHARS);
+        const rawText = buffer.toString('utf8');
+        if (rawText.length > MAX_EXTRACTED_CHARS) {
+            extractionStatus = 'PARTIAL';
+            warnings.push(`Extracted text exceeded ${MAX_EXTRACTED_CHARS.toLocaleString()} characters and was truncated.`);
+        }
+        extractedText = rawText.slice(0, MAX_EXTRACTED_CHARS);
         segments = [{ kind: 'plain_text', provenance: 'utf8', text: extractedText }];
     } else if (resolvedMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
         assertSafeDocxArchive(buffer);
         const result = await mammoth.extractRawText({ buffer });
-        extractedText = String(result?.value || '').trim().slice(0, MAX_EXTRACTED_CHARS);
+        const rawDocx = String(result?.value || '').trim();
         for (const msg of result?.messages || []) {
             if (msg?.message) warnings.push(msg.message);
         }
+        if (rawDocx.length > MAX_EXTRACTED_CHARS) {
+            extractionStatus = 'PARTIAL';
+            warnings.push(`Extracted DOCX text exceeded ${MAX_EXTRACTED_CHARS.toLocaleString()} characters and was truncated.`);
+        }
+        extractedText = rawDocx.slice(0, MAX_EXTRACTED_CHARS);
         segments = extractedText ? [{ kind: 'docx_text', provenance: 'mammoth', text: extractedText }] : [];
         if (!extractedText) extractionStatus = 'PARTIAL';
     } else if (resolvedMime === 'application/pdf') {

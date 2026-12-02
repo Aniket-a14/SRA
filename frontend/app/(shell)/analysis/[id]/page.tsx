@@ -680,6 +680,8 @@ function AnalysisDetailContent() {
                             canEdit={analysis.capabilities?.canEditContent ?? true}
                             canFinalize={analysis.capabilities?.canFinalize ?? true}
                             isCompleted={analysis.status === 'COMPLETED'}
+                            renderedUpdatedAt={analysis.updatedAt || null}
+                            onRefreshAnalysis={() => mutate()}
                         />
                         <div className="flex items-center gap-1 rounded-full border border-foreground/10 p-0.5 shrink-0">
                         <button

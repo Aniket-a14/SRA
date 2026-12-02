@@ -442,6 +442,14 @@ export const updateAnalysis = async (req, res, next) => {
                 if (hasContentChanges && typeof tx?.analysisCollabDoc?.findUnique === 'function') {
                     resetCollab = await resetCollabEpochTx(tx, id, nextResult, req.user.userId);
                 }
+                if (metadata?.cliTraceability) {
+                    await syncNormalizedRequirementLinks({
+                        analysisId: id,
+                        projectId: currentAnalysis.projectId,
+                        traceability: newMetadata.cliTraceability,
+                        client: tx
+                    });
+                }
                 return row;
             };
 
@@ -465,13 +473,6 @@ export const updateAnalysis = async (req, res, next) => {
                 })
                 : applyInPlaceWrite(prisma, currentAnalysis));
             await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
-            if (metadata?.cliTraceability) {
-                await syncNormalizedRequirementLinks({
-                    analysisId: id,
-                    projectId: currentAnalysis.projectId,
-                    traceability: newMetadata.cliTraceability
-                }).catch((err) => logger.warn({ msg: 'Failed syncing normalized RequirementLink rows', error: err.message }));
-            }
             if (resetCollab) {
                 await publishRoomEvent(id, {
                     type: 'epoch_reset',
@@ -549,7 +550,7 @@ export const updateAnalysis = async (req, res, next) => {
         const rootId = currentAnalysis.rootId || currentAnalysis.id;
         const newAnalysis = await prisma.$transaction(async (tx) => {
             await assertExpectedCollabRevisionTx(tx);
-            return await createNextVersion(tx, rootId, (nextVersion) => ({
+            const created = await createNextVersion(tx, rootId, (nextVersion) => ({
                 userId: req.user.userId,
                 inputText: currentAnalysis.inputText,
                 resultJson: newResultJson,
@@ -560,6 +561,15 @@ export const updateAnalysis = async (req, res, next) => {
                 projectId: currentAnalysis.projectId,
                 metadata: newMetadata
             }));
+            if (metadata?.cliTraceability) {
+                await syncNormalizedRequirementLinks({
+                    analysisId: created.id,
+                    projectId: currentAnalysis.projectId,
+                    traceability: newMetadata.cliTraceability,
+                    client: tx
+                });
+            }
+            return created;
         });
         await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
         await publishRoomEvent(id, {

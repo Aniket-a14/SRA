@@ -131,5 +131,14 @@ describe('Phase 4: Free Multimodal Brief Ingestion & Security Guards', () => {
             base64Data: Buffer.from('plain text masquerading as pdf', 'utf8').toString('base64'),
             client: fakeClient
         })).rejects.toMatchObject({ statusCode: 400 });
+
+        const oversized = await ingestBriefArtifact({
+            userId: 'u-1',
+            filename: 'huge-brief.txt',
+            textData: 'A'.repeat(48000),
+            client: fakeClient
+        });
+        expect(oversized.extractionStatus).toBe('PARTIAL');
+        expect(oversized.warnings.some((w) => /truncated/i.test(w))).toBe(true);
     });
 });

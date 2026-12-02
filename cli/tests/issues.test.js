@@ -38,6 +38,20 @@ describe('Phase 6 CLI: Portable Backlog Export & GitHub Issues Dry-Run', () => {
         );
         expect(resynced.body).toContain('- [x] Given invalid sig, return 401');
         expect(resynced.body).toContain('Manual engineer note: verified in staging.');
+
+        // Adopting legacy SRA issues without managed markers preserves original body notes
+        const adopted = formatGitHubIssuePayload(
+            {
+                reqId: 'FR-42',
+                groupName: 'Payments',
+                sectionTitle: 'System Features',
+                priority: 'High',
+                text: 'Enforce HMAC verification.'
+            },
+            { analysisId: 'a-1', version: 3, existingBody: 'Legacy discussion\n- [ ] Manual checklist item' }
+        );
+        expect(adopted.body).toContain('Legacy discussion');
+        expect(adopted.body).toContain('- [ ] Manual checklist item');
     });
 
     test('issues export --offline writes CSV and JSON formats cleanly', async () => {
@@ -58,14 +72,18 @@ describe('Phase 6 CLI: Portable Backlog Export & GitHub Issues Dry-Run', () => {
                             { id: 'FR-AUTH-1', description: '=IMPORTXML("https://evil.test","//a") Enforce PKCE OAuth flow.' }
                         ]
                     }
-                ]
+                ],
+                nonFunctionalRequirements: {
+                    performanceRequirements: ['NFR-1: Respond in under 200ms at p95.']
+                }
             }));
 
             const csvRes = await issues('export', { offline: true, format: 'csv', out: 'backlog.csv' });
-            expect(csvRes.count).toBe(1);
+            expect(csvRes.count).toBe(2);
             const csvText = await fs.readFile(path.join(tmpDir, 'backlog.csv'), 'utf8');
             expect(csvText).toContain('Key,Summary,Description');
             expect(csvText).toContain('FR-AUTH-1');
+            expect(csvText).toContain('NFR-1');
             expect(csvText).toContain('"\'=IMPORTXML');
 
             const jsonOut = [];
@@ -74,7 +92,7 @@ describe('Phase 6 CLI: Portable Backlog Export & GitHub Issues Dry-Run', () => {
             try {
                 const jsonRes = await issues('export', { offline: true, format: 'json' });
                 expect(jsonRes.format).toBe('json');
-                expect(jsonRes.count).toBe(1);
+                expect(jsonRes.count).toBe(2);
             } finally {
                 console.log = origLog;
             }

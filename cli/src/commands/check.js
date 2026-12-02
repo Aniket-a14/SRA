@@ -2,7 +2,9 @@ import fs from 'fs/promises';
 import path from 'path';
 import chalk from 'chalk';
 import { logger } from '../utils/logger.js';
-import { readSpec, writeSpec, SPEC_FILE, reqToString } from '../lib/spec.js';
+import { readSpec, writeSpec, specToDocFallback, SPEC_FILE, reqToString } from '../lib/spec.js';
+import { getFallbackFormatSpec } from '../lib/formats.js';
+import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
 import { scanCodebase, findEvidence, extractTerms } from '../lib/scanner.js';
 
 const TEST_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.feature']);
@@ -216,7 +218,7 @@ async function collectTestFiles(dir, acc = []) {
  * Distinguishes `implemented` (real assertions, no pending marker), `scaffolded`
  * (stub with SRA_STUB_PENDING / todo / fixme), and `untested`.
  */
-export async function verifyTestCoverage(features, testDirs = ['.']) {
+export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
     const fileSet = new Set();
     for (const d of testDirs) {
         await collectTestFiles(path.resolve(d), []).then((found) => found.forEach((f) => fileSet.add(f)));
@@ -273,14 +275,35 @@ export async function verifyTestCoverage(features, testDirs = ['.']) {
     }
 
     const allReqs = [];
-    for (const feature of features || []) {
+    const seenIds = new Set();
+    const isSpecObject = specOrFeatures && !Array.isArray(specOrFeatures) && typeof specOrFeatures === 'object';
+    const features = isSpecObject ? (specOrFeatures.features || []) : (specOrFeatures || []);
+
+    for (const feature of features) {
         for (const req of feature.functionalRequirements || []) {
             const reqId = typeof req === 'object' ? (req.reqId || req.id) : null;
-            if (!reqId) continue;
+            if (!reqId || seenIds.has(reqId)) continue;
+            seenIds.add(reqId);
             const hit = reqEvidence.get(reqId);
             allReqs.push({
                 reqId,
                 featureName: feature.name,
+                state: hit ? hit.state : 'untested',
+                file: hit ? hit.file : null
+            });
+        }
+    }
+
+    if (isSpecObject) {
+        const formatSpec = getFallbackFormatSpec(specOrFeatures.formatId || 'ieee830');
+        const canonical = extractCanonicalRequirements(specToDocFallback(specOrFeatures), formatSpec);
+        for (const req of canonical) {
+            if (!req?.reqId || seenIds.has(req.reqId)) continue;
+            seenIds.add(req.reqId);
+            const hit = reqEvidence.get(req.reqId);
+            allReqs.push({
+                reqId: req.reqId,
+                featureName: req.groupName || req.sectionTitle || 'Specification',
                 state: hit ? hit.state : 'untested',
                 file: hit ? hit.file : null
             });
@@ -426,7 +449,7 @@ export async function check(options = {}) {
     let testCoverage = null;
     if (options.verifyTests) {
         const testDirs = Array.isArray(options.testDir) && options.testDir.length > 0 ? options.testDir : ['.'];
-        testCoverage = await verifyTestCoverage(features, testDirs);
+        testCoverage = await verifyTestCoverage(spec, testDirs);
         spec.testCoverage = {
             checkedAt: new Date().toISOString(),
             ...testCoverage

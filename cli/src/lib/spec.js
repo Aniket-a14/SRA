@@ -49,12 +49,14 @@ export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
         return normalized.slice(start, end).slice(0, 64);
     };
 
-    if (item && typeof item === 'object' && item.description) {
-        const rawId = item.reqId || item.id || extractEmbeddedReqId(String(item.description));
+    if (item && typeof item === 'object') {
+        const description = reqToString(item);
+        const rawId = item.reqId || item.id || extractEmbeddedReqId(description);
         const cleanId = rawId ? sanitizeExplicit(rawId) : null;
         return {
             ...item,
-            id: cleanId || deterministicReqId(prefix, item.description, scopeKey),
+            id: cleanId || deterministicReqId(prefix, description, scopeKey),
+            description,
             metadata: item.metadata || { verification_status: 'DRAFT_AI' }
         };
     }
@@ -66,6 +68,34 @@ export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
         description,
         metadata: { verification_status: 'DRAFT_AI' }
     };
+}
+
+/** Reconstruct a canonical SRS document shape from local `sra.spec.json` for offline extraction/codegen. */
+export function specToDocFallback(spec) {
+    const doc = {
+        projectTitle: spec?.projectTitle,
+        formatId: spec?.formatId,
+        introduction: spec?.introduction || {},
+        overallDescription: spec?.overallDescription || {},
+        externalInterfaceRequirements: spec?.externalInterfaceRequirements || {},
+        nonFunctionalRequirements: spec?.nonFunctionalRequirements || {},
+        otherRequirements: spec?.otherRequirements || []
+    };
+    for (const feature of spec?.features || []) {
+        const sectionId = feature.source?.section || 'systemFeatures';
+        if (feature.source?.kind === 'feature-list' || !feature.source?.kind) {
+            if (!Array.isArray(doc[sectionId])) doc[sectionId] = [];
+            doc[sectionId].push({
+                id: feature.id,
+                name: feature.name,
+                description: feature.description,
+                functionalRequirements: feature.functionalRequirements || []
+            });
+        } else {
+            doc[sectionId] = feature.functionalRequirements || [];
+        }
+    }
+    return doc;
 }
 
 const looksLikeFeature = (f) => f && typeof f === 'object' && ('functionalRequirements' in f || 'requirements' in f);

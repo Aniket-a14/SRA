@@ -52,7 +52,7 @@ export async function enqueuePostgresWorkerJob({
     });
 
     if (typeof client.$queryRaw === 'function') {
-        await client.$queryRaw`SELECT pg_notify(${POSTGRES_QUEUE_CHANNEL}, ${job.id})`.catch((err) => {
+        await client.$queryRaw`SELECT 1 FROM (SELECT pg_notify(${POSTGRES_QUEUE_CHANNEL}, ${job.id})) AS _n`.catch((err) => {
             logger.warn?.({ msg: '[PostgresWorker] pg_notify failed; falling back to safety sweep', jobId: job.id, error: err?.message });
         });
     }
@@ -202,8 +202,8 @@ export async function failDeadLetteredAnalyses(client = prisma) {
         return 0;
     }
     const deadJobs = await client.workerJob.findMany({
-        where: { status: 'DEAD', analysisId: { not: null } },
-        select: { analysisId: true, deadLetterReason: true },
+        where: { status: 'DEAD', jobType: 'analysis.run', analysisId: { not: null } },
+        select: { analysisId: true, idempotencyKey: true, deadLetterReason: true },
         orderBy: { updatedAt: 'desc' },
         take: 25
     }).catch(() => []);
@@ -213,14 +213,21 @@ export async function failDeadLetteredAnalyses(client = prisma) {
     const stuck = await client.analysis.findMany({
         where: { id: { in: ids }, status: { in: ['PENDING', 'IN_PROGRESS'] } }
     }).catch(() => []);
+    let failedCount = 0;
     for (const row of stuck) {
-        const jobMeta = deadJobs.find((j) => j.analysisId === row.id);
+        const activeDispatchId = row.metadata?.workerDispatchId || null;
+        const jobMeta = deadJobs.find((j) => (
+            j.analysisId === row.id
+            && (!activeDispatchId || j.idempotencyKey === activeDispatchId)
+        ));
+        if (!jobMeta) continue;
         await failInterruptedJob(
             row,
-            jobMeta?.deadLetterReason || 'The background worker exhausted its retry attempts. Resume the analysis to continue.'
+            jobMeta.deadLetterReason || 'The background worker exhausted its retry attempts. Resume the analysis to continue.'
         ).catch(() => {});
+        failedCount += 1;
     }
-    return stuck.length;
+    return failedCount;
 }
 
 /**
