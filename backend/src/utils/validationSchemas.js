@@ -107,6 +107,7 @@ export const analyzeSchema = z.object({
             metadata: z.record(z.string(), z.any()).optional()
         }).passthrough().nullish(),
         draft: z.boolean().optional(),
+        artifactIds: z.array(z.guid("Invalid artifact ID")).max(10).optional(),
         validationResult: z.object({
             validation_status: z.string(),
             issues: z.array(z.any()).optional(),
@@ -571,5 +572,61 @@ export const teamProjectParamSchema = z.object({
     params: z.object({
         id: z.guid("Invalid team ID"),
         projectId: z.guid("Invalid project ID")
+    })
+});
+
+export const getAnalysisContractsSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    query: z.object({
+        type: z.string().trim().max(120).optional()
+    }).optional()
+});
+
+export const baselineSubmitSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        notes: z.string().trim().max(1000).nullable().optional()
+    }).optional()
+});
+
+export const baselineReviewSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        decision: z.enum(['APPROVE', 'REQUEST_CHANGES', 'REOPEN']),
+        notes: z.string().trim().max(1000).nullable().optional(),
+        expectedContentHash: z.string().trim().min(16).max(128).nullable().optional()
+    })
+});
+
+export const changeImpactSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        reqIds: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+        maxDepth: z.number().int().min(1).max(5).optional()
+    }).optional()
+});
+
+export const traceabilityLinksSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        links: z.array(z.object({
+            reqId: z.string().trim().min(1).max(64),
+            filePath: z.string().trim().min(1).max(400),
+            status: z.enum(['PROPOSED', 'PARTIAL', 'VERIFIED', 'FAILED', 'PENDING', 'proposed', 'partial', 'verified', 'failed', 'pending']).optional()
+        })).min(1).max(200)
+    })
+});
+
+export const ingestBriefSchema = z.object({
+    body: z.object({
+        filename: z.string().trim().min(1, "Filename is required").max(200),
+        mimeType: z.string().trim().max(120).nullable().optional(),
+        base64Data: z.string().max(14_000_000).nullable().optional(),
+        textData: z.string().max(500_000).nullable().optional(),
+        projectId: z.guid("Invalid project ID").nullable().optional(),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional()
+    }).refine((v) => Boolean(v.base64Data || v.textData), {
+        message: "Provide base64Data or textData to ingest"
     })
 });

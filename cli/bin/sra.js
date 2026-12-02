@@ -25,11 +25,16 @@ import { status } from '../src/commands/status.js';
 import { list, projects } from '../src/commands/list.js';
 import { formats } from '../src/commands/formats.js';
 import { hook } from '../src/commands/hook.js';
+import { generate } from '../src/commands/generate.js';
+import { impact } from '../src/commands/impact.js';
+import { mcpServe, mcpSetup } from '../src/commands/mcp.js';
+import { issues } from '../src/commands/issues.js';
 
-// The banner is decoration. It must never land in a `--json` pipe, and it is noise in a
-// CI log, so it is drawn only for a human at an interactive terminal.
+// The banner is decoration. It must never land in a `--json` pipe or MCP JSON-RPC stdio stream,
+// and it is noise in a CI log, so it is drawn only for a human at an interactive terminal.
 const wantsJson = process.argv.includes('--json');
-if (!wantsJson && process.stdout.isTTY) {
+const isMcpStdio = process.argv.includes('mcp');
+if (!wantsJson && !isMcpStdio && process.stdout.isTTY) {
     console.log(chalk.blue(figlet.textSync('SRA CLI', { horizontalLayout: 'full' })));
 }
 
@@ -99,9 +104,34 @@ program
     .description('Verify that requirements trace to files in this working tree')
     .option('-d, --deep', 'also confirm linked files mention the requirement\'s own terms')
     .option('-s, --suggest', 'propose files for requirement groups that have none')
-    .option('--strict', 'exit non-zero on any unlinked, missing or rotted link')
+    .option('--verify-tests', 'scan test files for @sra-req tags and reject unimplemented stubs')
+    .option('--test-dir <dirs...>', 'directories to scan when using --verify-tests')
+    .option('--strict', 'exit non-zero on any unlinked, missing, rotted link, or unimplemented test stub')
     .option('--json', 'machine-readable output')
     .action(check);
+
+program
+    .command('generate')
+    .description('Generate deterministic OpenAPI 3.1, Prisma/SQL drafts, and test scaffolds from your spec')
+    .option('-a, --analysis <id>', 'fetch contracts from a specific analysis')
+    .option('--out <dir>', 'output directory (default: .sra/generated)')
+    .option('--openapi', 'generate OpenAPI 3.1 YAML scaffold')
+    .option('--schema', 'generate Prisma and PostgreSQL DDL draft proposals')
+    .option('--tests [targets]', 'generate test stubs (vitest,playwright,gherkin)')
+    .option('--check', 'exit non-zero if committed generated files differ from the spec')
+    .option('--dry-run', 'preview generated files without writing to disk')
+    .option('--force', 'overwrite implemented test files when regenerating')
+    .option('--offline', 'generate directly from local sra.spec.json without API calls')
+    .option('--json', 'machine-readable output')
+    .action(generate);
+
+program
+    .command('impact [reqIds...]')
+    .description('Analyze downstream Knowledge Graph and linked codebase impact for changed requirements')
+    .option('-a, --analysis <id>', 'inspect a specific analysis')
+    .option('-d, --depth <n>', 'max graph traversal depth (1-5)', '3')
+    .option('--json', 'machine-readable output')
+    .action(impact);
 
 program
     .command('push')
@@ -159,8 +189,33 @@ program
 
 program
     .command('hook [action]')
-    .description('Install or manage git pre-commit verification hooks (install | uninstall | status)')
+    .description('Install git pre-commit hook or GitHub Action workflow (install | uninstall | status | github-action)')
     .option('--json', 'machine-readable output')
     .action(hook);
+
+program
+    .command('issues [action]')
+    .description('Export portable backlog CSV/Markdown or sync GitHub Issues & PR comments via GITHUB_TOKEN (export | sync | pr-comment)')
+    .option('-a, --analysis <id>', 'target analysis id')
+    .option('-f, --format <fmt>', 'export format (markdown | csv | json)', 'markdown')
+    .option('-o, --out <path>', 'write exported work items to file')
+    .option('-r, --repo <owner/repo>', 'target GitHub repository')
+    .option('--pr <number>', 'pull request number for pr-comment')
+    .option('--offline', 'read directly from local sra.spec.json')
+    .option('--dry-run', 'preview GitHub Issues or PR comment without mutating GitHub')
+    .option('--json', 'machine-readable output')
+    .action(issues);
+
+program
+    .command('mcp')
+    .description('Start SRA Model Context Protocol (MCP) server over stdio for Codex, Claude Code, and Cursor')
+    .action(mcpServe);
+
+program
+    .command('mcp-setup')
+    .description('Write env-var-only MCP client configs (.codex/config.toml, .mcp.json, .cursor/mcp.json)')
+    .option('--dir <path>', 'target project directory')
+    .option('--json', 'machine-readable output')
+    .action(mcpSetup);
 
 program.parse();

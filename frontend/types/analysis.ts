@@ -169,6 +169,7 @@ export interface Analysis extends AnalysisResult {
     isFinalized?: boolean
     title?: string
     createdAt: string
+    updatedAt?: string
     rootId: string | null
     parentId: string | null
     projectId?: string
@@ -206,6 +207,13 @@ export interface Analysis extends AnalysisResult {
     }
     reusedFrom?: string
     promptSettings?: Record<string, unknown> | null
+    myRole?: string
+    capabilities?: {
+        canView?: boolean
+        canEditContent?: boolean
+        canFinalize?: boolean
+        canDeleteAnalysis?: boolean
+    }
     status?: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'DRAFT' | 'VALIDATING' | 'VALIDATED' | 'NEEDS_FIX'
 }
 

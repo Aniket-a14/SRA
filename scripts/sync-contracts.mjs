@@ -6,6 +6,7 @@ import {
     iso29148,
     volere,
     agilePrd,
+    FORMAT_SPECS,
     DEFAULT_FORMAT_ID,
     FORMAT_LIST
 } from '../packages/contracts/src/formats.js';
@@ -88,9 +89,19 @@ function serializeFrontendSpec(spec) {
 
 const eventsContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/events.js'), 'utf8')}`;
 const pdfContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/pdf.js'), 'utf8')}`;
+const requirementsContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, 'packages/contracts/src/requirements.js'), 'utf8')}`;
+const codegenContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/codegen.js'), 'utf8');
+const backendCodegenSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${codegenContractRaw}`;
+const cliCodegenSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${codegenContractRaw}`;
+const mcpServerRaw = await fs.readFile(path.join(ROOT, 'packages/mcp-server/src/index.js'), 'utf8');
+const cliMcpServerSource = `// AUTO-GENERATED from @sra/mcp-server — run "pnpm run contracts:sync" to update.\n${mcpServerRaw}`;
 const collabContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/collab.js'), 'utf8');
 const backendCollabSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${collabContractRaw.replace("from './formats.js';", "from '../formats/index.js';")}`;
 const frontendCollabSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${collabContractRaw.replace("from './formats.js';", "from '@/lib/formats';")}`;
+
+const STRIPPED_FORMAT_SPECS = Object.fromEntries(
+    Object.entries(FORMAT_SPECS).map(([id, spec]) => [id, stripFrontendFields(spec)])
+);
 
 const TARGETS = [
     {
@@ -115,7 +126,7 @@ const TARGETS = [
     },
     {
         file: path.join(ROOT, 'cli/src/lib/fallbackFormats.js'),
-        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nexport const DEFAULT_FORMAT_ID = ${JSON.stringify(DEFAULT_FORMAT_ID)};\n\nexport const FORMAT_IDS = Object.freeze(${JSON.stringify(FORMAT_IDS)});\n\nexport const FALLBACK_FORMATS = Object.freeze(${JSON.stringify(FORMAT_LIST, null, 4)});\n`
+        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nexport const DEFAULT_FORMAT_ID = ${JSON.stringify(DEFAULT_FORMAT_ID)};\n\nexport const FORMAT_IDS = Object.freeze(${JSON.stringify(FORMAT_IDS)});\n\nexport const FALLBACK_FORMATS = Object.freeze(${JSON.stringify(FORMAT_LIST, null, 4)});\n\nexport const FALLBACK_FORMAT_SPECS = Object.freeze(${JSON.stringify(STRIPPED_FORMAT_SPECS, null, 4)});\n`
     },
     {
         file: path.join(ROOT, 'backend/src/services/providers/constants.js'),
@@ -144,6 +155,30 @@ const TARGETS = [
     {
         file: path.join(ROOT, 'frontend/lib/contracts/collab.js'),
         content: frontendCollabSource
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/requirements.js'),
+        content: requirementsContractSource
+    },
+    {
+        file: path.join(ROOT, 'frontend/lib/contracts/requirements.js'),
+        content: requirementsContractSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/requirements.js'),
+        content: requirementsContractSource
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/codegen.js'),
+        content: backendCodegenSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/codegen.js'),
+        content: cliCodegenSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/mcpServer.js'),
+        content: cliMcpServerSource
     }
 ];
 

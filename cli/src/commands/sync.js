@@ -1,7 +1,7 @@
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
-import { fetchFormatSpec, DEFAULT_FORMAT_ID } from '../lib/formats.js';
+import { fetchFormatSpec, getFallbackFormatSpec, DEFAULT_FORMAT_ID } from '../lib/formats.js';
 import { extractFeatures, mergeLocalState, readSpec, writeSpec, SPEC_FILE } from '../lib/spec.js';
 
 /**
@@ -51,7 +51,16 @@ export async function sync(options = {}) {
 
     // Ask the platform what this format's sections are rather than assuming IEEE's. This
     // is what keeps `push` from writing verification into a section the format lacks.
-    const formatSpec = await fetchFormatSpec(formatId);
+    const formatSpec = (await fetchFormatSpec(formatId)) || getFallbackFormatSpec(formatId);
+
+    const preservedSections = {};
+    if (formatSpec && Array.isArray(formatSpec.sections)) {
+        for (const section of formatSpec.sections) {
+            if (!section.appendix && section.kind !== 'feature-list' && srs[section.id] !== undefined && srs[section.id] !== null) {
+                preservedSections[section.id] = srs[section.id];
+            }
+        }
+    }
 
     const spec = {
         analysisId: analysis.id,
@@ -68,6 +77,7 @@ export async function sync(options = {}) {
         introduction: srs.introduction || {},
         overallDescription: srs.overallDescription || {},
         features: extractFeatures(srs, formatSpec),
+        sections: preservedSections,
         externalInterfaceRequirements: srs.externalInterfaceRequirements || {},
         nonFunctionalRequirements: srs.nonFunctionalRequirements || {},
         otherRequirements: srs.otherRequirements || []

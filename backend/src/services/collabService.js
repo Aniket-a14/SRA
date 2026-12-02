@@ -130,6 +130,15 @@ export async function getCollabState(userId, analysisId) {
     const stateVectorBase64 = uint8ToBase64(Y.encodeStateVector(stateDoc));
     const presence = await listRoomPresence(analysisId);
 
+    let baselineLookupFailed = false;
+    const baselineRow = typeof prisma.analysisBaseline?.findUnique === 'function'
+        ? await prisma.analysisBaseline.findUnique({ where: { analysisId }, select: { state: true } }).catch(() => {
+            baselineLookupFailed = true;
+            return null;
+        })
+        : null;
+    const isBaselineApproved = baselineLookupFailed || baselineRow?.state === 'APPROVED';
+
     return {
         analysisId,
         projectId: analysis.projectId || null,
@@ -137,7 +146,7 @@ export async function getCollabState(userId, analysisId) {
         status: analysis.status,
         formatId: analysis.resultJson?.formatId || null,
         isFinalized: Boolean(analysis.isFinalized),
-        editable: analysis.status === 'COMPLETED' && !analysis.isFinalized,
+        editable: analysis.status === 'COMPLETED' && !analysis.isFinalized && !isBaselineApproved,
         docEpoch: collab.docEpoch,
         contentRevision: collab.contentRevision,
         stateBase64: uint8ToBase64(stateBytes),
@@ -160,6 +169,14 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
 
     const doc = new Y.Doc();
     Y.applyUpdate(doc, new Uint8Array(collab.yjsState));
+    let deltaBaselineFailed = false;
+    const baselineRow = typeof prisma.analysisBaseline?.findUnique === 'function'
+        ? await prisma.analysisBaseline.findUnique({ where: { analysisId }, select: { state: true } }).catch(() => {
+            deltaBaselineFailed = true;
+            return null;
+        })
+        : null;
+    const editable = analysis.status === 'COMPLETED' && !analysis.isFinalized && !deltaBaselineFailed && baselineRow?.state !== 'APPROVED';
 
     if (!stateVectorBase64 || (docEpoch && docEpoch !== collab.docEpoch)) {
         const stateBase64 = uint8ToBase64(new Uint8Array(collab.yjsState));
@@ -167,7 +184,7 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
             fullSync: true,
             role,
             isFinalized: Boolean(analysis.isFinalized),
-            editable: analysis.status === 'COMPLETED' && !analysis.isFinalized,
+            editable,
             docEpoch: collab.docEpoch,
             contentRevision: collab.contentRevision,
             stateBase64,
@@ -183,7 +200,7 @@ export async function getCollabDelta(userId, analysisId, { docEpoch, stateVector
         fullSync: false,
         role,
         isFinalized: Boolean(analysis.isFinalized),
-        editable: analysis.status === 'COMPLETED' && !analysis.isFinalized,
+        editable,
         docEpoch: collab.docEpoch,
         contentRevision: collab.contentRevision,
         deltaBase64,
@@ -231,6 +248,18 @@ export async function applyCollabSync(userId, analysisId, { docEpoch, clientRequ
             err.statusCode = 409;
             err.code = 'ANALYSIS_FINALIZED';
             throw err;
+        }
+        if (typeof tx.analysisBaseline?.findUnique === 'function') {
+            const baseline = await tx.analysisBaseline.findUnique({
+                where: { analysisId },
+                select: { state: true }
+            });
+            if (baseline?.state === 'APPROVED') {
+                const err = new Error('Approved baselines are immutable and read-only');
+                err.statusCode = 409;
+                err.code = 'BASELINE_APPROVED';
+                throw err;
+            }
         }
         if (locked.status !== 'COMPLETED') {
             const err = new Error('Collaborative editing is available only after generation completes');

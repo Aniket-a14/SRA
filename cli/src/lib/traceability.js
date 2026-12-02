@@ -40,6 +40,7 @@ export function buildTraceability(spec) {
         updatedAt: new Date().toISOString(),
         cliVersion: CLI_VERSION,
         formatId: spec.formatId || null,
+        ...(spec.testCoverage ? { testCoverage: spec.testCoverage } : {}),
         summary: {
             groups: groups.length,
             verified: countBy(g => g.status === 'verified'),

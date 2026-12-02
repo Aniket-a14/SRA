@@ -23,10 +23,22 @@ import { ErrorCodes } from '../utils/errorCodes.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import { ensureProjectExists } from '../services/projectService.js';
 import { getFormat } from '../formats/index.js';
+import { buildContractsForAnalysis, ALLOWED_CONTRACT_TYPES } from '../services/codegen/index.js';
+import {
+    getBaselineForAnalysis,
+    submitBaselineForReview,
+    reviewBaseline,
+    assertBaselineEditableInPlace,
+    syncNormalizedRequirementLinks,
+    upsertRequirementLinksForAnalysis
+} from '../services/baselineService.js';
+import { analyzeChangeImpact } from '../services/impactService.js';
+import { ingestBriefArtifact } from '../services/ingestService.js';
 import {
     analysisAccessWhere,
     assertAnalysisAccess,
     assertAnalysisCapability,
+    assertProjectAccess,
     invalidateProjectMembersCaches
 } from '../utils/ownership.js';
 import { normalizeScore } from '../services/pipeline/reflectionStage.js';
@@ -82,6 +94,12 @@ export const analyze = async (req, res, next) => {
                     draftProjectId,
                     req.body.settings
                 );
+                if (Array.isArray(req.body.artifactIds) && req.body.artifactIds.length > 0 && typeof prisma.analysisSourceArtifact?.updateMany === 'function') {
+                    await prisma.analysisSourceArtifact.updateMany({
+                        where: { id: { in: req.body.artifactIds }, userId: req.user.userId },
+                        data: { analysisId: newAnalysis.id }
+                    }).catch(() => {});
+                }
                 await invalidateProjectMembersCaches(draftProjectId, req.user.userId);
 
                 return successResponse(res, {
@@ -170,6 +188,13 @@ export const analyze = async (req, res, next) => {
             projectName, // Force extraction/propagation
             reuseMetadata // Pass tiered reuse info to worker
         }, req.body.parentId, req.body.rootId, { traceId: req.id });
+
+        if (Array.isArray(req.body.artifactIds) && req.body.artifactIds.length > 0 && job?.id && typeof prisma.analysisSourceArtifact?.updateMany === 'function') {
+            await prisma.analysisSourceArtifact.updateMany({
+                where: { id: { in: req.body.artifactIds }, userId: req.user.userId },
+                data: { analysisId: job.id }
+            }).catch(() => {});
+        }
 
         // Auto-delete Draft if converting - DEFERRED to Worker Service (performAnalysis)
         // We only delete the draft if the analysis SUCCEEDS.
@@ -395,35 +420,58 @@ export const updateAnalysis = async (req, res, next) => {
         };
 
         if (applyInPlace) {
-            const nextResultJson = hasContentChanges
-                ? { ...currentAnalysis.resultJson, ...resultUpdates }
-                : currentAnalysis.resultJson;
-            let resetCollab = null;
-            const useCollabTx = typeof prisma.$transaction === 'function'
-                && typeof prisma.analysisCollabDoc?.findUnique === 'function'
-                && (hasContentChanges || expectedContentRevision !== undefined);
-            const updated = await (useCollabTx
-                ? prisma.$transaction(async (tx) => {
-                    await assertExpectedCollabRevisionTx(tx);
-                    const row = await tx.analysis.update({
-                        where: { id },
-                        data: {
-                            metadata: newMetadata,
-                            ...(hasContentChanges ? { resultJson: nextResultJson } : {})
-                        }
-                    });
-                    if (hasContentChanges) {
-                        resetCollab = await resetCollabEpochTx(tx, id, nextResultJson, req.user.userId);
-                    }
-                    return row;
-                })
-                : prisma.analysis.update({
+            const useTx = typeof prisma.$transaction === 'function'
+                && (typeof prisma.analysisBaseline?.findUnique === 'function'
+                    || typeof prisma.analysisCollabDoc?.findUnique === 'function'
+                    || typeof prisma.$queryRaw === 'function');
+            const applyInPlaceWrite = async (tx, lockedRow) => {
+                if (hasContentChanges) {
+                    await assertBaselineEditableInPlace(id, tx);
+                }
+                const baseResult = lockedRow?.resultJson ?? currentAnalysis.resultJson;
+                const nextResult = hasContentChanges
+                    ? { ...baseResult, ...resultUpdates }
+                    : baseResult;
+                const row = await tx.analysis.update({
                     where: { id },
                     data: {
                         metadata: newMetadata,
-                        ...(hasContentChanges ? { resultJson: nextResultJson } : {})
+                        ...(hasContentChanges ? { resultJson: nextResult } : {})
                     }
-                }));
+                });
+                if (hasContentChanges && typeof tx?.analysisCollabDoc?.findUnique === 'function') {
+                    resetCollab = await resetCollabEpochTx(tx, id, nextResult, req.user.userId);
+                }
+                if (metadata?.cliTraceability) {
+                    await syncNormalizedRequirementLinks({
+                        analysisId: id,
+                        projectId: currentAnalysis.projectId,
+                        traceability: newMetadata.cliTraceability,
+                        client: tx
+                    });
+                }
+                return row;
+            };
+
+            let resetCollab = null;
+            const updated = await (useTx
+                ? prisma.$transaction(async (tx) => {
+                    if (typeof tx.$queryRaw === 'function') {
+                        await tx.$queryRaw`SELECT id FROM "Analysis" WHERE id = ${id} FOR UPDATE`;
+                    }
+                    await assertExpectedCollabRevisionTx(tx);
+                    const lockedRow = typeof tx.analysis?.findUnique === 'function'
+                        ? await tx.analysis.findUnique({ where: { id }, select: { resultJson: true, isFinalized: true } })
+                        : null;
+                    if (lockedRow?.isFinalized) {
+                        const error = new Error('Finalized analyses cannot be edited');
+                        error.statusCode = 409;
+                        error.code = 'ANALYSIS_FINALIZED';
+                        throw error;
+                    }
+                    return applyInPlaceWrite(tx, lockedRow);
+                })
+                : applyInPlaceWrite(prisma, currentAnalysis));
             await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
             if (resetCollab) {
                 await publishRoomEvent(id, {
@@ -502,7 +550,7 @@ export const updateAnalysis = async (req, res, next) => {
         const rootId = currentAnalysis.rootId || currentAnalysis.id;
         const newAnalysis = await prisma.$transaction(async (tx) => {
             await assertExpectedCollabRevisionTx(tx);
-            return await createNextVersion(tx, rootId, (nextVersion) => ({
+            const created = await createNextVersion(tx, rootId, (nextVersion) => ({
                 userId: req.user.userId,
                 inputText: currentAnalysis.inputText,
                 resultJson: newResultJson,
@@ -513,6 +561,15 @@ export const updateAnalysis = async (req, res, next) => {
                 projectId: currentAnalysis.projectId,
                 metadata: newMetadata
             }));
+            if (newMetadata.cliTraceability) {
+                await syncNormalizedRequirementLinks({
+                    analysisId: created.id,
+                    projectId: currentAnalysis.projectId,
+                    traceability: newMetadata.cliTraceability,
+                    client: tx
+                });
+            }
+            return created;
         });
         await invalidateProjectMembersCaches(currentAnalysis.projectId, req.user.userId);
         await publishRoomEvent(id, {
@@ -1326,6 +1383,124 @@ export const extractAnalysisGraph = async (req, res, next) => {
             projectId: analysis.projectId,
             messageId: dispatch?.messageId || null
         }, 'Knowledge graph extraction queued', 202);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getAnalysisContracts = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const analysis = await requireAnalysisRole(id, req.user.userId, 'VIEWER');
+        const requestedRaw = req.query?.type || 'all';
+        const requestedTypes = String(requestedRaw).split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+        const invalid = requestedTypes.filter((t) => !ALLOWED_CONTRACT_TYPES.includes(t));
+        if (invalid.length > 0) {
+            const error = new Error(`Unsupported contract type(s): ${invalid.join(', ')}`);
+            error.statusCode = 400;
+            throw error;
+        }
+        const bundle = buildContractsForAnalysis(analysis, requestedTypes);
+        return successResponse(res, bundle);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getBaseline = async (req, res, next) => {
+    try {
+        const result = await getBaselineForAnalysis({
+            analysisId: req.params.id,
+            userId: req.user.userId
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const submitBaseline = async (req, res, next) => {
+    try {
+        const result = await submitBaselineForReview({
+            analysisId: req.params.id,
+            userId: req.user.userId,
+            notes: req.body?.notes ?? null
+        });
+        return successResponse(res, result, 'Baseline submitted for review');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const reviewAnalysisBaseline = async (req, res, next) => {
+    try {
+        const result = await reviewBaseline({
+            analysisId: req.params.id,
+            userId: req.user.userId,
+            decision: req.body.decision,
+            notes: req.body?.notes ?? null,
+            expectedContentHash: req.body?.expectedContentHash ?? null
+        });
+        return successResponse(res, result, 'Baseline review recorded');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getChangeImpact = async (req, res, next) => {
+    try {
+        const report = await analyzeChangeImpact({
+            analysisId: req.params.id,
+            userId: req.user.userId,
+            reqIds: req.body?.reqIds || [],
+            maxDepth: req.body?.maxDepth ?? 3
+        });
+        return successResponse(res, report);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const upsertTraceabilityLinks = async (req, res, next) => {
+    try {
+        const result = await upsertRequirementLinksForAnalysis({
+            analysisId: req.params.id,
+            userId: req.user.userId,
+            links: req.body?.links || [],
+            evidenceType: 'mcp-agent'
+        });
+        return successResponse(res, result, 'Traceability links recorded');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const ingestAnalysisBrief = async (req, res, next) => {
+    try {
+        const { filename, mimeType, base64Data, textData, projectId, modelProvider, modelName } = req.body;
+        if (projectId && typeof assertProjectAccess === 'function') {
+            await assertProjectAccess(projectId, req.user.userId, 'EDITOR');
+        }
+        let providerConfig = null;
+        if (String(mimeType || '').startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(filename)) {
+            const visionSettings = {
+                ...(modelProvider ? { modelProvider } : {}),
+                ...(modelName ? { modelName } : {})
+            };
+            providerConfig = process.env.MOCK_AI === 'true'
+                ? { provider: 'GEMINI', apiKey: null }
+                : await resolveProviderForUser(req.user.userId, visionSettings).catch(() => null);
+        }
+        const artifact = await ingestBriefArtifact({
+            userId: req.user.userId,
+            projectId: projectId || null,
+            filename,
+            mimeType: mimeType || null,
+            base64Data: base64Data || null,
+            textData: textData || null,
+            providerConfig
+        });
+        return successResponse(res, artifact, 'Brief artifact ingested', 201);
     } catch (error) {
         next(error);
     }

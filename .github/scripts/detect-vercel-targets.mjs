@@ -72,7 +72,7 @@ export function detectVercelTargets({
       frontend = true;
     }
 
-    if (file.startsWith('backend/') || file.startsWith('packages/contracts/') || BACKEND_PATHS.has(file)) {
+    if (file.startsWith('backend/') || file.startsWith('packages/contracts/') || file.startsWith('packages/mcp-server/') || BACKEND_PATHS.has(file)) {
       backend = true;
     }
 

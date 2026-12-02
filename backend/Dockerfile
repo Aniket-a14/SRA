@@ -13,6 +13,8 @@ FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Copy workspace package files
 COPY backend/package.json ./backend/
+COPY packages/contracts/package.json ./packages/contracts/
+COPY packages/mcp-server/package.json ./packages/mcp-server/
 # Copy Prisma schema for generation
 COPY backend/prisma ./backend/prisma/
 COPY backend/prisma.config.js ./backend/

@@ -563,7 +563,9 @@ ${rawInput}
 
     return this.callLLM(prompt, TEMPERATURES.developer, true, schema, 3, 5000, {
       systemInstruction,
-      maxOutputTokens: this.tokenLimits.srsRefinement
+      maxOutputTokens: spec?.tier === 'light'
+        ? Math.min(this.tokenLimits.srsShell, this.tokenLimits.srsRefinement)
+        : this.tokenLimits.srsRefinement
     });
   }
 }

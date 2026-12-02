@@ -30,6 +30,7 @@ const AnalysisConversation = dynamic(() => import("@/components/analysis/analysi
 })
 const ImprovementDialog = dynamic(() => import("@/components/improvement-dialog").then(mod => mod.ImprovementDialog))
 const ValidationReport = dynamic(() => import("@/components/analysis/validation-report").then(mod => mod.ValidationReport))
+const BaselineImpactBar = dynamic(() => import("@/components/analysis/baseline-impact-bar").then(mod => mod.BaselineImpactBar))
 
 /**
  * The pre-generation sub-states, all of which render the same screen.
@@ -672,7 +673,17 @@ function AnalysisDetailContent() {
                         )}
                     </div>
 
-                    <div className="flex items-center gap-1 rounded-full border border-foreground/10 p-0.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <BaselineImpactBar
+                            analysisId={id}
+                            token={token}
+                            canEdit={analysis.capabilities?.canEditContent ?? true}
+                            canFinalize={analysis.capabilities?.canFinalize ?? true}
+                            isCompleted={analysis.status === 'COMPLETED'}
+                            renderedUpdatedAt={analysis.updatedAt || null}
+                            onRefreshAnalysis={() => mutate()}
+                        />
+                        <div className="flex items-center gap-1 rounded-full border border-foreground/10 p-0.5 shrink-0">
                         <button
                             type="button"
                             onClick={() => {
@@ -700,6 +711,7 @@ function AnalysisDetailContent() {
                         >
                             <FileText className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Document</span>
                         </button>
+                        </div>
                     </div>
                 </div>
 

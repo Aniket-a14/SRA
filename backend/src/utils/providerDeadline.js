@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const workerBudget = new AsyncLocalStorage();
-const WORKER_ATTEMPT_MS = 120000;
+const DEFAULT_WORKER_ATTEMPT_MS = 60000;
+const parsedAttemptMs = parseInt(process.env.PROVIDER_ATTEMPT_TIMEOUT_MS || '', 10);
+const WORKER_ATTEMPT_MS = Number.isInteger(parsedAttemptMs) && parsedAttemptMs > 0
+    ? parsedAttemptMs
+    : DEFAULT_WORKER_ATTEMPT_MS;
 export const PROVIDER_TIMEOUT = 'PROVIDER_TIMEOUT';
 
 export const withWorkerBudget = (budget, work) => workerBudget.run(budget, work);

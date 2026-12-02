@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import path from 'path';
 import chalk from 'chalk';
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
@@ -9,16 +10,36 @@ import { buildGenerationSettings } from '../lib/providers.js';
 import { sync } from './sync.js';
 
 const MAX_INPUT_CHARS = 50000;
+const BINARY_INGEST_EXTS = new Set(['.pdf', '.docx', '.png', '.jpg', '.jpeg', '.webp']);
 
-/** Read the requirement source: a file path, or stdin when given `-` or nothing piped in. */
-async function readInput(source) {
-    if (source && source !== '-') return fs.readFile(source, 'utf-8');
+/** Read the requirement source: text/markdown, binary PDF/DOCX/image via `/api/analyze/ingest`, or stdin. */
+async function readInput(source, projectId = null, settings = {}) {
+    if (source && source !== '-') {
+        const ext = path.extname(source).toLowerCase();
+        if (BINARY_INGEST_EXTS.has(ext)) {
+            const buf = await fs.readFile(source);
+            const res = await api.post('/api/analyze/ingest', {
+                filename: path.basename(source),
+                base64Data: buf.toString('base64'),
+                projectId: projectId || undefined,
+                ...(settings.modelProvider ? { modelProvider: settings.modelProvider } : {}),
+                ...(settings.modelName ? { modelName: settings.modelName } : {})
+            });
+            const artifact = res?.data || res;
+            return {
+                text: artifact?.promptReadyText || artifact?.extractedText || '',
+                artifactIds: artifact?.artifactId ? [artifact.artifactId] : [],
+                warnings: Array.isArray(artifact?.warnings) ? artifact.warnings : []
+            };
+        }
+        return { text: await fs.readFile(source, 'utf-8'), artifactIds: [], warnings: [] };
+    }
 
-    if (process.stdin.isTTY) return null;
+    if (process.stdin.isTTY) return { text: null, artifactIds: [], warnings: [] };
 
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    return Buffer.concat(chunks).toString('utf-8');
+    return { text: Buffer.concat(chunks).toString('utf-8'), artifactIds: [], warnings: [] };
 }
 
 /**
@@ -33,12 +54,24 @@ export async function analyze(source, options = {}) {
     logger.setJsonMode(options.json);
 
     let text;
+    let artifactIds;
+    let ingestWarnings;
     try {
-        text = await readInput(source);
+        const loaded = await readInput(source, options.project, {
+            modelProvider: options.provider,
+            modelName: options.model
+        });
+        text = loaded.text;
+        artifactIds = loaded.artifactIds || [];
+        ingestWarnings = loaded.warnings || [];
     } catch (error) {
         logger.error(`Could not read ${source}`, error.message);
         process.exitCode = 1;
         return;
+    }
+
+    for (const warning of ingestWarnings) {
+        logger.warn(warning);
     }
 
     if (!text || !text.trim()) {
@@ -87,6 +120,7 @@ export async function analyze(source, options = {}) {
         const response = await api.post('/api/analyze', {
             text: text.trim(),
             projectId: options.project || undefined,
+            ...(artifactIds.length > 0 ? { artifactIds } : {}),
             settings
         });
         job = response?.data || response;

@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
@@ -8,7 +8,7 @@ import { useWorkspace } from "@/lib/workspace-context"
 import { fetchProject } from "@/lib/projects-api"
 import { PromptSettings } from "@/types/project"
 import { toast } from "sonner"
-import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users } from "lucide-react"
+import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils"
 import { buildModelOptions, type AiProviderEnum, type ModelOption } from "@/lib/models"
 import { listFormatSpecs } from "@/lib/formats"
-import { runValidation } from "@/lib/analysis-api"
+import { runValidation, ingestBriefFile } from "@/lib/analysis-api"
 import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
@@ -50,6 +50,13 @@ interface ProviderKeyLite {
     availableModels?: { id: string; label: string }[] | null
 }
 
+interface BriefAttachment {
+    readonly id: number
+    artifactId: string | null
+    name: string
+    promptText?: string
+}
+
 function canonicalProvider(provider: string | undefined): string {
     const value = (provider || "").toUpperCase()
     if (value === "GOOGLE" || value === "GEMINI") return "GEMINI"
@@ -78,6 +85,25 @@ const EXAMPLES = [
 function deriveName(text: string): string {
     const words = text.trim().replace(/\s+/g, " ").split(" ").slice(0, 6).join(" ")
     return words.length > 60 ? words.slice(0, 60) : words
+}
+
+function composeBrief(notes: string, attachments: BriefAttachment[]): string {
+    return [notes, ...attachments.map(({ promptText }) => promptText ?? "")]
+        .map(text => text.trim())
+        .filter(Boolean)
+        .join("\n\n")
+}
+
+function resolveBriefTitle(title: string, description: string): string {
+    return title.trim() || deriveName(description) || "Untitled System"
+}
+
+const MAX_BRIEF_LENGTH = 50000
+
+function serializedBriefLength(description: string, projectTitle: string): number {
+    const combined = `Project: ${projectTitle}\n\nDescription:\n${description}`
+    const words = combined.split(/\s+/).filter(Boolean)
+    return JSON.stringify(words).length
 }
 
 function NewAnalysisContent() {
@@ -129,8 +155,88 @@ function NewAnalysisContent() {
         missing?: boolean;
     } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
+    const [isIngesting, setIsIngesting] = useState(false)
+    const [attachedArtifacts, setAttachedArtifacts] = useState<BriefAttachment[]>([])
+    const briefText = useMemo(() => composeBrief(description, attachedArtifacts), [description, attachedArtifacts])
+    const nextAttachmentId = useRef(0)
+    const committedBrief = useRef({ description, projectName, attachedArtifacts })
+    useLayoutEffect(() => {
+        committedBrief.current = { description, projectName, attachedArtifacts }
+    }, [description, projectName, attachedArtifacts])
+    const fileInputRef = useRef<HTMLInputElement>(null)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+    const handleAttachBrief = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0]
+        e.target.value = ""
+        if (!file || !token || isAnalyzing || isIngesting) return
+        if (attachedArtifacts.length >= 10) {
+            toast.error("Maximum of 10 attached brief artifacts reached. Remove one before adding another.")
+            return
+        }
+        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || ""
+        const isLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(backendUrl)
+        const maxHostedBinaryBytes = Math.floor(3.2 * 1024 * 1024)
+        const maxBytes = isLocalBackend ? 10 * 1024 * 1024 : maxHostedBinaryBytes
+        if (file.size > maxBytes) {
+            toast.error(isLocalBackend
+                ? "File exceeds 10 MB ingestion limit."
+                : "Hosted uploads support files up to 3.2 MB. Trim the file or use a self-hosted backend for files up to 10 MB.")
+            return
+        }
+        setIsIngesting(true)
+        try {
+            const buffer = await file.arrayBuffer()
+            const bytes = new Uint8Array(buffer)
+            let binary = ""
+            const chunkSize = 0x8000
+            for (let i = 0; i < bytes.length; i += chunkSize) {
+                binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+            }
+            const base64Data = btoa(binary)
+            const artifact = await ingestBriefFile(token, {
+                filename: file.name,
+                mimeType: file.type || undefined,
+                base64Data,
+                projectId: projectId || null,
+                modelProvider: selectedModel ? settingsProviders[selectedModel.provider] : (settings.modelProvider || null),
+                modelName: selectedModel?.value || settings.modelName || null
+            }, authFetch)
+            if (artifact.warnings?.length) {
+                toast.warning(artifact.warnings[0])
+            }
+            if (!artifact.promptReadyText && !artifact.artifactId) return
+
+            const committed = committedBrief.current
+            if (artifact.artifactId && committed.attachedArtifacts.some(a => a.artifactId === artifact.artifactId)) return
+            const attachment: BriefAttachment = {
+                id: nextAttachmentId.current++,
+                artifactId: artifact.artifactId,
+                name: file.name,
+                promptText: artifact.promptReadyText || undefined,
+            }
+            const nextAttachments = [...committed.attachedArtifacts, attachment]
+            if (attachment.promptText) {
+                const filenameTitle = file.name.replace(/\.[^.]+$/, "").trim()
+                const committedTitle = committed.projectName.trim()
+                const nextCandidate = composeBrief(committed.description, nextAttachments)
+                const effectiveTitle = resolveBriefTitle(committedTitle || filenameTitle, nextCandidate)
+                const length = Math.max(nextCandidate.length, serializedBriefLength(nextCandidate, effectiveTitle))
+                if (length > MAX_BRIEF_LENGTH) {
+                    toast.error(`Attaching ${file.name} would exceed the 50,000-character generation limit (${length.toLocaleString()} characters). Trim existing text or upload a smaller brief.`)
+                    return
+                }
+                if (!committedTitle && filenameTitle) setProjectName(filenameTitle)
+                toast.success(`Ingested ${file.name}`)
+            }
+            setAttachedArtifacts(nextAttachments)
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to ingest brief file")
+        } finally {
+            setIsIngesting(false)
+        }
+    }
 
     useEffect(() => {
         let active = true
@@ -243,7 +349,7 @@ function NewAnalysisContent() {
             toast.error("You must be logged in to start an analysis.")
             return
         }
-        if (isAnalyzing || projectLoading || !modelUsable) {
+        if (isAnalyzing || isIngesting || projectLoading || !modelUsable) {
             return
         }
         if (projectId && contextProject && contextProject.canEdit === false) {
@@ -262,12 +368,18 @@ function NewAnalysisContent() {
             toast.error("Choose at least one approved fallback model, or turn automatic fallback off.")
             return
         }
-        const desc = description.trim()
+        const desc = briefText
         if (!desc) {
             toast.error("Describe what the system should do to get started.")
             return
         }
-        const effectiveName = projectName.trim() || deriveName(desc) || "Untitled System"
+        const effectiveName = resolveBriefTitle(projectName, desc)
+        const length = Math.max(desc.length, serializedBriefLength(desc, effectiveName))
+        if (length > MAX_BRIEF_LENGTH) {
+            toast.error(`Your brief exceeds the 50,000-character generation limit (${length.toLocaleString()} characters). Shorten your brief or remove an attachment before starting analysis.`)
+            return
+        }
+        const attachedArtifactIds = attachedArtifacts.flatMap(a => a.artifactId ? [a.artifactId] : [])
         const snapshotTeamId = targetTeamId
 
         setIsAnalyzing(true)
@@ -300,6 +412,7 @@ function NewAnalysisContent() {
                     },
                     projectId: projectId || undefined,
                     teamId: snapshotTeamId || undefined,
+                    ...(attachedArtifactIds.length > 0 ? { artifactIds: attachedArtifactIds } : {}),
                     settings: {
                         ...settings,
                         modelName: selectedModel.value,
@@ -409,11 +522,41 @@ function NewAnalysisContent() {
                         onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.shiftKey) {
                                 e.preventDefault()
-                                if (!isAnalyzing && description.trim()) handleAnalyze()
+                                if (!isAnalyzing && briefText) handleAnalyze()
                             }
                         }}
                         className="w-full resize-none bg-transparent px-4 pt-1 pb-2 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/60 min-h-[64px]"
                     />
+
+                    {attachedArtifacts.map(attachment => (
+                        <div key={attachment.id} className="mx-4 mb-2 overflow-hidden rounded-lg border border-foreground/10">
+                            <div className="flex items-center justify-between gap-2 bg-muted/30 px-3 py-1.5">
+                                <span className="truncate text-xs text-muted-foreground">{attachment.name}</span>
+                                <button
+                                    type="button"
+                                    aria-label={`Remove ${attachment.name}`}
+                                    disabled={isAnalyzing}
+                                    className="rounded px-1.5 text-muted-foreground hover:text-foreground"
+                                    onClick={() => setAttachedArtifacts(prev => prev.filter(a => a.id !== attachment.id))}
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            {attachment.promptText !== undefined && (
+                                <textarea
+                                    aria-label={attachment.name}
+                                    value={attachment.promptText}
+                                    disabled={isAnalyzing}
+                                    rows={3}
+                                    onChange={e => {
+                                        const promptText = e.target.value
+                                        setAttachedArtifacts(prev => prev.map(a => a.id === attachment.id ? { ...a, promptText } : a))
+                                    }}
+                                    className="block w-full resize-y bg-transparent px-3 py-2 text-sm leading-relaxed"
+                                />
+                            )}
+                        </div>
+                    ))}
 
                     <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-t border-foreground/[0.06]">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -652,6 +795,27 @@ function NewAnalysisContent() {
                                 </PopoverContent>
                             </Popover>
 
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept=".pdf,.docx,.md,.txt,.png,.jpg,.jpeg,.webp"
+                                className="hidden"
+                                disabled={isIngesting || isAnalyzing}
+                                onChange={handleAttachBrief}
+                            />
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 rounded-full text-muted-foreground"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={isIngesting || isAnalyzing || !token || attachedArtifacts.length >= 10}
+                                aria-label="Attach PDF, DOCX, or architecture image"
+                                title={attachedArtifacts.length >= 10 ? "Maximum 10 attachments reached" : "Attach PDF, DOCX, Markdown, or diagram image"}
+                            >
+                                {isIngesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
+                            </Button>
+
                             <span className="hidden sm:inline text-[11px] text-muted-foreground/60 font-mono truncate">
                                 Enter to send · Shift+Enter for a new line
                             </span>
@@ -661,7 +825,7 @@ function NewAnalysisContent() {
                             size="icon"
                             className="h-8 w-8 rounded-full bg-foreground hover:bg-foreground/90 text-background shrink-0 disabled:opacity-40"
                             onClick={handleAnalyze}
-                            disabled={isAnalyzing || !description.trim() || (Boolean(token) && (projectLoading || !modelUsable))
+                            disabled={isAnalyzing || isIngesting || !briefText || (Boolean(token) && (projectLoading || !modelUsable))
                                 || (settings.allowModelFallback === true && eligibleFallbackModels.length === 0)}
                             aria-label="Start analysis"
                         >

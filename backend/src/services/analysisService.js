@@ -26,6 +26,7 @@ import { resolveProviderKey, asAiSettings } from './providers/providerKeyService
 import { selectNextFallbackModel } from './providers/modelFallbackService.js';
 import { DEFAULT_MODELS } from './providers/index.js';
 import { publishProgress } from './progressService.js';
+import { leaseAborted } from './analysisJobState.js';
 import { STAGE_COST_MS, PipelinePausedError } from './pipelineBudget.js';
 import { triggerReconcileInBackground } from './opportunisticReconcile.js';
 import { EvalService } from './knowledge/evalService.js';
@@ -90,7 +91,6 @@ const invalidateUserAnalysesCache = async (userId) => {
     await invalidateVersionedUserCache(userAnalysesCacheKeys(userId));
 };
 
-
 /**
  * @param {object} [options]
  * @param {ReturnType<import('./pipelineBudget.js').createStageBudget>} [options.budget] -
@@ -99,9 +99,11 @@ const invalidateUserAnalysesCache = async (userId) => {
  *   in-process runs (MOCK_QSTASH, tests), which have no platform time limit.
  */
 export const performAnalysis = (userId, text, projectId = null, parentId = null, rootId = null, settings = {}, analysisId = null, options = {}) =>
-    withWorkerBudget(options.budget, () => runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, options.budget));
+    withWorkerBudget(options.budget, () => runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, options.budget, options));
 
-async function runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, budget) {
+async function runAnalysis(userId, text, projectId, parentId, rootId, settings, analysisId, budget, runOptions = {}) {
+    const executionToken = runOptions?.executionToken || null;
+    const executionSignal = runOptions?.signal || null;
     let resultJson;
     let analysisMeta = {};
     let finalIndustryAudit;
@@ -155,6 +157,29 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             logger.warn({ msg: 'Could not load checkpoint (starting fresh)', error: e.message, analysisId });
         }
     }
+    const executionFence = [
+        ...(runDispatchId ? [{ metadata: { path: ['workerDispatchId'], equals: runDispatchId } }] : []),
+        ...(executionToken ? [{ metadata: { path: ['workerExecutionToken'], equals: executionToken } }] : [])
+    ];
+    const ownedAnalysisWhere = {
+        id: analysisId,
+        // A terminal failure can retain the dispatch and token for its progress event.
+        status: 'IN_PROGRESS',
+        ...(executionFence.length > 1 ? { AND: executionFence } : executionFence[0])
+    };
+    const updateOwnedAnalysis = async (data, leaseError) => {
+        if (executionSignal?.aborted) throw leaseAborted(leaseError);
+        if (executionFence.length > 0 && typeof prisma.analysis.updateMany === 'function') {
+            const { count } = await prisma.analysis.updateMany({ where: ownedAnalysisWhere, data });
+            if (!count) throw leaseAborted(leaseError);
+        } else {
+            await prisma.analysis.update({ where: { id: analysisId }, data });
+        }
+    };
+    const upsertCheckpoint = (client, payload, stage) => {
+        const data = { stage: stage ?? null, dispatchId: runDispatchId ?? null, payload };
+        return client.analysisCheckpoint.upsert({ where: { analysisId }, create: { analysisId, ...data }, update: data });
+    };
     const isResume = Object.keys(checkpoint).length > 0;
     lastSavedStage = persistedMeta.checkpointStage ?? (isResume ? 'checkpoint_resume' : undefined);
     const canRetryWithoutProgress = !persistedMeta.checkpointRetryUsed;
@@ -169,31 +194,34 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     };
 
     const persistCheckpointState = (durable, savedStage, nextMeta) => enqueueCheckpointWrite(async () => {
+        if (executionSignal?.aborted) {
+            throw leaseAborted('Worker lease ownership lost before checkpoint write');
+        }
         if (hasCheckpointTable) {
-            // Fence against stale workers: only persist if this worker's dispatchId is still active
-            if (runDispatchId && typeof prisma.analysis.updateMany === 'function') {
-                const { count } = await prisma.analysis.updateMany({
-                    where: {
-                        id: analysisId,
-                        userId,
-                        metadata: { path: ['workerDispatchId'], equals: runDispatchId }
-                    },
-                    data: { stateVersion: { increment: 1 }, metadata: nextMeta }
-                });
-                if (!count) {
-                    throw Object.assign(new Error('Analysis dispatch was superseded by a newer run'), { statusCode: 409 });
+            const writeCheckpointed = async (tx) => {
+                // Fence against stale workers inside one transaction so a stalled worker cannot
+                // pass the lease check and then overwrite a replacement worker's checkpoint.
+                if (executionFence.length > 0 && typeof tx.analysis?.updateMany === 'function') {
+                    const { count } = await tx.analysis.updateMany({
+                        where: { ...ownedAnalysisWhere, userId },
+                        data: { stateVersion: { increment: 1 }, metadata: nextMeta }
+                    });
+                    if (!count) {
+                        throw leaseAborted('Analysis dispatch was superseded before checkpoint write');
+                    }
+                } else {
+                    await tx.analysis.update({
+                        where: { id: analysisId },
+                        data: { stateVersion: { increment: 1 }, metadata: nextMeta }
+                    });
                 }
+                await upsertCheckpoint(tx, durable, savedStage);
+            };
+            if (typeof prisma.$transaction === 'function') {
+                await prisma.$transaction(writeCheckpointed);
             } else {
-                await prisma.analysis.update({
-                    where: { id: analysisId },
-                    data: { stateVersion: { increment: 1 }, metadata: nextMeta }
-                });
+                await writeCheckpointed(prisma);
             }
-            await prisma.analysisCheckpoint.upsert({
-                where: { analysisId },
-                create: { analysisId, stage: savedStage ?? null, dispatchId: runDispatchId ?? null, payload: durable },
-                update: { stage: savedStage ?? null, dispatchId: runDispatchId ?? null, payload: durable }
-            });
             return;
         }
         await prisma.analysis.update({
@@ -266,6 +294,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         providerConfig = {
             _shared: true,
             provider, apiKey, modelName, inputTokenLimit, outputTokenLimit, userId,
+            analysisId: analysisId || null,
+            projectId: projectId || null,
+            ...(executionSignal ? { signal: executionSignal } : {}),
             allowModelFallback: settings?.allowModelFallback === true,
             fallbackModels: settings?.fallbackModels,
             onModelFallback: ({ provider: nextProvider, modelName: nextModel, agent }) =>
@@ -314,6 +345,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     inputTokenLimit: resolvedRoleKey.inputTokenLimit,
                     outputTokenLimit: resolvedRoleKey.outputTokenLimit,
                     userId,
+                    analysisId: analysisId || null,
+                    projectId: projectId || null,
+                    ...(executionSignal ? { signal: executionSignal } : {}),
                     allowModelFallback: settings?.allowModelFallback === true,
                     fallbackModels: settings?.fallbackModels,
                     onModelFallback: providerConfig.onModelFallback
@@ -726,6 +760,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             throw new Error(response.error || "AI Analysis execution failed to return valid SRS");
         }
     } catch (caught) {
+        if (caught?.code === 'LEASE_ABORTED' || executionSignal?.aborted) {
+            logger.warn({ msg: '[Worker] Superseded worker execution stopped cleanly without mutating active run', analysisId, runDispatchId });
+            throw Object.assign(
+                caught instanceof Error ? caught : new Error('Worker lease ownership lost'),
+                { code: 'LEASE_ABORTED', supersededExecution: true, statusCode: 409 }
+            );
+        }
         const budgetStopped = caught?.paused || caught?.invocationDeadline;
         if (budgetStopped && isResume && !madeProgress && canRetryWithoutProgress) {
             // Allow one fresh invocation at this exact checkpoint, then require a new
@@ -822,15 +863,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         isPartial: false,
                         ...(hasCheckpointTable ? {} : { checkpoint })
                     };
-                    await prisma.analysis.update({
-                        where: { id: analysisId },
-                        data: {
-                            status: 'IN_PROGRESS',
-                            stateVersion: { increment: 1 },
-                            title: `Switching to ${fallbackModel.modelName}…`,
-                            metadata: fallbackRowMeta
-                        }
-                    });
+                    await updateOwnedAnalysis({
+                        status: 'IN_PROGRESS',
+                        stateVersion: { increment: 1 },
+                        title: `Switching to ${fallbackModel.modelName}…`,
+                        metadata: fallbackRowMeta
+                    }, 'Worker lease ownership lost before persisting quota fallback');
                     await invalidateUserAnalysesCache(userId);
                     emitProgress(
                         'model_fallback',
@@ -843,6 +881,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         }
                     );
                     const { enqueueContinuation } = await import('./queueService.js');
+                    if (executionSignal?.aborted) throw leaseAborted('Worker lease ownership lost before queueing quota fallback');
                     const handoff = await enqueueContinuation({
                         analysisId,
                         userId,
@@ -850,7 +889,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         projectId,
                         settings: fallbackSettings,
                         parentId,
-                        rootId
+                        rootId,
+                        ...(executionFence.length > 0 && { expectedWorker: { dispatchId: runDispatchId, executionToken } })
                     }, 'quota_fallback');
                     if (handoff.failed) return; // The queue already recorded the terminal state.
                     logger.info({
@@ -864,7 +904,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     analysisMeta = fallbackMeta;
                     return;
                 } catch (handoffError) {
-                    if (handoffError.preparedDispatchId) throw handoffError;
+                    if (handoffError.preparedDispatchId || handoffError.code === 'LEASE_ABORTED') throw handoffError;
                     // Continue through the normal failure persistence below. The row must
                     // not remain IN_PROGRESS when the handoff itself could not be queued.
                     logger.error({
@@ -886,38 +926,44 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 ? 'Every approved fallback model was unavailable or out of quota. Add another approved model and resume.'
                 : failureReason;
             const { checkpointStage: _clearedStage, checkpoint: _dropLegacy, ...cleanPersistedMeta } = persistedMeta;
-            if (hasCheckpointTable && Object.keys(checkpoint || {}).length > 0) {
-                await prisma.analysisCheckpoint.upsert({
-                    where: { analysisId },
-                    create: { analysisId, stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint },
-                    update: { stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint }
-                }).catch(() => {});
-            }
-            await prisma.analysis.update({
-                where: { id: analysisId },
-                data: {
-                    status: 'FAILED',
-                    resultQuality,
-                    stateVersion: { increment: 1 },
-                    title: failedDraft?.projectTitle || 'Analysis failed',
-                    ...(failedDraft && {
-                        resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
-                    }),
-                    metadata: {
-                        ...cleanPersistedMeta,
-                        ...analysisMeta,
-                        ...(hasCheckpointTable ? {} : { checkpoint }),
-                        resumable,
-                        ...(lastSavedStage && { failedStage: lastSavedStage }),
-                        failureReason,
-                        userFriendlyError,
-                        failureCode: failure.code,
-                        retryable: failure.retryable,
-                        isPartial: Boolean(failedDraft),
-                        ...(failedDraft && { diagramSummary: summarizeGeneratedDiagrams(failedDraft) })
-                    }
+            const failedData = {
+                status: 'FAILED',
+                resultQuality,
+                stateVersion: { increment: 1 },
+                title: failedDraft?.projectTitle || 'Analysis failed',
+                ...(failedDraft && {
+                    resultJson: { ...failedDraft, formatId: spec.id, formatName: spec.name }
+                }),
+                metadata: {
+                    ...cleanPersistedMeta,
+                    ...analysisMeta,
+                    ...(hasCheckpointTable && !persistedMeta.checkpoint ? {} : { checkpoint }),
+                    resumable,
+                    ...(lastSavedStage && { failedStage: lastSavedStage }),
+                    failureReason,
+                    userFriendlyError,
+                    failureCode: failure.code,
+                    retryable: failure.retryable,
+                    isPartial: Boolean(failedDraft),
+                    ...(failedDraft && { diagramSummary: summarizeGeneratedDiagrams(failedDraft) })
                 }
-            });
+            };
+            await updateOwnedAnalysis(failedData, 'Worker lease ownership lost before persisting failure');
+            if (hasCheckpointTable && Object.keys(checkpoint).length > 0) {
+                // The failed status has committed. Lock the failed snapshot before
+                // touching the checkpoint so a concurrent resume owns any newer work.
+                await prisma.$transaction(async (tx) => {
+                    const [failed] = await tx.$queryRaw`
+                        SELECT "id" FROM "Analysis"
+                        WHERE "id" = ${analysisId} AND "status" = 'FAILED'
+                          AND "metadata" = ${JSON.stringify(failedData.metadata)}::jsonb
+                        FOR UPDATE
+                    `;
+                    if (failed) await upsertCheckpoint(tx, checkpoint, lastSavedStage);
+                }).catch((error) => {
+                    logger.warn({ msg: '[Analysis] Could not write checkpoint for failed run', analysisId, error: error.message });
+                });
+            }
             await invalidateUserAnalysesCache(userId);
             emitProgress('failed', userFriendlyError, {
                 terminal: true, status: 'FAILED', resultQuality, resumable,
@@ -997,6 +1043,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             try {
                 const parent = await tx.analysis.findUnique({ where: { id: parentId } });
                 if (parent && (parent.status === 'DRAFT' || parent.metadata?.status === 'DRAFT')) {
+                    if (typeof tx.analysisSourceArtifact?.updateMany === 'function') {
+                        await tx.analysisSourceArtifact.updateMany({
+                            where: { analysisId: parentId },
+                            data: { analysisId, projectId: finalProjectId ?? null }
+                        });
+                    }
                     logger.info(`[Analysis Service] Cleaning up successful draft: ${parentId}`);
                     await tx.analysis.delete({ where: { id: parentId } });
                 }
@@ -1010,6 +1062,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // fall back to was confirmed unreachable and has been removed.
         const existing = await tx.analysis.findUnique({ where: { id: analysisId } });
         if (!existing) throw new Error("Analysis ID not found during processing");
+        if (executionSignal?.aborted || (executionToken && existing.metadata?.workerExecutionToken !== executionToken)) {
+            throw leaseAborted('Worker lease ownership lost before persisting final specification');
+        }
 
         // We still need to calculate title if missing
         const title = resultJson.projectTitle || `Version ${existing.version}`;
@@ -1020,31 +1075,50 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             checkpoint: _checkpoint, failureReason: _failureReason, userFriendlyError: _userFriendlyError,
             failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage, resumable: _resumable,
             isPartial: _partial, diagramSummary: _diagramSummary,
-            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed,
+            workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, workerExecutionToken: _execToken,
             checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed, ...existingMeta
         } = existing.metadata || {};
 
-        if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
-            await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
-        }
-
-        const result = await tx.analysis.update({
-            where: { id: analysisId },
-            data: {
-                resultJson,
-                title,
-                status: 'COMPLETED',
-                resultQuality: 'FULL',
-                stateVersion: { increment: 1 },
-                isFinalized: false, // default
-                projectId: finalProjectId, // Link to the (potentially new) project
-                metadata: {
-                    ...existingMeta,
-                    ...analysisMeta, // Contains promptVersion
-                    completionTime: new Date().toISOString()
-                }
+        const completionData = {
+            resultJson,
+            title,
+            status: 'COMPLETED',
+            resultQuality: 'FULL',
+            stateVersion: { increment: 1 },
+            isFinalized: false, // default
+            projectId: finalProjectId, // Link to the (potentially new) project
+            metadata: {
+                ...existingMeta,
+                ...analysisMeta, // Contains promptVersion
+                completionTime: new Date().toISOString()
             }
-        });
+        };
+        let result;
+        if (executionFence.length > 0 && typeof tx.analysis.updateMany === 'function') {
+            const { count } = await tx.analysis.updateMany({
+                where: ownedAnalysisWhere,
+                data: completionData
+            });
+            if (!count) {
+                throw leaseAborted('Worker lease ownership lost during completion commit');
+            }
+            if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
+                await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
+            }
+            result = {
+                ...existing,
+                ...completionData,
+                stateVersion: typeof existing.stateVersion === 'number' ? existing.stateVersion + 1 : undefined
+            };
+        } else {
+            if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
+                await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
+            }
+            result = await tx.analysis.update({
+                where: { id: analysisId },
+                data: completionData
+            });
+        }
 
         return { result, text, finalProjectId };
     });
@@ -1052,6 +1126,19 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     if (transactionResult) {
         await invalidateUserAnalysesCache(userId);
         emitProgress('completed', 'Analysis complete.', { terminal: true, status: 'COMPLETED', resultQuality: 'FULL' });
+
+        // Backfill projectId onto token usage events recorded before the deferred project existed.
+        const { finalProjectId } = transactionResult;
+        if (finalProjectId && typeof prisma.tokenUsageEvent?.updateMany === 'function') {
+            try {
+                await prisma.tokenUsageEvent.updateMany({
+                    where: { analysisId, projectId: null },
+                    data: { projectId: finalProjectId }
+                });
+            } catch (error) {
+                logger.warn({ msg: '[Analysis] Could not backfill token usage project', analysisId, projectId: finalProjectId, error: error.message });
+            }
+        }
 
         // Quality trend tracking (QualityMetricRecord). Awaited but never thrown from:
         // recordQualityMetric logs and returns null on any failure.

@@ -1,0 +1,188 @@
+import fs from 'fs/promises';
+import path from 'path';
+import { createSraMcpServer, StdioServerTransport } from '../lib/contracts/mcpServer.js';
+import { api } from '../api/api-client.js';
+import { readSpec } from '../lib/spec.js';
+import { getFallbackFormatSpec } from '../lib/formats.js';
+import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
+import { generateContractsBundle } from '../lib/contracts/codegen.js';
+import { logger } from '../utils/logger.js';
+
+export function buildCliMcpHandlers() {
+    const unwrap = (res) => (res == null ? null : (res?.data ?? res));
+
+    return {
+        async listProjects({ limit = 20 }) {
+            const projects = unwrap(await api.get('/api/projects'));
+            const list = Array.isArray(projects) ? projects.slice(0, limit) : [];
+            return { projects: list };
+        },
+
+        async getSpec({ analysisId }) {
+            try {
+                const analysis = unwrap(await api.get(`/api/analyze/${analysisId}?mode=sync`));
+                let baselineState = 'UNAVAILABLE';
+                try {
+                    const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`));
+                    if (baseline?.state) baselineState = baseline.state;
+                } catch {
+                    baselineState = 'UNAVAILABLE';
+                }
+                const doc = analysis?.resultJson || analysis || {};
+                const formatId = doc.formatId || 'ieee830';
+                const formatSpec = getFallbackFormatSpec(formatId);
+                return {
+                    analysisId,
+                    title: analysis?.title || doc.projectTitle || 'Specification',
+                    formatId,
+                    baselineState,
+                    requirements: extractCanonicalRequirements(doc, formatSpec),
+                    resultJson: doc
+                };
+            } catch (err) {
+                const local = await readSpec();
+                if (!analysisId || local?.analysisId !== analysisId) {
+                    throw err;
+                }
+                return {
+                    analysisId: local.analysisId || analysisId,
+                    title: local.projectTitle,
+                    formatId: local.formatId,
+                    offline: true,
+                    features: local.features
+                };
+            }
+        },
+
+        async searchGraph({ projectId, query = '' }) {
+            const graph = unwrap(await api.get(`/api/projects/${projectId}/graph`));
+            const qLower = String(query || '').trim().toLowerCase();
+            const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+            const filteredNodes = qLower
+                ? nodes.filter((n) => String(n.name || '').toLowerCase().includes(qLower) || String(n.type || '').toLowerCase().includes(qLower))
+                : nodes;
+            return {
+                projectId,
+                nodes: filteredNodes,
+                edges: Array.isArray(graph?.edges) ? graph.edges : []
+            };
+        },
+
+        async getImpact({ analysisId, reqIds = [], maxDepth = 3 }) {
+            return unwrap(await api.post(`/api/analyze/${analysisId}/impact`, { reqIds, maxDepth }));
+        },
+
+        async generateContracts({ analysisId, type = 'all' }) {
+            try {
+                return unwrap(await api.get(`/api/analyze/${analysisId}/contracts?type=${encodeURIComponent(type)}`));
+            } catch (err) {
+                const local = await readSpec();
+                if (!analysisId || local?.analysisId !== analysisId) {
+                    throw err;
+                }
+                const formatSpec = getFallbackFormatSpec(local.formatId || 'ieee830');
+                return generateContractsBundle({
+                    doc: { projectTitle: local.projectTitle, formatId: local.formatId, systemFeatures: local.features },
+                    formatSpec,
+                    types: [type]
+                });
+            }
+        },
+
+        async checkTraceability({ analysisId, links = null }) {
+            if (Array.isArray(links) && links.length > 0) {
+                await api.post(`/api/analyze/${analysisId}/traceability/links`, {
+                    links: links.map((l) => ({
+                        reqId: l.reqId,
+                        filePath: l.filePath,
+                        status: String(l.status || 'VERIFIED').toUpperCase()
+                    }))
+                });
+            }
+            const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`));
+            return { analysisId, links: baseline?.requirementLinks || [] };
+        }
+    };
+}
+
+/**
+ * Run SRA MCP server over stdio. Diagnostics go strictly to stderr so stdout
+ * remains valid JSON-RPC 2.0 frames for Codex CLI, Claude Code, and Cursor.
+ */
+export async function mcpServe() {
+    logger.setStderrMode(true);
+    const server = createSraMcpServer({
+        handlers: buildCliMcpHandlers(),
+        scopes: ['read', 'write']
+    });
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    process.stderr.write('[sra-mcp] listening on stdio\n');
+}
+
+/**
+ * Write env-var-only MCP config files for Codex CLI, Claude Code, and Cursor.
+ * Never persists API tokens in repository files.
+ */
+export async function mcpSetup(options = {}) {
+    if (options.json !== undefined) logger.setJsonMode(options.json);
+    const rootDir = path.resolve(options.dir || process.cwd());
+    const written = [];
+
+    // 1. Codex CLI (.codex/config.toml)
+    const codexDir = path.join(rootDir, '.codex');
+    await fs.mkdir(codexDir, { recursive: true });
+    const codexTomlPath = path.join(codexDir, 'config.toml');
+    const codexBlock = [
+        '[mcp_servers.sra]',
+        'command = "sra"',
+        'args = ["mcp"]',
+        'env_vars = ["SRA_API_KEY", "SRA_BACKEND_URL"]',
+        ''
+    ].join('\n');
+    const existingToml = await fs.readFile(codexTomlPath, 'utf8').catch(() => '');
+    if (!existingToml.includes('[mcp_servers.sra]')) {
+        await fs.writeFile(codexTomlPath, existingToml ? `${existingToml.trimEnd()}\n\n${codexBlock}` : codexBlock, 'utf8');
+        written.push('.codex/config.toml');
+    }
+
+    // 2. Claude Code (.mcp.json)
+    const claudePath = path.join(rootDir, '.mcp.json');
+    const existingClaude = JSON.parse(await fs.readFile(claudePath, 'utf8').catch(() => '{}'));
+    existingClaude.mcpServers = {
+        ...(existingClaude.mcpServers || {}),
+        sra: {
+            command: 'sra',
+            args: ['mcp'],
+            env: {
+                SRA_API_KEY: '${SRA_API_KEY}',
+                SRA_BACKEND_URL: '${SRA_BACKEND_URL}'
+            }
+        }
+    };
+    await fs.writeFile(claudePath, `${JSON.stringify(existingClaude, null, 2)}\n`, 'utf8');
+    written.push('.mcp.json');
+
+    // 3. Cursor (.cursor/mcp.json)
+    const cursorDir = path.join(rootDir, '.cursor');
+    await fs.mkdir(cursorDir, { recursive: true });
+    const cursorPath = path.join(cursorDir, 'mcp.json');
+    const existingCursor = JSON.parse(await fs.readFile(cursorPath, 'utf8').catch(() => '{}'));
+    existingCursor.mcpServers = {
+        ...(existingCursor.mcpServers || {}),
+        sra: {
+            command: 'sra',
+            args: ['mcp'],
+            env: {
+                SRA_API_KEY: '${SRA_API_KEY}',
+                SRA_BACKEND_URL: '${SRA_BACKEND_URL}'
+            }
+        }
+    };
+    await fs.writeFile(cursorPath, `${JSON.stringify(existingCursor, null, 2)}\n`, 'utf8');
+    written.push('.cursor/mcp.json');
+
+    logger.success(`Configured MCP client integration (env-var-only credentials): ${written.join(', ')}`);
+    if (options.json) logger.json({ rootDir, files: written });
+    return { rootDir, files: written };
+}

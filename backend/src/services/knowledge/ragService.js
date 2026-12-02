@@ -18,6 +18,40 @@ const SPARSE_STOPWORDS = new Set([
     'about', 'system', 'project', 'user', 'users', 'feature', 'features', 'requirement', 'requirements'
 ]);
 
+const DEFAULT_RAG_DB_MAX_WAIT_MS = 15000;
+const DEFAULT_RAG_DB_TX_TIMEOUT_MS = 15000;
+
+/**
+ * Bound concurrent Postgres operations inside RAG so multi-query bursts
+ * (e.g. 8 parallel feature queries on Vercel's DB_POOL_MAX=2 pool) never
+ * starve interactive $transaction acquisition. Embeddings remain concurrent.
+ */
+function resolveRagDbConcurrency() {
+    const explicit = parseInt(process.env.RAG_DB_CONCURRENCY || '', 10);
+    if (Number.isInteger(explicit) && explicit > 0) return explicit;
+    const poolMax = parseInt(process.env.DB_POOL_MAX || '', 10);
+    if (Number.isInteger(poolMax) && poolMax > 0) return Math.max(1, poolMax - 1);
+    return process.env.VERCEL === '1' ? 1 : 3;
+}
+
+let activeRagDbOps = 0;
+const ragDbWaiters = [];
+
+async function withRagDbSlot(fn) {
+    const limit = resolveRagDbConcurrency();
+    if (activeRagDbOps >= limit) {
+        await new Promise((resolve) => ragDbWaiters.push(resolve));
+    }
+    activeRagDbOps += 1;
+    try {
+        return await fn();
+    } finally {
+        activeRagDbOps = Math.max(0, activeRagDbOps - 1);
+        const next = ragDbWaiters.shift();
+        if (next) next();
+    }
+}
+
 function safeGetEmbeddingModel() {
     try {
         return getEmbeddingModel();
@@ -144,60 +178,81 @@ export const retrieveContext = async (queryText, options = {}) => {
             `;
         };
 
-        const denseStart = Date.now();
-        let denseMs = 0;
-        const denseMatchesPromise = vectorStr
-            ? (typeof prisma.$transaction === 'function'
-                ? prisma.$transaction((tx) => runDenseSearch(tx, false))
-                : runDenseSearch(prisma, false)
-            ).finally(() => { denseMs = Date.now() - denseStart; })
-            : Promise.resolve([]);
+        const runBoundedRagTx = (work) => (
+            typeof prisma.$transaction === 'function'
+                ? prisma.$transaction(async (tx) => {
+                    if (typeof tx.$executeRawUnsafe === 'function') {
+                        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '${DEFAULT_RAG_DB_TX_TIMEOUT_MS}'`).catch(() => {});
+                        await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '3000'").catch(() => {});
+                    }
+                    return work(tx);
+                }, { maxWait: DEFAULT_RAG_DB_MAX_WAIT_MS, timeout: DEFAULT_RAG_DB_TX_TIMEOUT_MS })
+                : work(prisma)
+        );
 
-        const sparseStart = Date.now();
-        let sparseMs = 0;
-        const sparseMatchesPromise = sparseQueryInput.length > 2
-            ? prisma.$queryRaw`
-                SELECT
-                    kc.id,
-                    kc.hash,
-                    kc.type,
-                    kc.content,
-                    kc."chunkText",
-                    kc.tags,
-                    kc."qualityScore",
-                    kc."sourceAnalysisId",
-                    (
-                        COALESCE(ts_rank_cd(kc."contentSearch", websearch_to_tsquery('english', ${sparseQueryInput})), 0)
-                        + CASE
-                            WHEN length(${trgmQuery}) >= 3 THEN similarity(COALESCE(kc."chunkText", ''), ${trgmQuery}) * 0.35
-                            ELSE 0
-                          END
-                    ) as "lexicalRank",
-                    COALESCE(p.name, a.title, 'Historical Project') as source_title
-                FROM "KnowledgeChunk" kc
-                JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
-                LEFT JOIN "Project" p ON a."projectId" = p.id
-                WHERE (
-                    kc."contentSearch" @@ websearch_to_tsquery('english', ${sparseQueryInput})
-                    OR (length(${trgmQuery}) >= 3 AND COALESCE(kc."chunkText", '') % ${trgmQuery})
-                )
-                AND ${activeChunkSql}
-                AND ${visibilitySql}
-                ORDER BY "lexicalRank" DESC
-                LIMIT ${overfetchLimit};
-            `.catch(() => []).finally(() => { sparseMs = Date.now() - sparseStart; })
-            : Promise.resolve([]);
+        const runDenseTx = (exactScan) => runBoundedRagTx((db) => runDenseSearch(db, exactScan));
 
-        let [denseMatches, sparseMatches] = await Promise.all([denseMatchesPromise, sparseMatchesPromise]);
+        const runSparseQuery = (db) => (
+            sparseQueryInput.length > 2
+                ? db.$queryRaw`
+                    SELECT
+                        kc.id,
+                        kc.hash,
+                        kc.type,
+                        kc.content,
+                        kc."chunkText",
+                        kc.tags,
+                        kc."qualityScore",
+                        kc."sourceAnalysisId",
+                        (
+                            COALESCE(ts_rank_cd(kc."contentSearch", websearch_to_tsquery('english', ${sparseQueryInput})), 0)
+                            + CASE
+                                WHEN length(${trgmQuery}) >= 3 THEN similarity(COALESCE(kc."chunkText", ''), ${trgmQuery}) * 0.35
+                                ELSE 0
+                              END
+                        ) as "lexicalRank",
+                        COALESCE(p.name, a.title, 'Historical Project') as source_title
+                    FROM "KnowledgeChunk" kc
+                    JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+                    LEFT JOIN "Project" p ON a."projectId" = p.id
+                    WHERE (
+                        kc."contentSearch" @@ websearch_to_tsquery('english', ${sparseQueryInput})
+                        OR (length(${trgmQuery}) >= 3 AND COALESCE(kc."chunkText", '') % ${trgmQuery})
+                    )
+                    AND ${activeChunkSql}
+                    AND ${visibilitySql}
+                    ORDER BY "lexicalRank" DESC
+                    LIMIT ${overfetchLimit};
+                `
+                : Promise.resolve([])
+        );
 
-        // Exact-scan safety net when filtered HNSW returns fewer rows than safeLimit (underfill)
-        // because global top-efSearch candidates belonged to other tenants.
-        let underfillFallback = false;
-        if (vectorStr && denseMatches.length < safeLimit && typeof prisma.$transaction === 'function') {
-            underfillFallback = true;
-            denseMatches = await prisma.$transaction((tx) => runDenseSearch(tx, true))
-                .catch(() => denseMatches);
-        }
+        const runSparseSearch = () => (
+            sparseQueryInput.length > 2
+                ? runBoundedRagTx((db) => runSparseQuery(db)).catch(() => [])
+                : Promise.resolve([])
+        );
+
+        // Execute dense + sparse sequentially inside one bounded DB slot so a single
+        // retrieveContext never consumes two pool connections simultaneously.
+        const dbResult = await withRagDbSlot(async () => {
+            const denseStart = Date.now();
+            let dense = vectorStr ? await runDenseTx(false) : [];
+            const dMs = vectorStr ? Date.now() - denseStart : 0;
+
+            const sparseStart = Date.now();
+            const sparse = await runSparseSearch();
+            const sMs = sparseQueryInput.length > 2 ? Date.now() - sparseStart : 0;
+
+            let underfill = false;
+            if (vectorStr && dense.length < safeLimit && typeof prisma.$transaction === 'function') {
+                underfill = true;
+                dense = await runDenseTx(true).catch(() => dense);
+            }
+            return { denseMatches: dense, sparseMatches: sparse, denseMs: dMs, sparseMs: sMs, underfillFallback: underfill };
+        });
+
+        const { denseMatches, sparseMatches, denseMs, sparseMs, underfillFallback } = dbResult;
 
         // 3. Reciprocal Rank Fusion & Optional Feature-Flagged Reranking
         const rankedResults = reciprocalRankFusion(denseMatches, sparseMatches);

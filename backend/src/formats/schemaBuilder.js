@@ -98,17 +98,39 @@ const featureListSchema = (requirementModel) => ({
 
 const userClassesSchema = {
     type: SchemaType.ARRAY,
-    items: { type: SchemaType.OBJECT, properties: { userClass: STR, characteristics: STR } },
+    items: {
+        type: SchemaType.OBJECT,
+        properties: {
+            userClass: { type: SchemaType.STRING, description: 'Short user class name.' },
+            characteristics: { type: SchemaType.STRING, description: 'Concise summary of user responsibilities and technical level.' },
+        },
+        required: ['userClass', 'characteristics'],
+    },
 };
 
 const stakeholdersSchema = {
     type: SchemaType.ARRAY,
-    items: { type: SchemaType.OBJECT, properties: { role: STR, interest: STR } },
+    items: {
+        type: SchemaType.OBJECT,
+        properties: {
+            role: { type: SchemaType.STRING, description: 'Short stakeholder role or title.' },
+            interest: { type: SchemaType.STRING, description: 'Primary concern, goal, or stake in the system.' },
+        },
+        required: ['role', 'interest'],
+    },
 };
 
 const personasSchema = {
     type: SchemaType.ARRAY,
-    items: { type: SchemaType.OBJECT, properties: { name: STR, description: STR, goals: STR_ARRAY } },
+    items: {
+        type: SchemaType.OBJECT,
+        properties: {
+            name: { type: SchemaType.STRING, description: 'Short persona name and role (3-6 words).' },
+            description: { type: SchemaType.STRING, description: 'One or two sentence persona summary.' },
+            goals: STR_ARRAY,
+        },
+        required: ['name', 'description', 'goals'],
+    },
 };
 
 const userStoriesSchema = {
@@ -127,7 +149,14 @@ const issuesSchema = {
 
 const glossarySchema = {
     type: SchemaType.ARRAY,
-    items: { type: SchemaType.OBJECT, properties: { term: STR, definition: STR } },
+    items: {
+        type: SchemaType.OBJECT,
+        properties: {
+            term: { type: SchemaType.STRING, description: 'Domain term or acronym.' },
+            definition: { type: SchemaType.STRING, description: 'Clear, concise single-sentence definition.' },
+        },
+        required: ['term', 'definition'],
+    },
 };
 
 const fieldSchema = (field) => {
@@ -142,10 +171,12 @@ const fieldSchema = (field) => {
 
 const groupSchema = (section) => {
     const properties = {};
+    const required = [];
     for (const field of section.fields || []) {
         properties[field.id] = fieldSchema(field);
+        required.push(field.id);
     }
-    return { type: SchemaType.OBJECT, properties };
+    return { type: SchemaType.OBJECT, properties, ...(required.length ? { required } : {}) };
 };
 
 /** Map one section descriptor to its Gemini schema fragment. */
@@ -180,7 +211,11 @@ export const buildFormatSchema = (spec, sectionIds = null) => {
         projectTitle: STR,
         revisionHistory: {
             type: SchemaType.ARRAY,
-            items: { type: SchemaType.OBJECT, properties: { version: STR, date: STR, description: STR, author: STR } },
+            items: {
+                type: SchemaType.OBJECT,
+                properties: { version: STR, date: STR, description: STR, author: STR },
+                required: ['version', 'description'],
+            },
         },
     };
     const required = ['projectTitle'];
@@ -191,7 +226,7 @@ export const buildFormatSchema = (spec, sectionIds = null) => {
 
     for (const section of sections) {
         properties[section.id] = sectionSchema(section, spec);
-        if (section.kind === 'diagrams' && sectionIds?.includes(section.id)) {
+        if (Array.isArray(sectionIds) && sectionIds.includes(section.id)) {
             required.push(section.id);
         }
     }

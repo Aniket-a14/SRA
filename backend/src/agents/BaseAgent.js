@@ -9,6 +9,7 @@ import { resolveOutputTokenLimits, clampOutputTokens } from '../utils/llmGenerat
 import { getAdapter, DEFAULT_MODELS, normalizeProvider } from '../services/providers/index.js';
 import { selectNextFallbackModel } from '../services/providers/modelFallbackService.js';
 import { recordStreamMetrics } from '../utils/telemetry.js';
+import { recordTokenUsage } from '../services/tokenUsageService.js';
 
 // One MOCK_AI answer, defined once so the streamed replay and the returned object cannot drift.
 const MOCK_JSON_RESPONSE = {
@@ -82,6 +83,12 @@ const MOCK_TEXT_RESPONSE = "This is a mocked text response.";
 const recentTokenWindows = new Map();
 export const _clearTokenWindowCache = () => recentTokenWindows.clear();
 
+function assertExecutionLease(signal) {
+    if (signal?.aborted) {
+        throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
+    }
+}
+
 export class BaseAgent {
     /**
      * @param {string} name - agent display name, used only for logging
@@ -96,7 +103,10 @@ export class BaseAgent {
         // Whose key is being spent. Quota is tracked per user per model, so a run that
         // cannot say who it is for is simply not counted rather than counted against someone.
         this.userId = userId || null;
+        this.analysisId = providerConfig.analysisId || null;
+        this.projectId = providerConfig.projectId || null;
         this._providerContext = providerConfig && providerConfig._shared ? providerConfig : null;
+        this._executionSignal = providerConfig?.signal || null;
         this.provider = normalizeProvider(provider);
         this._modelName = modelName || null;
         this._apiKey = apiKey;
@@ -119,6 +129,9 @@ export class BaseAgent {
     _syncFromProviderContext() {
         const ctx = this._providerContext;
         if (!ctx) return;
+        if (ctx.signal && !this._executionSignal) {
+            this._executionSignal = ctx.signal;
+        }
         const nextProvider = normalizeProvider(ctx.provider);
         const nextModel = ctx.modelName || null;
         if (nextProvider !== this.provider || nextModel !== this._modelName || ctx.apiKey !== this._apiKey) {
@@ -154,6 +167,8 @@ export class BaseAgent {
     }
 
     async callLLM(prompt, temperature = 0.7, jsonMode = true, responseSchema = null, retries = 3, initialDelay = 5000, options = {}) {
+        assertExecutionLease(this._executionSignal || this._providerContext?.signal);
+
         // Mock check first: reading this.modelName resolves the env-backed default, which
         // mock runs neither have nor need.
         if (process.env.MOCK_AI === 'true') {
@@ -196,28 +211,35 @@ export class BaseAgent {
 
         while (true) {
             this._syncFromProviderContext();
+            const execSignal = this._executionSignal;
+            assertExecutionLease(execSignal);
             // Set when the timeout wins the race below, so an abandoned stream stops consuming.
             let streamAbandoned = false;
             const adapter = this.getAdapter();
             const callStartedAt = new Date();
+            // Snapshot provider/model for this attempt so a concurrent fallback on a shared
+            // agent instance (e.g. parallel feature workers) cannot relabel this call's ledger row.
+            const callProvider = this.provider;
+            const callModelName = this.modelName;
 
             // Inject compact schema guidance dynamically per iteration so both initial non-Gemini
             // calls AND mid-call fallbacks from Gemini receive the output contract cleanly.
-            const effectivePrompt = (jsonMode && responseSchema && this.provider !== 'GEMINI' && !hasDeclaredOutputFormat)
+            const effectivePrompt = (jsonMode && responseSchema && callProvider !== 'GEMINI' && !hasDeclaredOutputFormat)
                 ? `${prompt}\n\n<output_format>\nReturn VALID JSON ONLY (no markdown wrappers). Match this exact schema (fields without ? are required):\n${formatCompactSchema(responseSchema)}\n</output_format>${correctionSuffix}`
                 : `${prompt}${correctionSuffix}`;
+            const inputChars = effectivePrompt.length + (options.systemInstruction?.length || 0);
 
-            const windowKey = `${this.userId || 'anon'}:${this.provider}:${this.modelName}`;
+            const windowKey = `${this.userId || 'anon'}:${callProvider}:${callModelName}`;
             const tokenWindow = recentTokenWindows.get(windowKey);
             if (tokenWindow && tokenWindow.tokenResetsAt > Date.now() && tokenWindow.tokensRemaining !== null) {
                 // JSON-heavy prompts tokenize ~3.2 chars/token; pad +800 for minor variance + output headroom.
-                const estimatedInputTokens = Math.ceil(((options.systemInstruction?.length || 0) + (effectivePrompt?.length || 0)) / 3.2);
+                const estimatedInputTokens = Math.ceil(inputChars / 3.2);
                 if (estimatedInputTokens + 800 > tokenWindow.tokensRemaining) {
                     const waitMs = Math.min(65000, Math.max(1000, tokenWindow.tokenResetsAt - Date.now() + 500));
                     logger.info({
                         msg: `[${this.name}] Pacing request for provider token window`,
-                        provider: this.provider,
-                        model: this.modelName,
+                        provider: callProvider,
+                        model: callModelName,
                         estimatedInputTokens,
                         tokensRemaining: tokenWindow.tokensRemaining,
                         waitMs
@@ -226,10 +248,11 @@ export class BaseAgent {
                 }
             }
 
+            assertExecutionLease(execSignal);
             try {
                 const request = {
                     prompt: effectivePrompt,
-                    modelName: this.modelName,
+                    modelName: callModelName,
                     systemInstruction: options.systemInstruction,
                     temperature,
                     // Clamped to the model's real ceiling: a budget above it is rejected by
@@ -256,18 +279,41 @@ export class BaseAgent {
                 };
 
                 const text = await withProviderDeadline(signal => {
-                    request.signal = signal;
+                    request.signal = execSignal && typeof AbortSignal?.any === 'function'
+                        ? AbortSignal.any([signal, execSignal])
+                        : (execSignal || signal);
                     return options.onStream ? consumeStream() : adapter.generateContent(request);
                 });
 
                 // Observation of the call, never part of it — see modelQuotaService.
                 void recordUsage({
                     userId: this.userId,
-                    provider: this.provider,
-                    modelName: this.modelName,
+                    provider: callProvider,
+                    modelName: callModelName,
                     rateLimit: adapter.lastRateLimit,
                     callStartedAt
                 });
+                if (process.env.MOCK_AI !== 'true') {
+                    const fallbackEstimate = !adapter.lastUsage && typeof text === 'string'
+                        ? {
+                            inputTokens: Math.ceil(inputChars / 4),
+                            outputTokens: Math.ceil(text.length / 4),
+                            cachedTokens: 0,
+                            usageSource: 'ESTIMATED'
+                        }
+                        : adapter.lastUsage;
+                    void recordTokenUsage({
+                        userId: this.userId,
+                        projectId: options.projectId || this.projectId || null,
+                        analysisId: options.analysisId || this.analysisId || null,
+                        stage: options.stage || this.name,
+                        provider: callProvider,
+                        modelName: callModelName,
+                        usage: fallbackEstimate,
+                        latencyMs: Date.now() - callStartedAt,
+                        status: 'SUCCESS'
+                    });
+                }
 
                 if (adapter.lastRateLimit?.tokensRemaining !== null && adapter.lastRateLimit?.tokensRemaining !== undefined) {
                     // Streaming HTTP headers arrive at stream start before completion/reasoning tokens accrue,
@@ -316,16 +362,17 @@ export class BaseAgent {
 
             } catch (error) {
                 streamAbandoned = true;
-                if (error.invocationDeadline) {
-                    options.onStream?.({ type: 'reset' });
-                    throw error;
-                }
                 // Already final — thrown by the validation block above after its own
                 // correction retry. Not a network/provider failure, so none of the
                 // classify/retry/fallback logic below applies; rethrow as-is rather than
                 // letting it fall into the generic wrapped-Error path at the bottom, which
                 // would strip its statusCode/code.
                 if (error.code === 'AI_STRUCTURED_OUTPUT_INVALID') throw error;
+                assertExecutionLease(execSignal);
+                if (error.invocationDeadline) {
+                    options.onStream?.({ type: 'reset' });
+                    throw error;
+                }
 
                 const isTimeout = error.message === "AI Request Timeout";
                 const { isRateLimit, isServerError, isAuthError, isPayloadTooLarge } = isTimeout ? {} : adapter.classifyError(error);
@@ -356,11 +403,12 @@ export class BaseAgent {
                     throw buildExhaustedQuotaError(error, this.modelName);
                 }
 
-                // Windowed rate limits and timeouts back off against the same provider
-                // first — a per-minute window clears in seconds, and a slow call may
-                // already be mid-generation, so switching provider mid-flight buys nothing.
-                if ((isRateLimit || isTimeout) && attempt < retries) {
-                    const retryAfterMs = isRateLimit ? parseRetryAfterMs(error) : null;
+                // Windowed rate limits back off against the same provider first — a per-minute
+                // window clears in seconds. Timeouts wait until fallback check below when enabled,
+                // so a stalled model switches to the approved fallback rather than burning another
+                // full attempt budget on the same endpoint.
+                if (isRateLimit && attempt < retries) {
+                    const retryAfterMs = parseRetryAfterMs(error);
                     const jitter = delay * 0.2 * (Math.random() * 2 - 1);
                     const finalDelay = retryAfterMs !== null
                         ? retryAfterMs
@@ -368,7 +416,7 @@ export class BaseAgent {
 
                     logger.warn({
                         msg: `[${this.name}] LLM Retry`,
-                        reason: isTimeout ? 'Timeout' : 'Rate Limit',
+                        reason: 'Rate Limit',
                         provider: this.provider,
                         attempt: attempt + 1,
                         retries,
@@ -389,7 +437,7 @@ export class BaseAgent {
                 // (or, for auth, uselessly repeating a call against) the same provider —
                 // an overloaded provider is unlikely to recover in the next few seconds,
                 // and a rejected key never will.
-                if ((isServerError || isAuthError || isRateLimit || isPayloadTooLarge) && this.allowModelFallback) {
+                if ((isServerError || isAuthError || isRateLimit || isPayloadTooLarge || isTimeout) && this.allowModelFallback) {
                     const candidate = await selectNextFallbackModel(
                         this.userId,
                         { allowModelFallback: true, fallbackModels: this.fallbackModels, modelProvider: this.provider, modelName: this.modelName },
@@ -404,7 +452,7 @@ export class BaseAgent {
                             msg: `[${this.name}] Falling back to next approved provider`,
                             from: `${this.provider}:${this.modelName}`,
                             to: `${candidate.provider}:${candidate.modelName}`,
-                            reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : isPayloadTooLarge ? 'payload_too_large' : 'rate_limit'
+                            reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : isPayloadTooLarge ? 'payload_too_large' : isTimeout ? 'timeout' : 'rate_limit'
                         });
                         attempted.push({ provider: candidate.provider, modelName: candidate.modelName });
                         this.provider = candidate.provider;
@@ -433,15 +481,15 @@ export class BaseAgent {
                     }
                 }
 
-                // Last resort for a server error when no fallback is configured/available —
+                // Last resort for a server error or timeout when no fallback is configured/available —
                 // preserves today's same-provider retry behavior for single-key users.
-                if (isServerError && attempt < retries) {
+                if ((isServerError || isTimeout) && attempt < retries) {
                     const jitter = delay * 0.2 * (Math.random() * 2 - 1);
                     const finalDelay = Math.max(1000, delay + jitter);
 
                     logger.warn({
                         msg: `[${this.name}] LLM Retry`,
-                        reason: 'Server Error',
+                        reason: isTimeout ? 'Timeout' : 'Server Error',
                         provider: this.provider,
                         attempt: attempt + 1,
                         retries,
