@@ -36,7 +36,7 @@ const formatYamlScalar = (val) => {
     if (typeof val === 'number' || typeof val === 'boolean') return String(val);
     const str = String(val);
     if (str === '') return '""';
-    if (/^[A-Za-z_][A-Za-z0-9_./:-]*$/.test(str) && !/^(true|false|null|yes|no|on|off)$/i.test(str)) {
+    if (/^[A-Za-z_][A-Za-z0-9_./:-]*$/.test(str) && !/:(\s|$)/.test(str) && !/^(true|false|null|yes|no|on|off)$/i.test(str)) {
         return str;
     }
     return JSON.stringify(str);

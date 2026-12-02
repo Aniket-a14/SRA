@@ -239,8 +239,12 @@ export async function reviewBaseline({ analysisId, userId, decision, notes = nul
                 error.statusCode = 409;
                 throw error;
             }
-            if (normalizedDecision === 'APPROVE' && expectedContentHash && existing.contentHash && existing.contentHash !== expectedContentHash) {
-                const error = new Error('Submitted baseline revision changed since you opened it. Refresh to review the latest submission before approving.');
+            if (normalizedDecision === 'APPROVE' && existing.contentHash && (!expectedContentHash || existing.contentHash !== expectedContentHash)) {
+                const error = new Error(
+                    expectedContentHash
+                        ? 'Submitted baseline revision changed since you opened it. Refresh to review the latest submission before approving.'
+                        : 'expectedContentHash is required to approve a submitted baseline revision.'
+                );
                 error.statusCode = 409;
                 error.code = 'BASELINE_STALE';
                 throw error;
@@ -347,20 +351,31 @@ export async function syncNormalizedRequirementLinks({ analysisId, projectId = n
         reqByGroupName.set(r.groupName, arr);
     }
 
-    const mcpRows = typeof client.requirementLink?.findMany === 'function'
+    const canBatch = typeof client.requirementLink?.createMany === 'function'
+        && typeof client.requirementLink?.updateMany === 'function'
+        && typeof client.requirementLink?.findMany === 'function';
+
+    const existingRows = typeof client.requirementLink?.findMany === 'function'
         ? await client.requirementLink.findMany({
-            where: { analysisId, evidenceType: 'mcp-agent' },
-            select: { reqId: true, filePath: true, lastCheckedAt: true }
+            where: canBatch ? { analysisId } : { analysisId, evidenceType: 'mcp-agent' },
+            select: { id: true, reqId: true, filePath: true, evidenceType: true, lastCheckedAt: true }
         }).catch(() => [])
         : [];
-    const mcpCheckedAt = new Map(mcpRows.map((r) => [`${r.reqId}\u0000${r.filePath}`, r.lastCheckedAt ? new Date(r.lastCheckedAt).getTime() : 0]));
+    const existingByKey = new Map();
+    const existingCliByKey = new Map();
+    for (const r of existingRows) {
+        const key = `${r.reqId}\u0000${r.filePath}`;
+        if (r.evidenceType === 'mcp-agent' || (!canBatch && !r.evidenceType)) existingByKey.set(key, r);
+        if (r.evidenceType === 'cli-check') existingCliByKey.set(key, r);
+    }
     const cliTs = traceability.generatedAt || traceability.updatedAt || null;
     const cliCheckedMs = cliTs ? new Date(cliTs).getTime() : 0;
 
     let synced = 0;
     const desiredKeys = new Set();
-    const desiredPairs = [];
+    const desiredRows = [];
     const targetProjectId = projectId ?? analysis?.projectId ?? null;
+    const now = new Date();
     for (const group of traceability.groups) {
         const files = Array.isArray(group.verification_files) ? group.verification_files : [];
         const status = TRACE_STATUS_MAP[group.status] || 'PENDING';
@@ -372,35 +387,88 @@ export async function syncNormalizedRequirementLinks({ analysisId, projectId = n
             for (const filePath of files) {
                 if (!filePath || typeof filePath !== 'string') continue;
                 const key = `${reqId}\u0000${filePath}`;
-                const existingMcpTime = mcpCheckedAt.get(key);
+                const mcpRow = existingByKey.get(key);
+                const existingMcpTime = mcpRow ? (mcpRow.lastCheckedAt ? new Date(mcpRow.lastCheckedAt).getTime() : 0) : undefined;
                 if (existingMcpTime !== undefined && existingMcpTime >= cliCheckedMs) {
                     continue;
                 }
                 if (!desiredKeys.has(key)) {
                     desiredKeys.add(key);
-                    desiredPairs.push({ reqId, filePath });
-                }
-                await client.requirementLink.upsert({
-                    where: { analysisId_reqId_filePath: { analysisId, reqId, filePath } },
-                    create: {
-                        analysisId,
-                        projectId: targetProjectId,
+                    desiredRows.push({
+                        key,
                         reqId,
                         filePath,
                         status,
-                        evidenceType: 'cli-check',
-                        lastCheckedAt: new Date()
-                    },
-                    update: {
-                        projectId: targetProjectId,
-                        status,
-                        evidenceType: 'cli-check',
-                        lastCheckedAt: new Date()
-                    }
-                });
-                synced += 1;
+                        existingId: mcpRow?.id || existingCliByKey.get(key)?.id || null
+                    });
+                }
             }
         }
+    }
+
+    if (canBatch) {
+        const removedCliIds = [];
+        for (const [key, row] of existingCliByKey.entries()) {
+            if (!desiredKeys.has(key) && row.id) removedCliIds.push(row.id);
+        }
+        if (typeof client.requirementLink?.deleteMany === 'function' && removedCliIds.length > 0) {
+            await client.requirementLink.deleteMany({ where: { id: { in: removedCliIds } } });
+        }
+
+        const toCreate = [];
+        const updateIdsByStatus = new Map();
+        for (const row of desiredRows) {
+            if (row.existingId) {
+                const list = updateIdsByStatus.get(row.status) || [];
+                list.push(row.existingId);
+                updateIdsByStatus.set(row.status, list);
+            } else {
+                toCreate.push({
+                    analysisId,
+                    projectId: targetProjectId,
+                    reqId: row.reqId,
+                    filePath: row.filePath,
+                    status: row.status,
+                    evidenceType: 'cli-check',
+                    lastCheckedAt: now
+                });
+            }
+            synced += 1;
+        }
+        for (const [status, ids] of updateIdsByStatus.entries()) {
+            await client.requirementLink.updateMany({
+                where: { id: { in: ids } },
+                data: { projectId: targetProjectId, status, evidenceType: 'cli-check', lastCheckedAt: now }
+            });
+        }
+        if (toCreate.length > 0) {
+            await client.requirementLink.createMany({ data: toCreate, skipDuplicates: true });
+        }
+        return { synced };
+    }
+
+    const desiredPairs = [];
+    for (const row of desiredRows) {
+        desiredPairs.push({ reqId: row.reqId, filePath: row.filePath });
+        await client.requirementLink.upsert({
+            where: { analysisId_reqId_filePath: { analysisId, reqId: row.reqId, filePath: row.filePath } },
+            create: {
+                analysisId,
+                projectId: targetProjectId,
+                reqId: row.reqId,
+                filePath: row.filePath,
+                status: row.status,
+                evidenceType: 'cli-check',
+                lastCheckedAt: now
+            },
+            update: {
+                projectId: targetProjectId,
+                status: row.status,
+                evidenceType: 'cli-check',
+                lastCheckedAt: now
+            }
+        });
+        synced += 1;
     }
 
     if (typeof client.requirementLink?.deleteMany === 'function') {

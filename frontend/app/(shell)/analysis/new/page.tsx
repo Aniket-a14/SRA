@@ -80,6 +80,13 @@ function deriveName(text: string): string {
     return words.length > 60 ? words.slice(0, 60) : words
 }
 
+function serializedBriefLength(description: string, projectTitle = ""): number {
+    const cleanTitle = projectTitle.trim() || deriveName(description) || "Project"
+    const combined = `Project: ${cleanTitle}\n\nDescription:\n${description}`
+    const words = combined.split(/\s+/).filter(Boolean)
+    return JSON.stringify(words).length
+}
+
 function NewAnalysisContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
@@ -130,12 +137,16 @@ function NewAnalysisContent() {
     } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
     const [isIngesting, setIsIngesting] = useState(false)
-    const [attachedArtifacts, setAttachedArtifacts] = useState<Array<{ id: string; name: string }>>([])
+    const [attachedArtifacts, setAttachedArtifacts] = useState<Array<{ id: string; name: string; promptText?: string }>>([])
     const attachedArtifactIds = useMemo(() => attachedArtifacts.map((a) => a.id), [attachedArtifacts])
     const descriptionRef = useRef(description)
+    const projectNameRef = useRef(projectName)
     useEffect(() => {
         descriptionRef.current = description
     }, [description])
+    useEffect(() => {
+        projectNameRef.current = projectName
+    }, [projectName])
     const fileInputRef = useRef<HTMLInputElement>(null)
     const { quota } = useModelQuota()
     const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -155,7 +166,7 @@ function NewAnalysisContent() {
         if (file.size > maxBytes) {
             toast.error(isLocalBackend
                 ? "File exceeds 10 MB ingestion limit."
-                : "Hosted uploads support files up to 3.2 MB (use CLI `sra analyze file.pdf` for larger briefs).")
+                : "Hosted uploads support files up to 3.2 MB. Trim the file or use a self-hosted backend for files up to 10 MB.")
             return
         }
         setIsIngesting(true)
@@ -180,23 +191,25 @@ function NewAnalysisContent() {
                 toast.warning(artifact.warnings[0])
             }
             if (artifact.promptReadyText) {
+                const promptText = artifact.promptReadyText
                 const currentBase = descriptionRef.current.trim()
-                const nextCombinedLen = currentBase ? currentBase.length + 2 + artifact.promptReadyText.length : artifact.promptReadyText.length
-                if (nextCombinedLen > 50000) {
-                    toast.error(`Attaching ${file.name} would exceed the 50,000-character limit (${nextCombinedLen.toLocaleString()} chars). Trim existing text or upload a smaller brief.`)
+                const nextCandidate = currentBase ? `${currentBase}\n\n${promptText}` : promptText
+                const serializedLen = serializedBriefLength(nextCandidate, projectNameRef.current)
+                if (nextCandidate.length > 50000 || serializedLen > 50000) {
+                    toast.error(`Attaching ${file.name} would exceed the 50,000-character generation limit (${Math.max(nextCandidate.length, serializedLen).toLocaleString()} serialized chars). Trim existing text or upload a smaller brief.`)
                     return
                 }
                 if (artifact.artifactId) {
                     setAttachedArtifacts((prev) => (
                         prev.some((a) => a.id === artifact.artifactId) || prev.length >= 10
                             ? prev
-                            : [...prev, { id: artifact.artifactId!, name: file.name }]
+                            : [...prev, { id: artifact.artifactId!, name: file.name, promptText }]
                     ))
                 }
                 setDescription((prev) => {
                     const liveBase = prev.trim()
-                    const candidate = liveBase ? `${liveBase}\n\n${artifact.promptReadyText}` : artifact.promptReadyText!
-                    return candidate.length <= 50000 ? candidate : prev
+                    const candidate = liveBase ? `${liveBase}\n\n${promptText}` : promptText
+                    return candidate.length <= 50000 && serializedBriefLength(candidate, projectNameRef.current) <= 50000 ? candidate : prev
                 })
                 setProjectName((prev) => (prev.trim() ? prev : file.name.replace(/\.[^.]+$/, "")))
                 toast.success(`Ingested ${file.name}`)
@@ -764,7 +777,13 @@ function NewAnalysisContent() {
                                                 type="button"
                                                 aria-label={`Remove ${art.name}`}
                                                 className="text-muted-foreground hover:text-foreground"
-                                                onClick={() => setAttachedArtifacts((prev) => prev.filter((a) => a.id !== art.id))}
+                                                onClick={() => {
+                                                    setAttachedArtifacts((prev) => prev.filter((a) => a.id !== art.id))
+                                                    if (art.promptText) {
+                                                        const block = art.promptText
+                                                        setDescription((prev) => prev.replace(block, "").replace(/\n{3,}/g, "\n\n").trim())
+                                                    }
+                                                }}
                                             >
                                                 ×
                                             </button>

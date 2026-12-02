@@ -934,35 +934,42 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 ...(runDispatchId ? [{ metadata: { path: ['workerDispatchId'], equals: runDispatchId } }] : []),
                 ...(executionToken ? [{ metadata: { path: ['workerExecutionToken'], equals: executionToken } }] : [])
             ];
-            let persistedFailure = true;
-            if (fenceAndMeta.length > 0 && typeof prisma.analysis.updateMany === 'function') {
-                const { count } = await prisma.analysis.updateMany({
-                    where: {
-                        id: analysisId,
-                        ...(fenceAndMeta.length === 1 ? fenceAndMeta[0] : { AND: fenceAndMeta })
-                    },
-                    data: failedData
-                });
-                persistedFailure = count > 0;
+            const persistFailureTx = async (tx) => {
+                let persistedFailure = true;
+                if (fenceAndMeta.length > 0 && typeof tx.analysis?.updateMany === 'function') {
+                    const { count } = await tx.analysis.updateMany({
+                        where: {
+                            id: analysisId,
+                            ...(fenceAndMeta.length === 1 ? fenceAndMeta[0] : { AND: fenceAndMeta })
+                        },
+                        data: failedData
+                    });
+                    persistedFailure = count > 0;
+                } else {
+                    await tx.analysis.update({
+                        where: { id: analysisId },
+                        data: failedData
+                    });
+                }
+                if (!persistedFailure) {
+                    throw Object.assign(new Error('Worker lease ownership lost before persisting failure'), {
+                        code: 'LEASE_ABORTED',
+                        supersededExecution: true,
+                        statusCode: 409
+                    });
+                }
+                if (hasCheckpointTable && Object.keys(checkpoint || {}).length > 0 && typeof tx.analysisCheckpoint?.upsert === 'function') {
+                    await tx.analysisCheckpoint.upsert({
+                        where: { analysisId },
+                        create: { analysisId, stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint },
+                        update: { stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint }
+                    });
+                }
+            };
+            if (hasCheckpointTable && Object.keys(checkpoint || {}).length > 0 && typeof prisma.$transaction === 'function') {
+                await prisma.$transaction(persistFailureTx);
             } else {
-                await prisma.analysis.update({
-                    where: { id: analysisId },
-                    data: failedData
-                });
-            }
-            if (!persistedFailure) {
-                throw Object.assign(new Error('Worker lease ownership lost before persisting failure'), {
-                    code: 'LEASE_ABORTED',
-                    supersededExecution: true,
-                    statusCode: 409
-                });
-            }
-            if (hasCheckpointTable && Object.keys(checkpoint || {}).length > 0) {
-                await prisma.analysisCheckpoint.upsert({
-                    where: { analysisId },
-                    create: { analysisId, stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint },
-                    update: { stage: lastSavedStage ?? null, dispatchId: runDispatchId ?? null, payload: checkpoint }
-                }).catch(() => {});
+                await persistFailureTx(prisma);
             }
             await invalidateUserAnalysesCache(userId);
             emitProgress('failed', userFriendlyError, {
@@ -1087,27 +1094,57 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed, ...existingMeta
         } = existing.metadata || {};
 
-        if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
-            await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
-        }
-
-        const result = await tx.analysis.update({
-            where: { id: analysisId },
-            data: {
-                resultJson,
-                title,
-                status: 'COMPLETED',
-                resultQuality: 'FULL',
-                stateVersion: { increment: 1 },
-                isFinalized: false, // default
-                projectId: finalProjectId, // Link to the (potentially new) project
-                metadata: {
-                    ...existingMeta,
-                    ...analysisMeta, // Contains promptVersion
-                    completionTime: new Date().toISOString()
-                }
+        const completionData = {
+            resultJson,
+            title,
+            status: 'COMPLETED',
+            resultQuality: 'FULL',
+            stateVersion: { increment: 1 },
+            isFinalized: false, // default
+            projectId: finalProjectId, // Link to the (potentially new) project
+            metadata: {
+                ...existingMeta,
+                ...analysisMeta, // Contains promptVersion
+                completionTime: new Date().toISOString()
             }
-        });
+        };
+        const completionFence = [
+            ...(runDispatchId ? [{ metadata: { path: ['workerDispatchId'], equals: runDispatchId } }] : []),
+            ...(executionToken ? [{ metadata: { path: ['workerExecutionToken'], equals: executionToken } }] : [])
+        ];
+        let result;
+        if (completionFence.length > 0 && typeof tx.analysis.updateMany === 'function') {
+            const { count } = await tx.analysis.updateMany({
+                where: {
+                    id: analysisId,
+                    ...(completionFence.length === 1 ? completionFence[0] : { AND: completionFence })
+                },
+                data: completionData
+            });
+            if (!count) {
+                throw Object.assign(new Error('Worker lease ownership lost during completion commit'), {
+                    statusCode: 409,
+                    code: 'LEASE_ABORTED',
+                    supersededExecution: true
+                });
+            }
+            if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
+                await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
+            }
+            result = {
+                ...existing,
+                ...completionData,
+                stateVersion: typeof existing.stateVersion === 'number' ? existing.stateVersion + 1 : undefined
+            };
+        } else {
+            if (typeof tx.analysisCheckpoint?.deleteMany === 'function') {
+                await tx.analysisCheckpoint.deleteMany({ where: { analysisId } });
+            }
+            result = await tx.analysis.update({
+                where: { id: analysisId },
+                data: completionData
+            });
+        }
 
         return { result, text, finalProjectId };
     });

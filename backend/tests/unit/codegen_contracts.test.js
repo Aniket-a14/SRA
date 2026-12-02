@@ -102,6 +102,15 @@ describe('Phase 1: Canonical Requirement IDs & Deterministic Codegen', () => {
 
         const bundle = buildContractsForAnalysis(edgeAnalysis, ['all']);
         const openApi = loadYaml(bundle.files.find((f) => f.kind === 'openapi').content);
+
+        // Trailing colon projectTitle must be quoted cleanly so js-yaml parses valid YAML
+        const colonBundle = buildContractsForAnalysis({
+            id: 'a-colon',
+            title: 'Orders:',
+            version: 1,
+            resultJson: { projectTitle: 'Orders:', formatId: 'ieee830', systemFeatures: [] }
+        }, ['openapi']);
+        expect(loadYaml(colonBundle.files[0].content).info.title).toBe('Orders:');
         const op1 = openApi.paths['/api/v1/users/profile'].get.operationId;
         const op2 = openApi.paths['/api/v2/users/profile'].get.operationId;
         expect(op1).not.toBe(op2);

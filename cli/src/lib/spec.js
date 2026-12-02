@@ -73,13 +73,14 @@ export function normalizeRequirement(item, scopeKey = '', prefix = 'FR') {
 /** Reconstruct a canonical SRS document shape from local `sra.spec.json` for offline extraction/codegen. */
 export function specToDocFallback(spec) {
     const doc = {
+        ...(spec?.sections && typeof spec.sections === 'object' ? spec.sections : {}),
         projectTitle: spec?.projectTitle,
         formatId: spec?.formatId,
-        introduction: spec?.introduction || {},
-        overallDescription: spec?.overallDescription || {},
-        externalInterfaceRequirements: spec?.externalInterfaceRequirements || {},
-        nonFunctionalRequirements: spec?.nonFunctionalRequirements || {},
-        otherRequirements: spec?.otherRequirements || []
+        introduction: spec?.introduction || spec?.sections?.introduction || {},
+        overallDescription: spec?.overallDescription || spec?.sections?.overallDescription || {},
+        externalInterfaceRequirements: spec?.externalInterfaceRequirements || spec?.sections?.externalInterfaceRequirements || {},
+        nonFunctionalRequirements: spec?.nonFunctionalRequirements || spec?.sections?.nonFunctionalRequirements || {},
+        otherRequirements: spec?.otherRequirements || spec?.sections?.otherRequirements || []
     };
     for (const feature of spec?.features || []) {
         const sectionId = feature.source?.section || 'systemFeatures';

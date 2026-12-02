@@ -107,6 +107,33 @@ function isInsideSkippedSuite(lines, lineIdx) {
     return false;
 }
 
+const SKIPPED_GHERKIN_TAGS = new Set(['todo', 'skip', 'pending', 'wip', 'slow', 'smoke', 'only', 'sra-req']);
+
+function extractCommentText(line) {
+    let inSingle = false;
+    let inDouble = false;
+    let inTemplate = false;
+    for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        const next = line[i + 1];
+        if (inSingle || inDouble || inTemplate) {
+            if (ch === '\\') { i += 1; continue; }
+            if ((inSingle && ch === "'") || (inDouble && ch === '"') || (inTemplate && ch === '`')) {
+                inSingle = false;
+                inDouble = false;
+                inTemplate = false;
+            }
+            continue;
+        }
+        if (ch === '/' && next === '/') return line.slice(i);
+        if (ch === '/' && next === '*') return line.slice(i);
+        if (ch === "'") inSingle = true;
+        else if (ch === '"') inDouble = true;
+        else if (ch === '`') inTemplate = true;
+    }
+    return '';
+}
+
 function extractFeatureTagBlocks(lines) {
     const blocks = [];
     let pendingTags = [];
@@ -116,8 +143,11 @@ function extractFeatureTagBlocks(lines) {
         if (!trimmed) continue;
         if (trimmed.startsWith('@')) {
             if (/@(?:todo|skip|pending)\b/i.test(trimmed)) pendingFlag = true;
-            for (const m of trimmed.matchAll(/@(?:sra-req\s+)?([A-Z][A-Za-z0-9._-]*-\d+[A-Za-z0-9._-]*|[A-Z]{2,5}-[A-F0-9]{6,10})/g)) {
-                pendingTags.push(m[1]);
+            for (const m of trimmed.matchAll(/@sra-req\s+([A-Za-z][A-Za-z0-9._-]*)|@([A-Za-z][A-Za-z0-9._-]*)/g)) {
+                const rawTag = m[1] || m[2];
+                if (rawTag && !SKIPPED_GHERKIN_TAGS.has(rawTag.toLowerCase())) {
+                    pendingTags.push(rawTag);
+                }
             }
             continue;
         }
@@ -268,9 +298,15 @@ export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
         }
 
         for (let i = 0; i < lines.length; i += 1) {
-            const tagMatches = [...lines[i].matchAll(/@sra-req\s+([A-Za-z0-9._-]+)/g)];
+            const commentSegment = extractCommentText(lines[i]);
+            if (!commentSegment) continue;
+            const tagMatches = [...commentSegment.matchAll(/@sra-req\s+([A-Za-z0-9._-]+)/g)];
             if (tagMatches.length === 0) continue;
             const blockText = extractScopedJsTestBlock(lines, i);
+            const hasAttachedTestDecl = blockText
+                .split(/\r?\n/)
+                .some((blkLine) => JS_TEST_START_RE.test(stripJsStringsAndComments(blkLine)));
+            if (!hasAttachedTestDecl) continue;
             const inSkippedSuite = isInsideSkippedSuite(lines, i);
             for (const match of tagMatches) {
                 recordEvidence(match[1], blockText, inSkippedSuite, false);
@@ -285,7 +321,7 @@ export async function verifyTestCoverage(specOrFeatures, testDirs = ['.']) {
 
     for (const feature of features) {
         for (const req of feature.functionalRequirements || []) {
-            const reqId = typeof req === 'object' ? (req.reqId || req.id) : null;
+            const reqId = typeof req === 'object' ? (req.id || req.reqId) : null;
             if (!reqId || seenIds.has(reqId)) continue;
             seenIds.add(reqId);
             const hit = reqEvidence.get(reqId);

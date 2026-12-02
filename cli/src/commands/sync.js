@@ -53,6 +53,15 @@ export async function sync(options = {}) {
     // is what keeps `push` from writing verification into a section the format lacks.
     const formatSpec = await fetchFormatSpec(formatId);
 
+    const preservedSections = {};
+    if (formatSpec && Array.isArray(formatSpec.sections)) {
+        for (const section of formatSpec.sections) {
+            if (!section.appendix && srs[section.id] !== undefined && srs[section.id] !== null) {
+                preservedSections[section.id] = srs[section.id];
+            }
+        }
+    }
+
     const spec = {
         analysisId: analysis.id,
         projectId: analysis.projectId || null,
@@ -68,6 +77,7 @@ export async function sync(options = {}) {
         introduction: srs.introduction || {},
         overallDescription: srs.overallDescription || {},
         features: extractFeatures(srs, formatSpec),
+        sections: preservedSections,
         externalInterfaceRequirements: srs.externalInterfaceRequirements || {},
         nonFunctionalRequirements: srs.nonFunctionalRequirements || {},
         otherRequirements: srs.otherRequirements || []

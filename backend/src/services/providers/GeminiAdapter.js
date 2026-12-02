@@ -77,19 +77,39 @@ export class GeminiAdapter {
                 ...(responseSchema && { responseSchema })
             }
         });
+        this.lastUsage = null;
         const { stream, response } = await model.generateContentStream(prompt, { signal });
         // The SDK aggregates a second branch in parallel. If the stream throws
         // or is cancelled, that branch still needs a rejection handler.
         void response.catch(() => {});
         for await (const chunk of stream) {
+            if (chunk?.usageMetadata) {
+                const meta = chunk.usageMetadata;
+                this.lastUsage = {
+                    inputTokens: meta.promptTokenCount || 0,
+                    outputTokens: meta.candidatesTokenCount || 0,
+                    cachedTokens: meta.cachedContentTokenCount || 0,
+                    usageSource: 'PROVIDER'
+                };
+            }
             const text = chunk.text();
             if (text) yield text;
         }
 
+        const finished = await response.catch(() => null);
+        if (finished?.usageMetadata) {
+            const meta = finished.usageMetadata;
+            this.lastUsage = {
+                inputTokens: meta.promptTokenCount || 0,
+                outputTokens: meta.candidatesTokenCount || 0,
+                cachedTokens: meta.cachedContentTokenCount || 0,
+                usageSource: 'PROVIDER'
+            };
+        }
+
         // JSON only: a truncated payload would be "repaired" into a valid but shorter document,
         // whereas a chat reply that runs long is just a long reply.
-        if (jsonMode) {
-            const finished = await response;
+        if (jsonMode && finished) {
             assertNotTruncated(finished?.candidates?.[0]?.finishReason, {
                 provider: 'Gemini',
                 modelName: modelName || DEFAULT_MODEL(),

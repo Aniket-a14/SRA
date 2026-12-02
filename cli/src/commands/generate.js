@@ -139,13 +139,13 @@ export async function generate(options = {}) {
     }
     let bundle = null;
 
+    const config = await configManager.load();
+    const targetAnalysisId = options.analysis || config.analysisId;
     let remoteFetchError = null;
     if (!options.offline) {
-        const config = await configManager.load();
-        const analysisId = options.analysis || config.analysisId;
-        if (analysisId && config.token) {
+        if (targetAnalysisId && config.token) {
             try {
-                const res = await api.get(`/api/analyze/${analysisId}/contracts?type=${encodeURIComponent(types.join(','))}`);
+                const res = await api.get(`/api/analyze/${targetAnalysisId}/contracts?type=${encodeURIComponent(types.join(','))}`);
                 bundle = res?.data || res;
             } catch (error) {
                 remoteFetchError = error;
@@ -168,12 +168,13 @@ export async function generate(options = {}) {
             process.exitCode = 1;
             return null;
         }
-        if (options.analysis && localSpec.analysisId && localSpec.analysisId !== options.analysis) {
+        const expectedAnalysisId = options.offline ? options.analysis : targetAnalysisId;
+        if (expectedAnalysisId && localSpec.analysisId !== expectedAnalysisId) {
             logger.error(
-                `Could not generate contracts for analysis ${options.analysis}`,
+                `Could not generate contracts for analysis ${expectedAnalysisId}`,
                 remoteFetchError
-                    ? `${describeError(remoteFetchError)} (and local ${SPEC_FILE} belongs to ${localSpec.analysisId})`
-                    : `Local ${SPEC_FILE} belongs to analysis ${localSpec.analysisId}, not ${options.analysis}`
+                    ? `${describeError(remoteFetchError)} (and local ${SPEC_FILE} belongs to ${localSpec.analysisId || 'none'})`
+                    : `Local ${SPEC_FILE} belongs to analysis ${localSpec.analysisId || 'none'}, not ${expectedAnalysisId}`
             );
             process.exitCode = 1;
             return null;
@@ -225,7 +226,18 @@ export async function generate(options = {}) {
         const isPreservedUserTest = !options.force && TEST_FILE_KINDS.has(file.kind) && existing !== null && hasUserImplementedTests(existing, file.kind);
         if (options.check) {
             if (isPreservedUserTest) {
-                preserved.push(relPath);
+                const expectedIds = Array.isArray(file.reqIds) ? file.reqIds : [];
+                const presentIds = new Set(
+                    file.kind === 'gherkin'
+                        ? [...existing.matchAll(/@([A-Za-z][A-Za-z0-9._-]*)/g)].map((m) => m[1])
+                        : [...existing.matchAll(/@sra-req\s+([A-Za-z0-9._-]+)/g)].map((m) => m[1])
+                );
+                const missingIds = expectedIds.filter((reqId) => !presentIds.has(reqId));
+                if (missingIds.length > 0) {
+                    drifted.push(relPath);
+                } else {
+                    preserved.push(relPath);
+                }
                 continue;
             }
             if (existing !== file.content) drifted.push(relPath);

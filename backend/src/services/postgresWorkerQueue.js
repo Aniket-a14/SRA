@@ -203,14 +203,18 @@ export async function failDeadLetteredAnalyses(client = prisma) {
     }
     const stuck = await client.analysis.findMany({
         where: { status: { in: ['PENDING', 'IN_PROGRESS'] } },
-        orderBy: { updatedAt: 'desc' },
-        take: 100
+        orderBy: { updatedAt: 'asc' },
+        take: 500
     }).catch(() => []);
     const activeIds = stuck.map((a) => a.id).filter(Boolean);
     if (activeIds.length === 0) return 0;
 
     const deadJobs = await client.workerJob.findMany({
-        where: { status: 'DEAD', jobType: 'analysis.run', analysisId: { in: activeIds } },
+        where: {
+            status: 'DEAD',
+            jobType: { in: ['analysis.run', 'analysis.continuation'] },
+            analysisId: { in: activeIds }
+        },
         select: { analysisId: true, idempotencyKey: true, deadLetterReason: true },
         orderBy: { updatedAt: 'desc' }
     }).catch(() => []);

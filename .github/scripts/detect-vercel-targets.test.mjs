@@ -88,3 +88,13 @@ test('deploys everything and waits for migrations when base diff is unavailable'
     migrations: true,
   });
 });
+
+test('routes packages/mcp-server changes to backend', () => {
+  const result = detectVercelTargets({ changedFiles: ['packages/mcp-server/src/index.js'] });
+  assert.deepEqual(result, {
+    frontend: false,
+    backend: true,
+    pdfRenderer: false,
+    migrations: false,
+  });
+});

@@ -71,10 +71,19 @@ describe('Phase 2: Baseline Sign-off, Relational Traceability & Graph Impact', (
         expect(sub.baseline.state).toBe('IN_REVIEW');
         expect(events[0].action).toBe('SUBMITTED');
 
+        await expect(reviewBaseline({
+            analysisId: 'a-1',
+            userId: 'u-owner',
+            decision: 'APPROVE',
+            notes: 'Missing hash fails',
+            client: txClient
+        })).rejects.toMatchObject({ statusCode: 409, code: 'BASELINE_STALE' });
+
         const rev = await reviewBaseline({
             analysisId: 'a-1',
             userId: 'u-owner',
             decision: 'APPROVE',
+            expectedContentHash: sub.baseline.contentHash,
             notes: 'Looks good',
             client: txClient
         });

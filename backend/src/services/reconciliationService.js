@@ -27,8 +27,29 @@ export const reconcileStaleInProgress = async () => {
         orderBy: { updatedAt: 'asc' },
         take: 100
     });
+    let activeDispatchIds = new Set();
+    const dispatchCandidates = stale.map((a) => a.metadata?.workerDispatchId).filter(Boolean);
+    if (dispatchCandidates.length > 0 && typeof prisma.workerJob?.findMany === 'function') {
+        const now = new Date();
+        const liveJobs = await prisma.workerJob.findMany({
+            where: {
+                idempotencyKey: { in: dispatchCandidates },
+                OR: [
+                    { status: { in: ['PENDING', 'FAILED'] } },
+                    { status: 'CLAIMED', lockedUntil: { gt: now } }
+                ]
+            },
+            select: { idempotencyKey: true }
+        }).catch(() => []);
+        activeDispatchIds = new Set(liveJobs.map((j) => j.idempotencyKey));
+    }
+
     let count = 0;
     for (const analysis of stale) {
+        const dispatchId = analysis.metadata?.workerDispatchId;
+        if (dispatchId && activeDispatchIds.has(dispatchId)) {
+            continue;
+        }
         count += await failInterruptedJob(analysis, JOB_INTERRUPTED);
     }
 

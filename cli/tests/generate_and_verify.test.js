@@ -159,7 +159,7 @@ test('implemented after todo', () => {
             expect(stub).toContain('@sra-req VOL-1');
 
             // User implements test while keeping the line-1 SRA banner comment (which itself mentions SRA_STUB_PENDING) -> preserved without --force
-            const bannerTest = `${stub.split('\n')[0]}\ntest('real volere test', () => { expect(1).toBe(1); });\n`;
+            const bannerTest = `${stub.split('\n')[0]}\n// @sra-req VOL-1\ntest('real volere test', () => { expect(1).toBe(1); });\n`;
             await fs.writeFile(path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts'), bannerTest);
             const regen = await generate({ offline: true, out: '.sra/generated' });
             expect(regen.preserved).toContain('tests/sra/requirements.spec.ts');
@@ -212,8 +212,16 @@ describe.skip('skipped suite', () => {
 
 // @sra-req FR-AFTER-SKIP
 test('sibling test after closed skipped suite', () => {
+  const decoy = '// @sra-req FR-DECOY';
+  void decoy;
   expect(2 + 2).toBe(4);
 });
+`);
+            await fs.writeFile(path.join(tmpDir, 'custom.feature'), `Feature: Custom Tags
+  @REQ_CUSTOM
+  Scenario: Custom token
+    Given custom setup
+    Then custom holds
 `);
             const report = await verifyTestCoverage([
                 {
@@ -222,7 +230,9 @@ test('sibling test after closed skipped suite', () => {
                         { id: 'FR-CMT', description: 'Check' },
                         { id: 'FR-URL', description: 'URL test' },
                         { id: 'FR-SKIP-SUITE', description: 'Skipped suite' },
-                        { id: 'FR-AFTER-SKIP', description: 'Sibling after skip' }
+                        { id: 'FR-AFTER-SKIP', description: 'Sibling after skip' },
+                        { id: 'FR-DECOY', description: 'String decoy tag' },
+                        { id: 'REQ_CUSTOM', description: 'Custom Gherkin token' }
                     ]
                 }
             ], [tmpDir]);
@@ -231,6 +241,8 @@ test('sibling test after closed skipped suite', () => {
             expect(byId['FR-URL']).toBe('implemented');
             expect(byId['FR-SKIP-SUITE']).toBe('scaffolded');
             expect(byId['FR-AFTER-SKIP']).toBe('implemented');
+            expect(byId['FR-DECOY']).toBe('untested');
+            expect(byId['REQ_CUSTOM']).toBe('implemented');
         } finally {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }
@@ -282,6 +294,17 @@ test('sibling test after closed skipped suite', () => {
             const byId = Object.fromEntries(cov.items.map((it) => [it.reqId, it.state]));
             expect(byId['FR-1']).toBe('scaffolded');
             expect(byId['NFR-SEC-1']).toBe('scaffolded');
+
+            // Implemented Vitest suite missing a newly added requirement triggers --check drift
+            await generate({ offline: true, tests: 'vitest' });
+            const vitestPath = path.join(tmpDir, '.sra/generated/tests/sra/requirements.spec.ts');
+            await fs.writeFile(vitestPath, '// @sra-req FR-1\ntest("impl fr1", () => { expect(1).toBe(1); });\n// @sra-req NFR-SEC-1\ntest("impl nfr", () => { expect(2).toBe(2); });\n');
+            expect((await generate({ offline: true, tests: 'vitest', check: true })).inSync).toBe(true);
+            specObj.features[0].functionalRequirements.push({ id: 'FR-2', description: 'Added requirement.' });
+            await fs.writeFile('sra.spec.json', JSON.stringify(specObj));
+            const addedDrift = await generate({ offline: true, tests: 'vitest', check: true });
+            expect(addedDrift.inSync).toBe(false);
+            expect(addedDrift.drifted).toContain('tests/sra/requirements.spec.ts');
         } finally {
             process.exitCode = 0;
             process.chdir(prevCwd);
