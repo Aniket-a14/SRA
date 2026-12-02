@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [5.0.0] - 2026-12-02
+
+### Deterministic Contracts, Baselines & Impact Analysis
+- **Added** shared canonical requirements & deterministic OpenAPI/test codegen engine (`@sra/contracts`, `backend/src/contracts/`, `cli/src/lib/contracts/`), `Baseline` locking & review workflows (`baselineService.js`), downstream blast-radius scoring (`impactService.js`), and the workspace `BaselineImpactBar`.
+- **Added** multimodal brief attachment ingestion (`ingestService.js`) with shared `50,000`-character submission guards in the new-analysis composer.
+
+### MCP Server, Bidirectional GitHub Sync & CLI v5
+- **Added** dual-mode MCP integration (`@sra-srs/mcp-server` stdio, `sra mcp`, and Express Streamable HTTP `/api/mcp`) and bidirectional GitHub Issues export/webhook sync (`githubSyncService.js`, `sra issues`, `/api/integrations`).
+- **Enhanced** CLI local verification (`sra generate`, `sra impact`, `sra check`, `sra push`) with support for interior `@sra-req` tags inside test bodies, parameterized `test.each` / `it.each` assertions, and flat requirement reconstruction (`user-stories`, `requirement-group`, `shell-list`).
+
+### Self-Hosted Worker Queue, Token Observatory & Pipeline Reliability
+- **Added** `postgresWorkerQueue` (`SKIP LOCKED` self-hosted worker loop) alongside QStash workers, fenced atomic checkpoint persistence in `analysisService.js`, and `TokenUsageEvent` cost/latency tracking (`tokenUsageService.js`, `/api/telemetry`, `TokenUsageObservatory`).
+- **Hardened** hybrid RAG concurrency (`withRagDbSlot` serialization + bounded dense/sparse transactions with `statement_timeout`/`lock_timeout`), Agile PRD/nested `schemaBuilder.js` `required` constraints, shared transient SSE/socket error classification (`errorClassifier.js`), attempt-level usage ledger snapshots in `BaseAgent.js`, and faster `60s` timeout fallback.
+
 ## [4.3.0] - 2026-11-30
 
 ### Collaborative Real-Time Multi-User Editing

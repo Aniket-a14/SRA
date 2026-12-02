@@ -17,7 +17,7 @@
 [![Dependabot](https://img.shields.io/badge/Dependabot-enabled-success)](https://github.com/Aniket-a14/SRA/blob/main/.github/dependabot.yml)
 [![Maintenance](https://img.shields.io/badge/Maintained%3F-yes-green.svg)](https://github.com/Aniket-a14/SRA/graphs/commit-activity)
 [![Frontend Deploy](https://img.shields.io/badge/Frontend-Live-brightgreen?logo=vercel)](https://sra-xi.vercel.app/)
-[![Socket Badge](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/4.3.0)](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/4.3.0)
+[![Socket Badge](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/5.0.0)](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/5.0.0)
 
 <p align="center">
   <img src="assets/sra.png" alt="SRA Platform Dashboard" width="100%" />
@@ -136,7 +136,12 @@ The pipeline runs entirely server-side and survives the browser being closed: wo
 *   **Revision History**: Complete versioning system with visual diff tracking between requirement updates.
 *   **Audit-Ready Exports**: One-click professional PDF generation with table of contents and revision logs.
 
-### 🛠️ SRA CLI Toolkit (v4.3.0)
+### 🧠 Deterministic Baselines, Impact, Multimodal & MCP (v5.0.0)
+*   **Baselines & Impact Analysis**: Lock approved specification baselines, review/update safely, and trace downstream blast radius across requirements, architecture, and source files (`sra impact`, `BaselineImpactBar`).
+*   **Deterministic Codegen & GitHub Sync**: Generate OpenAPI specs plus Jest/Vitest/Gherkin scaffolds offline (`sra generate`), ingest multimodal brief attachments, and synchronize traceability with GitHub Issues & webhooks (`sra issues`).
+*   **Dual-Mode MCP & Self-Hosted Worker**: Connect IDE agents via `@sra-srs/mcp-server` / `sra mcp` / `/api/mcp`, monitor per-stage spend in `TokenUsageObservatory`, and run background jobs with QStash or the built-in PostgreSQL worker queue.
+
+### 🛠️ SRA CLI Toolkit (v5.0.0)
 *   **Spec-to-Code Traceability**: Requirement groups link to the source files that implement them, surfaced back on the web workspace for every format.
 *   **Reverse Engineering**: `sra reverse` reduces an existing codebase to a structural digest — interfaces, entities, module layout, dependencies — runs it through the same multi-agent pipeline, and proposes source links for the requirements it produces.
 *   **Local Compliance Engine**: `sra check` confirms links resolve; `--deep` re-checks that the linked files still carry the requirement's own identifiers, catching links that rotted as code moved.
@@ -330,7 +335,7 @@ docker compose up --build -d
 *   **API Service**: `http://localhost:3000` (Optimized Multi-stage Build)
 *   **Application UI**: `http://localhost:3001` (Next.js Standalone Build)
 
-### ⌨️ CLI (v4.3.0)
+### ⌨️ CLI (v5.0.0)
 The SRA toolkit operates cross-workspace for unified project control. See [`cli/README.md`](cli/README.md) for the full command reference.
 ```bash
 pnpm install -g @sra-srs/sra-cli
@@ -431,6 +436,7 @@ SRA/
 - [x] **v4.0**: **Full CLI Toolkit & Spec-to-Code Traceability**.
 - [x] **v4.1**: **Multi-Provider BYOK Architecture**, SSE-based live pipeline/chat streaming, and a ChatGPT-style frontend rehaul (unified landing + product app).
 - [x] **v4.3**: **Collaborative Real-Time Multi-User Editing** (Yjs CRDT live co-editing across all 4 SRS standards, Project RBAC, URL-fragment team invites, and live collaborator presence).
+- [x] **v5.0**: **Deterministic Contracts, Baselines, Multimodal Ingest, MCP & Self-Hosted Queue** (locked baselines, change-impact analysis, OpenAPI/test codegen, dual-mode MCP server, bidirectional GitHub sync, PostgreSQL worker queue, and live token observatory).
 
 ### Contributing
 We welcome contributions from the community. Please review our [Contribution Guidelines](CONTRIBUTING.md) and [Governance Policy](GOVERNANCE.md) for architectural context and coding standards.

@@ -97,7 +97,7 @@ export function DocsOverviewClient() {
                             <h2 className="text-2xl font-display font-medium mt-1">Multi-Layer Manufacturing Pipeline</h2>
                         </div>
                         <span className="font-mono text-xs text-muted-foreground">
-                            v4.3.0 Architecture
+                            v5.0.0 Architecture
                         </span>
                     </div>
 

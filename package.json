@@ -1,6 +1,6 @@
 {
     "name": "sra-monorepo",
-    "version": "4.3.0",
+    "version": "5.0.0",
     "private": true,
     "packageManager": "pnpm@10.34.8",
     "description": "SRA Monorepo - Frontend, Backend, and CLI",
