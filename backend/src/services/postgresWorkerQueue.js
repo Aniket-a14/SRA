@@ -51,8 +51,10 @@ export async function enqueuePostgresWorkerJob({
         update: {}
     });
 
-    if (typeof client.$executeRaw === 'function') {
-        await client.$executeRaw`SELECT pg_notify(${POSTGRES_QUEUE_CHANNEL}, ${job.id})`.catch(() => {});
+    if (typeof client.$queryRaw === 'function') {
+        await client.$queryRaw`SELECT pg_notify(${POSTGRES_QUEUE_CHANNEL}, ${job.id})`.catch((err) => {
+            logger.warn?.({ msg: '[PostgresWorker] pg_notify failed; falling back to safety sweep', jobId: job.id, error: err?.message });
+        });
     }
 
     return job;

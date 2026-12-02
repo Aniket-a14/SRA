@@ -77,9 +77,12 @@ describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () =>
                 findUnique: async () => ({ id: 'job-1', attempts: 3, maxAttempts: 3, availableAt: new Date() }),
                 update: async ({ data }) => ({ id: 'job-1', ...data })
             },
-            $executeRaw: async (...args) => {
-                queries.push(args);
-                return 1;
+            $executeRaw: async () => {
+                throw new Error('pg_notify must use $queryRaw because SELECT pg_notify returns a row');
+            },
+            $queryRaw: async (strings, ...values) => {
+                queries.push({ sql: strings.join('?'), values });
+                return [{ pg_notify: '' }];
             },
             $transaction: async (fn) => fn({
                 $queryRaw: async (strings) => {
@@ -100,6 +103,7 @@ describe('Phase 3: Postgres SKIP LOCKED Worker Queue & Token Observatory', () =>
         });
         expect(enqueued.id).toBe('job-1');
         expect(queries.length).toBe(1);
+        expect(queries[0].sql).toContain('SELECT pg_notify');
 
         const claimed = await claimNextPostgresWorkerJob({ workerId: 'w-1', client: fakeClient });
         expect(claimed.status).toBe('CLAIMED');
