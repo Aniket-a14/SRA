@@ -108,7 +108,9 @@ jobs:
 
     - name: Run Bruno API collection
       # bru's CLI only runs from inside a collection directory (the one holding bruno.json).
-      run: npx --yes @usebruno/cli run . -r --env dev
+      # Pin @usebruno/cli and apply a 24h npm resolution cutoff so newly published,
+      # un-replicated transitive tarballs cannot break CI with registry 404s.
+      run: npm_config_before="$(node -e 'console.log(new Date(Date.now() - 86400e3).toISOString())')" npx --yes @usebruno/cli@4.4.0 run . -r --env dev
       working-directory: ./bruno
 
     - name: Show backend log on failure
