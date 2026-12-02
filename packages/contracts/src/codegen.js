@@ -107,7 +107,7 @@ function extractExplicitEndpoints(doc, requirements) {
         let match;
         while ((match = ENDPOINT_PATTERN.exec(text)) !== null) {
             const method = match[1].toLowerCase();
-            const rawToken = match[2].replace(/[.,;)]+$/, '');
+            const rawToken = match[2].replace(/[.,;:!'*=)]+$/, '');
             if (!VALID_PATH_TOKEN_RE.test(rawToken) || VALID_PERCENT_ESCAPE_RE.test(rawToken)) {
                 continue;
             }
@@ -183,7 +183,7 @@ export function generateOpenApiContract({ doc, formatSpec = null, analysisMeta =
     }
 
     const pendingInterfaces = requirements
-        .filter((r) => /interface|api|endpoint|webhook|sync|auth/i.test(`${r.sectionId} ${r.text}`) && !reqIds.includes(r.reqId))
+        .filter((r) => /\b(?:interface|interfaces|api|endpoint|endpoints|webhook|webhooks|sync|auth)\b/i.test(`${r.sectionId} ${r.text}`) && !reqIds.includes(r.reqId))
         .map((r) => ({ reqId: r.reqId, summary: r.text.slice(0, 120) }));
 
     const specObject = sortObjectDeep({
@@ -406,7 +406,7 @@ export function generateTestStubContracts({ doc, formatSpec = null, testTargets 
 
     if (targets.has('playwright')) {
         const uiReqs = requirements.filter(
-            (r) => r.kind === 'user-stories' || /ui|page|form|login|button|dashboard|screen|user/i.test(`${r.sectionId} ${r.text}`)
+            (r) => r.kind === 'user-stories' || /\b(?:ui|page|pages|form|forms|login|button|buttons|dashboard|screen|screens|user|users)\b/i.test(`${r.sectionId} ${r.text}`)
         );
         const selected = uiReqs.length > 0 ? uiReqs : requirements;
         const lines = [

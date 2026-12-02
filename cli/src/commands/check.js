@@ -90,14 +90,18 @@ function stripJsStringsAndComments(source) {
 
 function isInsideSkippedSuite(lines, lineIdx) {
     let depth = 0;
+    let minDepth = 0;
     for (let j = lineIdx - 1; j >= 0; j -= 1) {
         const clean = stripJsStringsAndComments(lines[j]);
         for (let k = clean.length - 1; k >= 0; k -= 1) {
             if (clean[k] === '}') depth += 1;
             else if (clean[k] === '{') depth -= 1;
         }
-        if (depth < 0 && SKIPPED_SUITE_RE.test(clean)) {
-            return true;
+        if (depth < minDepth) {
+            minDepth = depth;
+            if (SKIPPED_SUITE_RE.test(clean)) {
+                return true;
+            }
         }
     }
     return false;

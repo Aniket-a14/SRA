@@ -72,10 +72,22 @@ export function buildBackendMcpHandlers(userId) {
                 ? nodes.filter((n) => n.name.toLowerCase().includes(qLower) || n.type.toLowerCase().includes(qLower))
                 : nodes;
             const nodeIds = new Set(filteredNodes.map((n) => n.id));
-            const edges = await prisma.graphEdge.findMany({
-                where: { projectId, isActive: true },
-                take: 500
-            });
+            const nodeIdList = [...nodeIds];
+            const edges = qLower && nodeIdList.length === 0
+                ? []
+                : await prisma.graphEdge.findMany({
+                    where: {
+                        projectId,
+                        isActive: true,
+                        ...(qLower ? {
+                            OR: [
+                                { sourceId: { in: nodeIdList } },
+                                { targetId: { in: nodeIdList } }
+                            ]
+                        } : {})
+                    },
+                    take: 500
+                });
             return {
                 projectId,
                 nodes: filteredNodes,

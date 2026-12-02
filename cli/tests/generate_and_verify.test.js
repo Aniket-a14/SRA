@@ -209,6 +209,11 @@ describe.skip('skipped suite', () => {
     expect(1).toBe(1);
   });
 });
+
+// @sra-req FR-AFTER-SKIP
+test('sibling test after closed skipped suite', () => {
+  expect(2 + 2).toBe(4);
+});
 `);
             const report = await verifyTestCoverage([
                 {
@@ -216,7 +221,8 @@ describe.skip('skipped suite', () => {
                     functionalRequirements: [
                         { id: 'FR-CMT', description: 'Check' },
                         { id: 'FR-URL', description: 'URL test' },
-                        { id: 'FR-SKIP-SUITE', description: 'Skipped suite' }
+                        { id: 'FR-SKIP-SUITE', description: 'Skipped suite' },
+                        { id: 'FR-AFTER-SKIP', description: 'Sibling after skip' }
                     ]
                 }
             ], [tmpDir]);
@@ -224,6 +230,7 @@ describe.skip('skipped suite', () => {
             expect(byId['FR-CMT']).toBe('scaffolded');
             expect(byId['FR-URL']).toBe('implemented');
             expect(byId['FR-SKIP-SUITE']).toBe('scaffolded');
+            expect(byId['FR-AFTER-SKIP']).toBe('implemented');
         } finally {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }

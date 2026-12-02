@@ -106,9 +106,9 @@ export async function issues(action = 'export', options = {}) {
 
         if (!output) {
             const spec = await readSpec();
-            if (options.analysis && spec.analysisId && spec.analysisId !== options.analysis && !options.offline) {
+            if (analysisId && spec.analysisId !== analysisId && !options.offline) {
                 logger.error(
-                    `Could not export analysis ${options.analysis} from backend, and local sra.spec.json belongs to ${spec.analysisId}. Run "sra sync --analysis ${options.analysis}" or pass --offline.`
+                    `Could not export analysis ${analysisId} from backend, and local sra.spec.json belongs to ${spec.analysisId || 'none'}. Run "sra sync --analysis ${analysisId}" or pass --offline.`
                 );
                 process.exitCode = 1;
                 return null;
@@ -162,9 +162,9 @@ export async function issues(action = 'export', options = {}) {
         const repo = assertValidRepo(options.repo || process.env.GITHUB_REPOSITORY);
         const ghToken = process.env.GITHUB_TOKEN;
         const spec = await readSpec();
-        if (options.analysis && spec.analysisId && spec.analysisId !== options.analysis) {
+        if (analysisId && spec.analysisId !== analysisId) {
             logger.error(
-                `Local sra.spec.json belongs to analysis ${spec.analysisId}, not requested --analysis ${options.analysis}. Run "sra sync" first.`
+                `Local sra.spec.json belongs to analysis ${spec.analysisId || 'none'}, not requested analysis ${analysisId}. Run "sra sync" first.`
             );
             process.exitCode = 1;
             return null;

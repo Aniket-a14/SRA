@@ -41,7 +41,7 @@ export function buildCliMcpHandlers() {
                 };
             } catch (err) {
                 const local = await readSpec();
-                if (analysisId && local?.analysisId && local.analysisId !== analysisId) {
+                if (!analysisId || local?.analysisId !== analysisId) {
                     throw err;
                 }
                 return {
@@ -77,7 +77,7 @@ export function buildCliMcpHandlers() {
                 return unwrap(await api.get(`/api/analyze/${analysisId}/contracts?type=${encodeURIComponent(type)}`));
             } catch (err) {
                 const local = await readSpec();
-                if (analysisId && local?.analysisId && local.analysisId !== analysisId) {
+                if (!analysisId || local?.analysisId !== analysisId) {
                     throw err;
                 }
                 const formatSpec = getFallbackFormatSpec(local.formatId || 'ieee830');

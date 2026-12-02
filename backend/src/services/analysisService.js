@@ -1062,7 +1062,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // fall back to was confirmed unreachable and has been removed.
         const existing = await tx.analysis.findUnique({ where: { id: analysisId } });
         if (!existing) throw new Error("Analysis ID not found during processing");
-        if (executionSignal?.aborted || (executionToken && existing.metadata?.workerExecutionToken && existing.metadata.workerExecutionToken !== executionToken)) {
+        if (executionSignal?.aborted || (executionToken && existing.metadata?.workerExecutionToken !== executionToken)) {
             throw Object.assign(new Error('Worker lease ownership lost before persisting final specification'), { statusCode: 409, code: 'LEASE_ABORTED' });
         }
 

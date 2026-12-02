@@ -100,6 +100,7 @@ export class BaseAgent {
         this.analysisId = providerConfig.analysisId || null;
         this.projectId = providerConfig.projectId || null;
         this._providerContext = providerConfig && providerConfig._shared ? providerConfig : null;
+        this._executionSignal = providerConfig?.signal || null;
         this.provider = normalizeProvider(provider);
         this._modelName = modelName || null;
         this._apiKey = apiKey;
@@ -122,6 +123,9 @@ export class BaseAgent {
     _syncFromProviderContext() {
         const ctx = this._providerContext;
         if (!ctx) return;
+        if (ctx.signal && !this._executionSignal) {
+            this._executionSignal = ctx.signal;
+        }
         const nextProvider = normalizeProvider(ctx.provider);
         const nextModel = ctx.modelName || null;
         if (nextProvider !== this.provider || nextModel !== this._modelName || ctx.apiKey !== this._apiKey) {
@@ -157,7 +161,8 @@ export class BaseAgent {
     }
 
     async callLLM(prompt, temperature = 0.7, jsonMode = true, responseSchema = null, retries = 3, initialDelay = 5000, options = {}) {
-        if (this.providerConfig?.signal?.aborted) {
+        const execSignal = this._executionSignal || this._providerContext?.signal || null;
+        if (execSignal?.aborted) {
             throw Object.assign(new Error('Worker execution lease aborted'), { statusCode: 409, code: 'LEASE_ABORTED' });
         }
 
@@ -266,9 +271,10 @@ export class BaseAgent {
                 };
 
                 const text = await withProviderDeadline(signal => {
-                    request.signal = this.providerConfig?.signal && typeof AbortSignal?.any === 'function'
-                        ? AbortSignal.any([signal, this.providerConfig.signal])
-                        : (this.providerConfig?.signal || signal);
+                    const execSignal = this._executionSignal || this._providerContext?.signal || null;
+                    request.signal = execSignal && typeof AbortSignal?.any === 'function'
+                        ? AbortSignal.any([signal, execSignal])
+                        : (execSignal || signal);
                     return options.onStream ? consumeStream() : adapter.generateContent(request);
                 });
 

@@ -201,18 +201,21 @@ export async function failDeadLetteredAnalyses(client = prisma) {
     if (typeof client?.workerJob?.findMany !== 'function' || typeof client?.analysis?.findMany !== 'function') {
         return 0;
     }
-    const deadJobs = await client.workerJob.findMany({
-        where: { status: 'DEAD', jobType: 'analysis.run', analysisId: { not: null } },
-        select: { analysisId: true, idempotencyKey: true, deadLetterReason: true },
-        orderBy: { updatedAt: 'desc' },
-        take: 25
-    }).catch(() => []);
-    const ids = [...new Set(deadJobs.map((j) => j.analysisId).filter(Boolean))];
-    if (ids.length === 0) return 0;
-
     const stuck = await client.analysis.findMany({
-        where: { id: { in: ids }, status: { in: ['PENDING', 'IN_PROGRESS'] } }
+        where: { status: { in: ['PENDING', 'IN_PROGRESS'] } },
+        orderBy: { updatedAt: 'desc' },
+        take: 100
     }).catch(() => []);
+    const activeIds = stuck.map((a) => a.id).filter(Boolean);
+    if (activeIds.length === 0) return 0;
+
+    const deadJobs = await client.workerJob.findMany({
+        where: { status: 'DEAD', jobType: 'analysis.run', analysisId: { in: activeIds } },
+        select: { analysisId: true, idempotencyKey: true, deadLetterReason: true },
+        orderBy: { updatedAt: 'desc' }
+    }).catch(() => []);
+    if (deadJobs.length === 0) return 0;
+
     let failedCount = 0;
     for (const row of stuck) {
         const activeDispatchId = row.metadata?.workerDispatchId || null;

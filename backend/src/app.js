@@ -113,7 +113,7 @@ app.use(cors({
 // must hash those, not JSON.stringify(req.body): re-serializing can change whitespace and
 // escapes and fail verification of a genuine delivery. Kept only for worker routes.
 const isWorkerPath = (url = '') => /^\/(api\/(v1\/)?)?worker(\/|\?|$)/.test(url);
-const needsRawBody = (url = '') => isWorkerPath(url) || /^\/(api\/(v1\/)?)?integrations\/github\/webhook(\?|$)/.test(url);
+const needsRawBody = (url = '') => isWorkerPath(url) || /^\/(api\/(v1\/)?)?integrations\/github\/webhook(\/|\?|$)/.test(url);
 app.use(express.json({
     limit: '15mb',
     verify: (req, _res, buf) => {
