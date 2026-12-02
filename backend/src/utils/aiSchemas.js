@@ -383,7 +383,7 @@ export const DFDAnalysisModelSchema = {
             }
         }
     },
-    required: ["levels", "caption"]
+    required: ["syntaxExplanation", "levels", "caption"]
 };
 
 export const SRSAppendicesSchema = {

@@ -3,6 +3,7 @@ import { getFormatSpec, resolveFormatId } from "@/lib/formats";
 import type { FormatSection, FormatField } from "@/lib/formats/types";
 import {
     walkSection,
+    sanitizeCommentLine,
     type AnyData,
     type NormalizedRequirement,
     type SectionRenderer,
@@ -213,8 +214,8 @@ export function exportSrsToTypst(
     const lines: string[] = [];
 
     // Document setup & Styling
-    lines.push(`// System Requirements Specification: ${safeTitle}`);
-    lines.push(`// Standard: ${spec.name} (${spec.id.toUpperCase()})`);
+    lines.push(`// System Requirements Specification: ${sanitizeCommentLine(safeTitle)}`);
+    lines.push(`// Standard: ${sanitizeCommentLine(spec.name)} (${sanitizeCommentLine(spec.id.toUpperCase())})`);
     lines.push(`// Generated with SRA (Smart Requirements Analyzer)`);
     lines.push("");
     lines.push("#set page(");

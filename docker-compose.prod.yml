@@ -6,7 +6,15 @@
 ## localhost and forces upgrade-insecure-requests, which breaks that setup. Use this
 ## override only once TLS and a real backend URL are in place in front of this stack.
 services:
-  backend:
+  api:
+    environment:
+      - NODE_ENV=production
+
+  worker:
+    environment:
+      - NODE_ENV=production
+
+  pdf-renderer:
     environment:
       - NODE_ENV=production
 

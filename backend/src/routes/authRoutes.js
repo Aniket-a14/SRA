@@ -5,7 +5,7 @@ import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { loginLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { requireTrustedOrigin } from '../middleware/csrfMiddleware.js';
-import { signupSchema, loginSchema, restoreAccountSchema } from '../utils/validationSchemas.js';
+import { signupSchema, loginSchema, restoreAccountSchema, createApiKeySchema, apiKeyIdParamSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -46,8 +46,8 @@ import { createKey, listKeys, revokeKey } from '../controllers/apiKeyController.
 
 // Key management is 'admin': without it, a leaked read-only key could mint itself a fully
 // privileged one, and the scope system would be decorative.
-router.post('/keys', authenticate, requireScope('admin'), createKey);
+router.post('/keys', authenticate, requireScope('admin'), validate(createApiKeySchema), createKey);
 router.get('/keys', authenticate, listKeys);
-router.delete('/keys/:id', authenticate, requireScope('admin'), revokeKey);
+router.delete('/keys/:id', authenticate, requireScope('admin'), validate(apiKeyIdParamSchema), revokeKey);
 
 export default router;

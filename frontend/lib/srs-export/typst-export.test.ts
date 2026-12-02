@@ -36,4 +36,11 @@ describe("Typst Export Engine", () => {
         expect(typ).toContain("#requirement(\"PG-FR-1.1\", \"Functional Requirement\"")
         expect(typ).toContain("[*PAN*], [Primary Account Number]")
     })
+
+    it("strips newlines from Typst header comment lines to prevent comment breakout", () => {
+        const mockDoc = { projectTitle: "Line1\n#import \"evil.typ\"", introduction: { purpose: "Test" } } as unknown as AnalysisResult
+        const { typ } = exportSrsToTypst(mockDoc, "Line1\n#import \"evil.typ\"", "ieee830")
+        expect(typ.split("\n")[0]).toBe("// System Requirements Specification: Line1 #import \"evil.typ\"")
+        expect(typ).not.toContain("\n#import \"evil.typ\"")
+    })
 })

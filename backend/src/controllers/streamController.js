@@ -24,19 +24,23 @@ export const streamAnalysisProgress = async (req, res, next) => {
 
     const sse = createSSEStream(res, req);
 
-    // Late-joining client (e.g. page refresh after the job already finished) — nothing
-    // will ever publish to this channel again, so answer from the DB and close.
-    if (analysis.status === 'COMPLETED' || analysis.status === 'FAILED') {
-        const failed = analysis.status === 'FAILED';
-        const details = failed ? failureDetails(analysis.metadata) : {};
+    const emitTerminalSnapshot = async (snapshot) => {
+        const failed = snapshot.status === 'FAILED';
+        const details = failed ? failureDetails(snapshot.metadata) : {};
         await sse.writeEvent({
             stage: failed ? 'failed' : 'completed',
             terminal: true,
-            status: analysis.status,
-            resultQuality: analysis.resultQuality,
+            status: snapshot.status,
+            resultQuality: snapshot.resultQuality,
             ...details,
             message: failed ? details.failureReason || 'Analysis failed.' : 'Already finished.'
         });
+    };
+
+    // Late-joining client (e.g. page refresh after the job already finished) — nothing
+    // will ever publish to this channel again, so answer from the DB and close.
+    if (analysis.status === 'COMPLETED' || analysis.status === 'FAILED') {
+        await emitTerminalSnapshot(analysis);
         return sse.close();
     }
 
@@ -93,6 +97,18 @@ export const streamAnalysisProgress = async (req, res, next) => {
         subscriber.quit().catch(() => {});
         await sse.writeEvent({ stage: 'unavailable', terminal: true, message: 'Live progress unavailable; falling back to polling.' });
         return sse.close();
+    }
+
+    // Re-check DB after subscribing so a terminal publish during the Redis handshake is never missed.
+    try {
+        const latest = await getAnalysisById(req.user.userId, id);
+        if (!latest || latest.status === 'COMPLETED' || latest.status === 'FAILED') {
+            if (latest) await emitTerminalSnapshot(latest);
+            cleanup();
+            return;
+        }
+    } catch {
+        // Live subscription is already attached; proceed if transient DB check fails.
     }
 
     reauthTimer = setInterval(async () => {

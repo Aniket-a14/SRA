@@ -153,4 +153,23 @@ describe('streamAnalysisProgress', () => {
         expect(subscriber.quit).toHaveBeenCalledTimes(1);
         expect(res.end).toHaveBeenCalledTimes(1);
     });
+
+    it('emits terminal snapshot and closes if status finished during Redis subscribe handshake', async () => {
+        mockGetAnalysisById
+            .mockResolvedValueOnce({ status: 'IN_PROGRESS' })
+            .mockResolvedValueOnce({ status: 'COMPLETED', resultQuality: 'HIGH' });
+
+        const subscriber = new EventEmitter();
+        subscriber.subscribe = jest.fn().mockResolvedValue(1);
+        subscriber.unsubscribe = jest.fn().mockResolvedValue(1);
+        subscriber.quit = jest.fn().mockResolvedValue('OK');
+        mockGetRedisClient.mockReturnValue({ duplicate: () => subscriber });
+
+        const res = makeRes();
+        await streamAnalysisProgress(makeReq('a1'), res, next);
+
+        expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"stage":"completed"'));
+        expect(res.end).toHaveBeenCalledTimes(1);
+        expect(subscriber.unsubscribe).toHaveBeenCalledTimes(1);
+    });
 });

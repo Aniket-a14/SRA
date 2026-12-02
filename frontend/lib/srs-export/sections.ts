@@ -13,6 +13,7 @@ import {
     getAdditionalDiagrams,
 } from "./blocks";
 import { resolveAnalysisModels } from "../mermaid-config";
+import { collectDfdExportEntries } from "./section-walker";
 
 /**
  * System Features (IEEE §4-style). Each feature becomes a numbered subsection with
@@ -90,22 +91,14 @@ export function analysisModelsSection(ctx: BuildContext, subLabel: string): DocB
         blocks.push(...figure(images, "sequence", `Figure ${subLabel}.${sub}`, diagramCaption(models.sequenceDiagram, "System Sequence Diagram"), diagramCode(models.sequenceDiagram)));
     }
     if (models.dataFlowDiagram) {
-        const dfdKeys = Object.keys(images)
-            .filter((k) => /^dataFlowLevel\d+$/i.test(k))
-            .sort((a, b) => Number(a.replace(/\D+/g, "")) - Number(b.replace(/\D+/g, "")));
-
-        for (const key of dfdKeys) {
-            const lvlNum = Number(key.replace(/\D+/g, ""));
+        const dfdEntries = collectDfdExportEntries(models.dataFlowDiagram, Object.keys(images));
+        for (const entry of dfdEntries) {
             const headingTitle =
-                lvlNum === 0
+                entry.level === 0
                     ? "Data Flow Diagram — Level 0 (Context)"
-                    : `Data Flow Diagram — Level ${lvlNum}`;
-            const captionText =
-                lvlNum === 0
-                    ? "Context Data Flow Diagram"
-                    : `Level ${lvlNum} Data Flow Diagram`;
+                    : `Data Flow Diagram — Level ${entry.level}`;
             blocks.push(heading(nextSub(), headingTitle, 3));
-            blocks.push(...figure(images, key, `Figure ${subLabel}.${sub}`, captionText));
+            blocks.push(...figure(images, entry.key, `Figure ${subLabel}.${sub}`, entry.caption, entry.mermaidCode));
         }
     }
     if (models.entityRelationshipDiagram) {

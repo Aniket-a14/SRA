@@ -229,9 +229,18 @@ function buildNormalizedEntry(levelNumber, rawValue, overrideDirection = null) {
         ? rawValue.flows
         : (Array.isArray(rawValue.edges) ? rawValue.edges : []);
     const nodeIds = new Set(nodes.map((n) => n?.id).filter(Boolean));
+    const normalizedFlows = rawFlows
+        .filter((f) => f && typeof f === 'object')
+        .map((f) => {
+            const from = String(f.from ?? f.source ?? '').trim();
+            const to = String(f.to ?? f.target ?? '').trim();
+            if (!from || !to) return null;
+            return f.from === from && f.to === to ? f : { ...f, from, to };
+        })
+        .filter(Boolean);
     const flows = nodeIds.size > 0
-        ? rawFlows.filter((f) => f && f.from && f.to && nodeIds.has(f.from) && nodeIds.has(f.to))
-        : rawFlows;
+        ? normalizedFlows.filter((f) => nodeIds.has(f.from) && nodeIds.has(f.to))
+        : normalizedFlows;
 
     const direction = normalizeDirection(overrideDirection || rawValue.direction, fallbackDirection);
     const parentProcessId = rawValue.parentProcessId ? String(rawValue.parentProcessId).trim() : null;

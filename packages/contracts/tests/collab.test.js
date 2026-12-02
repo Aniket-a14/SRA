@@ -252,5 +252,23 @@ describe('@sra/contracts collaborative Yjs codec', () => {
         const merged = yDocToResultJson(serverDoc, newServerBaseline, 'iso29148');
         assert.equal(merged.introduction.purpose, 'My Recovered Offline Purpose');
         assert.equal(merged.introduction.scope, 'Updated Remote Scope');
+
+        // Diagram recovery also updates syntaxExplanation, clears removed slots/DFD, and updates tbdList
+        const diagEdited = {
+            ...baseSnap,
+            appendices: {
+                analysisModels: {
+                    flowchartDiagram: { code: 'graph TD; A-->C;', caption: 'Updated Flow', syntaxExplanation: 'Flow grammar' },
+                    additionalDiagrams: []
+                },
+                tbdList: ['Confirm SLA']
+            }
+        };
+        const diagChanged = applyChangedResultSectionsToYDoc(serverDoc, baseSnap, diagEdited, 'iso29148');
+        assert.equal(diagChanged, true);
+        const recoveredDiag = yDocToResultJson(serverDoc, newServerBaseline, 'iso29148');
+        assert.equal(recoveredDiag.appendices.analysisModels.flowchartDiagram.syntaxExplanation, 'Flow grammar');
+        assert.equal(recoveredDiag.appendices.analysisModels.dataFlowDiagram, undefined);
+        assert.deepEqual(recoveredDiag.appendices.tbdList, ['Confirm SLA']);
     });
 });

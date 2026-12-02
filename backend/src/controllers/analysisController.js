@@ -708,7 +708,7 @@ export const regenerate = async (req, res, next) => {
         const mergedResultJson = {
             ...currentAnalysis.resultJson,
             ...partialUpdate,
-            layer3Status: 'REFINED' // Mark as refined, not re-aligned
+            layer3Status: toLayer3Status(null) // Mark as unverified after surgical refinement
         };
 
         // 5. Run lightweight quality lint (no AI call) when using IEEE-830

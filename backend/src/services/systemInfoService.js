@@ -93,11 +93,18 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
                 basePaths: ['/api/v1/analyze', '/api/analyze', '/analyze'],
                 routes: [
                     'POST /',
+                    'POST /ingest',
                     'GET /',
                     'GET /job/:id',
                     'GET /history/:rootId',
                     'GET /diff/:id1/:id2',
                     'GET /:id/stream',
+                    'GET /:id/contracts',
+                    'GET /:id/baseline',
+                    'POST /:id/baseline/submit',
+                    'POST /:id/baseline/review',
+                    'POST /:id/impact',
+                    'POST /:id/traceability/links',
                     'GET /:id',
                     'PUT /:id',
                     'DELETE /:id',
@@ -105,6 +112,7 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
                     'POST /:id/resume',
                     'POST /:id/validate',
                     'POST /:id/finalize',
+                    'POST /:id/graph/extract',
                     'POST /:id/auto-fix',
                     'POST /:id/chat',
                     'POST /:id/chat/stream',
@@ -197,7 +205,7 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
         ? {
             basePaths: ['/api/v1/worker', '/api/worker', '/worker'],
             auth: 'QStash signature (Upstash-Signature)',
-            routes: ['POST /process', 'POST /extract-graph', 'POST /reconcile', 'POST /dlq']
+            routes: ['POST /process', 'POST /extract-graph', 'POST /backfill-knowledge', 'POST /reconcile', 'POST /dlq']
         }
         : null;
 

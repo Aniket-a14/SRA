@@ -148,7 +148,24 @@ export const projectCreateSchema = z.object({
     })
 });
 
+export const projectIdParamSchema = z.object({
+    params: z.object({ id: z.guid("Invalid project ID") })
+});
+
+export const createApiKeySchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(1, "Key name required").max(100),
+        scopes: z.array(z.enum(['read', 'write', 'admin'])).min(1).optional(),
+        expiresInDays: z.number().finite().positive().max(3650).optional()
+    })
+});
+
+export const apiKeyIdParamSchema = z.object({
+    params: z.object({ id: z.guid("Invalid API key ID") })
+});
+
 export const projectUpdateSchema = z.object({
+    params: z.object({ id: z.guid("Invalid project ID") }),
     body: z.object({
         name: z.string().trim().min(1, "Project name is required").max(100).optional(),
         description: z.string().trim().max(1000).nullable().optional(),

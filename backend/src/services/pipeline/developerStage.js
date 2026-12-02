@@ -149,6 +149,8 @@ export async function generateSrsSections({
             await save('developer_appendices');
         }
 
+        tokens.finish();
+
         // STITCHING: Assemble the final draft
         const srsDraft = {
             ...srsShell,

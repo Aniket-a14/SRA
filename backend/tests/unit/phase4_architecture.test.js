@@ -194,6 +194,29 @@ describe('Phase 4 Microservice Architecture', () => {
             expect(delay).toBeGreaterThanOrEqual(3200);
             expect(delay).toBeLessThanOrEqual(4800);
         });
+
+        test('skips publishing accounting when lease was lost (updateMany count === 0)', async () => {
+            process.env.BACKEND_URL = 'https://api.example.com';
+            mockPrisma.$queryRaw.mockResolvedValue([{
+                id: 'evt-stale-lease',
+                eventType: OUTBOX_EVENT_TYPES.ANALYSIS_REQUESTED,
+                aggregateId: 'a-3',
+                dispatchId: 'disp-3',
+                lockedBy: 'relay-1',
+                payload: { analysisId: 'a-3', userId: 'u-1', dispatchId: 'disp-3' },
+                attempts: 1
+            }]);
+            mockPrisma.outboxEvent.updateMany.mockResolvedValueOnce({ count: 0 });
+            const publisher = jest.fn().mockResolvedValue({ messageId: 'qmsg-3' });
+
+            const summary = await drainOutboxEvents(publisher, 10);
+
+            expect(summary).toEqual({ claimed: 1, published: 0, retried: 0, dead: 0 });
+            expect(mockPrisma.outboxEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: 'evt-stale-lease', lockedBy: 'relay-1' },
+                data: expect.objectContaining({ status: 'PUBLISHED', lockedBy: null })
+            }));
+        });
     });
 
     describe('Cluster telemetry & Service role isolation', () => {

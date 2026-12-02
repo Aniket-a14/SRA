@@ -20,6 +20,7 @@ import {
     memberParamSchema,
     projectCreateSchema,
     projectGraphQuerySchema,
+    projectIdParamSchema,
     projectUpdateSchema,
     updateMemberRoleSchema
 } from '../utils/validationSchemas.js';
@@ -43,7 +44,7 @@ router.get('/:id/graph', requireScope('read'), validate(projectGraphQuerySchema)
 });
 
 // Collaborative membership & invite management
-router.get('/:id/members', requireScope('read'), getMembers);
+router.get('/:id/members', requireScope('read'), validate(projectIdParamSchema), getMembers);
 router.post('/:id/invites', requireScope('admin'), validate(createInviteSchema), createInvite);
 router.patch('/:id/members/:memberId', requireScope('admin'), validate(updateMemberRoleSchema), patchMemberRole);
 router.delete('/:id/members/:memberId', requireScope('admin'), validate(memberParamSchema), deleteMember);
@@ -51,8 +52,8 @@ router.delete('/:id/invites/:inviteId', requireScope('admin'), validate(invitePa
 
 router.post('/', requireScope('write'), validate(projectCreateSchema), createProject);
 router.get('/', requireScope('read'), getProjects);
-router.get('/:id', requireScope('read'), getProject);
+router.get('/:id', requireScope('read'), validate(projectIdParamSchema), getProject);
 router.put('/:id', requireScope('write'), validate(projectUpdateSchema), updateProject);
-router.delete('/:id', requireScope('admin'), deleteProject);
+router.delete('/:id', requireScope('admin'), validate(projectIdParamSchema), deleteProject);
 
 export default router;

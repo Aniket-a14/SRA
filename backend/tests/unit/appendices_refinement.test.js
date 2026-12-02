@@ -241,6 +241,51 @@ describe('mergeRefinedAppendices', () => {
         expect(merged.introduction.purpose).toBe('Track leave.');
         expect(merged.systemFeatures).toHaveLength(1);
     });
+
+    it('merges partial DFD levels and partial additionalDiagrams without dropping existing items', () => {
+        const base = draftWithDiagrams();
+        base.appendices.analysisModels.dataFlowDiagram.levels.push({
+            level: 1,
+            title: 'Old Level 1',
+            nodes: [{ id: 'P1', type: 'process', label: 'Old Process' }],
+            flows: []
+        });
+        base.appendices.analysisModels.additionalDiagrams.push({
+            type: 'gantt',
+            title: 'Rollout plan',
+            code: 'gantt\n  title Rollout'
+        });
+
+        const merged = mergeRefinedAppendices(base, {
+            appendices: {
+                analysisModels: {
+                    dataFlowDiagram: {
+                        levels: [{
+                            level: 1,
+                            title: 'Refined Level 1',
+                            nodes: [
+                                { id: 'P1', type: 'process', label: 'Refined Process' },
+                                { id: 'D1', type: 'data_store', label: 'Leave DB' }
+                            ],
+                            flows: [{ from: 'P1', to: 'D1', label: 'Persist' }]
+                        }]
+                    },
+                    additionalDiagrams: [{
+                        type: 'gantt',
+                        title: 'Rollout plan',
+                        code: 'gantt\n  title Updated Rollout'
+                    }]
+                }
+            }
+        });
+
+        const dfd = merged.appendices.analysisModels.dataFlowDiagram;
+        expect(dfd.levels.map(l => l.level)).toEqual([0, 1]);
+        expect(dfd.levels[1].title).toBe('Refined Level 1');
+        expect(merged.appendices.analysisModels.additionalDiagrams).toHaveLength(2);
+        expect(merged.appendices.analysisModels.additionalDiagrams[0].title).toBe('Leave states');
+        expect(merged.appendices.analysisModels.additionalDiagrams[1].code).toContain('Updated Rollout');
+    });
 });
 
 describe('runReflectionLoop — refining the Appendices', () => {

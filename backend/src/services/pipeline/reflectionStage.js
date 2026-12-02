@@ -29,14 +29,86 @@ export const normalizeScore = (raw, subScores = null) => {
 
 const FIXED_DIAGRAMS = ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram'];
 
+const mergeDfdModels = (beforeDfd, afterDfd) => {
+    const beforeLevels = normalizeDfdLevels(beforeDfd);
+    const afterLevels = normalizeDfdLevels(afterDfd);
+    if (afterLevels.length === 0) return beforeDfd;
+    if (beforeLevels.length === 0 || typeof beforeDfd !== 'object' || typeof afterDfd !== 'object') {
+        return typeof afterDfd === 'object' ? attachMermaidToDfd(afterDfd) : afterDfd;
+    }
+
+    const levelMap = new Map(beforeLevels.map((lvl) => [lvl.level, lvl]));
+    for (const lvl of afterLevels) {
+        levelMap.set(lvl.level, lvl);
+    }
+    const mergedLevels = Array.from(levelMap.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([, lvl]) => ({
+            level: lvl.level,
+            title: lvl.title,
+            ...(lvl.parentProcessId ? { parentProcessId: lvl.parentProcessId } : {}),
+            direction: lvl.direction,
+            nodes: lvl.nodes,
+            flows: lvl.flows,
+            mermaidCode: lvl.mermaidCode,
+        }));
+
+    const caption = (typeof afterDfd.caption === 'string' && afterDfd.caption.trim())
+        ? afterDfd.caption
+        : beforeDfd.caption;
+    const syntaxExplanation = (typeof afterDfd.syntaxExplanation === 'string' && afterDfd.syntaxExplanation.trim())
+        ? afterDfd.syntaxExplanation
+        : beforeDfd.syntaxExplanation;
+
+    return attachMermaidToDfd({
+        ...(caption ? { caption } : {}),
+        ...(syntaxExplanation ? { syntaxExplanation } : {}),
+        levels: mergedLevels,
+    });
+};
+
+const additionalDiagramKey = (d, idx) => {
+    const type = String(d?.type || '').trim().toLowerCase();
+    const title = String(d?.title || '').trim().toLowerCase();
+    if (type && title) return `${type}::${title}`;
+    return type || title || `idx:${idx}`;
+};
+
+const mergeAdditionalDiagrams = (beforeArr, afterArr) => {
+    if (!Array.isArray(afterArr) || afterArr.length === 0) return beforeArr;
+    if (!Array.isArray(beforeArr) || beforeArr.length === 0) return afterArr;
+
+    const merged = [...beforeArr];
+    afterArr.forEach((nextItem, idx) => {
+        if (!nextItem || typeof nextItem?.code !== 'string' || !nextItem.code.trim()) return;
+        const key = additionalDiagramKey(nextItem, idx);
+        let matchIdx = merged.findIndex((prev, pIdx) => additionalDiagramKey(prev, pIdx) === key);
+        if (matchIdx === -1 && nextItem.type) {
+            const typeMatches = merged
+                .map((prev, pIdx) => (String(prev?.type || '').trim().toLowerCase() === String(nextItem.type).trim().toLowerCase() ? pIdx : -1))
+                .filter((pIdx) => pIdx !== -1);
+            if (typeMatches.length === 1) matchIdx = typeMatches[0];
+        }
+        if (matchIdx !== -1) {
+            merged[matchIdx] = { ...merged[matchIdx], ...nextItem };
+        } else {
+            merged.push(nextItem);
+        }
+    });
+    return merged;
+};
+
 /**
- * Merge a refined Appendices section over the draft without losing diagrams.
+ * Merge a refined Appendices (or format `diagrams`) section over the draft without losing diagrams.
  */
 export const mergeRefinedAppendices = (draft, refined) => {
-    const before = draft?.appendices?.analysisModels;
-    if (!before) return { ...draft, ...refined };
+    const sectionKey = draft?.appendices?.analysisModels
+        ? 'appendices'
+        : (draft?.diagrams?.analysisModels ? 'diagrams' : null);
+    if (!sectionKey) return { ...draft, ...refined };
 
-    const after = refined?.appendices?.analysisModels ?? {};
+    const before = draft[sectionKey].analysisModels;
+    const after = refined?.[sectionKey]?.analysisModels ?? {};
     const models = { ...before, ...after };
 
     for (const key of FIXED_DIAGRAMS) {
@@ -44,21 +116,17 @@ export const mergeRefinedAppendices = (draft, refined) => {
     }
 
     if (after.dataFlowDiagram && normalizeDfdLevels(after.dataFlowDiagram).length > 0) {
-        models.dataFlowDiagram = typeof after.dataFlowDiagram === 'object'
-            ? attachMermaidToDfd(after.dataFlowDiagram)
-            : after.dataFlowDiagram;
+        models.dataFlowDiagram = mergeDfdModels(before.dataFlowDiagram, after.dataFlowDiagram);
     } else if (before.dataFlowDiagram) {
         models.dataFlowDiagram = before.dataFlowDiagram;
     }
 
-    if (!Array.isArray(after.additionalDiagrams) || after.additionalDiagrams.length === 0) {
-        if (Array.isArray(before.additionalDiagrams)) models.additionalDiagrams = before.additionalDiagrams;
-    }
+    models.additionalDiagrams = mergeAdditionalDiagrams(before.additionalDiagrams, after.additionalDiagrams);
 
     return {
         ...draft,
         ...refined,
-        appendices: { ...draft.appendices, ...refined?.appendices, analysisModels: models }
+        [sectionKey]: { ...draft[sectionKey], ...refined?.[sectionKey], analysisModels: models }
     };
 };
 
@@ -418,7 +486,7 @@ export async function runReflectionLoop({
                     await storeRefinement({ ...cacheScope, output: refinedSection });
                 }
 
-                if (targetId === 'appendices') {
+                if (targetId === 'appendices' || targetId === 'diagrams') {
                     srsDraft = mergeRefinedAppendices(srsDraft, refinedSection);
                 } else if (refinedSection && typeof refinedSection === 'object') {
                     srsDraft = normalizeFormatDoc({ ...srsDraft, ...refinedSection }, spec);

@@ -16,11 +16,28 @@ jest.unstable_mockModule('../../src/services/reconciliationService.js', () => ({
 
 const mockUpdateMany = jest.fn();
 const mockFindUnique = jest.fn();
+const mockFindFirst = jest.fn();
+const mockUpdate = jest.fn().mockResolvedValue({});
+const mockExtractGraph = jest.fn().mockResolvedValue(undefined);
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
-    default: { analysis: { updateMany: mockUpdateMany, findUnique: mockFindUnique } }
+    default: {
+        analysis: {
+            updateMany: mockUpdateMany,
+            findUnique: mockFindUnique,
+            findFirst: mockFindFirst,
+            update: mockUpdate
+        }
+    }
+}));
+jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => ({
+    extractGraph: mockExtractGraph
+}));
+jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
+    resolveAnalysisAccess: jest.fn(),
+    resolveProjectAccess: jest.fn().mockResolvedValue({ role: 'OWNER' })
 }));
 
-const { processJob, handleDeadLetterJob } = await import('../../src/controllers/workerController.js');
+const { processJob, handleDeadLetterJob, extractGraphJob } = await import('../../src/controllers/workerController.js');
 const { PipelinePausedError } = await import('../../src/services/pipelineBudget.js');
 
 function mockRes() {
@@ -138,5 +155,44 @@ describe('processJob — pipeline continuation', () => {
         const options = mockPerformAnalysis.mock.calls[0][7];
         expect(options?.budget).toBeDefined();
         expect(typeof options.budget.assertBudget).toBe('function');
+    });
+
+    it('deduplicates replayed extractGraphJob deliveries using completedGraphDispatchIds', async () => {
+        mockExtractGraph.mockClear();
+        mockUpdate.mockClear();
+        mockFindFirst.mockResolvedValueOnce({
+            userId: 'u1',
+            inputText: 'System specification',
+            projectId: 'p1',
+            metadata: { completedGraphDispatchIds: ['g-disp-1'] }
+        });
+        const dupRes = mockRes();
+        await extractGraphJob({
+            body: { analysisId: 'a1', projectId: 'p1', userId: 'u1', dispatchId: 'g-disp-1' }
+        }, dupRes, jest.fn());
+        expect(dupRes.statusCode).toBe(200);
+        expect(dupRes.body.deduplicated).toBe(true);
+        expect(mockExtractGraph).not.toHaveBeenCalled();
+
+        mockFindFirst.mockResolvedValueOnce({
+            userId: 'u1',
+            inputText: 'System specification',
+            projectId: 'p1',
+            metadata: { completedGraphDispatchIds: ['g-disp-1'] }
+        });
+        const freshRes = mockRes();
+        await extractGraphJob({
+            body: { analysisId: 'a1', projectId: 'p1', userId: 'u1', dispatchId: 'g-disp-2' }
+        }, freshRes, jest.fn());
+        expect(freshRes.statusCode).toBe(200);
+        expect(mockExtractGraph).toHaveBeenCalledTimes(1);
+        expect(mockUpdate).toHaveBeenCalledWith({
+            where: { id: 'a1' },
+            data: {
+                metadata: {
+                    completedGraphDispatchIds: ['g-disp-1', 'g-disp-2']
+                }
+            }
+        });
     });
 });

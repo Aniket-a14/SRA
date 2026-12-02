@@ -310,4 +310,45 @@ describe("AuthProvider session survival", () => {
         expect(screen.getByTestId("token").textContent).toBe("none")
         expect(fetchMock).not.toHaveBeenCalled()
     })
+
+    it("does not clear a newer logged-in session when an in-flight non-silent refresh expires", async () => {
+        const fetchMock = stubFetch({
+            "/auth/refresh": () => json({ token: "initial-token" }),
+            "/auth/me": () => json(CACHED_USER)
+        })
+        vi.stubGlobal("fetch", fetchMock)
+
+        const held: {
+            refresh: () => Promise<unknown>
+            login: (token: string, user: typeof CACHED_USER) => void
+        } = { refresh: async () => undefined, login: () => undefined }
+        function Grabber() {
+            const { refreshAccessToken, login } = useAuth()
+            useEffect(() => {
+                held.refresh = refreshAccessToken
+                held.login = login
+            }, [refreshAccessToken, login])
+            return null
+        }
+        render(<AuthProvider><Consumer /><Grabber /></AuthProvider>)
+        await waitFor(() => expect(screen.getByTestId("token").textContent).toBe("initial-token"))
+
+        let releaseExpired: (() => void) | undefined
+        const gate = new Promise<void>(resolve => { releaseExpired = resolve })
+        fetchMock.mockImplementation(async (url: string) => {
+            if (String(url).includes("/auth/refresh")) {
+                await gate
+                return json({ message: "Expired refresh" }, 401)
+            }
+            throw new Error(`unstubbed fetch: ${url}`)
+        })
+
+        const staleRefresh = held.refresh()
+        act(() => { held.login("brand-new-token", CACHED_USER) })
+        releaseExpired?.()
+        await staleRefresh
+
+        expect(screen.getByTestId("token").textContent).toBe("brand-new-token")
+        expect(push).not.toHaveBeenCalledWith("/auth/login")
+    })
 })

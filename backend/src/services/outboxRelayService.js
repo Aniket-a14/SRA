@@ -73,8 +73,9 @@ async function claimOutboxBatchIds(limit = 20) {
             WITH candidate AS (
                 SELECT id
                 FROM outbox_events
-                WHERE (status IN ('PENDING', 'RETRY') AND "availableAt" <= ${now})
-                   OR (status IN ('PENDING', 'RETRY') AND "lockedUntil" IS NOT NULL AND "lockedUntil" < ${now})
+                WHERE status IN ('PENDING', 'RETRY')
+                  AND ("lockedUntil" IS NULL OR "lockedUntil" < ${now})
+                  AND ("availableAt" <= ${now} OR ("lockedUntil" IS NOT NULL AND "lockedUntil" < ${now}))
                 ORDER BY "createdAt" ASC
                 LIMIT ${limit}
                 FOR UPDATE SKIP LOCKED
@@ -87,7 +88,7 @@ async function claimOutboxBatchIds(limit = 20) {
                 "updatedAt" = ${now}
             FROM candidate
             WHERE o.id = candidate.id
-            RETURNING o.id, o."eventType", o."aggregateId", o."dispatchId", o.payload, o.traceparent, o.tracestate, o.attempts
+            RETURNING o.id, o."eventType", o."aggregateId", o."dispatchId", o.payload, o.traceparent, o.tracestate, o.attempts, o."lockedBy"
         `;
         return Array.isArray(rows) ? rows : [];
     }
@@ -96,7 +97,10 @@ async function claimOutboxBatchIds(limit = 20) {
     const candidates = await prisma.outboxEvent.findMany({
         where: {
             status: { in: ['PENDING', 'RETRY'] },
-            availableAt: { lte: now }
+            AND: [
+                { OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
+                { OR: [{ availableAt: { lte: now } }, { lockedUntil: { lt: now } }] }
+            ]
         },
         orderBy: { createdAt: 'asc' },
         take: limit
@@ -110,14 +114,33 @@ async function claimOutboxBatchIds(limit = 20) {
                 OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }]
             },
             data: {
+                status: 'RETRY',
                 lockedBy: WORKER_INSTANCE_ID,
                 lockedUntil: leaseUntil,
                 attempts: { increment: 1 }
             }
         });
-        if (count > 0) claimed.push({ ...candidate, attempts: candidate.attempts + 1 });
+        if (count > 0) {
+            claimed.push({
+                ...candidate,
+                lockedBy: WORKER_INSTANCE_ID,
+                attempts: candidate.attempts + 1
+            });
+        }
     }
     return claimed;
+}
+
+async function updateOutboxEventIfLeaseHeld(event, data) {
+    if (event.lockedBy && typeof prisma.outboxEvent?.updateMany === 'function') {
+        const res = await prisma.outboxEvent.updateMany({ where: { id: event.id, lockedBy: event.lockedBy }, data });
+        return (res?.count ?? 1) > 0;
+    }
+    if (typeof prisma.outboxEvent?.update === 'function') {
+        await prisma.outboxEvent.update({ where: { id: event.id }, data });
+        return true;
+    }
+    return false;
 }
 
 /**
@@ -154,31 +177,33 @@ export async function deliverClaimedOutboxEvent(event, qstashPublisher) {
             retries: isBackgroundTask ? 2 : 3
         }));
 
-        await prisma.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-                status: 'PUBLISHED',
-                publishedAt: new Date(),
-                lockedBy: null,
-                lockedUntil: null,
-                lastError: null
-            }
+        const updated = await updateOutboxEventIfLeaseHeld(event, {
+            status: 'PUBLISHED',
+            publishedAt: new Date(),
+            lockedBy: null,
+            lockedUntil: null,
+            lastError: null
         });
+        if (!updated) {
+            log.warn({ msg: '[Outbox] Lease lost before marking PUBLISHED; skipping stale write', eventId: event.id, dispatchId: event.dispatchId });
+            return { delivered: false, leaseLost: true };
+        }
         incrementCounter('outbox_published_total', 1);
         return { delivered: true, messageId: result?.messageId };
     } catch (error) {
         const nextStatus = event.attempts >= MAX_OUTBOX_ATTEMPTS ? 'DEAD' : 'RETRY';
         const nextAvailable = new Date(Date.now() + computeOutboxBackoffMs(event.attempts));
-        await prisma.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-                status: nextStatus,
-                availableAt: nextAvailable,
-                lockedBy: null,
-                lockedUntil: null,
-                lastError: String(error?.message || 'Unknown publish error').slice(0, 500)
-            }
-        }).catch(() => {});
+        const updated = await updateOutboxEventIfLeaseHeld(event, {
+            status: nextStatus,
+            availableAt: nextAvailable,
+            lockedBy: null,
+            lockedUntil: null,
+            lastError: String(error?.message || 'Unknown publish error').slice(0, 500)
+        }).catch(() => false);
+        if (!updated) {
+            log.warn({ msg: '[Outbox] Lease lost before recording retry/DEAD; skipping stale write', eventId: event.id, dispatchId: event.dispatchId });
+            return { delivered: false, leaseLost: true };
+        }
         incrementCounter(nextStatus === 'DEAD' ? 'outbox_dead_total' : 'outbox_retry_total', 1);
         log.warn({
             msg: '[Outbox] QStash publish attempt failed',
@@ -204,6 +229,7 @@ export async function drainOutboxEvents(qstashPublisher, limit = 20) {
 
     for (const event of claimed) {
         const res = await deliverClaimedOutboxEvent(event, qstashPublisher);
+        if (res.leaseLost) continue;
         if (res.delivered) published++;
         else if (res.nextStatus === 'DEAD') dead++;
         else retried++;
@@ -226,6 +252,27 @@ export async function markOutboxEventPublishedByDispatch(dispatchId) {
                 lockedBy: null,
                 lockedUntil: null,
                 lastError: null
+            }
+        });
+        return count;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * Retire an outbox row cleanly when a non-authoritative fast-path failure marks the job FAILED.
+ */
+export async function markOutboxEventDeadByDispatch(dispatchId, lastError = 'Fast-path dispatch aborted') {
+    if (!dispatchId || !prisma.outboxEvent?.updateMany) return 0;
+    try {
+        const { count } = await prisma.outboxEvent.updateMany({
+            where: { dispatchId, status: { in: ['PENDING', 'RETRY'] } },
+            data: {
+                status: 'DEAD',
+                lockedBy: null,
+                lockedUntil: null,
+                lastError: String(lastError).slice(0, 500)
             }
         });
         return count;

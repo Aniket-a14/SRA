@@ -191,4 +191,52 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
         expect(inspectDiagramSyntax(normalized[1].mermaidCode, 'flowchartDiagram')).toEqual([]);
         expect(compileDfdLevelToMermaid({ nodes: [], flows: [] })).toBe('');
     });
+
+    it('preserves DFD flows authored with source/target aliases and skips markCompleted on transient repair error', async () => {
+        const normalized = normalizeDfdLevels({
+            levels: [
+                {
+                    level: 0,
+                    nodes: [
+                        { id: 'EE1', type: 'external_entity', label: 'User' },
+                        { id: 'P0', type: 'process', label: 'API' }
+                    ],
+                    flows: [{ source: 'EE1', target: 'P0', label: 'Request' }]
+                }
+            ]
+        });
+        expect(normalized).toHaveLength(1);
+        expect(normalized[0].flows).toHaveLength(1);
+        expect(normalized[0].mermaidCode).toContain('EE1 -->|"Request"| P0');
+
+        const onCompleted = jest.fn();
+        mockRepairDiagram.mockRejectedValueOnce(new Error('Rate limit'));
+        const srsFailing = {
+            appendices: {
+                analysisModels: {
+                    flowchartDiagram: { code: 'flowchart TD\n  subgraph Unclosed\n    A --> B' }
+                }
+            }
+        };
+        await validateAndAutoRepairDiagrams(srsFailing, {}, { completed: [], onCompleted });
+        expect(onCompleted).not.toHaveBeenCalled();
+    });
+
+    it('invokes repairSlot for compiled DFD levels with structural syntax warnings', async () => {
+        mockRepairDiagram.mockResolvedValueOnce('flowchart LR\n  P0(["Fixed DFD"])');
+        const srsDfd = {
+            appendices: {
+                analysisModels: {
+                    dataFlowDiagram: {
+                        levels: [
+                            { level: 0, title: 'Level 0', mermaidCode: 'flowchart LR\n  end[Bad] --> P0' }
+                        ]
+                    }
+                }
+            }
+        };
+        await validateAndAutoRepairDiagrams(srsDfd, {});
+        expect(mockRepairDiagram).toHaveBeenCalledTimes(1);
+        expect(srsDfd.appendices.analysisModels.dataFlowDiagram.levels[0].mermaidCode).toContain('Fixed DFD');
+    });
 });

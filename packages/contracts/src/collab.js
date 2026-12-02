@@ -450,7 +450,10 @@ function decodeDiagramsSection(diagRoot, fallbackRaw) {
     if (modelsMap instanceof Y.Map) {
         for (const slot of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
             const slotMap = modelsMap.get(slot);
-            if (!(slotMap instanceof Y.Map)) continue;
+            if (!(slotMap instanceof Y.Map)) {
+                delete modelsOut[slot];
+                continue;
+            }
             if (slotMap.get('shape') === 'string') {
                 modelsOut[slot] = readYText(slotMap, 'code', '');
             } else {
@@ -471,6 +474,8 @@ function decodeDiagramsSection(diagRoot, fallbackRaw) {
         const dfdRaw = dfdVal instanceof Y.Text ? dfdVal.toString() : dfdVal;
         if (typeof dfdRaw === 'string' && dfdRaw) {
             try { modelsOut.dataFlowDiagram = JSON.parse(dfdRaw); } catch { /* ignore */ }
+        } else {
+            delete modelsOut.dataFlowDiagram;
         }
     }
 
@@ -728,7 +733,10 @@ export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updated
                     const nextModels = (nextVal && typeof nextVal === 'object' && nextVal.analysisModels) || {};
                     for (const slot of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
                         const raw = nextModels[slot];
-                        if (!raw) continue;
+                        if (!raw) {
+                            modelsMap.delete(slot);
+                            continue;
+                        }
                         let slotMap = modelsMap.get(slot);
                         if (!(slotMap instanceof Y.Map)) {
                             slotMap = new Y.Map();
@@ -736,17 +744,26 @@ export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updated
                         }
                         if (typeof raw === 'string') {
                             slotMap.set('shape', 'string');
+                            slotMap.delete('caption');
+                            slotMap.delete('syntaxExplanation');
                             applyTextDiffToYText(doc, ensureYText(slotMap, 'code', ''), raw, origin);
                         } else if (typeof raw === 'object') {
                             slotMap.set('shape', 'object');
                             applyTextDiffToYText(doc, ensureYText(slotMap, 'code', ''), coercePlainString(raw.code), origin);
                             applyTextDiffToYText(doc, ensureYText(slotMap, 'caption', ''), coercePlainString(raw.caption), origin);
+                            if (raw.syntaxExplanation !== undefined) {
+                                applyTextDiffToYText(doc, ensureYText(slotMap, 'syntaxExplanation', ''), coercePlainString(raw.syntaxExplanation), origin);
+                            } else {
+                                slotMap.delete('syntaxExplanation');
+                            }
                         }
                     }
                     if (Array.isArray(nextModels.additionalDiagrams)) {
                         replaceCollectionFromArray(doc, modelsMap, 'additionalDiagrams', 'additionalDiagrams', nextModels.additionalDiagrams, origin);
+                    } else if ('additionalDiagrams' in nextModels || Object.keys(nextModels).length === 0) {
+                        replaceCollectionFromArray(doc, modelsMap, 'additionalDiagrams', 'additionalDiagrams', [], origin);
                     }
-                    if (nextModels.dataFlowDiagram !== undefined) {
+                    if (nextModels.dataFlowDiagram !== undefined && nextModels.dataFlowDiagram !== null) {
                         const dfdStr = JSON.stringify(nextModels.dataFlowDiagram);
                         const existingDfd = modelsMap.get('dataFlowDiagramJson');
                         if (existingDfd instanceof Y.Text) {
@@ -754,6 +771,18 @@ export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updated
                         } else {
                             modelsMap.set('dataFlowDiagramJson', new Y.Text(dfdStr));
                         }
+                    } else {
+                        modelsMap.delete('dataFlowDiagramJson');
+                    }
+                    if (nextVal && typeof nextVal === 'object' && 'tbdList' in nextVal) {
+                        replaceCollectionFromArray(
+                            doc,
+                            diagRoot,
+                            'tbdList',
+                            'string',
+                            Array.isArray(nextVal.tbdList) ? nextVal.tbdList : [],
+                            origin
+                        );
                     }
                     break;
                 }

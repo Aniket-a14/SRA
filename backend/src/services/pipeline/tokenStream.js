@@ -90,5 +90,10 @@ export function createTokenBroadcaster(emitProgress, stage = 'drafting') {
         emitProgress(stage, undefined, { sectionBreak: true });
     };
 
-    return { onStream, flush, clear, newDocument };
+    const finish = () => {
+        if (partial) { buffer += partial; partial = ''; }
+        flush();
+    };
+
+    return { onStream, flush, finish, clear, newDocument };
 }

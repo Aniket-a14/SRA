@@ -17,6 +17,7 @@ import { getActiveTraceContext, formatTraceparent, injectTraceHeaders } from '..
 import {
     recordOutboxEvent,
     markOutboxEventPublishedByDispatch,
+    markOutboxEventDeadByDispatch,
     drainOutboxEvents
 } from './outboxRelayService.js';
 
@@ -338,7 +339,10 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         // A late publish error cannot fail work that QStash already delivered.
         if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === initialDispatchId && !queued.metadata?.workerDispatchClaimed) {
             const failed = await failInterruptedJob(queued, 'Could not queue this analysis. Resume to try again.');
-            if (failed) return { id: newId, status: 'FAILED' };
+            if (failed) {
+                await markOutboxEventDeadByDispatch(initialDispatchId, error?.message || 'Fast-path QStash publish failed');
+                return { id: newId, status: 'FAILED' };
+            }
             const current = await prisma.analysis.findUnique({ where: { id: newId } });
             if (current) return { id: newId, status: current.status };
         } else if (queued) {
@@ -464,15 +468,24 @@ export const enqueueContinuation = async (payload, stage) => {
         }), 15000));
         await markOutboxEventPublishedByDispatch(dispatchId);
     } catch (error) {
+        if (process.env.OUTBOX_AUTHORITATIVE === 'true') {
+            return { continued: true, queuedViaOutbox: true };
+        }
         try {
             const queued = await prisma.analysis.findUnique({ where: { id: row.id } });
-            if (queued?.status === 'FAILED') return { continued: false, failed: true };
+            if (queued?.status === 'FAILED') {
+                await markOutboxEventDeadByDispatch(dispatchId, error?.message || 'Continuation aborted');
+                return { continued: false, failed: true };
+            }
             if (queued && (queued.metadata?.workerDispatchId !== dispatchId || queued.metadata.workerDispatchClaimed)) {
                 return { continued: true };
             }
             if (queued?.status === 'IN_PROGRESS') {
                 const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
-                if (failed) return { continued: false, failed: true };
+                if (failed) {
+                    await markOutboxEventDeadByDispatch(dispatchId, error?.message || 'Continuation QStash publish failed');
+                    return { continued: false, failed: true };
+                }
                 const current = await prisma.analysis.findUnique({ where: { id: row.id } });
                 if (current?.status === 'FAILED') return { continued: false, failed: true };
                 if (current && (current.metadata?.workerDispatchId !== dispatchId || current.metadata.workerDispatchClaimed)) {
@@ -659,6 +672,9 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
         const queued = await prisma.analysis.findUnique({ where: { id: analysisId } });
         if (queued?.status === 'PENDING' && queued.metadata?.workerDispatchId === dispatchId) {
             const failed = await failInterruptedJob(queued, HANDOFF_FAILED);
+            if (failed) {
+                await markOutboxEventDeadByDispatch(dispatchId, error?.message || 'Resume QStash publish failed');
+            }
             if (!failed) {
                 const current = await prisma.analysis.findUnique({ where: { id: analysisId } });
                 if (current && current.status !== 'FAILED') return { id: analysisId, status: current.status };

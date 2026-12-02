@@ -1,8 +1,50 @@
 import type { FormatSection, FormatField } from "@/lib/formats/types";
 import type { RequirementShell } from "@/lib/formats/types";
 import { resolveAnalysisModels } from "../mermaid-config";
+import { normalizeDfdLevels, type DFDInput } from "../dfd-mermaid";
 
 export type AnyData = Record<string, unknown>;
+
+export const sanitizeCommentLine = (value: string): string =>
+    value.replace(/[\r\n]+/g, " ").trim();
+
+export interface DfdExportEntry {
+    key: string;
+    level: number;
+    caption: string;
+    mermaidCode: string;
+}
+
+export function collectDfdExportEntries(
+    dataFlowDiagram: unknown,
+    renderedKeys: Iterable<string> = [],
+): DfdExportEntry[] {
+    const byKey = new Map<string, DfdExportEntry>();
+
+    if (dataFlowDiagram) {
+        for (const lvl of normalizeDfdLevels(dataFlowDiagram as DFDInput)) {
+            byKey.set(lvl.exportKey, {
+                key: lvl.exportKey,
+                level: lvl.level,
+                caption: lvl.level === 0 ? "Context Data Flow Diagram" : `Level ${lvl.level} Data Flow Diagram`,
+                mermaidCode: lvl.mermaidCode || "",
+            });
+        }
+    }
+
+    for (const key of renderedKeys) {
+        if (!/^dataFlowLevel\d+$/i.test(key) || byKey.has(key)) continue;
+        const level = Number(key.replace(/\D+/g, ""));
+        byKey.set(key, {
+            key,
+            level,
+            caption: level === 0 ? "Context Data Flow Diagram" : `Level ${level} Data Flow Diagram`,
+            mermaidCode: "",
+        });
+    }
+
+    return Array.from(byKey.values()).sort((a, b) => a.level - b.level);
+}
 
 export const asArray = (v: unknown): AnyData[] => (Array.isArray(v) ? (v as AnyData[]) : []);
 export const isShell = (r: unknown): r is RequirementShell =>

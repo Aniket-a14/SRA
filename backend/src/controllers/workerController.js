@@ -144,10 +144,13 @@ export const reconcileJobs = async (req, res, next) => {
 
 export const extractGraphJob = async (req, res, next) => {
     try {
-        const { analysisId, projectId, userId, traceId } = req.body || {};
+        const { analysisId, projectId, userId, traceId, dispatchId } = req.body || {};
         if (!analysisId || !projectId || !userId) {
             return res.status(400).json({ error: 'Missing required fields for graph extraction' });
         }
+
+        const qstashMessageId = req.get?.('Upstash-Message-Id') || req.headers?.['upstash-message-id'] || null;
+        const deliveryKey = dispatchId || qstashMessageId || null;
 
         const analysis = await prisma.analysis.findFirst({
             where: { id: analysisId },
@@ -166,6 +169,14 @@ export const extractGraphJob = async (req, res, next) => {
             return res.status(404).json({ error: 'Project not found' });
         }
 
+        const processedDispatches = Array.isArray(analysis.metadata?.completedGraphDispatchIds)
+            ? analysis.metadata.completedGraphDispatchIds
+            : [];
+        if (deliveryKey && processedDispatches.includes(deliveryKey)) {
+            log.info({ msg: 'Duplicate graph extraction dispatch skipped', analysisId, projectId, dispatchId: deliveryKey });
+            return res.status(200).json({ success: true, deduplicated: true, analysisId, projectId });
+        }
+
         const providerConfig = process.env.MOCK_AI === 'true'
             ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
             : await resolveProviderForUser(userId, analysis.metadata?.promptSettings);
@@ -174,6 +185,20 @@ export const extractGraphJob = async (req, res, next) => {
             links: req.body?.traceparent ? [req.body.traceparent] : [],
             attributes: { 'sra.analysis.id': analysisId, 'sra.project.id': projectId }
         }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig, analysisId)));
+
+        if (deliveryKey && typeof prisma.analysis?.update === 'function') {
+            const nextMetadata = {
+                ...(analysis.metadata || {}),
+                completedGraphDispatchIds: [...processedDispatches, deliveryKey].slice(-20)
+            };
+            await prisma.analysis.update({
+                where: { id: analysisId },
+                data: { metadata: nextMetadata }
+            }).catch((err) => {
+                log.warn({ msg: 'Could not record completedGraphDispatchId', analysisId, error: err.message });
+            });
+        }
+
         log.info({ msg: 'Graph extraction worker complete', analysisId, projectId, traceId });
         return res.status(200).json({ success: true, analysisId, projectId });
     } catch (error) {

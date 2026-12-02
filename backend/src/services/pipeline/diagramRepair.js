@@ -59,12 +59,12 @@ export async function validateAndAutoRepairDiagrams(srs, settings, { completed =
             const repaired = await repairDiagram(sanitized || original, errorSummary, settings);
             if (repaired) {
                 assign(sanitizeMermaidCode(repaired, typeHint) || repaired);
+                await markCompleted(position);
             }
         } catch (err) {
             if (err.invocationDeadline) throw err;
             logger.warn(`[Diagram Repair] Repair failed for ${label}: ${err.message}`);
         }
-        await markCompleted(position);
     };
 
     const canonicalSlots = [
@@ -94,10 +94,23 @@ export async function validateAndAutoRepairDiagrams(srs, settings, { completed =
         models.dataFlowDiagram = attachMermaidToDfd(models.dataFlowDiagram);
         for (const lvl of normalizeDfdLevels(models.dataFlowDiagram)) {
             if (!lvl.mermaidCode) continue;
-            const issues = inspectDiagramSyntax(lvl.mermaidCode, 'flowchartDiagram');
-            if (issues.length > 0) {
-                logger.warn(`[Diagram Repair] Compiled DFD Level ${lvl.level} warning: ${issues.join(' ')}`);
-            }
+            await repairSlot({
+                position: `dfd:level:${lvl.level}`,
+                label: `Data Flow Diagram (Level ${lvl.level})`,
+                typeHint: 'flowchartDiagram',
+                rawCode: lvl.mermaidCode,
+                assign: (nextCode) => {
+                    const levelObj = Array.isArray(models.dataFlowDiagram.levels)
+                        ? models.dataFlowDiagram.levels.find((item) => Number(item?.level) === lvl.level)
+                        : null;
+                    if (levelObj) levelObj.mermaidCode = nextCode;
+                    const keyed = models.dataFlowDiagram[`dfd_level_${lvl.level}`];
+                    if (keyed && typeof keyed === 'object') keyed.mermaidCode = nextCode;
+                    if (`level${lvl.level}` in models.dataFlowDiagram || !levelObj) {
+                        models.dataFlowDiagram[`level${lvl.level}`] = nextCode;
+                    }
+                }
+            });
         }
     } else if (typeof models.dataFlowDiagram === 'string' && models.dataFlowDiagram.trim()) {
         await repairSlot({

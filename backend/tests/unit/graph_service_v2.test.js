@@ -194,4 +194,66 @@ describe('Knowledge Graph Service v2 & Extraction API', () => {
         );
         expect(res.status).toHaveBeenCalledWith(202);
     });
+
+    it('resolves same-name nodes across distinct types and preserves shared multi-analysis edges', async () => {
+        const updateCalls = [];
+        const localTx = {
+            graphNode: {
+                findMany: jest.fn().mockResolvedValue([
+                    { id: 'n-svc', name: 'Auth', type: 'SERVICE', projectId: 'p1' },
+                    { id: 'n-db', name: 'Auth', type: 'DATABASE', projectId: 'p1' }
+                ]),
+                createManyAndReturn: jest.fn()
+            },
+            graphEdge: {
+                findMany: jest.fn().mockResolvedValue([
+                    {
+                        id: 'e-shared',
+                        sourceId: 'n-svc',
+                        targetId: 'n-db',
+                        relation: 'READS',
+                        isActive: true,
+                        sourceAnalysisId: 'a1',
+                        metadata: { analysisIds: ['a1', 'a2'] }
+                    }
+                ]),
+                update: jest.fn(async (args) => { updateCalls.push(args); return args; }),
+                updateMany: mockGraphEdgeUpdateMany,
+                createMany: mockGraphEdgeCreateMany
+            }
+        };
+        const localPrisma = { $transaction: jest.fn(async (fn) => fn(localTx)) };
+
+        // a1 re-runs without e-shared: edge must stay active for a2 and hand off sourceAnalysisId
+        await storeGraph(
+            {
+                nodes: [
+                    { name: 'Auth', type: 'SERVICE' },
+                    { name: 'Auth', type: 'DATABASE' }
+                ],
+                edges: []
+            },
+            'p1',
+            localPrisma,
+            'a1'
+        );
+
+        expect(updateCalls[0]).toEqual({
+            where: { id: 'e-shared' },
+            data: {
+                isActive: true,
+                sourceAnalysisId: 'a2',
+                metadata: { analysisIds: ['a2'] }
+            }
+        });
+        expect(mockGraphEdgeUpdateMany).toHaveBeenCalledWith({
+            where: {
+                projectId: 'p1',
+                sourceAnalysisId: 'a1',
+                isActive: true,
+                id: { notIn: ['e-shared'] }
+            },
+            data: { isActive: false }
+        });
+    });
 });

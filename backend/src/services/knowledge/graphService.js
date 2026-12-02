@@ -78,9 +78,11 @@ export const extractGraph = async (text, projectId, prismaClient = prisma, provi
 
         const graphData = await agent.callLLM(prompt, 0.2, true);
 
-        if (graphData && graphData.nodes && graphData.edges) {
-            await storeGraph(graphData, projectId, prismaClient, sourceAnalysisId);
+        if (!graphData || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
+            logger.warn({ msg: "Graph extraction returned malformed shape", projectId, sourceAnalysisId });
+            return;
         }
+        await storeGraph(graphData, projectId, prismaClient, sourceAnalysisId);
 
     } catch (error) {
         logger.error({ msg: "Graph Extraction Failed", error: error.message });
@@ -90,20 +92,49 @@ export const extractGraph = async (text, projectId, prismaClient = prisma, provi
 const nodeKey = (name, type) => `${name}::${type}`;
 const edgeKey = (sourceId, targetId, relation) => `${sourceId}::${targetId}::${relation}`;
 
+const edgeSupportingAnalyses = (edge) => {
+    const ids = new Set();
+    if (Array.isArray(edge?.metadata?.analysisIds)) {
+        for (const id of edge.metadata.analysisIds) {
+            if (typeof id === 'string' && id) ids.add(id);
+        }
+    }
+    if (edge?.sourceAnalysisId) ids.add(edge.sourceAnalysisId);
+    return Array.from(ids);
+};
+
 export const storeGraph = async (graphData, projectId, prismaClient = prisma, sourceAnalysisId = null) => {
+    if (!graphData || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
+        throw new Error('Invalid graph data: nodes and edges arrays are required');
+    }
     try {
         await prismaClient.$transaction(async (tx) => {
-            const nodeMap = new Map(); // Name -> ID mapping
+            const nodeByKey = new Map(); // name::type -> ID mapping
+            const nodeIdsByName = new Map(); // fallback name -> [ID, ...]
+            const recordNode = (name, type, id) => {
+                nodeByKey.set(nodeKey(name, type), id);
+                const list = nodeIdsByName.get(name) || [];
+                if (!list.includes(id)) list.push(id);
+                nodeIdsByName.set(name, list);
+            };
+            const resolveNodeId = (name, typeHint = null) => {
+                if (typeHint) {
+                    const exact = nodeByKey.get(nodeKey(name, typeHint));
+                    if (exact) return exact;
+                }
+                return nodeIdsByName.get(name)?.[0] || null;
+            };
 
             const existingNodes = await tx.graphNode.findMany({ where: { projectId } });
             const existingNodeByKey = new Map(existingNodes.map(n => [nodeKey(n.name, n.type), n]));
 
             const nodesToCreateByKey = new Map();
             for (const node of graphData.nodes) {
+                if (!node?.name || !node?.type) continue;
                 const key = nodeKey(node.name, node.type);
                 const existing = existingNodeByKey.get(key);
                 if (existing) {
-                    nodeMap.set(node.name, existing.id);
+                    recordNode(existing.name, existing.type, existing.id);
                 } else if (!nodesToCreateByKey.has(key)) {
                     nodesToCreateByKey.set(key, node);
                 }
@@ -118,34 +149,72 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
                         metadata: node.metadata || {}
                     }))
                 });
-                created.forEach(dbNode => nodeMap.set(dbNode.name, dbNode.id));
+                created.forEach(dbNode => recordNode(dbNode.name, dbNode.type, dbNode.id));
             }
 
-            if (sourceAnalysisId && typeof tx.graphEdge?.updateMany === 'function') {
-                await tx.graphEdge.updateMany({
-                    where: { projectId, sourceAnalysisId, isActive: true },
-                    data: { isActive: false }
-                });
-            }
-
-            const nodeIds = Array.from(nodeMap.values());
+            const nodeIds = Array.from(new Set(nodeByKey.values()));
             const existingEdges = nodeIds.length > 0
                 ? await tx.graphEdge.findMany({ where: { sourceId: { in: nodeIds } } })
                 : [];
             const existingEdgeMap = new Map(existingEdges.map(e => [edgeKey(e.sourceId, e.targetId, e.relation), e]));
 
+            const sharedEdgeIds = [];
+            if (sourceAnalysisId && typeof tx.graphEdge?.update === 'function') {
+                for (const edge of existingEdges) {
+                    if (edge.isActive === false) continue;
+                    const supporters = edgeSupportingAnalyses(edge);
+                    if (!supporters.includes(sourceAnalysisId)) continue;
+                    const remaining = supporters.filter((id) => id !== sourceAnalysisId);
+                    if (remaining.length > 0) {
+                        sharedEdgeIds.push(edge.id);
+                        await tx.graphEdge.update({
+                            where: { id: edge.id },
+                            data: {
+                                isActive: true,
+                                ...(edge.sourceAnalysisId === sourceAnalysisId ? { sourceAnalysisId: remaining[0] } : {}),
+                                metadata: { ...(edge.metadata || {}), analysisIds: remaining }
+                            }
+                        });
+                    }
+                }
+            }
+
+            if (sourceAnalysisId && typeof tx.graphEdge?.updateMany === 'function') {
+                await tx.graphEdge.updateMany({
+                    where: {
+                        projectId,
+                        sourceAnalysisId,
+                        isActive: true,
+                        ...(sharedEdgeIds.length > 0 ? { id: { notIn: sharedEdgeIds } } : {})
+                    },
+                    data: { isActive: false }
+                });
+            }
+
             const edgesToCreateByKey = new Map();
             const edgeIdsToReactivate = [];
             for (const edge of graphData.edges) {
-                const sourceId = nodeMap.get(edge.source);
-                const targetId = nodeMap.get(edge.target);
+                if (!edge?.source || !edge?.target || !edge?.relation) continue;
+                const sourceId = resolveNodeId(edge.source, edge.sourceType);
+                const targetId = resolveNodeId(edge.target, edge.targetType);
                 if (!sourceId || !targetId) continue;
 
                 const key = edgeKey(sourceId, targetId, edge.relation);
                 const existing = existingEdgeMap.get(key);
                 if (existing) {
                     if (existing.isActive === false || (sourceAnalysisId && existing.sourceAnalysisId !== sourceAnalysisId)) {
-                        edgeIdsToReactivate.push(existing.id);
+                        if (existing.isActive !== false && typeof tx.graphEdge?.update === 'function' && sourceAnalysisId) {
+                            const supporters = Array.from(new Set([...edgeSupportingAnalyses(existing), sourceAnalysisId]));
+                            await tx.graphEdge.update({
+                                where: { id: existing.id },
+                                data: {
+                                    isActive: true,
+                                    metadata: { ...(existing.metadata || {}), analysisIds: supporters }
+                                }
+                            });
+                        } else {
+                            edgeIdsToReactivate.push(existing.id);
+                        }
                     }
                     continue;
                 }
@@ -181,6 +250,7 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
 
     } catch (error) {
         logger.error({ msg: "Graph Storage Failed", error: error.message });
+        throw error;
     }
 };
 

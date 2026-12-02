@@ -9,8 +9,10 @@ export interface DFDNode {
 }
 
 export interface DFDFlow {
-    from: string;
-    to: string;
+    from?: string;
+    to?: string;
+    source?: string;
+    target?: string;
     label?: string;
 }
 
@@ -221,8 +223,8 @@ export function compileDfdLevelToMermaid(
 
     rawFlows.forEach((flow) => {
         if (!flow || typeof flow !== "object") return;
-        const fromOrig = String(flow.from ?? "").trim();
-        const toOrig = String(flow.to ?? "").trim();
+        const fromOrig = String(flow.from ?? flow.source ?? "").trim();
+        const toOrig = String(flow.to ?? flow.target ?? "").trim();
         const fromId = idMap.get(fromOrig);
         const toId = idMap.get(toOrig);
         if (!fromId || !toId) return;
@@ -287,9 +289,18 @@ function buildNormalizedEntry(
         ? obj.flows
         : (Array.isArray(obj.edges) ? obj.edges : []);
     const nodeIds = new Set(nodes.map((n) => n?.id).filter(Boolean));
+    const normalizedFlows = rawFlows
+        .filter((f): f is DFDFlow => Boolean(f && typeof f === "object"))
+        .map((f) => {
+            const from = String(f.from ?? f.source ?? "").trim();
+            const to = String(f.to ?? f.target ?? "").trim();
+            if (!from || !to) return null;
+            return f.from === from && f.to === to ? f : { ...f, from, to };
+        })
+        .filter((f): f is DFDFlow => f !== null);
     const flows = nodeIds.size > 0
-        ? rawFlows.filter((f) => f && f.from && f.to && nodeIds.has(f.from) && nodeIds.has(f.to))
-        : rawFlows;
+        ? normalizedFlows.filter((f) => f.from && f.to && nodeIds.has(f.from) && nodeIds.has(f.to))
+        : normalizedFlows;
 
     const direction = normalizeDirection(
         overrideDirection || (typeof obj.direction === "string" ? obj.direction : undefined),

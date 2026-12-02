@@ -147,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [clearSession])
 
     const refreshAccessToken = React.useCallback(async (opts?: { silent?: boolean; startGen?: number }): Promise<RefreshResult> => {
+        const requestGen = opts?.startGen ?? sessionGenRef.current
         // Join the refresh already running rather than starting a competing one. The joiner
         // falls through to the same handling below, so whichever caller happens to arrive
         // second still sees the expiry — returning the bare promise here meant a page whose
@@ -196,19 +197,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // sign-out at all: navigable, but unable to open anything.
         const result = await shared
         if (result.reason === "expired") {
-            // `silent` is the mount-time exchange of the refresh cookie for an access token: a
-            // visitor who was never signed in has no cookie either, and gets the same "expired"
-            // verdict as someone whose session just ended — they must not see a sign-in toast
-            // for a session they never had. Same for anywhere already public.
+            // A login or explicit session transition that happened after this refresh started
+            // owns the session now — never let an earlier 401 refresh clear a fresher session.
+            if (requestGen !== sessionGenRef.current) {
+                return result
+            }
             if (opts?.silent) {
-                // A login (or another clearSession) that happened after this refresh started
-                // owns the session now — this "expired" verdict is stale and about a session
-                // that's already gone, not the one currently signed in. Clearing here would
-                // sign out someone who logged in while the mount-time refresh was still
-                // in flight.
-                if (opts.startGen === sessionGenRef.current) {
-                    clearSession()
-                }
+                clearSession()
             } else if (onAuthRoute()) {
                 clearSession()
             } else {

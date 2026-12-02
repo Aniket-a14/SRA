@@ -77,4 +77,23 @@ describe("dfd-mermaid compiler", () => {
         expect(legacyString).toHaveLength(1)
         expect(legacyString[0].mermaidCode).toContain("flowchart TD")
     })
+
+    it("preserves flows written with source/target aliases during level normalization", () => {
+        const levels = normalizeDfdLevels({
+            levels: [
+                {
+                    level: 0,
+                    nodes: [
+                        { id: "EE1", type: "external_entity", label: "Client" },
+                        { id: "P0", type: "process", label: "Gateway" },
+                    ],
+                    flows: [{ source: "EE1", target: "P0", label: "Submit" }],
+                },
+            ],
+        })
+
+        expect(levels).toHaveLength(1)
+        expect(levels[0].flows).toHaveLength(1)
+        expect(levels[0].mermaidCode).toContain('EE1 -->|"Submit"| P0')
+    })
 })

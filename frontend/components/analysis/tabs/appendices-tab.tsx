@@ -63,51 +63,14 @@ export const AppendicesTab = memo(function AppendicesTab({
     };
 
     const handleAdditionalDiagramSave = async (index: number, newCode: string, options?: { inPlace?: boolean }) => {
-        try {
-            const current = appendices?.analysisModels?.additionalDiagrams || [];
-            const next = current.map((d, i) => (i === index ? { ...d, code: newCode } : d));
-            await persistAppendices({ ...appendices?.analysisModels, additionalDiagrams: next }, options);
-        } catch (error) {
-            console.error(error);
-            toast.error("Failed to save diagram");
-        }
+        const current = appendices?.analysisModels?.additionalDiagrams || [];
+        const next = current.map((d, i) => (i === index ? { ...d, code: newCode } : d));
+        await persistAppendices({ ...appendices?.analysisModels, additionalDiagrams: next }, options);
     };
 
     const handleDiagramSave = async (diagramType: string, newCode: string, options?: { inPlace?: boolean }) => {
-        try {
-            const isInPlace = !!options?.inPlace;
-            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/${analysisId}`, {
-                method: "PUT",
-                body: JSON.stringify({
-                    appendices: {
-                        ...appendices,
-                        analysisModels: {
-                            ...appendices?.analysisModels,
-                            [diagramType]: newCode
-                        }
-                    },
-                    skipAlignment: true,
-                    inPlace: isInPlace
-                })
-            });
-
-            if (!res.ok) throw new Error("Failed to save diagram")
-
-            const json = await res.json()
-            const updated = json.data || json
-
-            if (!isInPlace && updated.id && updated.id !== analysisId) {
-                toast.success("New version created")
-                router.push(`/analysis/${updated.id}`)
-            } else {
-                toast.success(isInPlace ? "Diagram fixed" : "Saved")
-                onRefresh?.()
-            }
-        } catch (error) {
-            console.error(error);
-            toast.error("Failed to save diagram")
-        }
-    }
+        await persistAppendices({ ...appendices?.analysisModels, [diagramType]: newCode }, options);
+    };
 
     return (
         <div className="space-y-8 outline-none">

@@ -5,6 +5,8 @@ import {
     walkSection,
     toStr,
     getDiagramCode,
+    collectDfdExportEntries,
+    sanitizeCommentLine,
     type AnyData,
     type NormalizedRequirement,
     type SectionRenderer,
@@ -445,16 +447,13 @@ class LatexRenderer implements SectionRenderer {
         };
         pushDiagram("flowchart", "System Architecture Flowchart", "Flowchart Model (Mermaid Source)", getDiagramCode(models.flowchartDiagram));
         pushDiagram("sequence", "Transaction Sequence Diagram", "Sequence Model (Mermaid Source)", getDiagramCode(models.sequenceDiagram));
-        const dfdFileKeys = Object.keys(this.diagramFiles)
-            .filter((k) => /^dataFlowLevel\d+$/i.test(k))
-            .sort((a, b) => Number(a.replace(/\D+/g, "")) - Number(b.replace(/\D+/g, "")));
-        for (const key of dfdFileKeys) {
-            const lvlNum = Number(key.replace(/\D+/g, ""));
-            if (lvlNum === 0) {
-                pushDiagram(key, "Data Flow Diagram --- Level 0 (Context)", "Context Data Flow Diagram", "");
-            } else {
-                pushDiagram(key, `Data Flow Diagram --- Level ${lvlNum}`, `Level ${lvlNum} Data Flow Diagram`, "");
-            }
+        const dfdEntries = collectDfdExportEntries(models.dataFlowDiagram, Object.keys(this.diagramFiles));
+        for (const entry of dfdEntries) {
+            const headingTitle =
+                entry.level === 0
+                    ? "Data Flow Diagram --- Level 0 (Context)"
+                    : `Data Flow Diagram --- Level ${entry.level}`;
+            pushDiagram(entry.key, headingTitle, entry.caption, entry.mermaidCode);
         }
         pushDiagram("entityRelationship", "Entity Relationship Diagram", "Entity Relationship Model (Mermaid Source)", getDiagramCode(models.entityRelationshipDiagram));
 
@@ -496,8 +495,8 @@ export function exportSrsToLatex(
 
     // Preamble
     lines.push("% ==========================================================================");
-    lines.push(`% ${spec.coverSubtitle}: ${safeTitle}`);
-    lines.push(`% Specification Standard: ${spec.name} (${spec.id.toUpperCase()})`);
+    lines.push(`% ${sanitizeCommentLine(spec.coverSubtitle)}: ${sanitizeCommentLine(safeTitle)}`);
+    lines.push(`% Specification Standard: ${sanitizeCommentLine(spec.name)} (${sanitizeCommentLine(spec.id.toUpperCase())})`);
     lines.push(`% Generated with SRA (Smart Requirements Analyzer)`);
     lines.push(`% Date: ${generatedAt.toISOString().slice(0, 10)}`);
     lines.push("% ==========================================================================");

@@ -589,6 +589,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             srsDraft = reflection.srsDraft;
             loopCount = reflection.loopCount;
             finalIndustryAudit = reflection.finalIndustryAudit;
+            if (loopCount > 0) {
+                await validateAndAutoRepairDiagrams(srsDraft, { ...settings, ...asAiSettings(providerConfig) });
+            }
         } else {
             // Descriptor-driven generation for ISO 29148 / Volere / Agile PRD + universal reflection loop.
             if (!srsDraft) {
@@ -645,6 +648,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 srsDraft = reflection.srsDraft;
                 loopCount = reflection.loopCount;
                 finalIndustryAudit = reflection.finalIndustryAudit;
+                if (spec.tier === 'detailed' && loopCount > 0) {
+                    await validateAndAutoRepairDiagrams(srsDraft, { ...settings, ...asAiSettings(providerConfig) });
+                }
             }
         }
 

@@ -122,4 +122,14 @@ describe('createTokenBroadcaster', () => {
 
         expect(published(emit)).toContain('A single long sentence that arrives in pieces across the wire.');
     });
+
+    it('flushes buffered tail tokens without trailing newline via finish()', () => {
+        const emit = jest.fn();
+        const broadcaster = createTokenBroadcaster(emit);
+
+        feed(broadcaster, JSON.stringify({ purpose: 'Final sentence without newline' }));
+        broadcaster.finish();
+
+        expect(published(emit)).toContain('Final sentence without newline');
+    });
 });

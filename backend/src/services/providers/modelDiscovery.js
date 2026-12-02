@@ -267,7 +267,12 @@ export async function discoverModels(provider, apiKey) {
         return { provider: normalized, models: [...models].sort(compareModelsBestFirst) };
     } catch (error) {
         if (error instanceof ModelDiscoveryError) throw error;
-        logger.warn({ msg: '[modelDiscovery] verification failed', provider: normalized, error: error.message });
+        logger.warn({
+            msg: '[modelDiscovery] verification failed',
+            provider: normalized,
+            status: error?.status ?? error?.response?.status ?? null,
+            code: error?.code ?? null
+        });
         if (isAuthError(error)) {
             throw new ModelDiscoveryError('Invalid API key — the provider rejected it. Double-check the key and try again.', 'auth');
         }

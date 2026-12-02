@@ -59,6 +59,7 @@ export async function generateFormatDoc({
 
             await onCheckpoint?.({ doc, nextChunk: i + 1 }, 'developer_format');
         }
+        tokens.finish();
     } finally {
         tokens.clear();
     }

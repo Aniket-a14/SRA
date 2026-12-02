@@ -193,4 +193,39 @@ describe("Word (.docx) resilient coercion on non-string LLM output", () => {
         expect(tex).toContain("p{0.28\\linewidth}");
         expect(tex).toContain("\\hspace{0pt}");
     });
+
+    it("falls back to compiled DFD Mermaid source in LaTeX and DOCX when captured PNGs are absent and strips comment newlines", async () => {
+        const dfdDoc = {
+            ...ieee830Fixture,
+            appendices: {
+                ...ieee830Fixture.appendices,
+                analysisModels: {
+                    ...ieee830Fixture.appendices?.analysisModels,
+                    dataFlowDiagram: {
+                        levels: [
+                            {
+                                level: 0,
+                                nodes: [
+                                    { id: "EE1", type: "external_entity", label: "User" },
+                                    { id: "P0", type: "process", label: "Core" },
+                                ],
+                                flows: [{ from: "EE1", to: "P0", label: "Pay" }],
+                            },
+                        ],
+                    },
+                },
+            },
+        } as unknown as AnalysisResult;
+
+        const { tex } = exportSrsToLatex(dfdDoc, "Line1\n\\input{/etc/passwd}", "ieee830", new Date("2026-09-14T00:00:00Z"));
+        expect(tex).toContain("Data Flow Diagram --- Level 0 (Context)");
+        expect(tex).toContain("EE1 -->|\"Pay\"| P0");
+        expect(tex).not.toContain("\n\\input{/etc/passwd}");
+
+        const blob = await generateSrsDocx(dfdDoc, "DFD Check", "ieee830");
+        const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+        const docXml = await zip.file("word/document.xml")?.async("string");
+        expect(docXml).toContain("Data Flow Diagram — Level 0 (Context)");
+        expect(docXml).toContain("EE1 --&gt;");
+    });
 });

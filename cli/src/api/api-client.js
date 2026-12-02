@@ -23,18 +23,27 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const RETRYABLE_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ENOTFOUND']);
 const MAX_RETRIES = 3;
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
 // Only send the bearer token to a host we recognize — a tampered/malicious
 // sra.config.json (e.g. checked into a shared repo, or a committed workspace) with a
 // different backendUrl should not silently exfiltrate the user's live API token.
-const isTrustedHost = (baseURL) => {
+export const isTrustedHost = (baseURL) => {
     if (process.env.SRA_ALLOW_UNTRUSTED_HOST === 'true') return true;
     try {
-        const { hostname } = new URL(baseURL);
+        const { hostname, protocol } = new URL(baseURL);
         const extraTrusted = (process.env.SRA_TRUSTED_HOSTS || '')
             .split(',')
             .map(h => h.trim())
             .filter(Boolean);
-        return [...DEFAULT_TRUSTED_HOSTS, ...extraTrusted].includes(hostname);
+        if (![...DEFAULT_TRUSTED_HOSTS, ...extraTrusted].includes(hostname)) {
+            return false;
+        }
+        // Require TLS for remote/public hosts so bearer tokens cannot traverse plaintext HTTP.
+        // Loopback addresses and dotless Docker Compose service aliases explicitly trusted via
+        // SRA_TRUSTED_HOSTS (e.g. `http://nginx:80`) remain allowed on internal networks.
+        const isInternalDockerService = !hostname.includes('.') && extraTrusted.includes(hostname);
+        return protocol === 'https:' || (protocol === 'http:' && (LOOPBACK_HOSTS.has(hostname) || isInternalDockerService));
     } catch {
         return false;
     }

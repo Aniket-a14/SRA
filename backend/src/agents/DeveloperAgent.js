@@ -5,6 +5,7 @@ import { SRSShellSchema, SRSFeaturesSchema, SRSRequirementsSchema, SRSAppendices
 import { buildFormatSchema, buildFormatGuidelines } from '../formats/index.js';
 import { attachMermaidToDfd } from '../utils/dfdMermaid.js';
 import { TEMPERATURES } from '../utils/llmGenerationConfig.js';
+import { sanitizePromptBlock } from '../utils/promptSanitizer.js';
 import {
   stringifyForPrompt,
   compactShellForFeatures,
@@ -421,15 +422,15 @@ ${identifierRules(projectName)}
 ${includeDiagrams ? MERMAID_RULES : ''}
 
 <context>
-<refined_intent>${stringifyForPrompt(poOutput)}</refined_intent>
-<architecture>${stringifyForPrompt(architecture)}</architecture>
-<already_generated_sections>${stringifyForPrompt(priorSections)}</already_generated_sections>
-<historical_patterns>${ragContext || "None"}</historical_patterns>
+<refined_intent>${sanitizePromptBlock(stringifyForPrompt(poOutput))}</refined_intent>
+<architecture>${sanitizePromptBlock(stringifyForPrompt(architecture))}</architecture>
+<already_generated_sections>${sanitizePromptBlock(stringifyForPrompt(priorSections))}</already_generated_sections>
+<historical_patterns>${sanitizePromptBlock(ragContext || "None")}</historical_patterns>
 </context>
 
 <input>
 Original Raw Description:
-${rawInput}
+${sanitizePromptBlock(rawInput)}
 </input>
 `;
 
@@ -467,23 +468,23 @@ ${targetSectionName === 'Features' ? NORMATIVE_LANGUAGE_RULES : ''}
 ${targetSectionName === 'Appendices' ? MERMAID_RULES : ''}
 
 <context>
-<overall_architecture>${stringifyForPrompt({
+<overall_architecture>${sanitizePromptBlock(stringifyForPrompt({
       logicalComponents: originalArchitecture?.logicalComponents || [],
       ...(targetSectionName === 'Appendices' || targetSectionName === 'Features'
         ? { entityModel: originalArchitecture?.entityModel || [] }
         : {})
-    })}</overall_architecture>
+    }))}</overall_architecture>
 </context>
 
 <input>
 Issues to Fix:
-${stringifyForPrompt(feedback)}
+${sanitizePromptBlock(stringifyForPrompt(feedback))}
 
 Current '${targetSectionName}' Draft:
-${stringifyForPrompt(targetSectionDraft)}
+${sanitizePromptBlock(stringifyForPrompt(targetSectionDraft))}
 
 Original Raw Description:
-${rawInput}
+${sanitizePromptBlock(rawInput)}
 </input>
 `;
     // The schema is what keeps a surgical refinement surgical: whatever comes back is spread
@@ -561,20 +562,20 @@ ${identifierRules(projectName)}
 ${includeDiagrams ? MERMAID_RULES : ''}
 
 <context>
-<refined_intent>${stringifyForPrompt(poOutput)}</refined_intent>
-<architecture>${stringifyForPrompt(architecture)}</architecture>
-<surrounding_sections>${stringifyForPrompt(priorSections)}</surrounding_sections>
+<refined_intent>${sanitizePromptBlock(stringifyForPrompt(poOutput))}</refined_intent>
+<architecture>${sanitizePromptBlock(stringifyForPrompt(architecture))}</architecture>
+<surrounding_sections>${sanitizePromptBlock(stringifyForPrompt(priorSections))}</surrounding_sections>
 </context>
 
 <input>
 Issues to Fix:
-${stringifyForPrompt(feedback)}
+${sanitizePromptBlock(stringifyForPrompt(feedback))}
 
 Current "${sectionId}" Draft:
-${stringifyForPrompt(sectionDraft)}
+${sanitizePromptBlock(stringifyForPrompt(sectionDraft))}
 
 Original Raw Description:
-${rawInput}
+${sanitizePromptBlock(rawInput)}
 </input>
 `;
 
