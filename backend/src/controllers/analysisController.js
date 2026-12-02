@@ -10,7 +10,7 @@ import { repairDiagram as aiRepairDiagram } from '../services/aiService.js';
 import { embedText, embedBatch } from '../services/knowledge/embeddingService.js';
 import { findReuseCandidate } from '../services/knowledge/reuseService.js';
 import { assertWithinQuota } from '../services/quotaService.js';
-import { expandFeatureContent, generateDfdStructure } from '../services/featureService.js';
+import { expandFeatureContent } from '../services/featureService.js';
 import { compileLatexToPdf } from '../services/pdfExportService.js';
 import prisma from '../config/prisma.js';
 import crypto from 'crypto';
@@ -1288,30 +1288,6 @@ export const repairDiagram = async (req, res, _next) => {
             message: sanitized.message,
             error: sanitized.message
         });
-    }
-};
-
-export const generateDFD = async (req, res, next) => {
-    try {
-        const { projectName, description, srsContent, maxLevel, direction, focusProcess, settings } = req.body;
-
-        if (!projectName || !description) {
-            const err = new Error('Project Name and Description are required');
-            err.statusCode = 400;
-            throw err;
-        }
-
-        const result = await generateDfdStructure(
-            projectName,
-            description,
-            srsContent,
-            settings,
-            await resolveProviderForUser(req.user.userId, settings),
-            { maxLevel, direction, focusProcess }
-        );
-        res.json(result);
-    } catch (error) {
-        next(error);
     }
 };
 

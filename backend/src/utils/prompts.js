@@ -13,7 +13,6 @@ import { CHAT_PROMPT, CHAT_REPLY_PROMPT, CHAT_EDIT_PROMPT } from './prompt_templ
 import { FEATURE_EXPANSION_PROMPT } from './prompt_templates/feature_expansion.js';
 import { ALIGNMENT_CHECK_PROMPT } from './prompt_templates/alignment_check.js';
 import { DIAGRAM_REPAIR_PROMPT } from './prompt_templates/diagram_repair.js';
-import { DFD_STRUCT_GEN_PROMPT } from './prompt_templates/dfd_struct_gen.js';
 
 
 // 1. REGISTER VERSIONS
@@ -56,6 +55,5 @@ export {
   CHAT_EDIT_PROMPT,
   FEATURE_EXPANSION_PROMPT,
   ALIGNMENT_CHECK_PROMPT,
-  DIAGRAM_REPAIR_PROMPT,
-  DFD_STRUCT_GEN_PROMPT
+  DIAGRAM_REPAIR_PROMPT
 };

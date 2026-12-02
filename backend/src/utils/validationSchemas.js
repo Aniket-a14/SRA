@@ -299,18 +299,6 @@ export const repairDiagramSchema = z.object({
     })
 });
 
-export const generateDFDSchema = z.object({
-    body: z.object({
-        projectName: z.string().min(1, "Project name is required").max(200),
-        description: z.string().min(1, "Description is required").max(10000),
-        srsContent: z.any().optional(),
-        maxLevel: z.number().int().min(1).max(3).optional(),
-        direction: z.enum(['LR', 'TB']).optional(),
-        focusProcess: z.string().max(200).optional(),
-        settings: clientAiSettingsSchema.optional()
-    })
-});
-
 // POST /validation took `req.body` whole, with no schema at all, and passed it to an LLM.
 // The only guard was Express's 10mb JSON limit, so a caller could post megabytes of
 // arbitrary structure into a paid generation call. `settings` goes through the same shared

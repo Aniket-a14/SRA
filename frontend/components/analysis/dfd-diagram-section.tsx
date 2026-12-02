@@ -20,7 +20,8 @@ interface DFDDiagramSectionProps {
 
 export function DFDDiagramSection({ data }: DFDDiagramSectionProps) {
     const normalizedLevels = normalizeDfdLevels(data as DFDInput | string | null | undefined)
-    const isEmpty = normalizedLevels.length === 0
+    if (normalizedLevels.length === 0) return null
+
     const syntaxExplanation =
         typeof data === "object" && data !== null && "syntaxExplanation" in data
             ? String((data as { syntaxExplanation?: string }).syntaxExplanation || "").trim()
@@ -32,25 +33,17 @@ export function DFDDiagramSection({ data }: DFDDiagramSectionProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                         <h3 className="text-lg font-medium">Data Flow Diagram</h3>
-                        {!isEmpty && (
-                            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground border border-foreground/10 rounded px-1.5 py-0.5 bg-muted/30">
-                                L0–L{normalizedLevels[normalizedLevels.length - 1]?.level ?? 0}
-                            </span>
-                        )}
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground border border-foreground/10 rounded px-1.5 py-0.5 bg-muted/30">
+                            L0–L{normalizedLevels[normalizedLevels.length - 1]?.level ?? 0}
+                        </span>
                     </div>
                 </div>
-                {syntaxExplanation && !isEmpty && (
+                {syntaxExplanation && (
                     <p className="text-xs text-muted-foreground">{syntaxExplanation}</p>
                 )}
             </div>
 
-            {isEmpty ? (
-                <div className="rounded-lg border border-foreground/10 bg-card p-6 text-center text-xs text-muted-foreground">
-                    No Data Flow Diagram available.
-                </div>
-            ) : (
-                <DFDViewer data={data as DFDInput | string} />
-            )}
+            <DFDViewer data={data as DFDInput | string} />
         </div>
     )
 }

@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, generateDFD, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
+import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
 import { streamAnalysisProgress } from '../controllers/streamController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { aiLimiter, pdfLimiter } from '../middleware/rateLimiters.js';
@@ -17,7 +17,6 @@ import {
     autoFixSchema,
     expandFeatureSchema,
     repairDiagramSchema,
-    generateDFDSchema,
     deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema, finalizeAnalysisSchema, getAnalysisContractsSchema, baselineSubmitSchema, baselineReviewSchema, changeImpactSchema, traceabilityLinksSchema, ingestBriefSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
@@ -52,7 +51,6 @@ router.post('/:id/chat/stream', aiLimiter, requireScope('write'), validate(chatS
 router.get('/:id/chat', requireScope('read'), validate(idParamSchema), getChatHistory);
 router.post('/expand-feature', aiLimiter, requireScope('write'), validate(expandFeatureSchema), expandFeature);
 router.post('/repair-diagram', aiLimiter, requireScope('write'), validate(repairDiagramSchema), repairDiagram);
-router.post('/generate-dfd', aiLimiter, requireScope('write'), validate(generateDFDSchema), generateDFD);
 router.post('/export-pdf', pdfLimiter, requireScope('read'), validate(exportPdfSchema), exportPdf);
 
 

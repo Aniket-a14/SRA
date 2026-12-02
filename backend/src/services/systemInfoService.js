@@ -111,7 +111,6 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
                     'GET /:id/chat',
                     'POST /expand-feature',
                     'POST /repair-diagram',
-                    'POST /generate-dfd',
                     'POST /export-pdf'
                 ]
             },

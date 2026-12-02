@@ -142,13 +142,15 @@ export const AppendicesTab = memo(function AppendicesTab({
                 </div>
 
                 {/* DFD Section */}
-                <div className="mt-6">
-                  <ErrorBoundary name="Data Flow Diagram">
-                    <DFDDiagramSection
-                        data={appendices?.analysisModels?.dataFlowDiagram}
-                    />
-                  </ErrorBoundary>
-                </div>
+                {Boolean(appendices?.analysisModels?.dataFlowDiagram) && (
+                    <div className="mt-6">
+                        <ErrorBoundary name="Data Flow Diagram">
+                            <DFDDiagramSection
+                                data={appendices?.analysisModels?.dataFlowDiagram}
+                            />
+                        </ErrorBoundary>
+                    </div>
+                )}
 
                 <div className="mt-6">
                     <ErrorBoundary name="Entity Relationship Diagram">

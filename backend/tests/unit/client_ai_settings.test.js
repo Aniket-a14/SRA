@@ -3,7 +3,6 @@ import {
     clientAiSettingsSchema,
     analyzeSchema,
     expandFeatureSchema,
-    generateDFDSchema,
     repairDiagramSchema
 } from '../../src/utils/validationSchemas.js';
 
@@ -92,7 +91,6 @@ describe('every route that accepts AI settings strips injection vectors', () => 
     const cases = [
         ['analyze', analyzeSchema, { text: 'Build a booking system.' }],
         ['expand-feature', expandFeatureSchema, { name: 'Auth', prompt: 'Sign in flow.' }],
-        ['generate-dfd', generateDFDSchema, { projectName: 'Portal', description: 'A portal.' }],
         ['repair-diagram', repairDiagramSchema, { code: 'flowchart TD', error: 'bad syntax' }]
     ];
 
