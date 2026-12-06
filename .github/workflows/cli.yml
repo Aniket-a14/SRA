@@ -5,10 +5,26 @@ on:
     branches: [ "main" ]
     paths:
       - "cli/**"
+      - ".github/workflows/cli.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - "packages/contracts/**"
+      - "packages/mcp-server/**"
+      - "scripts/sync-contracts.mjs"
   pull_request:
     branches: [ "main" ]
     paths:
       - "cli/**"
+      - ".github/workflows/cli.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - "packages/contracts/**"
+      - "packages/mcp-server/**"
+      - "scripts/sync-contracts.mjs"
 
 jobs:
   build-and-test:
@@ -53,6 +69,14 @@ jobs:
           exit 1
         fi
 
+    - name: Verify Shared Contracts
+      working-directory: .
+      run: pnpm run contracts:check
+
+    - name: Verify CLI Workflow Triggers & Gate Tests
+      working-directory: .
+      run: node --test .github/scripts/workflows-config.test.mjs
+
     - name: Run Tests
-      working-directory: ./cli
-      run: pnpm test
+      working-directory: .
+      run: pnpm run test:cli
