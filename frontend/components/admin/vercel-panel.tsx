@@ -66,7 +66,11 @@ export function VercelPanel({
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 {data.targets.map((target) => {
                     const isSelected = activeTarget?.key === target.key;
-                    const state = target.latestProduction?.state || "UNCONFIGURED";
+                    const badgeLabel = !target.configured
+                        ? "NOT CONFIGURED"
+                        : target.fetchError
+                            ? "API ERROR"
+                            : (target.latestProduction?.state || "NO DEPLOYS");
                     return (
                         <div
                             key={target.key}
@@ -82,34 +86,40 @@ export function VercelPanel({
                                 <span
                                     className={cn(
                                         "rounded px-1.5 py-0.5 font-mono text-[10px] uppercase",
-                                        state === "READY"
+                                        badgeLabel === "READY"
                                             ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                            : target.configured
-                                                ? "bg-destructive/15 text-destructive"
-                                                : "bg-muted text-muted-foreground"
+                                            : target.configured && !target.fetchError
+                                                ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                                                : target.configured
+                                                    ? "bg-destructive/15 text-destructive"
+                                                    : "bg-muted text-muted-foreground"
                                     )}
                                 >
-                                    {target.configured ? state : "NOT CONFIGURED"}
+                                    {badgeLabel}
                                 </span>
                             </div>
 
                             {target.configured ? (
-                                <div className="space-y-1 text-xs text-muted-foreground">
-                                    <p className="font-mono">
-                                        Prod SHA: {target.latestProduction?.gitCommitShort || "none"}
-                                    </p>
-                                    <p>
-                                        6h errors: {target.recentErrorCount} | Missing prod keys:{" "}
-                                        {target.env.missingRequiredProdKeys.length}
-                                    </p>
-                                </div>
+                                target.fetchError ? (
+                                    <p className="text-xs text-destructive">{target.fetchError}</p>
+                                ) : (
+                                    <div className="space-y-1 text-xs text-muted-foreground">
+                                        <p className="font-mono">
+                                            Prod SHA: {target.latestProduction?.gitCommitShort || "none"}
+                                        </p>
+                                        <p>
+                                            6h errors: {target.recentErrorCount} | Missing prod keys:{" "}
+                                            {target.env.missingRequiredProdKeys.length}
+                                        </p>
+                                    </div>
+                                )
                             ) : (
                                 <p className="text-xs text-muted-foreground">
                                     Missing <code className="font-mono">{target.envVar}</code>
                                 </p>
                             )}
 
-                            {canMutate && target.configured && (
+                            {canMutate && target.configured && !target.fetchError && (
                                 <div className="pt-1">
                                     <Button
                                         type="button"

@@ -31,6 +31,10 @@ export const VERCEL_TARGETS = [
     }
 ];
 
+function cleanEnvValue(raw) {
+    return (raw || '').trim().replace(/^['"]|['"]$/g, '') || null;
+}
+
 function appendTeamParam(url, teamId) {
     if (!teamId) return url;
     const sep = url.includes('?') ? '&' : '?';
@@ -38,21 +42,34 @@ function appendTeamParam(url, teamId) {
 }
 
 async function vercelFetch(path, { token, teamId, method = 'GET', body = null, fetchImpl = fetch } = {}) {
-    const fullUrl = appendTeamParam(`${VERCEL_API_BASE}${path}`, teamId);
-    const response = await fetchImpl(fullUrl, {
-        method,
-        headers: {
-            Authorization: `Bearer ${token}`,
-            ...(body ? { 'Content-Type': 'application/json' } : {})
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
+    const attemptFetch = async (useTeamId) => {
+        const fullUrl = appendTeamParam(`${VERCEL_API_BASE}${path}`, useTeamId ? teamId : null);
+        return await fetchImpl(fullUrl, {
+            method,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                ...(body ? { 'Content-Type': 'application/json' } : {})
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        });
+    };
+
+    let response = await attemptFetch(true);
+    if ((response.status === 403 || response.status === 404) && teamId) {
+        response = await attemptFetch(false);
+    }
 
     if (!response.ok) {
         const text = await response.text().catch(() => '');
-        const err = new Error(`Vercel API error (${response.status}): ${scrubLogText(text, 160)}`);
-        err.statusCode = response.status === 401 || response.status === 403 ? 502 : response.status;
+        const cleanDetail = scrubLogText(text, 160);
+        const msg = response.status === 401 || response.status === 403
+            ? `Vercel API rejected VERCEL_TOKEN (${response.status}). Ensure VERCEL_TOKEN is scoped to Full Account or the team owning these projects. ${cleanDetail}`
+            : `Vercel API error (${response.status}): ${cleanDetail}`;
+        const err = new Error(msg);
+        // Keep upstream API failures in 4xx Failed Dependency range so errorSanitizer passes
+        // the actionable ops message through rather than masking it as an AI provider error.
+        err.statusCode = response.status === 401 || response.status === 403 ? 424 : (response.status >= 500 ? 424 : response.status);
         throw err;
     }
 
@@ -148,7 +165,7 @@ function normalizeLogEvents(rawEvents, levelFilter = 'error_warning') {
 }
 
 async function fetchTargetOverview(targetConfig, { token, teamId, logLevel = 'error_warning', fetchImpl = fetch }) {
-    const projectId = process.env[targetConfig.envVar]?.trim();
+    const projectId = cleanEnvValue(process.env[targetConfig.envVar]);
     if (!projectId) {
         return {
             key: targetConfig.key,
@@ -221,7 +238,7 @@ async function fetchTargetOverview(targetConfig, { token, teamId, logLevel = 'er
 }
 
 function getVercelToken() {
-    return (process.env.VERCEL_TOKEN || process.env.VERCEL_API_TOKEN || '').trim() || null;
+    return cleanEnvValue(process.env.VERCEL_TOKEN) || cleanEnvValue(process.env.VERCEL_API_TOKEN);
 }
 
 /**
@@ -229,7 +246,7 @@ function getVercelToken() {
  */
 export async function getVercelOverview({ logLevel = 'error_warning', fetchImpl = fetch } = {}) {
     const token = getVercelToken();
-    const teamId = process.env.VERCEL_TEAM_ID?.trim() || null;
+    const teamId = cleanEnvValue(process.env.VERCEL_TEAM_ID);
 
     if (!token) {
         return {
@@ -269,13 +286,13 @@ export async function getVercelDeploymentLogs({
     fetchImpl = fetch
 } = {}) {
     const token = getVercelToken();
-    const teamId = process.env.VERCEL_TEAM_ID?.trim() || null;
+    const teamId = cleanEnvValue(process.env.VERCEL_TEAM_ID);
     if (!token) {
         return { configured: false, logs: [], recentErrorCount: 0 };
     }
 
     const target = VERCEL_TARGETS.find((t) => t.key === targetKey);
-    const projectId = target ? process.env[target.envVar]?.trim() : null;
+    const projectId = target ? cleanEnvValue(process.env[target.envVar]) : null;
     if (!projectId) {
         return { configured: false, logs: [], recentErrorCount: 0 };
     }
@@ -315,7 +332,7 @@ export async function triggerVercelRedeploy({
     fetchImpl = fetch
 }) {
     const token = getVercelToken();
-    const teamId = process.env.VERCEL_TEAM_ID?.trim() || null;
+    const teamId = cleanEnvValue(process.env.VERCEL_TEAM_ID);
     const target = VERCEL_TARGETS.find((t) => t.key === targetKey);
     if (!target) {
         const error = new Error('Unknown Vercel target.');
@@ -328,7 +345,7 @@ export async function triggerVercelRedeploy({
         throw error;
     }
 
-    const projectId = process.env[target.envVar]?.trim();
+    const projectId = cleanEnvValue(process.env[target.envVar]);
     if (!projectId) {
         const error = new Error(`${target.envVar} is not configured.`);
         error.statusCode = 503;

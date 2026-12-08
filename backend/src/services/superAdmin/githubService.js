@@ -36,7 +36,7 @@ async function githubFetch(path, { token, method = 'GET', fetchImpl = fetch } = 
     if (!response.ok) {
         const text = await response.text().catch(() => '');
         const err = new Error(`GitHub API error (${response.status}): ${scrubLogText(text, 160)}`);
-        err.statusCode = response.status === 401 || response.status === 403 ? 502 : response.status;
+        err.statusCode = response.status === 401 || response.status === 403 || response.status >= 500 ? 424 : response.status;
         throw err;
     }
 
