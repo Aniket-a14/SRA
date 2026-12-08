@@ -168,7 +168,7 @@ export function DocumentCanvas({
         <div className={cn("flex flex-col h-full bg-background", className)}>
             {/* Toolbar — every action here operates on the document itself, so it lives
                 with the document rather than in the outer page chrome. */}
-            <div className="border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex items-center justify-between gap-3 shrink-0 bg-muted/5">
+            <div className="border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-muted/5">
                 <div className="flex items-center gap-2">
                     <CollabPresenceBar
                         peers={collab.peers}
@@ -186,7 +186,7 @@ export function DocumentCanvas({
                     />
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div data-testid="document-actions" className="ml-auto flex flex-wrap items-center justify-end gap-1">
                     <Button
                         variant="ghost"
                         size="icon"
