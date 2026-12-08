@@ -609,11 +609,11 @@ export function DocumentCanvas({
                             <div
                                 role="status"
                                 aria-label="Quality gate needs work"
-                                className="mx-4 sm:mx-6 mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-2"
+                                className="mx-4 sm:mx-6 mt-3 rounded-lg border border-amber-500/50 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-950 dark:text-amber-200 space-y-2"
                             >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 font-semibold">
-                                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                                         <span>
                                             Needs work
                                             {typeof qualityState.qualityScore === "number" ? ` · Quality score ${qualityState.qualityScore}/100` : ""}
@@ -634,7 +634,7 @@ export function DocumentCanvas({
                                                 type="button"
                                                 size="sm"
                                                 variant="outline"
-                                                className="h-7 px-2.5 text-xs"
+                                                className="h-7 px-2.5 text-xs bg-background text-foreground border-amber-500/40 hover:bg-amber-100/60"
                                                 onClick={onImproveClick}
                                             >
                                                 Improve
@@ -643,7 +643,7 @@ export function DocumentCanvas({
                                     </div>
                                 </div>
                                 {qualityState.reasons.length > 0 && (
-                                    <ul className="list-disc list-inside space-y-1 text-amber-900/90 dark:text-amber-100/90">
+                                    <ul className="list-disc list-inside space-y-1 text-amber-950/90 dark:text-amber-100/90">
                                         {qualityState.reasons.map((reason, idx) => (
                                             <li key={idx}>{reason}</li>
                                         ))}
