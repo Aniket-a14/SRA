@@ -54,7 +54,7 @@ test.describe("authentication", () => {
             route.fulfill({
                 status: 200,
                 contentType: "application/json",
-                body: JSON.stringify({ success: true, data: [{ id: "org-1", name: "BioTech QA", slug: "biotech-qa", myRole: "OWNER" }] }),
+                body: JSON.stringify({ success: true, data: { organizations: [{ id: "org-1", name: "BioTech QA", slug: "biotech-qa", myRole: "OWNER" }] } }),
             })
         )
         await page.route("**/api/v1/organizations/biotech-qa", (route) =>

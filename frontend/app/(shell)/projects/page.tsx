@@ -10,6 +10,7 @@ import useSWR from "swr";
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils";
 import { useAuthFetch } from "@/lib/hooks";
 import { useAnalysesList } from "@/lib/use-analyses-list";
+import { analysesInWorkspace, projectsInWorkspace, studioProjects } from "@/lib/workspace-scope";
 
 import Link from "next/link";
 import { toast } from "sonner";
@@ -20,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 
 interface AnalysisHistoryItem {
+    projectId?: string | null
     id: string
     createdAt: string
     inputPreview: string
@@ -67,7 +69,6 @@ export default function ProjectsPage() {
     const projects = useMemo(() => (Array.isArray(projectsData) ? projectsData : []), [projectsData]);
 
     const { items: recentAll } = useAnalysesList<AnalysisHistoryItem>({ enablePolling: false });
-    const recent = recentAll.slice(0, 6);
 
     useEffect(() => {
         if (!isAuthLoading && !token) {
@@ -98,10 +99,11 @@ export default function ProjectsPage() {
     const canCreateInActiveWorkspace = !activeTeam || Boolean(activeTeam.capabilities?.canCreateProjects);
 
     const workspaceProjects = useMemo(() => {
-        if (scopeMode === "all") return projects;
-        if (activeTeamId) return projects.filter((p) => p.teamId === activeTeamId);
-        return projects.filter((p) => !p.teamId);
+        if (scopeMode === "all") return studioProjects(projects);
+        return projectsInWorkspace(projects, activeTeamId);
     }, [projects, scopeMode, activeTeamId]);
+
+    const recent = analysesInWorkspace(recentAll, projects, activeTeamId).slice(0, 6);
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();

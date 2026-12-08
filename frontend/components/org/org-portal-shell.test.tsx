@@ -65,7 +65,9 @@ describe("OrgPortalShell", () => {
         expect(screen.getByRole("link", { name: "Teams & projects" })).toHaveAttribute("aria-current", "page");
         // Overview matches exactly, so it is not also lit on a child route.
         expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
-        expect(screen.getByRole("link", { name: /Personal & Team Studio/i })).toHaveAttribute("href", "/projects");
+        // An organization session has no way into the personal or team studio.
+        expect(screen.queryByRole("link", { name: /Studio/i })).toBeNull();
+        expect(container.querySelector('a[href="/projects"]')).toBeNull();
         expect(screen.getByRole("button", { name: "New suite" })).toBeInTheDocument();
         // The Studio's own workspace switcher stays out of organization mode.
         expect(screen.queryByTestId("workspace-switcher")).toBeNull();

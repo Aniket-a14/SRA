@@ -7,6 +7,7 @@ import { CheckCircle2, Loader2, ShieldAlert } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { Loading, panelClass, primaryActionClass, secondaryActionClass } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
+import { writeAccountMode } from "@/lib/account-mode";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
@@ -84,6 +85,7 @@ function AcceptOrgInviteInner() {
                 const data = await readApiJson<{ organization: { name: string; slug: string }; membership: { role: string } }>(res);
                 if (!mountedRef.current) return;
                 window.sessionStorage.removeItem(PENDING_ORG_INVITE_KEY);
+                writeAccountMode("organization");
                 setStatus("success");
                 setJoinedSlug(data.organization.slug);
                 setMessage(`Joined ${data.organization.name} with role ${data.membership.role}.`);

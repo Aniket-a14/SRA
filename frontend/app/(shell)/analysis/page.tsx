@@ -7,6 +7,8 @@ import { toast } from "sonner"
 import { AlertTriangle } from "lucide-react"
 import { useRevalidateOnRestore } from "@/lib/hooks";
 import { useAnalysesList } from "@/lib/use-analyses-list";
+import { useWorkspaceAnalyses } from "@/lib/use-workspace-analyses";
+import { useWorkspace } from "@/lib/workspace-context";
 
 import { AnalysisHistory } from "@/components/analysis-history"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,6 +22,7 @@ type AnalysisHistoryItem = {
     inputPreview: string
     version?: number
     title?: string
+    projectId?: string | null
 }
 
 export default function AnalysisPage() {
@@ -29,6 +32,9 @@ export default function AnalysisPage() {
     const { data: historyData, items: history, error, mutate, swrKey } = useAnalysesList<AnalysisHistoryItem>({
         activePollIntervalMs: 3000,
     });
+
+    const { activeTeam } = useWorkspace()
+    const visible = useWorkspaceAnalyses(history)
 
     // The list shows statuses that change while the tab is away; refetch on bfcache restore.
     useRevalidateOnRestore(() => { mutate(); }, !!swrKey);
@@ -71,9 +77,9 @@ export default function AnalysisPage() {
     return (
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
             <div className="flex flex-col gap-2 mb-8">
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-display tracking-tight">My Analyses</h1>
+                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-display tracking-tight">{activeTeam ? `${activeTeam.name} Analyses` : "My Analyses"}</h1>
                 <p className="text-muted-foreground">
-                    View and manage your previous requirements analyses.
+                    {activeTeam ? "Requirements analyses in this team's projects." : "View and manage your previous requirements analyses."}
                 </p>
             </div>
 
@@ -87,8 +93,8 @@ export default function AnalysisPage() {
                 />
             ) : (
                 <>
-                    <ContinueWorkingCard analyses={history} />
-                    <AnalysisHistory items={history} />
+                    <ContinueWorkingCard analyses={visible} />
+                    <AnalysisHistory items={visible} />
                 </>
             )}
         </div>

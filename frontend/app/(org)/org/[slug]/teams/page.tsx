@@ -262,17 +262,26 @@ export default function OrgTeamsAndProjectsPage() {
                                     {projects.map((p) => (
                                         <div key={p.id} className="flex items-center justify-between gap-3 px-5 py-4">
                                             <div className="min-w-0">
-                                                <div className="truncate text-sm font-medium">{p.name}</div>
+                                                <Link href={`/projects/${p.id}`} className="block truncate text-sm font-medium hover:underline">
+                                                    {p.name}
+                                                </Link>
                                                 <div className="mt-0.5 truncate text-xs text-muted-foreground">
                                                     {p.team ? `Team: ${p.team.name}` : "Organization root"} · {plural(p._count?.analyses, "document")}
                                                 </div>
                                             </div>
-                                            <Link
-                                                href={`/org/${organization.slug}/suites/new?projectId=${p.id}`}
-                                                className={`${subtleLinkClass} flex shrink-0 items-center gap-1`}
-                                            >
-                                                New suite <ArrowUpRight className="h-3.5 w-3.5" />
-                                            </Link>
+                                            <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">
+                                                {organization.capabilities?.canCreateDocuments && (
+                                                    <Link href={`/analysis/new?projectId=${p.id}`} className={`${subtleLinkClass} flex items-center gap-1`}>
+                                                        New document <ArrowUpRight className="h-3.5 w-3.5" />
+                                                    </Link>
+                                                )}
+                                                <Link
+                                                    href={`/org/${organization.slug}/suites/new?projectId=${p.id}`}
+                                                    className={`${subtleLinkClass} flex items-center gap-1`}
+                                                >
+                                                    New suite <ArrowUpRight className="h-3.5 w-3.5" />
+                                                </Link>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>

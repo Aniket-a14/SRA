@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation"
 import { Building2, Loader2, User } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth-context"
+import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api"
 import { authEndpoint, startOAuth, type OAuthProvider } from "@/lib/auth-endpoints"
 import { extractErrorMessage } from "@/lib/api-response"
 import { Button } from "@/components/ui/button"
@@ -28,6 +29,27 @@ function sanitizeSlugInput(value: string): string {
 function resolveOrgDestination(rawSlug: string): string {
     const clean = sanitizeSlugInput(rawSlug)
     return clean ? `/org/${clean}` : "/org"
+}
+
+/** Why this account may not use the Organization tab, or null when it may. */
+async function organizationSignInRefusal(token: string, rawSlug: string): Promise<string | null> {
+    // Someone returning to accept an invite is not a member yet.
+    if (new URLSearchParams(window.location.search).get("next") === "/org/invite") return null
+    try {
+        const res = await fetch(ORG_ENDPOINTS.list(), { headers: { Authorization: `Bearer ${token}` } })
+        const { organizations } = await readApiJson<{ organizations: { slug: string }[] }>(res)
+        if (!Array.isArray(organizations)) return null
+        if (!organizations.length) {
+            return "This account is not part of an organization. Use the Personal / Team tab, or register your organization."
+        }
+        const slug = sanitizeSlugInput(rawSlug)
+        return slug && !organizations.some((org) => org.slug === slug)
+            ? `This account is not a member of "${slug}".`
+            : null
+    } catch {
+        // Could not check: the organization pages check again before they open.
+        return null
+    }
 }
 
 function OAuthButtons({ onSelect }: { onSelect: (provider: OAuthProvider) => void }) {
@@ -180,6 +202,12 @@ function LoginContent() {
                     setOrgPendingDeletion(true)
                 }
                 throw new Error(extractErrorMessage(data, "Organization sign-in failed"))
+            }
+
+            const refusal = await organizationSignInRefusal(data.token, orgLoginSlug)
+            if (refusal) {
+                await fetch(authEndpoint("logout"), { method: "POST", credentials: "include" })
+                throw new Error(refusal)
             }
 
             login(data.token, data.user, resolveOrgDestination(orgLoginSlug))

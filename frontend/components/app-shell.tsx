@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { Menu, Search, Activity } from "lucide-react"
 import { LayerProvider } from "@/lib/layer-context"
 import { WorkspaceProvider, useWorkspace } from "@/lib/workspace-context"
@@ -13,6 +13,8 @@ import { CommandPalette } from "@/components/command-palette"
 import { ActivityCenter } from "@/components/activity-center"
 import { NotificationCenter } from "@/components/notification-center"
 import { WelcomeBackNotifier } from "@/components/welcome-back-dialog"
+import { OrgFrame } from "@/components/org/org-frame"
+import { organizationModeRoute, readAccountMode, readLastOrgSlug, useAccountMode, writeAccountMode } from "@/lib/account-mode"
 
 function ShellContent({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
@@ -138,11 +140,36 @@ function ShellContent({ children }: { children: React.ReactNode }) {
     )
 }
 
+/** Picks the frame for this session: the studio, or the organization portal around the same page. */
+function ModeShell({ children }: { children: React.ReactNode }) {
+    const pathname = usePathname()
+    const router = useRouter()
+    const mode = useAccountMode()
+    // The mode is only ever "organization" in the browser, so reading the location here is safe.
+    const route = mode === "organization"
+        ? organizationModeRoute(pathname, window.location.search, readLastOrgSlug())
+        : null
+
+    React.useEffect(() => {
+        const current = readAccountMode()
+        // A session from before modes existed belongs to the side it is first seen on.
+        if (current === null) writeAccountMode("studio")
+        if (current !== "organization") return
+        const next = organizationModeRoute(pathname, window.location.search, readLastOrgSlug())
+        if (next.kind === "studio") writeAccountMode("studio")
+        if (next.kind === "redirect") router.replace(next.to)
+    }, [pathname, mode, router])
+
+    if (route?.kind === "frame") return <OrgFrame>{children}</OrgFrame>
+    if (route?.kind === "redirect") return <div className="min-h-screen bg-background" aria-busy="true" />
+    return <ShellContent>{children}</ShellContent>
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
     return (
         <WorkspaceProvider>
             <LayerProvider>
-                <ShellContent>{children}</ShellContent>
+                <ModeShell>{children}</ModeShell>
             </LayerProvider>
         </WorkspaceProvider>
     )

@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { authEndpoint } from "./auth-endpoints"
+import { clearAccountMode, modeForDestination, writeAccountMode } from "./account-mode"
 import {
     broadcastTokenRefreshed,
     broadcastSessionCleared,
@@ -129,6 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         sessionGenRef.current += 1
         localStorage.removeItem("user")
         localStorage.removeItem(SESSION_HINT_KEY)
+        clearAccountMode()
         setToken(null)
         setUser(null)
         broadcastSessionCleared(destination)
@@ -349,7 +351,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setToken(newToken)
         setUser(newUser)
         broadcastTokenRefreshed(newToken)
-        router.push(resolvePostAuthDestination(redirectTo || "/projects"))
+        const destination = resolvePostAuthDestination(redirectTo || "/projects")
+        writeAccountMode(modeForDestination(destination))
+        router.push(destination)
     }, [router])
 
     const authenticateWithToken = React.useCallback(async (newToken: string) => {
@@ -357,7 +361,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(SESSION_HINT_KEY, "1")
         setToken(newToken)
         await fetchUser(newToken)
-        router.push(resolvePostAuthDestination())
+        const destination = resolvePostAuthDestination()
+        writeAccountMode(modeForDestination(destination))
+        router.push(destination)
     }, [fetchUser, router])
 
     const value = React.useMemo(() => ({

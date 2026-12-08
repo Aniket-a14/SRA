@@ -9,7 +9,6 @@ import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-    ArrowLeft,
     BookOpen,
     Building2,
     Check,
@@ -40,6 +39,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { initials, StatusBadge } from "@/components/org/ui";
+import { writeLastOrgSlug } from "@/lib/account-mode";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import type { OrganizationRecord } from "@/types/organization";
@@ -53,6 +53,10 @@ interface OrgPortalShellProps {
     actions?: React.ReactNode;
     /** For document canvases and spreadsheets that need more than the reading width. */
     wide?: boolean;
+    /** For shared pages that bring their own width and padding. */
+    bare?: boolean;
+    /** Extra sidebar section above the navigation. */
+    sidebarExtra?: React.ReactNode;
 }
 
 const navigationFor = (slug?: string) =>
@@ -92,10 +96,12 @@ function Sidebar({
     organization,
     organizations,
     inSheet = false,
+    extra,
 }: {
     organization: OrganizationRecord | null;
     organizations: OrganizationRecord[];
     inSheet?: boolean;
+    extra?: React.ReactNode;
 }) {
     const pathname = usePathname();
     const router = useRouter();
@@ -160,6 +166,7 @@ function Sidebar({
             </div>
 
             <ScrollArea className="min-h-0 flex-1">
+                {extra}
                 {navigationFor(organization?.slug).map((group) => (
                     <nav key={group.label} aria-label={group.label} className="border-b border-foreground/10 px-4 py-4 last:border-b-0">
                         <h2 className="mb-3 font-mono text-xs uppercase tracking-wide text-muted-foreground">{group.label}</h2>
@@ -244,15 +251,23 @@ export function OrgPortalShell({
     subtitle,
     actions,
     wide = false,
+    bare = false,
+    sidebarExtra,
 }: OrgPortalShellProps) {
     const pathname = usePathname();
+    const slug = organization?.slug;
+
+    // Shared pages (documents, settings) return to the organization last looked at.
+    React.useEffect(() => {
+        if (slug) writeLastOrgSlug(slug);
+    }, [slug]);
 
     return (
         <div data-org-portal="true" className="flex min-h-screen flex-col bg-background">
-            <Sidebar organization={organization} organizations={organizations} />
+            <Sidebar organization={organization} organizations={organizations} extra={sidebarExtra} />
 
             <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-foreground/10 bg-background/80 px-4 backdrop-blur md:z-20 md:ml-64 md:h-12 md:px-6">
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                     <Sheet key={pathname}>
                         <SheetTrigger asChild>
                             <button
@@ -265,37 +280,31 @@ export function OrgPortalShell({
                         </SheetTrigger>
                         <SheetContent side="left" className="w-72 max-w-[85vw] p-0">
                             <SheetTitle className="sr-only">Navigation</SheetTitle>
-                            <Sidebar inSheet organization={organization} organizations={organizations} />
+                            <Sidebar inSheet organization={organization} organizations={organizations} extra={sidebarExtra} />
                         </SheetContent>
                     </Sheet>
-                    <Button
-                        asChild
-                        variant="outline"
-                        size="sm"
-                        className="h-8 gap-2 rounded-full border-foreground/10 bg-muted/10 px-3 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                        <Link href="/projects">
-                            <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>Personal &amp; Team Studio</span>
-                        </Link>
-                    </Button>
+                    <span className="truncate font-mono text-xs uppercase tracking-wide text-muted-foreground">
+                        {organization?.name || "Organizations"}
+                    </span>
                 </div>
                 {organization?.myRole && <StatusBadge className="font-mono">{organization.myRole}</StatusBadge>}
             </header>
 
             <main className="flex min-h-0 flex-1 flex-col md:pl-64">
-                <div className={cn("mx-auto w-full px-4 py-8 sm:px-6 sm:py-10 lg:px-8", wide ? "max-w-[1440px]" : "max-w-6xl")}>
-                    {(title || actions) && (
-                        <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-                            <div className="min-w-0">
-                                {title && <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>}
-                                {subtitle && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{subtitle}</p>}
+                {bare ? children : (
+                    <div className={cn("mx-auto w-full px-4 py-8 sm:px-6 sm:py-10 lg:px-8", wide ? "max-w-[1440px]" : "max-w-6xl")}>
+                        {(title || actions) && (
+                            <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+                                <div className="min-w-0">
+                                    {title && <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>}
+                                    {subtitle && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{subtitle}</p>}
+                                </div>
+                                {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
                             </div>
-                            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-                        </div>
-                    )}
-                    {children}
-                </div>
+                        )}
+                        {children}
+                    </div>
+                )}
             </main>
         </div>
     );

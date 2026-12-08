@@ -14,12 +14,6 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
-    FileText,
-    ShieldCheck,
-    Bot,
-    Sparkles,
-    Database,
-    Lock,
     MessageSquare,
     Plus,
     Folder,
@@ -32,11 +26,12 @@ import {
     ChevronsUpDown,
     User as UserIcon,
     Check,
-    Building2,
 } from "lucide-react"
-import { useLayer } from "@/lib/layer-context"
+import { PipelineSteps, useOpenDocumentId } from "@/components/pipeline-steps"
+import { TeamSidebarSection } from "@/components/team-sidebar-section"
+import { analysesInWorkspace, projectsInWorkspace } from "@/lib/workspace-scope"
 import { useWorkspace } from "@/lib/workspace-context"
-import { useRouter, useParams } from "next/navigation"
+import { useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
 import useSWR from "swr"
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils"
@@ -59,6 +54,7 @@ interface AnalysisHistoryItem {
     title?: string
     // Returned by GET /analyze and used to spot a run finishing while the user is
     // elsewhere in the app.
+    projectId?: string | null
     status?: string
     resultQuality?: string
 }
@@ -67,15 +63,8 @@ interface ProjectSummary {
     id: string
     name: string
     teamId?: string | null
+    organizationId?: string | null
 }
-
-const layers = [
-    { id: 1, label: "Structured Input", icon: FileText },
-    { id: 2, label: "Validation Gate", icon: ShieldCheck },
-    { id: 3, label: "Drafting", icon: Bot },
-    { id: 4, label: "Refinement", icon: Sparkles },
-    { id: 5, label: "Knowledge Base", icon: Database },
-] as const
 
 function getInitials(name: string) {
     return name
@@ -92,9 +81,7 @@ export function AppSidebar({
     onOpenCommandPalette,
     onOpenActivityCenter
 }: AppSidebarProps) {
-    const { currentLayer, setLayer, isLayerLocked, maxAllowedLayer, isFinalized } = useLayer()
     const router = useRouter()
-    const params = useParams()
     const { token, user, logout } = useAuth()
     const {
         teams,
@@ -107,7 +94,7 @@ export function AppSidebar({
     const authFetch = useAuthFetch()
     const swrFetcher = useMemo(() => createAuthFetcher(authFetch), [authFetch])
 
-    const analysisId = params?.id as string | undefined
+    const analysisId = useOpenDocumentId()
 
     // Live conversation/analysis history rail. Uses adaptive polling (only while runs are active).
     const { items: history } = useAnalysesList<AnalysisHistoryItem>({ activePollIntervalMs: 5000 })
@@ -122,7 +109,7 @@ export function AppSidebar({
     // Analyses finish server-side minutes after they are started, often while the user is
     // on another page. This watches the list already being polled above and announces the
     // transition — no extra requests, since SWR serves both from one cache entry.
-    const { unreadCount, unreadIds, clearUnread, markRead } = useCompletionNotifications(
+    const { unreadIds, clearUnread, markRead } = useCompletionNotifications(
         history,
         (id) => router.push(`/analysis/${id}`)
     )
@@ -132,13 +119,14 @@ export function AppSidebar({
         return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/projects`, token] as const
     }, [token])
     const { data: projectsData } = useSWR<ProjectSummary[]>(projectsSwrKey, swrFetcher, swrOptions)
-    const projects = useMemo(() => {
-        const list = Array.isArray(projectsData) ? projectsData : []
-        if (activeTeamId) {
-            return list.filter((project) => project.teamId === activeTeamId)
-        }
-        return list.filter((project) => !project.teamId)
-    }, [projectsData, activeTeamId])
+    const allProjects = useMemo(() => (Array.isArray(projectsData) ? projectsData : []), [projectsData])
+    const projects = useMemo(() => projectsInWorkspace(allProjects, activeTeamId), [allProjects, activeTeamId])
+    // Notifications above watch every run; the list below shows this workspace's.
+    const recent = useMemo(
+        () => analysesInWorkspace(history, allProjects, activeTeamId),
+        [history, allProjects, activeTeamId]
+    )
+    const recentUnread = recent.filter((item) => unreadIds.includes(item.id)).length
 
     const handleLogout = () => {
         logout()
@@ -211,11 +199,6 @@ export function AppSidebar({
                             <Users className="mr-2 h-3.5 w-3.5" />
                             Manage teams
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => router.push("/org")}>
-                            <Building2 className="mr-2 h-3.5 w-3.5" />
-                            <span className="flex-1">Organization Portal</span>
-                            <span className="text-[10px] font-mono text-muted-foreground">↗</span>
-                        </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
 
@@ -271,44 +254,8 @@ export function AppSidebar({
             </div>
 
             <ScrollArea className="flex-1 min-h-0">
-                {/* Pipeline progress — only inside an in-flight analysis */}
-                {analysisId && (
-                    <div className="px-4 py-4 border-b border-foreground/10">
-                        <h2 className="mb-3 text-xs font-mono uppercase tracking-wide text-muted-foreground">
-                            Pipeline progress
-                        </h2>
-                        <div className="space-y-1">
-                            {layers.map((layer) => {
-                                const Icon = layer.icon
-                                const isLocked = isLayerLocked(layer.id as 1 | 2 | 3 | 4 | 5)
-                                const isActive = currentLayer === layer.id
-                                const isDone = layer.id < maxAllowedLayer || (layer.id === 5 && isFinalized)
-
-                                return (
-                                    <button
-                                        key={layer.id}
-                                        type="button"
-                                        disabled={isLocked}
-                                        onClick={() => !isLocked && setLayer(layer.id as 1 | 2 | 3 | 4 | 5)}
-                                        className={cn(
-                                            "w-full flex items-center gap-2 px-2 py-2 text-sm text-left transition-colors",
-                                            isLocked && "opacity-40 cursor-not-allowed",
-                                            isActive ? "bg-foreground text-background" : "hover:bg-foreground/5"
-                                        )}
-                                    >
-                                        <span className={cn(
-                                            "h-1.5 w-1.5 rounded-full shrink-0",
-                                            isActive ? "bg-background" : isDone ? "bg-foreground" : "bg-foreground/20"
-                                        )} />
-                                        <Icon className="h-3.5 w-3.5 shrink-0" />
-                                        <span className="truncate">{layer.label}</span>
-                                        {isLocked && <Lock className="ml-auto h-3 w-3 opacity-50 shrink-0" />}
-                                    </button>
-                                )
-                            })}
-                        </div>
-                    </div>
-                )}
+                <PipelineSteps />
+                {activeTeamId && <TeamSidebarSection teamId={activeTeamId} />}
 
                 {/* Projects */}
                 <div className="px-4 py-4 border-b border-foreground/10">
@@ -346,12 +293,12 @@ export function AppSidebar({
                     <div className="flex items-center justify-between mb-3">
                         <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground flex items-center gap-2">
                             Recent analyses
-                            {unreadCount > 0 && (
+                            {recentUnread > 0 && (
                                 <span
-                                    aria-label={`${unreadCount} analysis${unreadCount === 1 ? "" : "es"} finished`}
+                                    aria-label={`${recentUnread} analysis${recentUnread === 1 ? "" : "es"} finished`}
                                     className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-semibold tabular-nums"
                                 >
-                                    {unreadCount}
+                                    {recentUnread}
                                 </span>
                             )}
                         </h2>
@@ -363,10 +310,10 @@ export function AppSidebar({
                         </button>
                     </div>
                     <div className="space-y-1">
-                        {history.length === 0 && (
+                        {recent.length === 0 && (
                             <p className="text-xs text-muted-foreground/60 px-2 py-1">No analyses yet</p>
                         )}
-                        {history.slice(0, 15).map((item) => (
+                        {recent.slice(0, 15).map((item) => (
                             <button
                                 key={item.id}
                                 type="button"
