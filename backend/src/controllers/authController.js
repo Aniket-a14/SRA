@@ -31,7 +31,7 @@ const isProd = process.env.NODE_ENV === 'production';
 // requires SameSite=None. Locally (same registrable domain, different ports) Lax suffices.
 const refreshCookieSameSite = isProd ? 'none' : 'lax';
 
-const setRefreshCookie = (res, refreshToken) => {
+export const setRefreshCookie = (res, refreshToken) => {
     res.cookie(REFRESH_TOKEN_COOKIE, refreshToken, {
         httpOnly: true,
         secure: true,

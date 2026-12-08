@@ -200,7 +200,7 @@ async function revokePendingInvitesBy(tx, organizationId, inviterId) {
     await tx.projectInvite.updateMany({ where: { ...where, project: orgProjectsWhere(organizationId) }, data });
 }
 
-function baseSlugFromName(name) {
+export function baseSlugFromName(name) {
     const cleaned = String(name || '')
         .slice(0, 120)
         .toLowerCase()
@@ -210,6 +210,59 @@ function baseSlugFromName(name) {
     while (start < end && cleaned[start] === '-') start++;
     while (end > start && cleaned[end - 1] === '-') end--;
     return cleaned.slice(start, end).slice(0, 48) || 'org';
+}
+
+export async function buildDefaultOrgPolicies(policies = null) {
+    const defaults = {
+        defaultFormatId: 'ieee830',
+        requireOrgProviderKeys: false,
+        baselineRulesByCategory: {},
+        embeddings: { ...DEFAULT_ORG_EMBEDDINGS_POLICY }
+    };
+    const { mergedPolicies } = await resolveUpdatedOrgPolicies(defaults, policies || defaults);
+    return mergedPolicies;
+}
+
+export function formatOrganizationSummary(org, myRole = 'OWNER') {
+    const { brandingJson, policies, ...rest } = org;
+    return {
+        ...rest,
+        policies: sanitizeOrgPolicies(policies),
+        branding: brandingJson ?? null,
+        myRole,
+        capabilities: computeOrgCapabilities(myRole)
+    };
+}
+
+export async function createOrganizationInTx(tx, userId, { name, slug, domain = null, branding = null, initialPolicies }) {
+    return tx.organization.create({
+        data: {
+            name: String(name || '').trim(),
+            slug,
+            domain: domain ? String(domain).trim().toLowerCase() : null,
+            brandingJson: branding || null,
+            policies: initialPolicies,
+            ownerId: userId,
+            members: {
+                create: {
+                    userId,
+                    role: 'OWNER'
+                }
+            }
+        },
+        include: {
+            owner: { select: { id: true, name: true, email: true, image: true } },
+            _count: {
+                select: {
+                    members: true,
+                    teams: true,
+                    projects: true,
+                    templates: true,
+                    suites: true
+                }
+            }
+        }
+    });
 }
 
 export async function listOrganizations(userId) {
@@ -250,21 +303,7 @@ export async function listOrganizations(userId) {
 export async function createOrganization(userId, { name, slug = null, domain = null, branding = null, policies = null }) {
     const trimmedName = String(name || '').trim();
     const candidateBase = slug ? baseSlugFromName(slug) : baseSlugFromName(trimmedName);
-
-    const { mergedPolicies: initialPolicies } = await resolveUpdatedOrgPolicies(
-        {
-            defaultFormatId: 'ieee830',
-            requireOrgProviderKeys: false,
-            baselineRulesByCategory: {},
-            embeddings: { ...DEFAULT_ORG_EMBEDDINGS_POLICY }
-        },
-        policies || {
-            defaultFormatId: 'ieee830',
-            requireOrgProviderKeys: false,
-            baselineRulesByCategory: {},
-            embeddings: { ...DEFAULT_ORG_EMBEDDINGS_POLICY }
-        }
-    );
+    const initialPolicies = await buildDefaultOrgPolicies(policies);
 
     let createdOrg = null;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -272,37 +311,15 @@ export async function createOrganization(userId, { name, slug = null, domain = n
             ? candidateBase
             : `${candidateBase}-${crypto.randomBytes(attempt === 0 ? 2 : 3).toString('hex')}`;
         try {
-            createdOrg = await prisma.$transaction(async (tx) => {
-                const org = await tx.organization.create({
-                    data: {
-                        name: trimmedName,
-                        slug: candidateSlug,
-                        domain: domain ? String(domain).trim().toLowerCase() : null,
-                        brandingJson: branding || null,
-                        policies: initialPolicies,
-                        ownerId: userId,
-                        members: {
-                            create: {
-                                userId,
-                                role: 'OWNER'
-                            }
-                        }
-                    },
-                    include: {
-                        owner: { select: { id: true, name: true, email: true, image: true } },
-                        _count: {
-                            select: {
-                                members: true,
-                                teams: true,
-                                projects: true,
-                                templates: true,
-                                suites: true
-                            }
-                        }
-                    }
-                });
-                return org;
-            });
+            createdOrg = await prisma.$transaction((tx) =>
+                createOrganizationInTx(tx, userId, {
+                    name: trimmedName,
+                    slug: candidateSlug,
+                    domain,
+                    branding,
+                    initialPolicies
+                })
+            );
             break;
         } catch (err) {
             if (err?.code === 'P2002' && (!slug || attempt === 0)) {
@@ -319,14 +336,7 @@ export async function createOrganization(userId, { name, slug = null, domain = n
 
     await auditOrgAction(userId, createdOrg.id, 'ORG_CREATED', { name: createdOrg.name, slug: createdOrg.slug });
 
-    const { brandingJson: createdBranding, policies: createdPolicies, ...createdRest } = createdOrg;
-    return {
-        ...createdRest,
-        policies: sanitizeOrgPolicies(createdPolicies),
-        branding: createdBranding ?? null,
-        myRole: 'OWNER',
-        capabilities: computeOrgCapabilities('OWNER')
-    };
+    return formatOrganizationSummary(createdOrg, 'OWNER');
 }
 
 export async function getOrganization(userId, orgIdOrSlug) {

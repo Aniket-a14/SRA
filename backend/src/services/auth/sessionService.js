@@ -58,7 +58,8 @@ const getFastLocation = (ip, headers = {}) => {
  */
 export const hashRefreshToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
-export const createSession = async (userId, userAgent, ipAddress) => {
+export const createSession = async (userId, userAgent, ipAddress, options = {}) => {
+    const { db = prisma, skipCache = false } = options;
     // Generate random refresh token
     const refreshToken = crypto.randomBytes(40).toString('hex');
     const expiresAt = new Date();
@@ -66,7 +67,7 @@ export const createSession = async (userId, userAgent, ipAddress) => {
 
     const location = getFastLocation(ipAddress);
 
-    const session = await prisma.session.create({
+    const session = await db.session.create({
         data: {
             userId,
             // Only the digest is persisted; the token itself is returned to the caller and
@@ -79,8 +80,10 @@ export const createSession = async (userId, userAgent, ipAddress) => {
         }
     });
 
-    cacheLiveSession(session.id, userId, expiresAt);
-    return { refreshToken, sessionId: session.id };
+    if (!skipCache) {
+        cacheLiveSession(session.id, userId, expiresAt);
+    }
+    return { refreshToken, sessionId: session.id, expiresAt };
 };
 
 /**

@@ -133,6 +133,23 @@ export const signupSchema = z.object({
     })
 });
 
+export const signupOrganizationSchema = z.object({
+    body: z.object({
+        email: z.string().trim().email("Invalid email format"),
+        password: z.string().min(8, "Password must be at least 8 characters"),
+        name: z.string().trim().min(2, "Name must be at least 2 characters").max(120).optional(),
+        organizationName: z.string().trim().min(2, "Organization name must be at least 2 characters").max(120),
+        slug: z.preprocess(
+            (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+            z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Slug must be lowercase alphanumeric/dashes").nullable().optional()
+        ),
+        domain: z.preprocess(
+            (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+            z.string().trim().max(120).nullable().optional()
+        )
+    })
+});
+
 export const loginSchema = z.object({
     body: z.object({
         email: z.string().email("Invalid email format"),

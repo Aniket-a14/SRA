@@ -1,11 +1,12 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { signup, login, googleStart, googleCallback, githubStart, githubCallback, exchangeToken, getMe, refreshToken, logout, getSessions, revokeSessionEndpoint, exportMyData, getMyAuditLogs, deleteMyAccount, restoreMyAccount, REFRESH_TOKEN_COOKIE } from '../controllers/authController.js';
+import { signupOrganization } from '../controllers/orgSignupController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { loginLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { requireTrustedOrigin } from '../middleware/csrfMiddleware.js';
-import { signupSchema, loginSchema, restoreAccountSchema, createApiKeySchema, apiKeyIdParamSchema } from '../utils/validationSchemas.js';
+import { signupSchema, signupOrganizationSchema, loginSchema, restoreAccountSchema, createApiKeySchema, apiKeyIdParamSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -20,6 +21,7 @@ const guardRefreshCookie = requireTrustedOrigin(REFRESH_TOKEN_COOKIE);
 
 // Credential endpoints get the strict brute-force limiter on top of the router-wide authLimiter.
 router.post('/signup', loginLimiter, validate(signupSchema), signup);
+router.post('/signup-organization', loginLimiter, validate(signupOrganizationSchema), signupOrganization);
 router.post('/login', loginLimiter, validate(loginSchema), login);
 router.get('/google/start', googleStart);
 router.get('/google/callback', googleCallback);
