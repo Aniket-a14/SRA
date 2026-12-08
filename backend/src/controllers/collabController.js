@@ -78,7 +78,7 @@ export const listComments = async (req, res, next) => {
 export const postComment = async (req, res, next) => {
     try {
         const comment = await createAnalysisComment(req.user.userId, req.params.id, req.body);
-        return successResponse(res, { comment }, 201);
+        return successResponse(res, { comment }, 'Comment added', 201);
     } catch (error) {
         next(error);
     }
