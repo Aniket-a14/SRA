@@ -12,10 +12,10 @@ import { drainBlockedRequests } from '../setup/blockNetwork.js';
 describe('MOCK_AI is hermetic', () => {
     const saved = {};
     beforeEach(() => {
-        for (const k of ['MOCK_AI', 'GEMINI_API_KEY', 'GEMINI_MODEL_NAME']) saved[k] = process.env[k];
-        // The leak's exact conditions: a key and a model are configured, as in a dev .env.
+        for (const k of ['MOCK_AI', 'CLOUDFLARE_AI_API_TOKEN', 'GEMINI_MODEL_NAME']) saved[k] = process.env[k];
+        // The leak's exact conditions: keys and a model are configured, as in a dev .env.
         process.env.MOCK_AI = 'true';
-        process.env.GEMINI_API_KEY = 'test-key-not-real';
+        process.env.CLOUDFLARE_AI_API_TOKEN = 'test-key-not-real';
         process.env.GEMINI_MODEL_NAME = 'gemini-test-model';
     });
     afterEach(() => {

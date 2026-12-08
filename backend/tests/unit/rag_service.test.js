@@ -26,10 +26,6 @@ jest.unstable_mockModule('../../src/config/logger.js', () => ({
     }
 }));
 
-jest.unstable_mockModule('../../src/config/gemini.js', () => ({
-    genAI: {}
-}));
-
 const { retrieveContext, formatRagContext } = await import('../../src/services/knowledge/ragService.js');
 const logger = (await import('../../src/config/logger.js')).default;
 

@@ -13,16 +13,16 @@ describe('Cross-service resilience & provider independence', () => {
         jest.resetModules();
     });
 
-    it('config/gemini.js does not crash on import without GEMINI_API_KEY, and fails only when invoked', async () => {
+    it('GeminiAdapter requires a BYOK apiKey outside MOCK_AI mode and rejects missing credentials cleanly', async () => {
         jest.resetModules();
-        jest.unstable_mockModule('dotenv', () => ({ default: { config: jest.fn() } }));
-        delete process.env.GEMINI_API_KEY;
         process.env.MOCK_AI = 'false';
 
-        const { genAI } = await import('../../src/config/gemini.js');
-        delete process.env.GEMINI_API_KEY;
-        expect(typeof genAI.getGenerativeModel).toBe('function');
-        expect(() => genAI.getGenerativeModel({ model: 'text-embedding-004' })).toThrow(/GEMINI_API_KEY is missing/);
+        const { GeminiAdapter } = await import('../../src/services/providers/GeminiAdapter.js');
+        expect(() => new GeminiAdapter()).toThrow(/Gemini BYOK API key is required/);
+        expect(() => new GeminiAdapter('user-byok-key')).not.toThrow();
+
+        process.env.MOCK_AI = 'true';
+        expect(() => new GeminiAdapter()).not.toThrow();
     });
 
     it('validateEnv allows standalone non-Gemini boot without QSTASH_TOKEN or BACKUP_ENCRYPTION_SALT in dev/mock', async () => {
@@ -35,7 +35,6 @@ describe('Cross-service resilience & provider independence', () => {
         process.env.COOKIE_SECRET = 'y'.repeat(16);
         process.env.ENCRYPTION_KEY = 'z'.repeat(16);
         process.env.ENCRYPTION_SALT = 'salt-value';
-        delete process.env.GEMINI_API_KEY;
         delete process.env.QSTASH_TOKEN;
         delete process.env.BACKUP_ENCRYPTION_SALT;
 

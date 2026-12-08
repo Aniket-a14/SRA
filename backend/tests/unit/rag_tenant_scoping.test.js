@@ -70,6 +70,11 @@ const lastQuery = () => {
     return flattenSql(call[0], call.slice(1));
 };
 
+const denseQuery = () => {
+    const call = mockQueryRaw.mock.calls[0];
+    return flattenSql(call[0], call.slice(1));
+};
+
 beforeEach(() => {
     jest.clearAllMocks();
     mockQueryRaw.mockResolvedValue([]);
@@ -101,18 +106,21 @@ describe('retrieveContext', () => {
         expect(mockQueryRaw).not.toHaveBeenCalled();
     });
 
-    it('enforces matching embeddingModel filter when GEMINI_EMBEDDING_MODEL is configured', async () => {
-        const prevModel = process.env.GEMINI_EMBEDDING_MODEL;
-        process.env.GEMINI_EMBEDDING_MODEL = 'gemini-embedding-001';
+    it('enforces matching embeddingModel filter on dense vector queries while keeping lexical search cross-model', async () => {
+        const prevModel = process.env.TEI_EMBEDDING_MODEL;
+        process.env.TEI_EMBEDDING_MODEL = 'bge-base-en-v1.5';
         try {
             const { retrieveContext } = await import('../../src/services/knowledge/ragService.js');
             await retrieveContext('payment gateway', { userId: USER_ID, projectId: null, limit: 5 });
-            const { sql, values } = lastQuery();
-            expect(sql).toMatch(/kc\."embeddingModel"/);
-            expect(values).toContain('gemini-embedding-001');
+            const dense = denseQuery();
+            expect(dense.sql).toMatch(/kc\."embeddingModel"\s*=/);
+            expect(dense.sql).not.toMatch(/kc\."embeddingModel"\s+IS\s+NULL/);
+            expect(dense.values).toContain('bge-base-en-v1.5');
+            const sparse = lastQuery();
+            expect(sparse.sql).not.toMatch(/kc\."embeddingModel"/);
         } finally {
-            if (prevModel === undefined) delete process.env.GEMINI_EMBEDDING_MODEL;
-            else process.env.GEMINI_EMBEDDING_MODEL = prevModel;
+            if (prevModel === undefined) delete process.env.TEI_EMBEDDING_MODEL;
+            else process.env.TEI_EMBEDDING_MODEL = prevModel;
         }
     });
 

@@ -121,4 +121,25 @@ describe('OpenAI-compatible adapters & Groq provider wiring', () => {
         expect(adapter.classifyError({ status: 503 }).isServerError).toBe(true);
         expect(adapter.classifyError({ status: 401 }).isAuthError).toBe(true);
     });
+
+    it('uses max_completion_tokens and omits custom temperature for OpenAI o-series / gpt-5 reasoning models', async () => {
+        mockCreate.mockResolvedValue({
+            data: { choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }] },
+            response: { headers: new Headers() }
+        });
+
+        const openai = new OpenAIAdapter('sk-test');
+        await openai.generateContent({
+            prompt: 'Design payment service JSON',
+            temperature: 0.2,
+            maxOutputTokens: 2048,
+            jsonMode: true,
+            modelName: 'o3'
+        });
+
+        const payload = mockCreate.mock.calls[0][0];
+        expect(payload.max_completion_tokens).toBe(2048);
+        expect(payload.max_tokens).toBeUndefined();
+        expect(payload.temperature).toBeUndefined();
+    });
 });

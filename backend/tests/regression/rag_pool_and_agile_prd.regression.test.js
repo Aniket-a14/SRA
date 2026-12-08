@@ -73,10 +73,6 @@ jest.unstable_mockModule('../../src/config/logger.js', () => ({
     }
 }));
 
-jest.unstable_mockModule('../../src/config/gemini.js', () => ({
-    genAI: {}
-}));
-
 const { retrieveContext } = await import('../../src/services/knowledge/ragService.js');
 const { getFormat, buildFormatSchema } = await import('../../src/formats/index.js');
 const { ReviewerAgent } = await import('../../src/agents/ReviewerAgent.js');

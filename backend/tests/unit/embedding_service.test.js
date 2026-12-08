@@ -1,21 +1,19 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 
-const mockEmbedContent = jest.fn();
-const mockBatchEmbedContents = jest.fn();
-const mockGetGenerativeModel = jest.fn(() => ({
-    embedContent: mockEmbedContent,
-    batchEmbedContents: mockBatchEmbedContents
-}));
-
+const mockRouteEmbeddingBatch = jest.fn();
+const mockResolveOrgDriverChain = jest.fn();
 const mockRedisGet = jest.fn();
 const mockRedisMget = jest.fn();
 const mockRedisSet = jest.fn().mockResolvedValue('OK');
-
 const mockQueryRaw = jest.fn();
 const mockExecuteRaw = jest.fn();
 
-jest.unstable_mockModule('../../src/config/gemini.js', () => ({
-    genAI: { getGenerativeModel: mockGetGenerativeModel }
+jest.unstable_mockModule('../../src/services/knowledge/embeddings/router.js', () => ({
+    BGE_CANONICAL_MODEL: 'bge-base-en-v1.5',
+    OPENAI_CANONICAL_MODEL: 'openai/text-embedding-3-small-768',
+    VOYAGE_CANONICAL_MODEL: 'voyage/voyage-4-lite-768',
+    resolveOrgDriverChain: mockResolveOrgDriverChain,
+    routeEmbeddingBatch: mockRouteEmbeddingBatch
 }));
 
 jest.unstable_mockModule('../../src/config/redis.js', () => ({
@@ -39,19 +37,22 @@ jest.unstable_mockModule('../../src/config/logger.js', () => ({
 
 const { embedText, embedBatch, backfillMissingChunkVectors } = await import('../../src/services/knowledge/embeddingService.js');
 
-describe('embeddingService batching, mget cache, input cap & vector backfill', () => {
+describe('embeddingService batching, mget cache, input cap & org-isolated vector backfill', () => {
     const prevEnv = { ...process.env };
 
     beforeEach(() => {
         process.env = {
             ...prevEnv,
             MOCK_AI: 'false',
-            GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
-            GEMINI_EMBEDDING_DIMENSIONS: '768'
+            EMBEDDING_DIMENSIONS: '768',
+            CLOUDFLARE_ACCOUNT_ID: 'cf-acc',
+            CLOUDFLARE_AI_API_TOKEN: 'cf-tok'
         };
-        mockEmbedContent.mockReset();
-        mockBatchEmbedContents.mockReset();
-        mockGetGenerativeModel.mockClear();
+        mockRouteEmbeddingBatch.mockReset();
+        mockResolveOrgDriverChain.mockReset().mockResolvedValue({
+            isolated: false,
+            drivers: [{ id: 'cloudflare', embeddingModel: 'bge-base-en-v1.5' }]
+        });
         mockRedisGet.mockReset().mockResolvedValue(null);
         mockRedisMget.mockReset();
         mockRedisSet.mockReset().mockResolvedValue('OK');
@@ -63,28 +64,38 @@ describe('embeddingService batching, mget cache, input cap & vector backfill', (
         process.env = prevEnv;
     });
 
-    it('truncates inputs beyond 24,000 characters before embedding', async () => {
-        mockEmbedContent.mockResolvedValue({ embedding: { values: [0.5, 0.5] } });
+    it('truncates inputs beyond 24,000 characters before routing to drivers', async () => {
+        mockRouteEmbeddingBatch.mockResolvedValue({
+            vectors: [[0.5, 0.5]],
+            embeddingModel: 'bge-base-en-v1.5',
+            driverId: 'cloudflare'
+        });
         const longInput = 'x'.repeat(30000);
 
         await embedText(longInput);
 
-        const sentText = mockEmbedContent.mock.calls[0][0].content.parts[0].text;
-        expect(sentText).toHaveLength(24000);
+        expect(mockRouteEmbeddingBatch).toHaveBeenCalledTimes(1);
+        expect(mockRouteEmbeddingBatch.mock.calls[0][0].texts[0]).toHaveLength(24000);
     });
 
-    it('uses redis.mget and splits >100 cache misses into <=100 batchEmbedContents slices', async () => {
+    it('uses redis.mget and splits >100 cache misses into <=100 router batches', async () => {
         const inputs = Array.from({ length: 150 }, (_, i) => `Requirement chunk ${i}`);
-        // Cache hit on index 0 only
         const cachedFloat = Buffer.from(new Float32Array([0.9, 0.1]).buffer).toString('base64');
         const mgetRow = Array(150).fill(null);
         mgetRow[0] = cachedFloat;
         mockRedisMget.mockResolvedValue(mgetRow);
 
-        // 149 uncached items => slice 1 of 100 + slice 2 of 49
-        mockBatchEmbedContents
-            .mockResolvedValueOnce({ embeddings: Array.from({ length: 100 }, () => ({ values: [0.1, 0.2] })) })
-            .mockResolvedValueOnce({ embeddings: Array.from({ length: 49 }, () => ({ values: [0.3, 0.4] })) });
+        mockRouteEmbeddingBatch
+            .mockResolvedValueOnce({
+                vectors: Array.from({ length: 100 }, () => [0.1, 0.2]),
+                embeddingModel: 'bge-base-en-v1.5',
+                driverId: 'cloudflare'
+            })
+            .mockResolvedValueOnce({
+                vectors: Array.from({ length: 49 }, () => [0.3, 0.4]),
+                embeddingModel: 'bge-base-en-v1.5',
+                driverId: 'cloudflare'
+            });
 
         const vectors = await embedBatch(inputs);
 
@@ -92,28 +103,78 @@ describe('embeddingService batching, mget cache, input cap & vector backfill', (
         expect(vectors[0][0]).toBeCloseTo(0.9, 5);
         expect(vectors[149][0]).toBeCloseTo(0.3, 5);
         expect(mockRedisMget).toHaveBeenCalledTimes(1);
-        expect(mockBatchEmbedContents).toHaveBeenCalledTimes(2);
-        expect(mockBatchEmbedContents.mock.calls[0][0].requests).toHaveLength(100);
-        expect(mockBatchEmbedContents.mock.calls[1][0].requests).toHaveLength(49);
+        expect(mockRouteEmbeddingBatch).toHaveBeenCalledTimes(2);
+        expect(mockRouteEmbeddingBatch.mock.calls[0][0].texts).toHaveLength(100);
+        expect(mockRouteEmbeddingBatch.mock.calls[1][0].texts).toHaveLength(49);
     });
 
-    it('backfillMissingChunkVectors embeds NULL active finalized chunks and updates embedding + embeddingModel', async () => {
+    it('backfillMissingChunkVectors groups rows by organizationId and updates embedding + embeddingModel', async () => {
         mockRedisMget.mockResolvedValue([null, null]);
         mockQueryRaw.mockResolvedValue([
-            { id: 'c-null-1', textToEmbed: 'Feature: Auth' },
-            { id: 'c-null-2', textToEmbed: 'Feature: Audit' }
+            { id: 'c-null-1', organizationId: 'org-1', textToEmbed: 'Feature: Auth' },
+            { id: 'c-null-2', organizationId: null, textToEmbed: 'Feature: Audit' }
         ]);
-        mockBatchEmbedContents.mockResolvedValue({
-            embeddings: [{ values: [0.11, 0.22] }, { values: [0.33, 0.44] }]
-        });
+        mockRouteEmbeddingBatch
+            .mockResolvedValueOnce({
+                vectors: [[0.11, 0.22]],
+                embeddingModel: 'bge-base-en-v1.5',
+                driverId: 'enterprise_tei:org-1'
+            })
+            .mockResolvedValueOnce({
+                vectors: [[0.33, 0.44]],
+                embeddingModel: 'bge-base-en-v1.5',
+                driverId: 'cloudflare'
+            });
 
         const summary = await backfillMissingChunkVectors({ analysisId: 'a-1', limit: 25 });
 
         expect(summary).toEqual({ scanned: 2, updated: 2 });
         expect(mockQueryRaw).toHaveBeenCalledTimes(1);
+        const selectSql = mockQueryRaw.mock.calls[0][0].join('?');
+        expect(selectSql).toContain('"isActive" = true');
+        expect(selectSql).toContain('LEFT JOIN "teams" t');
+        expect(selectSql).toContain('COALESCE(p."organizationId", t."organizationId")');
+        expect(mockRouteEmbeddingBatch).toHaveBeenCalledTimes(2);
+        expect(mockRouteEmbeddingBatch.mock.calls[0][0].organizationId).toBe('org-1');
+        expect(mockRouteEmbeddingBatch.mock.calls[1][0].organizationId).toBeNull();
         expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
         const updateSql = mockExecuteRaw.mock.calls[0][0].join('?');
         expect(updateSql).toContain('"embeddingModel"');
-        expect(updateSql).toContain('"isActive" = true');
+    });
+
+    it('never reads Redis cache when organization is isolated in lexical_only / zero-driver mode', async () => {
+        mockResolveOrgDriverChain.mockResolvedValueOnce({
+            isolated: true,
+            drivers: [],
+            skippedReason: 'ORG_LEXICAL_ONLY'
+        });
+
+        const res = await embedText('Confidential text', { organizationId: 'org-lex' });
+        expect(res).toBeNull();
+        expect(mockRedisMget).not.toHaveBeenCalled();
+        expect(mockRouteEmbeddingBatch).not.toHaveBeenCalled();
+    });
+
+    it('clears cached probeModel vectors instead of mixing spaces when overflow re-fetch fails', async () => {
+        const cachedFloat = Buffer.from(new Float32Array([0.9, 0.1]).buffer).toString('base64');
+        mockRedisMget.mockResolvedValue([cachedFloat, null]);
+        mockRouteEmbeddingBatch
+            .mockResolvedValueOnce({
+                vectors: [[0.2, 0.8]],
+                embeddingModel: 'openai/text-embedding-3-small-768',
+                driverId: 'openai'
+            })
+            .mockResolvedValueOnce({
+                vectors: null,
+                embeddingModel: null,
+                driverId: null
+            });
+
+        const { vectors, embeddingModel } = await (await import('../../src/services/knowledge/embeddingService.js'))
+            .embedBatchWithMeta(['Cached A', 'Uncached B'], { purpose: 'rag_query' });
+
+        expect(embeddingModel).toBe('openai/text-embedding-3-small-768');
+        expect(vectors[0]).toBeNull();
+        expect(vectors[1]).toEqual([0.2, 0.8]);
     });
 });

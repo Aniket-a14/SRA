@@ -57,6 +57,20 @@ describe('suggestReuse', () => {
         expect(mockSearchGoldStandardFragments).toHaveBeenCalledWith('rate limiting', undefined, 'user-1');
     });
 
+    it('forwards projectId / organizationId when supplied so enterprise org isolation applies', async () => {
+        mockSearchGoldStandardFragments.mockResolvedValue([]);
+        const res = makeRes();
+
+        await suggestReuse(makeReq({ query: 'oauth', type: 'security', organizationId: 'org-9', projectId: 'proj-4' }), res, next);
+
+        expect(mockSearchGoldStandardFragments).toHaveBeenCalledWith(
+            'oauth',
+            'security',
+            'user-1',
+            { projectId: 'proj-4', organizationId: 'org-9' }
+        );
+    });
+
     it('400s when the query is missing, without calling the search service', async () => {
         const res = makeRes();
 

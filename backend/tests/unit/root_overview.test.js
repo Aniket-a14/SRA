@@ -20,13 +20,14 @@ describe('Backend root system overview (GET /)', () => {
     const savedEnv = { ...process.env };
 
     beforeEach(() => {
-        process.env.GEMINI_API_KEY = 'secret-gemini-api-key-value';
+        process.env.CLOUDFLARE_ACCOUNT_ID = 'cf-account-id';
+        process.env.CLOUDFLARE_AI_API_TOKEN = 'secret-cf-api-token-value';
         process.env.JWT_SECRET = 'super-secret-jwt-value-over-32-chars-long';
         process.env.DATABASE_URL = 'postgresql://user:supersecretpass@db.example.com:5432/sra';
         process.env.PDF_WORKER_URL = 'https://pdf-internal.example.com';
         process.env.QSTASH_TOKEN = 'secret-qstash-token-value';
         process.env.FRONTEND_URL = 'https://sra-xi.vercel.app/';
-        process.env.GEMINI_EMBEDDING_MODEL = 'gemini-embedding-001';
+        process.env.TEI_EMBEDDING_MODEL = 'bge-base-en-v1.5';
     });
 
     afterEach(() => {
@@ -73,7 +74,7 @@ describe('Backend root system overview (GET /)', () => {
         expect(overview.endpoints.worker.basePaths).toContain('/api/v1/worker');
 
         const serialized = JSON.stringify(overview);
-        expect(serialized).not.toContain('secret-gemini-api-key-value');
+        expect(serialized).not.toContain('secret-cf-api-token-value');
         expect(serialized).not.toContain('super-secret-jwt-value-over-32-chars-long');
         expect(serialized).not.toContain('supersecretpass');
         expect(serialized).not.toContain('https://pdf-internal.example.com');

@@ -6,32 +6,30 @@ import { fileURLToPath } from 'node:url';
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
 
 /**
- * BYOK invariant: the platform's GEMINI_API_KEY funds embeddings and nothing else.
- *
- * Every other AI call — generation, the Layer-2 validation gate, auto-fix, alignment,
- * surgical refinement, feature expansion, diagram repair, graph extraction, RAG eval —
- * runs on the user's own key. These are structural assertions rather than behavioural
- * ones because the failure mode they guard against is silent: a call that quietly falls
- * back to the shared platform client still works, it just bills the wrong account.
+ * Zero Platform Gemini Key invariant:
+ * - No file in backend/src/ imports `config/gemini.js` or reads `process.env.GEMINI_API_KEY`.
+ * - Every generation, Layer-2 validation gate, auto-fix, alignment, surgical refinement,
+ *   feature expansion, diagram repair, graph extraction, and optional RAG LLM rerank runs
+ *   strictly on the caller's own BYOK key (or deterministic fallback).
  */
-describe('BYOK: platform key funds embeddings only', () => {
+describe('BYOK: zero platform GEMINI_API_KEY anywhere in backend/src', () => {
     const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) return walk(full);
         return entry.name.endsWith('.js') ? [full] : [];
     });
 
-    it('imports the shared platform Gemini client in embeddings and the adapter only', () => {
-        const importers = walk(SRC)
-            .filter((file) => /from\s+['"].*config\/gemini\.js['"]/.test(fs.readFileSync(file, 'utf8')))
-            .map((file) => path.relative(SRC, file).replace(/\\/g, '/'))
-            .sort();
+    it('has zero imports of deleted config/gemini.js and zero process.env.GEMINI_API_KEY reads in src/', () => {
+        const geminiImporters = walk(SRC)
+            .filter((file) => /config\/gemini\.js/.test(fs.readFileSync(file, 'utf8')))
+            .map((file) => path.relative(SRC, file).replace(/\\/g, '/'));
 
-        // GeminiAdapter keeps it purely as the MOCK_AI fallback when no key is supplied.
-        expect(importers).toEqual([
-            'services/knowledge/embeddingService.js',
-            'services/providers/GeminiAdapter.js'
-        ]);
+        const envReaders = walk(SRC)
+            .filter((file) => /process\.env\.GEMINI_API_KEY\b/.test(fs.readFileSync(file, 'utf8')))
+            .map((file) => path.relative(SRC, file).replace(/\\/g, '/'));
+
+        expect(geminiImporters).toEqual([]);
+        expect(envReaders).toEqual([]);
     });
 
     it('routes every analyzeText caller through the user key helper', () => {
@@ -47,28 +45,18 @@ describe('BYOK: platform key funds embeddings only', () => {
     });
 });
 
-describe('BYOK: graph extraction', () => {
+describe('BYOK: graph extraction & RAG rerank fail safe without platform keys', () => {
     const originalMock = process.env.MOCK_AI;
-    const originalKey = process.env.GEMINI_API_KEY;
 
     beforeEach(() => {
-        // Turning MOCK_AI off is the point of this test — it exercises the real BYOK path.
-        // But that also re-arms config/gemini.js's module-load guard, which throws when no
-        // GEMINI_API_KEY is set outside mock mode. A placeholder satisfies the guard so the
-        // import succeeds; the test asserts no call is made, so the value is never used.
-        // Without it the test passes only on a machine that happens to have a local .env,
-        // and fails in CI.
         process.env.MOCK_AI = 'false';
-        if (!process.env.GEMINI_API_KEY) process.env.GEMINI_API_KEY = 'test-placeholder-not-a-real-key';
     });
 
     afterEach(() => {
         process.env.MOCK_AI = originalMock;
-        if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
-        else process.env.GEMINI_API_KEY = originalKey;
     });
 
-    it('skips extraction rather than falling back to the platform key', async () => {
+    it('skips graph extraction rather than falling back to any platform key', async () => {
         jest.resetModules();
         const warn = jest.fn();
         jest.unstable_mockModule('../../src/config/logger.js', () => ({
@@ -77,10 +65,23 @@ describe('BYOK: graph extraction', () => {
         jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: {} }));
 
         const { extractGraph } = await import('../../src/services/knowledge/graphService.js');
-
-        // No providerConfig => nothing to charge the call to => no call at all.
         await extractGraph('some requirements text', 'project-1');
 
         expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Skipping Graph Extraction/));
+    });
+
+    it('falls back to deterministic RRF rerank when caller supplies no BYOK providerConfig', async () => {
+        jest.resetModules();
+        jest.unstable_mockModule('../../src/config/logger.js', () => ({
+            default: { warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() }
+        }));
+
+        const { rerankWithModelOrFallback } = await import('../../src/services/knowledge/rerankService.js');
+        const matches = [
+            { id: 'c1', content: 'Auth OAuth2 PKCE flow', score: 0.9 },
+            { id: 'c2', content: 'Legacy XML export', score: 0.4 }
+        ];
+        const ranked = await rerankWithModelOrFallback('OAuth2 PKCE', matches, { providerConfig: null });
+        expect(ranked.map((m) => m.id)).toEqual(['c1', 'c2']);
     });
 });

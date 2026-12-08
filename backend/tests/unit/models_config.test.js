@@ -34,9 +34,9 @@ describe('model configuration', () => {
         expect(getDefaultModel('GEMINI')).toBe('env-gemini');
     });
 
-    it('fails with an actionable message naming the missing GEMINI variable', () => {
+    it('fails with an actionable message naming missing GEMINI generation variable while defaulting hybrid embedding model safely', () => {
         expect(() => getDefaultModel('GEMINI')).toThrow(/GEMINI_MODEL_NAME is not set/);
-        expect(() => getEmbeddingModel()).toThrow(/GEMINI_EMBEDDING_MODEL is not set/);
+        expect(getEmbeddingModel()).toBe('bge-base-en-v1.5');
     });
 
     it('never reads a server default for BYOK-only providers, even if the env var is set', () => {
