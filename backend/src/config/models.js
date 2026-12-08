@@ -60,25 +60,23 @@ export const getUtilityModel = () =>
  * Individual embedding calls report their exact active model via router metadata.
  */
 export const getEmbeddingModel = () => {
-    const tei = process.env.TEI_EMBEDDING_MODEL?.trim();
-    if (tei) return tei;
     const cf = process.env.CLOUDFLARE_EMBEDDING_MODEL?.trim();
     if (cf && cf.includes('bge-base-en-v1.5')) return 'bge-base-en-v1.5';
-    const hasFree = Boolean(
+    const hasBgeFree = Boolean(
         (process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_AI_API_TOKEN?.trim())
-        || process.env.TEI_EMBEDDING_URL?.trim()
-        || process.env.ENTERPRISE_PRIVATE_TEI_URL?.trim()
+        || process.env.HF_EMBEDDING_API_KEY?.trim()
     );
     const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY?.trim());
     const hasVoyage = Boolean(process.env.VOYAGE_EMBEDDING_API_KEY?.trim());
-    if (!hasFree && hasVoyage && !hasOpenAi) {
+    const hasJina = Boolean(process.env.JINA_EMBEDDING_API_KEY?.trim());
+    if (!hasBgeFree && hasVoyage && !hasJina && !hasOpenAi) {
         return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || 'voyage-4-lite';
     }
-    if (!hasFree && !hasVoyage && hasOpenAi) {
-        return process.env.OPENAI_EMBEDDING_MODEL?.trim() || 'text-embedding-3-small';
+    if (!hasBgeFree && !hasVoyage && hasJina && !hasOpenAi) {
+        return process.env.JINA_EMBEDDING_MODEL?.trim() || 'jina-embeddings-v3';
     }
-    if (!hasFree && !hasVoyage && !hasOpenAi && process.env.GEMINI_EMBEDDING_MODEL?.trim()) {
-        return process.env.GEMINI_EMBEDDING_MODEL.trim();
+    if (!hasBgeFree && !hasVoyage && !hasJina && hasOpenAi) {
+        return process.env.OPENAI_EMBEDDING_MODEL?.trim() || 'text-embedding-3-small';
     }
     return 'bge-base-en-v1.5';
 };

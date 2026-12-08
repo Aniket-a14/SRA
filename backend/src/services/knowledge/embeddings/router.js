@@ -3,11 +3,12 @@ import { getRedisClient } from '../../../config/redis.js';
 import { decryptData } from '../../../utils/dataEncryption.js';
 import logger from '../../../config/logger.js';
 import { resolveProviderKey } from '../../providers/providerKeyService.js';
-import { callCloudflareDriver, callOpenAiCompatDriver } from './drivers.js';
+import { callCloudflareDriver, callHuggingFaceFeatureDriver, callOpenAiCompatDriver } from './drivers.js';
 
 export const BGE_CANONICAL_MODEL = 'bge-base-en-v1.5';
 export const OPENAI_CANONICAL_MODEL = 'openai/text-embedding-3-small-768';
 export const VOYAGE_CANONICAL_MODEL = 'voyage/voyage-4-lite-768';
+export const JINA_CANONICAL_MODEL = 'jina/jina-embeddings-v3-768';
 
 const DEFAULT_CIRCUIT_COOLDOWN_SECONDS = 60;
 const DEFAULT_CF_DAILY_FREE_TOKENS = 1_400_000;
@@ -97,21 +98,24 @@ export async function recordCloudflareTokens(tokens = 0) {
 
 export async function getEmbeddingRouterStatus() {
     const hasCf = Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_API_TOKEN);
-    const hasTei = Boolean(process.env.TEI_EMBEDDING_URL);
+    const hasHf = Boolean(process.env.HF_EMBEDDING_API_KEY);
     const hasEnterpriseTei = Boolean(process.env.ENTERPRISE_PRIVATE_TEI_URL);
     const hasVoyage = Boolean(process.env.VOYAGE_EMBEDDING_API_KEY);
+    const hasJina = Boolean(process.env.JINA_EMBEDDING_API_KEY);
     const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY);
 
+    // Track B (Personal & Teams): zero self-hosted TEI; pure managed free-first cascade.
     const activeChain = [];
     if (process.env.EMBEDDINGS_DISABLED !== 'true') {
         if (hasCf) activeChain.push('cloudflare');
-        if (hasTei) activeChain.push('tei');
+        if (hasHf) activeChain.push('huggingface');
         if (hasVoyage) activeChain.push('voyage');
+        if (hasJina) activeChain.push('jina');
         if (hasOpenAi) activeChain.push('openai');
     }
 
     const circuitOpen = {};
-    for (const d of ['cloudflare', 'tei', 'enterprise_tei', 'voyage', 'openai']) {
+    for (const d of ['cloudflare', 'huggingface', 'enterprise_tei', 'voyage', 'jina', 'openai']) {
         circuitOpen[d] = await isDriverCircuitOpen(d);
     }
 
@@ -124,17 +128,21 @@ export async function getEmbeddingRouterStatus() {
         hasEnterprisePrivateTei: hasEnterpriseTei,
         cloudflareFreeQuotaRemaining: cfWithinFreeQuota,
         circuitOpen,
-        primaryModel: activeChain.includes('cloudflare') || activeChain.includes('tei')
+        primaryModel: activeChain.includes('cloudflare') || activeChain.includes('huggingface')
             ? BGE_CANONICAL_MODEL
-            : (activeChain.includes('voyage') ? VOYAGE_CANONICAL_MODEL : (activeChain.includes('openai') ? OPENAI_CANONICAL_MODEL : null))
+            : (activeChain.includes('voyage')
+                ? VOYAGE_CANONICAL_MODEL
+                : (activeChain.includes('jina') ? JINA_CANONICAL_MODEL : (activeChain.includes('openai') ? OPENAI_CANONICAL_MODEL : null)))
     };
 }
 
 /**
- * Resolve configured platform drivers in priority order (cost: free -> low-cost overflow).
+ * Resolve configured Personal / Team / Platform drivers in priority order
+ * (zero self-hosted servers; free-first managed APIs -> low-cost overflow).
+ * Self-hosted TEI is strictly reserved for Enterprise Organizations (`resolveOrgDriverChain`).
  */
 function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } = {}) {
-    const orderRaw = process.env.EMBEDDING_TIER_ORDER || 'cloudflare,tei,voyage,openai';
+    const orderRaw = process.env.EMBEDDING_TIER_ORDER || 'cloudflare,huggingface,voyage,jina,openai';
     const order = orderRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
     const skipPaidOverflow =
         purpose === 'backfill_free_only'
@@ -144,7 +152,7 @@ function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } =
 
     for (const name of order) {
         if (name === 'cloudflare' && process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_API_TOKEN) {
-            const canonicalModel = process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
+            const canonicalModel = BGE_CANONICAL_MODEL;
             if (preferredModel && preferredModel !== canonicalModel) continue;
             drivers.push({
                 id: 'cloudflare',
@@ -159,20 +167,17 @@ function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } =
                     model: process.env.CLOUDFLARE_EMBEDDING_MODEL?.trim() || '@cf/baai/bge-base-en-v1.5'
                 })
             });
-        } else if (name === 'tei' && process.env.TEI_EMBEDDING_URL) {
-            const canonicalModel = process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
+        } else if (name === 'huggingface' && process.env.HF_EMBEDDING_API_KEY) {
+            const canonicalModel = BGE_CANONICAL_MODEL;
             if (preferredModel && preferredModel !== canonicalModel) continue;
             drivers.push({
-                id: 'tei',
+                id: 'huggingface',
                 embeddingModel: canonicalModel,
                 isPaid: false,
-                invoke: (texts) => callOpenAiCompatDriver({
+                invoke: (texts) => callHuggingFaceFeatureDriver({
                     texts,
-                    baseUrl: process.env.TEI_EMBEDDING_URL.trim(),
-                    apiKey: process.env.TEI_EMBEDDING_API_KEY?.trim() || null,
-                    model: process.env.TEI_EMBEDDING_MODEL?.trim() || 'BAAI/bge-base-en-v1.5',
-                    driverLabel: 'Self-Hosted TEI',
-                    allowInternal: process.env.ALLOW_INTERNAL_EMBEDDING_URLS === 'true'
+                    apiToken: process.env.HF_EMBEDDING_API_KEY.trim(),
+                    model: process.env.HF_EMBEDDING_MODEL?.trim() || 'BAAI/bge-base-en-v1.5'
                 })
             });
         } else if (name === 'voyage' && !skipPaidOverflow && process.env.VOYAGE_EMBEDDING_API_KEY) {
@@ -188,6 +193,26 @@ function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } =
                     model: process.env.VOYAGE_EMBEDDING_MODEL?.trim() || 'voyage-4-lite',
                     extraBody: { output_dimension: 768 },
                     driverLabel: 'Voyage AI Embeddings'
+                })
+            });
+        } else if (name === 'jina' && !skipPaidOverflow && process.env.JINA_EMBEDDING_API_KEY) {
+            if (preferredModel && preferredModel !== JINA_CANONICAL_MODEL) continue;
+            const jinaTask = (purpose === 'rag_query' || purpose === 'reuse_check') ? 'retrieval.query' : 'retrieval.passage';
+            drivers.push({
+                id: 'jina',
+                embeddingModel: JINA_CANONICAL_MODEL,
+                isPaid: true,
+                invoke: (texts) => callOpenAiCompatDriver({
+                    texts,
+                    baseUrl: process.env.JINA_EMBEDDING_BASE_URL?.trim() || 'https://api.jina.ai/v1',
+                    apiKey: process.env.JINA_EMBEDDING_API_KEY.trim(),
+                    model: process.env.JINA_EMBEDDING_MODEL?.trim() || 'jina-embeddings-v3',
+                    extraBody: {
+                        dimensions: 768,
+                        task: jinaTask,
+                        normalized: true
+                    },
+                    driverLabel: 'Jina AI Embeddings'
                 })
             });
         } else if (name === 'openai' && !skipPaidOverflow && process.env.OPENAI_EMBEDDING_API_KEY) {

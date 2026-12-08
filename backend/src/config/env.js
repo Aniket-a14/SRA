@@ -38,15 +38,17 @@ const envSchema = z.object({
     CLOUDFLARE_EMBEDDING_MODEL: z.string().optional(),
     CLOUDFLARE_DAILY_FREE_TOKENS: z.string().optional(),
     CLOUDFLARE_ALLOW_PAID_OVERAGE: z.enum(['true', 'false']).optional().default('false'),
-    TEI_EMBEDDING_URL: z.string().min(1).optional(),
-    TEI_EMBEDDING_API_KEY: z.string().min(1).optional(),
-    TEI_EMBEDDING_MODEL: z.string().optional(),
+    HF_EMBEDDING_API_KEY: z.string().min(1).optional(),
+    HF_EMBEDDING_MODEL: z.string().optional(),
     ENTERPRISE_PRIVATE_TEI_URL: z.string().min(1).optional(),
     ENTERPRISE_PRIVATE_TEI_API_KEY: z.string().min(1).optional(),
+    TEI_EMBEDDING_MODEL: z.string().optional(),
     OPENAI_EMBEDDING_API_KEY: z.string().min(1).optional(),
     OPENAI_EMBEDDING_MODEL: z.string().optional(),
     VOYAGE_EMBEDDING_API_KEY: z.string().min(1).optional(),
     VOYAGE_EMBEDDING_MODEL: z.string().optional(),
+    JINA_EMBEDDING_API_KEY: z.string().min(1).optional(),
+    JINA_EMBEDDING_MODEL: z.string().optional(),
     ALLOW_INTERNAL_EMBEDDING_URLS: z.enum(['true', 'false']).optional().default('false'),
     ALLOW_PRIVATE_NETWORK_TEI_URLS: z.enum(['true', 'false']).optional().default('false'),
 
@@ -181,9 +183,10 @@ export const validateEnv = ({ exitOnFailure = true } = {}) => {
     // Non-fatal warnings — the app runs, but degraded.
     const hasAnyEmbeddingDriver = Boolean(
         (env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_AI_API_TOKEN)
-        || env.TEI_EMBEDDING_URL
+        || env.HF_EMBEDDING_API_KEY
         || env.ENTERPRISE_PRIVATE_TEI_URL
         || env.VOYAGE_EMBEDDING_API_KEY
+        || env.JINA_EMBEDDING_API_KEY
         || env.OPENAI_EMBEDDING_API_KEY
     );
     if (!hasAnyEmbeddingDriver && env.EMBEDDINGS_DISABLED !== 'true' && env.MOCK_AI !== 'true') {

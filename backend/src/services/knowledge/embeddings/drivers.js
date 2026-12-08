@@ -211,6 +211,51 @@ export async function callCloudflareDriver({
 }
 
 /**
+ * Hugging Face Serverless Inference Router (`BAAI/bge-base-en-v1.5`, native 768d).
+ * Zero self-hosted infrastructure — shares the exact same BGE coordinate space as Cloudflare.
+ */
+export async function callHuggingFaceFeatureDriver({
+    texts,
+    apiToken,
+    model = 'BAAI/bge-base-en-v1.5',
+    timeoutMs = 15000
+}) {
+    if (!apiToken) {
+        throw Object.assign(new Error('Hugging Face API token missing'), { statusCode: 500 });
+    }
+    const cleanModel = String(model).replace(/^\/+/, '');
+    const url = `https://router.huggingface.co/hf-inference/models/${cleanModel}/pipeline/feature-extraction`;
+
+    const res = await fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+            'Authorization': `Bearer ${apiToken}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            inputs: texts,
+            options: { wait_for_model: true }
+        })
+    });
+
+    if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw makeProviderHttpError('Hugging Face Embeddings', res.status, errBody);
+    }
+
+    const payload = await res.json();
+    // HF returns `number[]` for single string input or `number[][]` for array inputs; we always send array `inputs`.
+    const rawVectors = Array.isArray(payload) && Array.isArray(payload[0]) ? payload : null;
+    if (!rawVectors || rawVectors.length !== texts.length) {
+        throw new Error(`[Hugging Face Embeddings] Unexpected embedding count ${rawVectors?.length ?? 0} for ${texts.length} inputs`);
+    }
+
+    return rawVectors.map((vec) => assertVectorWidth(vec, 'Hugging Face Embeddings'));
+}
+
+/**
  * OpenAI-compatible `/v1/embeddings` driver used across:
  * - Self-Hosted / Enterprise Private Hugging Face TEI (`BAAI/bge-base-en-v1.5`, `nomic-embed-text-v1.5`)
  * - Local Docker Ollama / TEI (`BAAI/bge-base-en-v1.5`)

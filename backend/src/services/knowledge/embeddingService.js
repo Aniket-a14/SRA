@@ -35,11 +35,12 @@ function buildEmbedCacheKey(text, modelId = BGE_CANONICAL_MODEL) {
 
 function defaultCacheModelForContext(preferredModel) {
     if (preferredModel) return preferredModel;
-    if (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.TEI_EMBEDDING_URL || process.env.ENTERPRISE_PRIVATE_TEI_URL) {
+    if (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.HF_EMBEDDING_API_KEY || process.env.ENTERPRISE_PRIVATE_TEI_URL) {
         return process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
     }
-    if (process.env.OPENAI_EMBEDDING_API_KEY) return 'openai/text-embedding-3-small-768';
     if (process.env.VOYAGE_EMBEDDING_API_KEY) return 'voyage/voyage-4-lite-768';
+    if (process.env.JINA_EMBEDDING_API_KEY) return 'jina/jina-embeddings-v3-768';
+    if (process.env.OPENAI_EMBEDDING_API_KEY) return 'openai/text-embedding-3-small-768';
     return BGE_CANONICAL_MODEL;
 }
 

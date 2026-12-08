@@ -166,9 +166,10 @@ services:
       - SRA_TRUSTED_HOSTS=${SRA_TRUSTED_HOSTS:-nginx,localhost,127.0.0.1}
     profiles: [ "tools" ]
 
-  # Optional local Hugging Face Text Embeddings Inference (TEI) service.
+  # Optional Hugging Face Text Embeddings Inference (TEI) service strictly for Enterprise
+  # Zero-3rd-Party organization testing (NOT used for Personal or Team workspaces).
   # Start with: docker compose --profile tei up -d
-  # Then set TEI_EMBEDDING_URL=http://tei:80 and ALLOW_INTERNAL_EMBEDDING_URLS=true
+  # Then set ENTERPRISE_PRIVATE_TEI_URL=http://tei:80 (or provision via provision_org_tei.js).
   tei:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
     container_name: sra-tei
