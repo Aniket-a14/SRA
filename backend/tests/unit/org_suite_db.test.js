@@ -73,5 +73,7 @@ dbSuite('document suites on a real database', () => {
         });
         const suite = await createSuite(user.id, { name: 'Custom', blueprintId: blueprint.id, organizationId: org.id });
         expect(suite.blueprintId).toBe(blueprint.id);
+        // The suite list prints this: a slug, never the raw row id.
+        expect(suite.nodesJson.blueprintSlug).toBe(blueprint.slug);
     });
 });

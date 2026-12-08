@@ -62,6 +62,7 @@ async function resolveSuiteBlueprint(userId, blueprintId, customDocs = null) {
                 : (Array.isArray(dbBp.documentsJson) ? dbBp.documentsJson : []);
             return {
                 id: dbBp.id,
+                slug: dbBp.slug,
                 name: dbBp.name,
                 nodes: docs.map((d) => ({
                     slotKey: d.slotKey,
@@ -239,7 +240,7 @@ export async function createSuite(userId, {
                 description: description ? String(description).trim() : systemBrief.slice(0, 400) || null,
                 createdById: userId,
                 blueprintSnapshot: {
-                    blueprintSlug: blueprintId,
+                    blueprintSlug: blueprint.slug || blueprintId,
                     systemBrief: String(systemBrief || '').trim(),
                     slots: nodesJson
                 }
