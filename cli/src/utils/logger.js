@@ -106,6 +106,11 @@ class Logger {
     }
 
     stopSpinner(success = true, message = '') {
+        // A failed step is an error: JSON mode mutes progress, never the reason for exit 1.
+        if (!success && this.jsonMode && message) {
+            console.error(chalk.red('✖'), message);
+            return;
+        }
         if (!this.spinner) {
             if (message && !this.jsonMode && !process.stdout.isTTY) {
                 console.log(success ? chalk.green('✔') : chalk.red('✖'), message);
