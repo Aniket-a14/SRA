@@ -78,10 +78,9 @@ jobs:
         ORG_PURGE_TEST_DB_URL: postgresql://postgres:postgres@localhost:5432/sra_bruno_ci
 
     - name: Start backend
-      # MOCK_AI/MOCK_QSTASH mean this run makes no real Gemini call and no real Upstash
-      # publish — GEMINI_API_KEY/QSTASH_TOKEN below only need to satisfy env.js's zod schema,
-      # not authenticate against anything real. REDIS_URL is intentionally unset: the backend
-      # falls back to in-memory rate limiting, so this run never touches a shared Redis.
+      # MOCK_AI/MOCK_QSTASH mean this run makes no real AI or Upstash publish calls —
+      # QSTASH_TOKEN below only satisfies env.js's zod schema. REDIS_URL is intentionally
+      # unset so the backend uses in-memory rate limiting.
       run: nohup node src/server.js > /tmp/backend.log 2>&1 &
       working-directory: ./backend
       env:
@@ -94,7 +93,6 @@ jobs:
         ENCRYPTION_KEY: ci-bruno-encryption-key-16char
         ENCRYPTION_SALT: ci-bruno-encryption-salt
         BACKUP_ENCRYPTION_SALT: ci-bruno-backup-salt
-        GEMINI_API_KEY: mock-not-used
         QSTASH_TOKEN: mock-not-used
         FRONTEND_URL: http://localhost:3001
         BACKEND_URL: http://localhost:3000

@@ -27,9 +27,8 @@ export function normalizeProvider(provider) {
 
 /**
  * @param {string} provider - GEMINI | OPENAI | CLAUDE | GROK | GROQ (or a legacy alias)
- * @param {string} [apiKey] - decrypted per-user key. Required for every provider used for
- *   generation, including Gemini. When omitted, Gemini falls back to the shared platform
- *   client (embeddings/internal callers only) — user-facing generation always passes a key.
+ * @param {string} [apiKey] - decrypted per-user key. Required for every provider when
+ *   MOCK_AI !== 'true'.
  */
 export function getAdapter(provider, apiKey) {
     switch (normalizeProvider(provider)) {

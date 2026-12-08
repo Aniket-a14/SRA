@@ -165,3 +165,29 @@ services:
       - SRA_BACKEND_URL=${SRA_BACKEND_URL:-http://nginx:80}
       - SRA_TRUSTED_HOSTS=${SRA_TRUSTED_HOSTS:-nginx,localhost,127.0.0.1}
     profiles: [ "tools" ]
+
+  # Optional local Hugging Face Text Embeddings Inference (TEI) service.
+  # Start with: docker compose --profile tei up -d
+  # Then set TEI_EMBEDDING_URL=http://tei:80 and ALLOW_INTERNAL_EMBEDDING_URLS=true
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    container_name: sra-tei
+    command: --model-id BAAI/bge-base-en-v1.5 --port 80 --max-client-batch-size 32
+    ports:
+      - "8090:80"
+    volumes:
+      - tei_data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 1500M
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:80/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    profiles: [ "tei" ]
+
+volumes:
+  tei_data:

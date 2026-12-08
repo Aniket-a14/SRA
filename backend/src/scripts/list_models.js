@@ -2,12 +2,14 @@ import dotenv from "dotenv";
 dotenv.config({ path: './.env' });
 
 async function checkModels() {
-    if (!process.env.GEMINI_API_KEY) {
-        console.error("No API KEY");
+    const keyArg = process.argv.find((arg) => arg.startsWith('--key='))?.slice(6);
+    const key = keyArg || process.env.USER_GEMINI_API_KEY;
+    if (!key) {
+        console.error("Usage: node src/scripts/list_models.js --key=YOUR_GEMINI_BYOK_KEY (or set USER_GEMINI_API_KEY)");
+        process.exitCode = 1;
         return;
     }
-    const key = process.env.GEMINI_API_KEY;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${key}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
 
     try {
         const response = await fetch(url);

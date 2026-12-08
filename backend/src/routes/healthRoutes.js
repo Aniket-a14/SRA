@@ -4,6 +4,7 @@ import { getRedisClient } from '../config/redis.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 import { healthLimiter } from '../middleware/rateLimiters.js';
 import { getClusterTelemetrySnapshot, renderPrometheusMetrics } from '../utils/telemetry.js';
+import { getEmbeddingRouterStatus } from '../services/knowledge/embeddings/router.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 const router = express.Router();
@@ -35,8 +36,12 @@ router.get('/ready', healthLimiter, async (req, res) => {
         return errorResponse(res, 'Process is shutting down', 503, 'SHUTTING_DOWN', { ready: false });
     }
 
+    const routerStatus = await getEmbeddingRouterStatus();
+    const embeddingsState = routerStatus.disabled
+        ? 'DISABLED'
+        : (routerStatus.configured ? 'CONFIGURED' : 'LEXICAL_FALLBACK');
     const services = {
-        embeddings: process.env.GEMINI_API_KEY ? 'CONFIGURED' : 'MISSING',
+        embeddings: embeddingsState,
         database: 'UNKNOWN',
         redis: 'UNKNOWN'
     };
@@ -93,11 +98,19 @@ router.get('/', healthLimiter, async (req, res) => {
         return errorResponse(res, 'Process is shutting down', 503, 'SHUTTING_DOWN', { ready: false });
     }
 
+    const routerStatus = await getEmbeddingRouterStatus().catch(() => ({
+        disabled: false,
+        configured: false
+    }));
+    const embeddingsState = routerStatus.disabled
+        ? 'DISABLED'
+        : (routerStatus.configured ? 'CONFIGURED' : 'LEXICAL_FALLBACK');
+
     const health = {
         status: 'UP',
         timestamp: new Date().toISOString(),
         services: {
-            embeddings: process.env.GEMINI_API_KEY ? 'CONFIGURED' : 'MISSING',
+            embeddings: embeddingsState,
             database: 'UNKNOWN'
         }
     };

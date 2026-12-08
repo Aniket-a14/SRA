@@ -45,6 +45,7 @@ export class OpenAICompatibleAdapter {
             throw new Error(missingKeyMessage);
         }
         this.client = new OpenAI(baseURL ? { apiKey, baseURL } : { apiKey });
+        this.isCustomBaseUrl = Boolean(baseURL);
         this.providerLabel = providerLabel;
         this.defaultModel = defaultModel;
         this.supportsJsonSchema = supportsJsonSchema;
@@ -99,15 +100,37 @@ export class OpenAICompatibleAdapter {
         return { type: 'json_object' };
     }
 
+    _buildCompletionParams({ resolvedModel, messages, temperature, maxOutputTokens, jsonMode, responseSchema, stream = false }) {
+        // OpenAI o-series (o1/o3/o4) and gpt-5 reasoning models reject legacy `max_tokens`
+        // and non-default `temperature` values with HTTP 400; use `max_completion_tokens` there.
+        const isOpenAiReasoningModel = !this.isCustomBaseUrl && /^(?:o\d|gpt-5)(?:-|$)/i.test(String(resolvedModel || ''));
+        return {
+            model: resolvedModel,
+            messages,
+            ...(isOpenAiReasoningModel
+                ? (maxOutputTokens ? { max_completion_tokens: maxOutputTokens } : {})
+                : {
+                    ...(temperature !== undefined ? { temperature } : {}),
+                    ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {})
+                }),
+            response_format: this._buildResponseFormat(jsonMode, responseSchema),
+            ...(stream ? { stream: true } : {})
+        };
+    }
+
     async generateContent({ prompt, systemInstruction, temperature, maxOutputTokens, jsonMode, responseSchema, modelName, signal, attachments }) {
         const resolvedModel = modelName || this.defaultModel();
-        const { data: completion, response } = await this.client.chat.completions.create({
-            model: resolvedModel,
-            messages: this._buildMessages({ prompt, systemInstruction, jsonMode, attachments }),
-            temperature,
-            max_tokens: maxOutputTokens,
-            response_format: this._buildResponseFormat(jsonMode, responseSchema)
-        }, signal ? { signal } : undefined).withResponse();
+        const { data: completion, response } = await this.client.chat.completions.create(
+            this._buildCompletionParams({
+                resolvedModel,
+                messages: this._buildMessages({ prompt, systemInstruction, jsonMode, attachments }),
+                temperature,
+                maxOutputTokens,
+                jsonMode,
+                responseSchema
+            }),
+            signal ? { signal } : undefined
+        ).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
         this.lastUsage = completion?.usage
@@ -133,14 +156,18 @@ export class OpenAICompatibleAdapter {
         const resolvedModel = modelName || this.defaultModel();
         // withResponse() so a streamed call still records rate-limit headers for the quota service.
         this.lastRateLimit = null;
-        const { data: stream, response } = await this.client.chat.completions.create({
-            model: resolvedModel,
-            messages: this._buildMessages({ prompt, systemInstruction, jsonMode }),
-            temperature,
-            max_tokens: maxOutputTokens,
-            response_format: this._buildResponseFormat(jsonMode, responseSchema),
-            stream: true
-        }, signal ? { signal } : undefined).withResponse();
+        const { data: stream, response } = await this.client.chat.completions.create(
+            this._buildCompletionParams({
+                resolvedModel,
+                messages: this._buildMessages({ prompt, systemInstruction, jsonMode }),
+                temperature,
+                maxOutputTokens,
+                jsonMode,
+                responseSchema,
+                stream: true
+            }),
+            signal ? { signal } : undefined
+        ).withResponse();
 
         this.lastRateLimit = parseRateLimitHeaders(response?.headers);
         this.lastUsage = null;

@@ -125,9 +125,9 @@ export class BaseAgent {
     /**
      * @param {string} name - agent display name, used only for logging
      * @param {object} [providerConfig]
-     * @param {string} [providerConfig.provider] - GEMINI | OPENAI | CLAUDE | GROK; defaults to GEMINI
-     * @param {string} [providerConfig.modelName] - defaults to the provider's DEFAULT_MODELS entry
-     * @param {string} [providerConfig.apiKey] - decrypted user key; unused for GEMINI (shared platform client)
+     * @param {string} [providerConfig.provider] - GEMINI | OPENAI | CLAUDE | GROK | GROQ; defaults to GEMINI
+     * @param {string} [providerConfig.modelName] - caller-selected model (or GEMINI_MODEL_NAME default for Gemini)
+     * @param {string} [providerConfig.apiKey] - decrypted user/org BYOK key (required outside MOCK_AI)
      */
     constructor(name, providerConfig = {}) {
         this.name = name;

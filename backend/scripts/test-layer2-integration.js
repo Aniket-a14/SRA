@@ -1,4 +1,4 @@
-import { genAI } from "../src/config/gemini.js";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import { CHAT_PROMPT } from "../src/utils/prompts.js";
 
 // Mock Data representing Layer 1 output (Initial Analysis)
@@ -11,6 +11,12 @@ const MOCK_ANALYSIS_JSON = {
 };
 
 async function testLayer2() {
+    const apiKey = process.env.USER_GEMINI_API_KEY;
+    if (!apiKey) {
+        console.error("Set USER_GEMINI_API_KEY to run this manual script.");
+        process.exit(1);
+    }
+    const genAI = new GoogleGenerativeAI(apiKey);
     console.log("--- TESTING LAYER 2 INTEGRATION (Chat Refinement) ---");
     const userMessage = "Please add a feature for Dark Mode.";
 

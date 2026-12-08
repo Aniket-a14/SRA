@@ -1,6 +1,8 @@
 import prisma from '../config/prisma.js';
 import { getRedisClient } from '../config/redis.js';
 import { DEFAULT_FORMAT_ID, listFormats } from '../formats/index.js';
+import { getEmbeddingModel } from '../config/models.js';
+import { getEmbeddingRouterStatus } from './knowledge/embeddings/router.js';
 
 const AI_PROVIDERS = ['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'];
 const PROBE_TIMEOUT_MS = 1500;
@@ -279,9 +281,14 @@ export async function buildSystemOverview({
     dbClient = prisma,
     redisClientProvider = getRedisClient
 } = {}) {
-    const [database, redis] = await Promise.all([
+    const [database, redis, routerStatus] = await Promise.all([
         probeDatabase(dbClient),
-        probeRedis(typeof redisClientProvider === 'function' ? redisClientProvider() : null)
+        probeRedis(typeof redisClientProvider === 'function' ? redisClientProvider() : null),
+        getEmbeddingRouterStatus().catch(() => ({
+            disabled: false,
+            configured: false,
+            activeChain: ['pg_lexical']
+        }))
     ]);
 
     const status = database === 'UP' ? 'UP' : 'DEGRADED';
@@ -309,7 +316,9 @@ export async function buildSystemOverview({
         dependencies: {
             database,
             redis,
-            embeddings: process.env.GEMINI_API_KEY ? 'CONFIGURED' : 'MISSING',
+            embeddings: routerStatus.disabled
+                ? 'DISABLED'
+                : (routerStatus.configured ? 'CONFIGURED' : 'LEXICAL_FALLBACK'),
             queue: getQueueMode(),
             pdfRenderer: getPdfRendererMode()
         },
@@ -327,9 +336,10 @@ export async function buildSystemOverview({
                 gdpr: ['export', 'audit-logs', 'soft-delete', 'restore']
             },
             ai: {
-                mode: 'BYOK (Bring Your Own Key) + Platform Gemini Embeddings',
+                mode: 'BYOK (Bring Your Own Key) + Hybrid Cost-Optimized Embeddings (Zero Platform Gemini Key)',
                 providers: AI_PROVIDERS,
-                embeddingModel: process.env.GEMINI_EMBEDDING_MODEL?.trim() || null,
+                embeddingModel: getEmbeddingModel(),
+                embeddingProviders: routerStatus.activeChain,
                 embeddingDimensions: 768,
                 mockAi: process.env.MOCK_AI === 'true'
             },

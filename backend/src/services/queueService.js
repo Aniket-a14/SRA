@@ -172,10 +172,10 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // the user isn't allowed to start.
     await assertWithinQuota(userId);
 
-    // BYOK PRE-FLIGHT — generation runs on the user's own provider key (the platform
-    // GEMINI_API_KEY is reserved for embeddings). Resolve it up front so a missing key
-    // returns a clear 400 at submit time instead of silently creating a job that fails
-    // later in the worker. Skipped under MOCK_AI, which never makes a real provider call.
+    // BYOK PRE-FLIGHT — generation runs on the user's own provider key; embeddings run on
+    // the hybrid cost-optimized router without a platform Gemini key. Resolve the key up
+    // front so a missing key returns a clear 400 at submit time instead of silently creating
+    // a job that fails later in the worker. Skipped under MOCK_AI.
     if (process.env.MOCK_AI !== 'true') {
         try {
             await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName, {

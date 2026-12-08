@@ -1,5 +1,4 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { genAI } from '../../config/gemini.js';
 import { getDefaultModel } from '../../config/models.js';
 import { assertNotTruncated } from '../../utils/truncationError.js';
 import { isTransientProviderError } from './errorClassifier.js';
@@ -8,14 +7,14 @@ import { isTransientProviderError } from './errorClassifier.js';
 const DEFAULT_MODEL = () => getDefaultModel('GEMINI');
 
 export class GeminiAdapter {
-    // Every Gemini call the platform makes on a user's behalf runs on that user's own
-    // key (BYOK) — generation, validation, auto-fix, alignment, refinement, diagram
-    // repair, graph extraction. The platform's GEMINI_API_KEY funds embeddings only,
-    // because the pgvector columns are one shared embedding space that cannot be
-    // per-user. The `genAI` fallback below is therefore reached only by the MOCK_AI
-    // path, which never actually calls out.
+    // Every Gemini call the platform makes runs on the caller's own BYOK key (there is no
+    // platform GEMINI_API_KEY). When MOCK_AI === 'true', tests/CI may instantiate the
+    // adapter without a key since mock responses bypass GoogleGenerativeAI.
     constructor(apiKey = null) {
-        this.client = apiKey ? new GoogleGenerativeAI(apiKey) : genAI;
+        if (!apiKey && process.env.MOCK_AI !== 'true') {
+            throw new Error('Gemini BYOK API key is required — platform Gemini keys are disabled.');
+        }
+        this.client = apiKey ? new GoogleGenerativeAI(apiKey) : {};
         /**
          * Always null for Gemini, and deliberately present anyway so every adapter has the
          * same surface. Gemini sends no rate-limit headers and offers no usage endpoint — its

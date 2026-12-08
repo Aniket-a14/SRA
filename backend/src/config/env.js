@@ -27,11 +27,28 @@ const envSchema = z.object({
     DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
     DIRECT_URL: z.string().optional(),
 
-    // The one and only platform-held provider credential, and it funds embeddings alone.
-    // Every generation-side call runs on the requesting user's own key (see
-    // providerKeyService). Kept optional at boot so pure BYOK / non-Gemini deployments
-    // and health checks still start cleanly; embeddings degrade gracefully if omitted.
-    GEMINI_API_KEY: z.string().min(1).optional(),
+    // All generation-side LLM calls run on caller-supplied BYOK keys (see providerKeyService).
+    // Embeddings use the hybrid multi-tier router (Cloudflare Workers AI / Cloud Run or VPC TEI / Voyage / OpenAI).
+    EMBEDDINGS_DISABLED: z.enum(['true', 'false']).optional().default('false'),
+    EMBEDDING_TIER_ORDER: z.string().optional(),
+    EMBEDDING_DIMENSIONS: z.string().optional(),
+    EMBEDDING_SKIP_SEMANTIC_CACHE_ON_OVERFLOW: z.enum(['true', 'false']).optional().default('true'),
+    CLOUDFLARE_ACCOUNT_ID: z.string().min(1).optional(),
+    CLOUDFLARE_AI_API_TOKEN: z.string().min(1).optional(),
+    CLOUDFLARE_EMBEDDING_MODEL: z.string().optional(),
+    CLOUDFLARE_DAILY_FREE_TOKENS: z.string().optional(),
+    CLOUDFLARE_ALLOW_PAID_OVERAGE: z.enum(['true', 'false']).optional().default('false'),
+    TEI_EMBEDDING_URL: z.string().min(1).optional(),
+    TEI_EMBEDDING_API_KEY: z.string().min(1).optional(),
+    TEI_EMBEDDING_MODEL: z.string().optional(),
+    ENTERPRISE_PRIVATE_TEI_URL: z.string().min(1).optional(),
+    ENTERPRISE_PRIVATE_TEI_API_KEY: z.string().min(1).optional(),
+    OPENAI_EMBEDDING_API_KEY: z.string().min(1).optional(),
+    OPENAI_EMBEDDING_MODEL: z.string().optional(),
+    VOYAGE_EMBEDDING_API_KEY: z.string().min(1).optional(),
+    VOYAGE_EMBEDDING_MODEL: z.string().optional(),
+    ALLOW_INTERNAL_EMBEDDING_URLS: z.enum(['true', 'false']).optional().default('false'),
+    ALLOW_PRIVATE_NETWORK_TEI_URLS: z.enum(['true', 'false']).optional().default('false'),
 
     // Auth / crypto — all master secrets that MUST be present and non-trivial
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters for HS256 signing'),
@@ -162,8 +179,15 @@ export const validateEnv = ({ exitOnFailure = true } = {}) => {
     }
 
     // Non-fatal warnings — the app runs, but degraded.
-    if (!env.GEMINI_API_KEY && env.MOCK_AI !== 'true') {
-        console.warn('⚠️  GEMINI_API_KEY not set — vector embeddings and RAG reuse are disabled (BYOK generation remains active).');
+    const hasAnyEmbeddingDriver = Boolean(
+        (env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_AI_API_TOKEN)
+        || env.TEI_EMBEDDING_URL
+        || env.ENTERPRISE_PRIVATE_TEI_URL
+        || env.VOYAGE_EMBEDDING_API_KEY
+        || env.OPENAI_EMBEDDING_API_KEY
+    );
+    if (!hasAnyEmbeddingDriver && env.EMBEDDINGS_DISABLED !== 'true' && env.MOCK_AI !== 'true') {
+        console.warn('⚠️  No hybrid embedding driver configured — running in PostgreSQL lexical + knowledge-graph fallback mode (BYOK generation remains active).');
     }
     if (!env.REDIS_URL) {
         console.warn('⚠️  REDIS_URL not set — rate limiting and analyses caching fall back to in-memory (not shared across replicas).');

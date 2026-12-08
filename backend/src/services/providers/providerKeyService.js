@@ -8,12 +8,11 @@ import { normalizeProvider, DEFAULT_MODELS } from './index.js';
  * Resolves the decrypted API key + model to use for a given user/provider pair for
  * **every AI call the platform makes on that user's behalf**.
  *
- * BYOK is mandatory on every provider, including Gemini. The platform's own
- * GEMINI_API_KEY funds exactly one thing — embeddings (see embeddingService, which uses
- * the shared platform client directly) — because the pgvector columns are a single shared
- * embedding space that cannot be per-user. Generation, the validation gate, auto-fix,
- * alignment checks, surgical refinement, feature expansion, diagram repair and graph
- * extraction all run on the user's own key.
+ * BYOK is mandatory on every provider, including Gemini. There is no platform Gemini API
+ * key anywhere in SRA: embeddings run on the free-first hybrid router / dedicated TEI
+ * (see embeddingService) while generation, the validation gate, auto-fix, alignment checks,
+ * surgical refinement, feature expansion, diagram repair, graph extraction, and optional RAG
+ * LLM reranking all run on the caller's or organization's own BYOK key.
  *
  * With `organizationId` the organization's shared key is also eligible, but only for a caller
  * who is, right now, a member allowed to create documents. The id arrives from analyses and
@@ -49,17 +48,24 @@ export async function resolveProviderKey(userId, provider, requestedModelName = 
     }
 
     if (record && record.isActive) {
-        // GEMINI is the one provider the platform runs itself (embeddings, utility calls),
-        // so it alone has a server-side default. OpenAI/Claude/Grok are BYOK-only — there is
-        // no platform model choice to fall back to, so a request that omits modelName for
-        // one of them is rejected here with a client-fixable message, rather than reaching
-        // DEFAULT_MODELS and surfacing as an opaque config error deeper in the call stack.
         if (!requestedModelName && normalized !== 'GEMINI') {
             const error = new Error(`No model selected for ${normalized}. SRA is BYOK for ${normalized} — choose a model in Settings before generating.`);
             error.statusCode = 400;
             throw error;
         }
-        const modelName = requestedModelName || DEFAULT_MODELS[normalized];
+        const firstDiscovered = Array.isArray(record.availableModels) ? record.availableModels[0]?.id : null;
+        const modelName = requestedModelName
+            || process.env.GEMINI_MODEL_NAME?.trim()
+            || firstDiscovered
+            || (() => {
+                try {
+                    return DEFAULT_MODELS[normalized];
+                } catch {
+                    const err = new Error(`No model selected for ${normalized}. Choose a model in Settings before generating.`);
+                    err.statusCode = 400;
+                    throw err;
+                }
+            })();
 
         // The token ceilings were captured per model during discovery against this key.
         // Passing them along is what lets the pipeline size each generation to the model
@@ -81,7 +87,7 @@ export async function resolveProviderKey(userId, provider, requestedModelName = 
 
     const error = new Error(orgScope.required
         ? `Your organization requires its own provider keys and has no active ${normalized} key. Ask an organization admin to add one, or pick another provider.`
-        : `No ${normalized} API key configured. Add your own ${normalized} key in Settings — the platform key funds embeddings only.`);
+        : `No ${normalized} API key configured. Add your own ${normalized} key in Settings before generating.`);
     // A missing user key is a client-fixable condition, not a server fault; without this
     // it surfaces as an opaque 500 instead of a message the UI can act on.
     error.statusCode = 400;

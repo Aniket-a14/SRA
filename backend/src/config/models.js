@@ -56,24 +56,46 @@ export const getUtilityModel = () =>
     process.env.GEMINI_UTILITY_MODEL_NAME?.trim() || getDefaultModel('GEMINI');
 
 /**
- * Embedding model. Always Gemini and always the platform key — the pgvector column is a
- * fixed width, so mixing embedding models across rows silently corrupts cosine similarity.
+ * Canonical default embedding model name used for telemetry/legacy metadata.
+ * Individual embedding calls report their exact active model via router metadata.
  */
-export const getEmbeddingModel = () => requireModelEnv('GEMINI_EMBEDDING_MODEL', 'RAG embeddings');
+export const getEmbeddingModel = () => {
+    const tei = process.env.TEI_EMBEDDING_MODEL?.trim();
+    if (tei) return tei;
+    const cf = process.env.CLOUDFLARE_EMBEDDING_MODEL?.trim();
+    if (cf && cf.includes('bge-base-en-v1.5')) return 'bge-base-en-v1.5';
+    const hasFree = Boolean(
+        (process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_AI_API_TOKEN?.trim())
+        || process.env.TEI_EMBEDDING_URL?.trim()
+        || process.env.ENTERPRISE_PRIVATE_TEI_URL?.trim()
+    );
+    const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY?.trim());
+    const hasVoyage = Boolean(process.env.VOYAGE_EMBEDDING_API_KEY?.trim());
+    if (!hasFree && hasVoyage && !hasOpenAi) {
+        return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || 'voyage-4-lite';
+    }
+    if (!hasFree && !hasVoyage && hasOpenAi) {
+        return process.env.OPENAI_EMBEDDING_MODEL?.trim() || 'text-embedding-3-small';
+    }
+    if (!hasFree && !hasVoyage && !hasOpenAi && process.env.GEMINI_EMBEDDING_MODEL?.trim()) {
+        return process.env.GEMINI_EMBEDDING_MODEL.trim();
+    }
+    return 'bge-base-en-v1.5';
+};
 
 /**
- * Output width requested from the embedding model. MUST match the `vector(N)` width of
+ * Output width requested from embedding drivers. MUST match the `vector(N)` width of
  * KnowledgeChunk.embedding / Analysis.vectorSignature in prisma/schema.prisma — changing
  * it requires a migration plus a re-embed of every stored row.
  */
 export const getEmbeddingDimensions = () => {
-    const raw = requireModelEnv('GEMINI_EMBEDDING_DIMENSIONS', 'RAG embeddings');
+    const raw = (process.env.EMBEDDING_DIMENSIONS || process.env.GEMINI_EMBEDDING_DIMENSIONS || '768').trim();
     if (!/^[1-9]\d*$/.test(raw)) {
-        throw new Error('[models] GEMINI_EMBEDDING_DIMENSIONS must be a positive integer');
+        throw new Error('[models] EMBEDDING_DIMENSIONS must be a positive integer');
     }
     const schemaDimensions = 768;
     if (Number(raw) !== schemaDimensions) {
-        throw new Error(`[models] GEMINI_EMBEDDING_DIMENSIONS must match the database vector width (${schemaDimensions})`);
+        throw new Error(`[models] EMBEDDING_DIMENSIONS must match the database vector width (${schemaDimensions})`);
     }
     return schemaDimensions;
 };
