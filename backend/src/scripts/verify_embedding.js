@@ -24,5 +24,16 @@ export async function verifyEmbedding() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     dotenv.config({ quiet: true });
-    process.exitCode = await verifyEmbedding();
+    try {
+        process.exitCode = await verifyEmbedding();
+    } finally {
+        const [{ getRedisClient }, { default: prisma }] = await Promise.all([
+            import("../config/redis.js"),
+            import("../config/prisma.js")
+        ]);
+        await Promise.allSettled([
+            getRedisClient()?.quit?.(),
+            prisma?.$disconnect?.()
+        ]);
+    }
 }
