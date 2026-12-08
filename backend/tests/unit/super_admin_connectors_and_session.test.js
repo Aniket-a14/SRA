@@ -6,6 +6,7 @@ const {
     getSessionTtlMs
 } = await import('../../src/config/sessionPolicy.js');
 const { getGithubOverview } = await import('../../src/services/superAdmin/githubService.js');
+const { getVercelOverview } = await import('../../src/services/superAdmin/vercelService.js');
 
 describe('Persistent Session Sliding TTL Policy & GitHub Drift', () => {
     beforeEach(() => {
@@ -87,5 +88,25 @@ describe('Persistent Session Sliding TTL Policy & GitHub Drift', () => {
             mainShortSha: '9999999'
         }]);
         expect(overview.workflows[0].isCriticalMain).toBe(true);
+    });
+
+    it('preserves primary 403 team permission error instead of masking it with fallback 404', async () => {
+        process.env.VERCEL_TOKEN = 'vercel_limited_token';
+        process.env.VERCEL_TEAM_ID = 'team_test123';
+        process.env.VERCEL_FRONTEND_PROJECT_ID = 'prj_front';
+        delete process.env.VERCEL_BACKEND_PROJECT_ID;
+        delete process.env.VERCEL_PDF_PROJECT_ID;
+
+        const fetchImpl = jest.fn(async (url) => {
+            if (url.includes('teamId=team_test123')) {
+                return { ok: false, status: 403, text: async () => '{"error":{"code":"forbidden"}}' };
+            }
+            return { ok: false, status: 404, text: async () => '{"error":{"code":"not_found"}}' };
+        });
+
+        const vercelOverview = await getVercelOverview({ fetchImpl });
+        const frontend = vercelOverview.targets.find((t) => t.key === 'frontend');
+        expect(frontend.fetchError).toContain('403');
+        expect(frontend.fetchError).not.toContain('404');
     });
 });

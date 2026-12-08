@@ -57,7 +57,10 @@ async function vercelFetch(path, { token, teamId, method = 'GET', body = null, f
 
     let response = await attemptFetch(true);
     if ((response.status === 403 || response.status === 404) && teamId) {
-        response = await attemptFetch(false);
+        const fallbackResponse = await attemptFetch(false);
+        if (fallbackResponse.ok) {
+            response = fallbackResponse;
+        }
     }
 
     if (!response.ok) {
