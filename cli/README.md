@@ -19,18 +19,36 @@ pnpm dlx @sra-srs/sra-cli doctor     # or run without installing
 
 ### Prerequisites
 
-- **Node.js** >= 22.12 (Node 18 and 20 are end-of-life, and the CLI's dependencies need
-  22.12+). `sra doctor` checks this.
-- **A platform API key.** Generate one under Settings in the web app; use the `rawKey` value
-  (`sra_live_…`), which is shown once.
+- **Node.js** >= 26. `sra doctor` checks this.
+- **An SRA account.** Sign in with `sra auth login` (below).
 - **A provider API key configured on your account.** Generation is BYOK on every provider,
   including Gemini — the platform's own key funds embeddings only, so `analyze` and `reverse`
   cannot run without one. `sra doctor` reports whether you have one.
 
-```env
-# .env in your repository root
-SRA_API_KEY=sra_live_your_key_here
+---
+
+## Signing in
+
+```bash
+sra auth login                 # asks for email and password
+sra auth status                # who am I, and where does the credential come from
+sra auth logout                # revoke this machine's key and forget it
 ```
+
+`sra auth login` exchanges your password for an API key (read and write, 90 days) and stores it
+in `~/.config/sra/credentials.json`, readable only by you. The password is never stored, and
+there is no password flag, so it cannot end up in shell history.
+
+| Option | Use |
+|---|---|
+| `--admin` | The key may also delete, invite and manage provider keys. |
+| `--with-token` | Paste or pipe a key made under Settings. For Google and GitHub sign-ins. |
+| `--email <email> --password-stdin` | Scripts: `pass show sra \| sra auth login --email you@example.com --password-stdin` |
+| `--expires-in <days>` | Lifetime of the key. |
+
+In CI, skip the login and set `SRA_API_KEY`. The order of precedence is environment variable,
+then a `token` in `sra.config.json`, then the stored login. A stored key is only ever sent to
+the platform that issued it.
 
 `sra init` adds `sra.config.json` to `.gitignore` automatically. A key supplied through the
 environment is never written to that file.
@@ -80,6 +98,85 @@ sra reverse --notes "Internal billing tool for the finance team."
 | `sra list` / `sra projects` | Lists analyses / projects on the account. |
 | `sra formats` | Shows the specification formats the platform can generate. |
 | `sra doctor` | Diagnoses setup, credentials, connectivity and provider keys. |
+
+| `sra impact [reqIds...]` | Shows what a change to a requirement touches. |
+| `sra export` / `sra import <file>` | Writes XLSX, CSV, TSV or ReqIF / brings an existing document in. |
+| `sra templates` | Lists templates, or compiles your own document into one. |
+| `sra issues` | Exports a backlog, or syncs GitHub Issues. |
+| `sra hook` | Installs a pre-commit hook or a GitHub Action. |
+| `sra mcp` / `sra mcp-setup` | Serves the spec to coding agents over MCP / writes their config. |
+
+### Account and sign-in
+
+| Command | What it does |
+|---|---|
+| `sra auth login` / `sra auth logout` / `sra auth status` | Sign in, sign out, check. `sra whoami` is short for status. |
+| `sra auth sessions` / `sra auth revoke-session <id>` | Signed-in devices. |
+| `sra auth export` | Download the data held about your account. |
+| `sra keys list` / `sra keys create <name>` / `sra keys revoke <id>` | API keys, for CI for example. |
+| `sra providers add <provider>` / `sra providers verify <provider>` | Save or test a model provider key (read from a prompt or stdin). |
+| `sra providers refresh <provider>` / `sra providers remove <provider>` | Re-read its models / delete it. |
+
+### Documents
+
+The id may be left out wherever the folder is linked with `sra init`.
+
+| Command | What it does |
+|---|---|
+| `sra analysis show` / `sra analysis history` / `sra analysis diff <from> <to>` | Read a document and its versions. |
+| `sra analysis evolve --change "..."` | New version from a change request; `--dry-run` previews. |
+| `sra analysis regenerate --notes "..."` | New version from improvement notes. |
+| `sra analysis validate` / `sra analysis auto-fix <issueId>` | Check a draft brief, and fix an issue in it. |
+| `sra analysis chat "..."` / `sra analysis chat-history` | Ask about, or ask to change, the document. |
+| `sra analysis finalize` / `sra analysis delete <id>` | Finalise a version / delete it. |
+| `sra baseline status` / `sra baseline submit` | Approval state / send for review. |
+| `sra baseline approve` / `sra baseline request-changes` / `sra baseline reopen` | Review decisions. |
+| `sra comments list` / `sra comments add "..." --section <id>` | Review comments. |
+| `sra comments resolve <id>` / `sra comments reopen <id>` / `sra comments delete <id>` | Manage a thread. |
+| `sra search <query>` | Search analyses, projects and the knowledge base. |
+| `sra usage` | Model calls, tokens and estimated cost. |
+
+### Projects and teams
+
+| Command | What it does |
+|---|---|
+| `sra projects create <name>` / `sra projects show <id>` | Create and read. |
+| `sra projects rename <id> <name>` / `sra projects delete <id>` | Change and remove. |
+| `sra projects members <id>` / `sra projects invite <id>` / `sra projects revoke-invite <id> <inviteId>` | Sharing. |
+| `sra projects accept <link>` / `sra projects role <id> <memberId> <role>` / `sra projects remove-member <id> <memberId>` | Membership. |
+| `sra teams list` / `sra teams create <name>` / `sra teams show <id>` / `sra teams rename <id> <name>` | Teams. |
+| `sra teams invite <id>` / `sra teams revoke-invite <id> <inviteId>` / `sra teams accept <link>` | Invites. |
+| `sra teams role <id> <memberId> <role>` / `sra teams remove-member <id> <memberId>` / `sra teams leave <id>` / `sra teams delete <id>` | Membership. |
+| `sra teams add-project <id> <projectId>` / `sra teams remove-project <id> <projectId>` | Shared projects. |
+
+### Organizations and validation suites
+
+`<org>` is the organization's slug or id.
+
+| Command | What it does |
+|---|---|
+| `sra orgs list` / `sra orgs create <name>` / `sra orgs show <org>` | Organizations. |
+| `sra orgs policy <org>` | Require organization keys, set the default format and embedding mode. |
+| `sra orgs invite <org>` / `sra orgs revoke-invite <org> <inviteId>` / `sra orgs accept <link>` | Invites. |
+| `sra orgs role <org> <userId> <role>` / `sra orgs remove-member <org> <userId>` | Members. |
+| `sra orgs transfer <org> <userId>` / `sra orgs leave <org>` / `sra orgs delete <org>` | Ownership. |
+| `sra orgs projects <org>` / `sra orgs create-project <org> <name>` / `sra orgs documents <org>` | Content. |
+| `sra orgs create-team <org> <name>` / `sra orgs attach-team <org> <teamId>` / `sra orgs detach-team <org> <teamId>` | Teams. |
+| `sra orgs keys <org>` / `sra orgs set-key <org> <provider>` / `sra orgs remove-key <org> <provider>` | Organization provider keys. |
+| `sra orgs audit <org>` | The audit log. |
+| `sra suites list` / `sra suites create <name>` / `sra suites show <id>` | Validation suites (URS to RTM). |
+| `sra suites generate <id> <slot>` | Create the draft for one document. |
+| `sra suites traces <id>` / `sra suites resolve <id> <traceId>` | Review trace links. |
+
+### Local tools
+
+| Command | What it does |
+|---|---|
+| `sra config show` | The settings in effect, without secrets. |
+| `sra completion zsh` | Tab completion (`bash`, `zsh`, `fish`): `eval "$(sra completion zsh)"`. |
+
+Commands marked "needs --admin login" in their help require `sra auth login --admin`.
+Anything that cannot be undone asks first; scripts pass `--yes`.
 
 Every read-only command accepts `--json` for scripting; in that mode stdout carries the payload
 and nothing else. Add `--verbose` (or set `DEBUG`) for request-level tracing.
@@ -162,6 +259,7 @@ retains the first requirement in `x-sra-req-id` and lists all associated IDs in 
 | File | Purpose | Committed? |
 |---|---|---|
 | `sra.config.json` | Platform URL and the linked analysis/project ids. May hold a token. | No — auto-gitignored |
+| `~/.config/sra/credentials.json` | The key from `sra auth login`, outside every repository. | Never |
 | `sra.spec.json` | The synced specification plus local verification state. | Yes — it is the traceability record |
 | `sra.digest.txt` | Only written by `sra reverse --dry-run`. | No |
 
@@ -173,6 +271,7 @@ retains the first requirement in `x-sra-req-id` and lists all associated IDs in 
 |---|---|
 | `SRA_API_KEY` / `SRA_TOKEN` | Platform credential. |
 | `SRA_BACKEND_URL` | Override the platform URL (config file takes precedence). |
+| `SRA_CONFIG_HOME` | Where the stored login lives (default `~/.config/sra`). |
 | `SRA_TRUSTED_HOSTS` | Comma-separated extra hosts the bearer token may be sent to. |
 | `SRA_ALLOW_UNTRUSTED_HOST` | Set to `true` to disable the host allowlist entirely. |
 | `SRA_USER` | Identity recorded on review decisions (defaults to `git config user.name`). |

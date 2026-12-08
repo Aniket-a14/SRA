@@ -34,7 +34,7 @@ Content-Type: application/json
     code: `$ sra init
 $ sra sync
 $ sra mcp-setup
-$ sra issues pull
+$ sra issues sync
 $ sra check && sra push
 
 # 14 / 16 requirements verified against repo files`,

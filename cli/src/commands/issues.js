@@ -1,3 +1,5 @@
+import { resolveAuth } from '../config/credentials.js';
+import { resolveBackendUrl } from '../lib/url.js';
 import fs from 'fs/promises';
 import path from 'path';
 import axios from 'axios';
@@ -95,7 +97,7 @@ export async function issues(action = 'export', options = {}) {
         const format = String(options.format || 'markdown').toLowerCase();
         let output;
 
-        if (analysisId && config.token && !options.offline) {
+        if (analysisId && !options.offline && (await resolveAuth(config, resolveBackendUrl(config))).token) {
             try {
                 const res = await api.get(`/api/integrations/analyses/${analysisId}/work-items/export?format=${encodeURIComponent(format)}`);
                 output = res?.data || res;
@@ -264,7 +266,7 @@ export async function issues(action = 'export', options = {}) {
         }
 
         const linkAnalysisId = spec.analysisId || analysisId;
-        if (linkAnalysisId && config.token) {
+        if (linkAnalysisId && (await resolveAuth(config, resolveBackendUrl(config))).token) {
             try {
                 await api.post(`/api/integrations/analyses/${linkAnalysisId}/work-items/links`, { links: syncedLinks });
             } catch (linkErr) {

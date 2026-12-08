@@ -63,7 +63,7 @@ describe('Phase 5 CLI: MCP client configuration generator & handlers', () => {
             expect(codexToml).not.toContain('sra_live_');
 
             const claudeJson = JSON.parse(await fs.readFile(path.join(tmpDir, '.mcp.json'), 'utf8'));
-            expect(claudeJson.mcpServers.sra.env.SRA_API_KEY).toBe('${SRA_API_KEY}');
+            expect(claudeJson.mcpServers.sra.env.SRA_API_KEY).toBe('${SRA_API_KEY:-}');
             expect(claudeJson.mcpServers.sra.env.SRA_BACKEND_URL).toBe('${SRA_BACKEND_URL}');
 
             const cursorJson = JSON.parse(await fs.readFile(path.join(tmpDir, '.cursor/mcp.json'), 'utf8'));

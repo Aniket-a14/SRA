@@ -2,17 +2,16 @@ import axios from 'axios';
 import { configManager } from '../config/config-manager.js';
 import { logger } from '../utils/logger.js';
 import { CLI_VERSION } from '../lib/version.js';
-import { normalizeBackendUrl } from '../lib/url.js';
+import { normalizeBackendUrl, resolveBackendUrl, DEFAULT_BACKEND_URL } from '../lib/url.js';
+import { resolveAuth } from '../config/credentials.js';
 
-export { normalizeBackendUrl };
+export { normalizeBackendUrl, DEFAULT_BACKEND_URL };
 
 const DEFAULT_TRUSTED_HOSTS = [
     'sra-backend-six.vercel.app',
     'localhost',
     '127.0.0.1'
 ];
-
-export const DEFAULT_BACKEND_URL = 'https://sra-backend-six.vercel.app';
 
 // A single analysis stage can take minutes on the platform side, but every *request* the
 // CLI makes is a short control-plane call — the long wait happens on the progress stream,
@@ -63,7 +62,7 @@ export function describeError(error) {
     // 401 is the CLI's most common failure and its server text ("Unauthorized access")
     // never says what to do about it. The fix is always the same, so name it.
     if (error?.response?.status === 401) {
-        return 'Unauthorized — SRA_API_KEY is missing, expired or revoked. Generate a new key in the web app under Settings.';
+        return 'Unauthorized — you are not signed in, or the key has expired or been revoked. Run `sra auth login`, or set SRA_API_KEY.';
     }
     if (error?.response?.status === 413) {
         const detail = typeof data === 'object' ? (data?.message || data?.error) : null;
@@ -77,6 +76,9 @@ export function describeError(error) {
     // Without this it fell through to the generic handler and read as an auth failure.
     if (error?.response?.status === 403) {
         const detail = typeof data === 'object' ? (data?.message || data?.error) : null;
+        if (detail && /scope/i.test(detail) && /admin/i.test(detail)) {
+            return `Forbidden — ${detail} Sign in again with \`sra auth login --admin\`.`;
+        }
         return detail
             ? `Forbidden — ${detail}`
             : 'Forbidden — this API key is not permitted to perform that operation. Check its scopes in the web app under Settings.';
@@ -149,12 +151,10 @@ class ApiClient {
             const sraConfig = await configManager.load();
 
             // Priority: Explicit call baseURL > Local Config > Env Var > Default
-            config.baseURL = normalizeBackendUrl(
-                config.baseURL || sraConfig.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL
-            );
+            config.baseURL = resolveBackendUrl(sraConfig, config.baseURL);
 
-            // Authentication Fallback
-            const token = sraConfig.token || process.env.SRA_API_KEY;
+            // Environment, then project config, then the `sra auth login` of this platform.
+            const { token } = config.anonymous ? {} : await resolveAuth(sraConfig, config.baseURL);
             if (token && !config.headers.Authorization) {
                 if (isTrustedHost(config.baseURL)) {
                     config.headers.Authorization = `Bearer ${token}`;
@@ -171,7 +171,8 @@ class ApiClient {
         this.client.interceptors.response.use(
             (response) => {
                 logger.debug(`Response received from ${response.config.url}`);
-                return response.data; // Flatten response
+                // `sra auth login` needs the Set-Cookie header, so it can ask for the whole reply.
+                return response.config.fullResponse ? response : response.data; // Flatten response
             },
             (error) => {
                 // Debug, not error: every command reports the failure itself with the
@@ -218,6 +219,10 @@ class ApiClient {
 
     async put(url, data, config = {}) {
         return this._request({ ...config, method: 'put', url, data }, { retry: true });
+    }
+
+    async patch(url, data, config = {}) {
+        return this._request({ ...config, method: 'patch', url, data });
     }
 
     async delete(url, config = {}) {

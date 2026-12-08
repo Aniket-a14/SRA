@@ -1,11 +1,14 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { normalizeBackendUrl } from '../lib/url.js';
+import { envToken } from './credentials.js';
 
 class ConfigManager {
     constructor() {
         this.configPath = path.join(process.cwd(), 'sra.config.json');
         this.memoryConfig = null;
+        // The token written in the project file, kept apart from the one in effect.
+        this.fileToken = undefined;
     }
 
     async load() {
@@ -18,6 +21,7 @@ class ConfigManager {
         } catch {
             // Local config might not exist yet
         }
+        this.fileToken = localConfig.token;
 
         this.memoryConfig = {
             ...localConfig,
@@ -27,7 +31,7 @@ class ConfigManager {
             // field is `analysisId`. Old config files keep working: their `projectId` is
             // read as the analysis link, and the next `save()` writes the new name.
             analysisId: localConfig.analysisId || localConfig.projectId || null,
-            token: process.env.SRA_TOKEN || process.env.SRA_API_KEY || localConfig.token
+            token: envToken() || localConfig.token
         };
         return this.memoryConfig;
     }
@@ -43,8 +47,8 @@ class ConfigManager {
         // it was already in the file — writing an env-supplied token to disk would
         // silently turn a process-scoped secret into a checked-out one.
         const { token, ...persistable } = this.memoryConfig;
-        const fromEnv = token && (token === process.env.SRA_TOKEN || token === process.env.SRA_API_KEY);
-        const onDisk = fromEnv ? persistable : { ...persistable, token };
+        const kept = token && token === envToken() ? this.fileToken : token;
+        const onDisk = { ...persistable, token: kept };
 
         await fs.writeFile(this.configPath, JSON.stringify(onDisk, null, 2));
         await this._ensureGitignored();
@@ -89,6 +93,7 @@ class ConfigManager {
     /** Drop the in-memory cache so the next load() re-reads disk (used by tests). */
     reset() {
         this.memoryConfig = null;
+        this.fileToken = undefined;
         this.configPath = path.join(process.cwd(), 'sra.config.json');
     }
 }

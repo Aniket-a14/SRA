@@ -7,3 +7,10 @@ export function normalizeBackendUrl(url) {
     const trimmed = url.trim().replace(/\/+$/, '');
     return trimmed.replace(/\/api$/i, '');
 }
+
+export const DEFAULT_BACKEND_URL = 'https://sra-backend-six.vercel.app';
+
+/** The platform a command talks to: explicit flag, then project config, environment, default. */
+export function resolveBackendUrl(config = {}, explicit = null) {
+    return normalizeBackendUrl(explicit || config?.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL);
+}

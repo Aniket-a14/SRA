@@ -105,12 +105,12 @@ flowchart LR
                                 {
                                     label: "npm",
                                     language: "bash",
-                                    code: `# 1. Install CLI globally\nnpm install -g @sra-srs/sra-cli\n\n# 2. Authenticate session\nsra auth login\n\n# 3. Analyze intent file and watch live progress\nsra analyze --input requirements.md --format ieee830 --watch\n\n# 4. Sync requirements specification locally\nsra sync --output sra.spec.json`
+                                    code: `# 1. Install CLI globally\nnpm install -g @sra-srs/sra-cli\n\n# 2. Sign in with your email and password\nsra auth login\n\n# 3. Analyze a requirements file and follow it live\nsra analyze requirements.md --format ieee830\n\n# 4. Check the result against your code\nsra check --suggest`
                                 },
                                 {
                                     label: "pnpm",
                                     language: "bash",
-                                    code: `pnpm add -g @sra-srs/sra-cli\nsra auth login\nsra analyze -i specs.txt -f volere -w\nsra sync`
+                                    code: `pnpm add -g @sra-srs/sra-cli\nsra auth login\nsra analyze specs.txt --format volere\nsra check --suggest`
                                 }
                             ]
                         }
@@ -330,8 +330,8 @@ SRA includes an enterprise-grade document compilation engine that locks exports 
         sections: [
             {
                 id: "cli-installation",
-                title: "Installation & Dual Authentication",
-                summary: "Install the CLI globally and authenticate using browser OAuth or long-lived CI/CD API keys.",
+                title: "Installation and sign-in",
+                summary: "Install the CLI, sign in from the terminal, and use API keys in CI.",
                 content: `### Global CLI Setup
 
 The SRA CLI (\`@sra-srs/sra-cli\`) enables developers to integrate requirements engineering directly into their local development workflow and CI/CD pipelines.`,
@@ -364,16 +364,23 @@ The SRA CLI (\`@sra-srs/sra-cli\`) enables developers to integrate requirements 
                     {
                         id: "auth-methods",
                         title: "Authentication Methods",
-                        content: `**Method 1: Interactive Browser Login (Local Dev)**
+                        content: `**On your machine: sign in with email and password**
 \`\`\`bash
 sra auth login
+sra auth status
+sra auth logout
 \`\`\`
-Opens your default browser to authorize the CLI session and stores a secure session token locally in \`~/.sra/config.json\`.
+The password is exchanged for an API key with read and write access that expires after 90 days. The key is kept in \`~/.config/sra/credentials.json\`, readable only by you. Add \`--admin\` if you need to delete things, send invites or manage provider keys. \`sra auth logout\` revokes the key.
 
-**Method 2: Non-Interactive Authentication (CI/CD Pipelines)**
+**Google or GitHub accounts: use a key from Settings**
 \`\`\`bash
-sra auth login --token $AUTH_SECRET
-sra auth whoami
+sra auth login --with-token
+\`\`\`
+
+**CI/CD: set an environment variable, no login step**
+\`\`\`bash
+export SRA_API_KEY="<your key>"
+sra doctor
 \`\`\``
                     }
                 ]
@@ -381,54 +388,57 @@ sra auth whoami
             {
                 id: "cli-commands",
                 title: "CLI Command Reference",
-                summary: "Comprehensive reference for sra analyze, sync, check, push, reverse, and status.",
+                summary: "Creating, checking, reviewing and sharing specifications from the terminal.",
                 content: `### Command Catalog
 
-#### 1. \`sra analyze\` — Submit New Requirements Analysis
-Submits a raw input file or string to the cloud pipeline and streams live progress to the terminal:
+Run \`sra --help\`, or \`sra <command> --help\`, for every option. All reading commands accept \`--json\`.
+
+#### 1. Create a specification
 \`\`\`bash
-sra analyze --input specs.md --format ieee830 --watch
-\`\`\`
+# From a brief; follows the pipeline until it finishes
+sra analyze specs.md --format ieee830
 
-#### 2. \`sra sync\` — Synchronize Specification Locally
-Pulls the latest requirement specification into your repository as \`sra.spec.json\`:
-\`\`\`bash
-sra sync --id <analysis-id> --output sra.spec.json
-\`\`\`
+# From code that already exists
+sra reverse --path ./src --format ieee830
 
-#### 3. \`sra check\` & \`sra check --deep\` — Traceability Verification
-Verifies that all files linked to requirements actually exist in the codebase:
-\`\`\`bash
-# Standard check: Verifies file path existence
-sra check
-
-# Deep check: Validates that code files contain requirement IDs (e.g. @sra-req REQ-001)
-sra check --deep
-\`\`\`
-
-#### 4. \`sra push\` — Sync Verification Status to Cloud
-Uploads local code verification results back to the cloud workspace metadata:
-\`\`\`bash
-sra push --id <analysis-id>
-\`\`\`
-
-#### 5. \`sra reverse\` — AST Codebase Reverse Engineering
-Inspects a local codebase repository, builds an Abstract Syntax Tree (AST) structural digest (modules, interfaces, database entities), and reverse-engineers a complete requirements specification:
-\`\`\`bash
-sra reverse --dir ./src --format ieee830 --output reverse-srs.json
-\`\`\`
-
-#### 6. \`sra impact\`, \`sra issues\`, \`sra import\`, \`sra templates\` & MCP Bridge
-Manage blast-radius checks, issue sync, legacy spec imports, and AI agent MCP tools directly from your terminal:
-\`\`\`bash
-# Inspect downstream blast radius when requirements change
-sra impact REQ-012
-
-# Sync GitHub Issues tagged with [SRA:<reqId>]
-sra issues pull
-
-# Import a legacy Word/Markdown/PDF spec or configure MCP for Cursor/Claude Code
+# From an existing Word, PDF, Excel, ReqIF or Markdown document
 sra import ./legacy-srs.docx
+\`\`\`
+
+#### 2. Keep it connected to the code
+\`\`\`bash
+sra init                  # link this folder to an analysis
+sra sync                  # pull the latest version into sra.spec.json
+sra check                 # do the linked files exist?
+sra check --deep          # do they still mention the requirement's own terms?
+sra check --verify-tests  # are @sra-req tags backed by real tests?
+sra push                  # send the results to the web workspace
+sra impact REQ-012        # what a change to this requirement touches
+\`\`\`
+
+#### 3. Review and change documents
+\`\`\`bash
+sra analysis history
+sra analysis evolve --change "Add SMS alerts" --dry-run
+sra baseline submit --notes "Ready for QA"
+sra comments list
+sra export --format xlsx
+\`\`\`
+
+#### 4. Workspaces
+\`\`\`bash
+sra projects
+sra teams list
+sra orgs list
+sra suites list
+sra search "temperature alarm"
+sra usage --days 7
+\`\`\`
+
+#### 5. Tickets and AI agents
+\`\`\`bash
+sra issues export --format csv
+sra issues sync --dry-run
 sra mcp-setup
 \`\`\``,
                 subsections: []
@@ -451,12 +461,12 @@ Ensure no Pull Request merges without verifying that modified code complies with
                                 {
                                     label: "GitHub Actions",
                                     language: "yaml",
-                                    code: `name: Requirements Compliance Check\non: [pull_request]\n\njobs:\n  verify-traceability:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 26\n      - run: npm install -g @sra-srs/sra-cli\n      - name: Verify Requirements Traceability\n        env:\n          SRA_API_KEY: \${{ secrets.SRA_API_KEY }}\n        run: |\n          sra check --deep\n          sra push`
+                                    code: `name: Requirements Compliance Check\non: [pull_request]\n\njobs:\n  verify-traceability:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 26\n      - run: npm install -g @sra-srs/sra-cli\n      - name: Verify Requirements Traceability\n        run: |\n          sra check --deep --strict`
                                 },
                                 {
                                     label: "GitLab CI",
                                     language: "yaml",
-                                    code: `stages:\n  - compliance\n\nrequirements_verification:\n  stage: compliance\n  image: node:26\n  script:\n    - npm install -g @sra-srs/sra-cli\n    - sra check --deep\n  only:\n    - merge_requests`
+                                    code: `stages:\n  - compliance\n\nrequirements_verification:\n  stage: compliance\n  image: node:26\n  script:\n    - npm install -g @sra-srs/sra-cli\n    - sra check --deep --strict\n  only:\n    - merge_requests`
                                 }
                             ]
                         }
@@ -727,7 +737,7 @@ When specifying microservice topologies:
                 content: `### Modernizing Brownfield Applications
 
 1. Clone the legacy codebase locally.
-2. Run \`sra reverse --dir ./legacy-app --format ieee830 --output srs.json\`.
+2. Run \`sra reverse --path ./legacy-app --format ieee830\`.
 3. SRA constructs an AST digest of all controllers, database models, and external APIs.
 4. The cloud AI pipeline synthesizes a comprehensive IEEE 830 specification documenting the existing system's behavior.
 5. Use \`sra check --deep\` to establish a baseline traceability matrix for modern rewrite efforts.`,

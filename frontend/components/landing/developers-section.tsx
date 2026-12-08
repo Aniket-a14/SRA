@@ -9,7 +9,8 @@ const codeExamples = [
     label: "Install",
     code: `npm install -g @sra-srs/sra-cli
 
-# authenticate & verify setup
+# sign in and check the setup
+sra auth login
 sra doctor`,
   },
   {
@@ -22,9 +23,9 @@ sra check`,
   {
     label: "MCP & issues",
     code: `sra mcp-setup
-sra issues pull
+sra issues sync
 sra push
-sra export --format latex-pdf`,
+sra export --format xlsx`,
   },
 ];
 
@@ -39,7 +40,7 @@ const features = [
   },
   {
     title: "GitHub Issues sync",
-    description: "Use sra issues pull/push to keep engineering tickets aligned with versioned requirements."
+    description: "Use sra issues sync to keep engineering tickets aligned with versioned requirements."
   },
   {
     title: "Import & templates",

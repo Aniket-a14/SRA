@@ -1,3 +1,5 @@
+import { resolveAuth } from '../config/credentials.js';
+import { resolveBackendUrl } from '../lib/url.js';
 import inquirer from 'inquirer';
 import chalk from 'chalk';
 import { api, describeError, DEFAULT_BACKEND_URL, normalizeBackendUrl } from '../api/api-client.js';
@@ -21,9 +23,9 @@ export async function init(options = {}) {
     );
     const reqConfig = { baseURL: backendUrl };
 
-    if (!currentConfig.token) {
+    if (!(await resolveAuth(currentConfig, resolveBackendUrl(currentConfig, options.backendUrl))).token) {
         logger.error('No API key found.');
-        logger.info('Generate one in the web app under Settings, then set SRA_API_KEY (a .env file works).');
+        logger.info('Run `sra auth login`, or set SRA_API_KEY (a .env file works).');
         process.exitCode = 1;
         return;
     }

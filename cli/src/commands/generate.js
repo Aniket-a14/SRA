@@ -1,3 +1,5 @@
+import { resolveAuth } from '../config/credentials.js';
+import { resolveBackendUrl } from '../lib/url.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { api, describeError } from '../api/api-client.js';
@@ -142,7 +144,7 @@ export async function generate(options = {}) {
     const targetAnalysisId = options.analysis || config.analysisId;
     let remoteFetchError = null;
     if (!options.offline) {
-        if (targetAnalysisId && config.token) {
+        if (targetAnalysisId && (await resolveAuth(config, resolveBackendUrl(config))).token) {
             try {
                 const res = await api.get(`/api/analyze/${targetAnalysisId}/contracts?type=${encodeURIComponent(types.join(','))}`);
                 bundle = res?.data || res;

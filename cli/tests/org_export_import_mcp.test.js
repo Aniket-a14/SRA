@@ -290,7 +290,7 @@ describe('Phase 5 CLI & MCP: Export, Import, Templates & Suite Traceability', ()
             expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('plain text only'));
 
             // Verify CLI entry point options and help text
-            const binSource = await fs.readFile(new URL('../bin/sra.js', import.meta.url), 'utf8');
+            const binSource = await fs.readFile(new URL('../src/program.js', import.meta.url), 'utf8');
             expect(binSource).not.toContain('gamp5-urs');
             expect(binSource).toContain("'--link'");
             expect(binSource).toContain("'--force'");

@@ -3,12 +3,16 @@ import { promisify } from 'util';
 import chalk from 'chalk';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
-import { api, describeError, DEFAULT_BACKEND_URL } from '../api/api-client.js';
+import { api, describeError } from '../api/api-client.js';
+import { resolveAuth } from '../config/credentials.js';
+import { resolveBackendUrl } from '../lib/url.js';
 import { specExists, readSpec } from '../lib/spec.js';
 import { fetchFormats } from '../lib/formats.js';
 import { CLI_VERSION, MIN_NODE_VERSION, satisfiesMinimum } from '../lib/version.js';
 
 const execFileAsync = promisify(execFile);
+
+const AUTH_SOURCE_LABEL = { env: 'the environment', project: 'sra.config.json', stored: '`sra auth login`' };
 
 /**
  * Diagnose the local setup and its connection to the platform.
@@ -51,7 +55,7 @@ export async function doctor(options = {}) {
 
     // --- Local state -----------------------------------------------------------------
     const config = await configManager.load();
-    const backendUrl = config.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL;
+    const backendUrl = resolveBackendUrl(config);
 
     if (await configManager.exists()) {
         record('Local config', 'ok', `sra.config.json → analysis ${config.analysisId || 'not linked'}`);
@@ -72,13 +76,13 @@ export async function doctor(options = {}) {
     }
 
     // --- Credentials -----------------------------------------------------------------
-    const token = config.token || process.env.SRA_API_KEY;
+    const { token, source } = await resolveAuth(config, backendUrl);
     if (!token) {
-        record('Platform API key', 'error', 'missing — set SRA_API_KEY (generate one in the web app under Settings)');
+        record('Platform API key', 'error', 'missing — run `sra auth login`, or set SRA_API_KEY');
     } else if (!token.startsWith('sra_live_')) {
         record('Platform API key', 'warn', 'present, but not in the sra_live_ format — this may be a short-lived session JWT');
     } else {
-        record('Platform API key', 'ok', `present (${token.slice(0, 13)}…)`);
+        record('Platform API key', 'ok', `present (${token.slice(0, 13)}…, from ${AUTH_SOURCE_LABEL[source]})`);
     }
 
     // --- Connectivity ----------------------------------------------------------------

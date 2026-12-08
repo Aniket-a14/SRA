@@ -216,7 +216,7 @@ export async function mcpSetup(options = {}) {
             command: 'sra',
             args: ['mcp'],
             env: {
-                SRA_API_KEY: '${SRA_API_KEY}',
+                SRA_API_KEY: '${SRA_API_KEY:-}',
                 SRA_BACKEND_URL: '${SRA_BACKEND_URL}'
             }
         }
