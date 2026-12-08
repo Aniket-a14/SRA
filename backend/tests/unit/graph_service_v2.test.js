@@ -27,7 +27,7 @@ const mockPrisma = {
     $transaction: jest.fn(async (fn) => fn(mockTx)),
     graphNode: { findMany: mockGraphNodeFindMany },
     graphEdge: { findMany: mockGraphEdgeFindMany },
-    analysis: { findUnique: jest.fn() },
+    analysis: { findUnique: jest.fn(), findFirst: jest.fn() },
 };
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: mockPrisma }));
@@ -146,7 +146,18 @@ describe('Knowledge Graph Service v2 & Extraction API', () => {
             },
         ]);
 
+        mockPrisma.analysis.findFirst.mockResolvedValue({
+            metadata: { graphStatus: { analysisId: 'a1', state: 'READY', reason: null, at: new Date().toISOString() } }
+        });
+
         const result = await getFullProjectGraph('p1', 'u1', { analysisId: 'a1' });
+
+        // Scoped to the project, so one project cannot be asked about another's analysis.
+        expect(mockPrisma.analysis.findFirst).toHaveBeenCalledWith({
+            where: { id: 'a1', projectId: 'p1' },
+            select: { metadata: true }
+        });
+        expect(result.extraction).toMatchObject({ state: 'READY' });
 
         expect(mockGraphEdgeFindMany).toHaveBeenCalledWith(
             expect.objectContaining({

@@ -26,6 +26,7 @@ import {
     failInterruptedJob, failureDetails, HANDOFF_FAILED, leaseAborted, STALE_IN_PROGRESS_THRESHOLD_MS
 } from './analysisJobState.js';
 import { resolveQueueDriver, enqueuePostgresWorkerJob } from './postgresWorkerQueue.js';
+import { GRAPH_JOB_RETRIES, markGraphStatus, trackGraphExtraction } from './knowledge/graphStatus.js';
 
 const qstashClient = new Client({
     token: process.env.QSTASH_TOKEN,
@@ -717,6 +718,9 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
         throw new Error('BACKEND_URL is not defined');
     }
 
+    // Written before dispatch, so a worker that finishes first is not overwritten.
+    await markGraphStatus(analysisId, 'RUNNING');
+
     if (useMockQueue) {
         trackLocalJob((async () => {
             try {
@@ -729,8 +733,10 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
                     select: { inputText: true, metadata: true }
                 });
                 if (!row?.inputText) return;
-                const resolvedConfig = providerConfig || await resolveProviderForUser(userId, row.metadata?.promptSettings);
-                await withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, resolvedConfig, analysisId));
+                await trackGraphExtraction(analysisId, async () => {
+                    const resolvedConfig = providerConfig || await resolveProviderForUser(userId, row.metadata?.promptSettings);
+                    return withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, resolvedConfig, analysisId));
+                });
             } catch (err) {
                 log.error({ msg: 'Local graph extraction failed', analysisId, projectId, error: err.message });
             }
@@ -738,49 +744,54 @@ export const enqueueGraphExtraction = async ({ analysisId, projectId, userId, tr
         return { queued: true, inProcess: true };
     }
 
-    const traceCtx = getActiveTraceContext();
-    const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
-    const graphDispatchId = crypto.randomUUID();
-    const graphEnvelope = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.GRAPH_EXTRACT, {
-        analysisId,
-        projectId,
-        userId,
-        dispatchId: graphDispatchId,
-        ...(traceId && { traceId }),
-        ...(activeTraceparent && { traceparent: activeTraceparent })
-    });
-
-    if (driver === 'postgres') {
-        await enqueuePostgresWorkerJob({
-            jobType: 'graph.extract',
+    try {
+        const traceCtx = getActiveTraceContext();
+        const activeTraceparent = traceCtx ? formatTraceparent(traceCtx) : null;
+        const graphDispatchId = crypto.randomUUID();
+        const graphEnvelope = buildWorkerEnvelope(OUTBOX_EVENT_TYPES.GRAPH_EXTRACT, {
             analysisId,
-            idempotencyKey: graphDispatchId,
-            payload: graphEnvelope
-        });
-        log.info({ msg: 'Graph extraction job queued in PostgreSQL SKIP LOCKED driver', analysisId, projectId, dispatchId: graphDispatchId, traceId });
-        return { queued: true, driver: 'postgres', dispatchId: graphDispatchId };
-    }
-
-    if (prisma.outboxEvent?.create) {
-        await recordOutboxEvent(prisma, {
-            eventType: OUTBOX_EVENT_TYPES.GRAPH_EXTRACT,
-            aggregateId: analysisId,
+            projectId,
+            userId,
             dispatchId: graphDispatchId,
-            payload: graphEnvelope,
-            traceContext: traceCtx
+            ...(traceId && { traceId }),
+            ...(activeTraceparent && { traceparent: activeTraceparent })
         });
-    }
 
-    const baseUrl = BACKEND_URL.replace(/\/$/, "");
-    const result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
-        url: `${baseUrl}/api/worker/extract-graph`,
-        headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': graphDispatchId }),
-        body: graphEnvelope,
-        retries: 2
-    }), 10000));
-    await markOutboxEventPublishedByDispatch(graphDispatchId);
-    log.info({ msg: 'Graph extraction job sent to QStash', jobId: result.messageId, analysisId, projectId, traceId });
-    return { queued: true, messageId: result.messageId };
+        if (driver === 'postgres') {
+            await enqueuePostgresWorkerJob({
+                jobType: 'graph.extract',
+                analysisId,
+                idempotencyKey: graphDispatchId,
+                payload: graphEnvelope
+            });
+            log.info({ msg: 'Graph extraction job queued in PostgreSQL SKIP LOCKED driver', analysisId, projectId, dispatchId: graphDispatchId, traceId });
+            return { queued: true, driver: 'postgres', dispatchId: graphDispatchId };
+        }
+
+        if (prisma.outboxEvent?.create) {
+            await recordOutboxEvent(prisma, {
+                eventType: OUTBOX_EVENT_TYPES.GRAPH_EXTRACT,
+                aggregateId: analysisId,
+                dispatchId: graphDispatchId,
+                payload: graphEnvelope,
+                traceContext: traceCtx
+            });
+        }
+
+        const baseUrl = BACKEND_URL.replace(/\/$/, "");
+        const result = await withWorkerBudget(null, () => withProviderDeadline(() => qstashClient.publishJSON({
+            url: `${baseUrl}/api/worker/extract-graph`,
+            headers: injectTraceHeaders({ 'Upstash-Deduplication-Id': graphDispatchId }),
+            body: graphEnvelope,
+            retries: GRAPH_JOB_RETRIES
+        }), 10000));
+        await markOutboxEventPublishedByDispatch(graphDispatchId);
+        log.info({ msg: 'Graph extraction job sent to QStash', jobId: result.messageId, analysisId, projectId, traceId });
+        return { queued: true, messageId: result.messageId };
+    } catch (error) {
+        await markGraphStatus(analysisId, 'FAILED', 'The build could not be started.');
+        throw error;
+    }
 };
 
 /**

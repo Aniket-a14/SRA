@@ -3,6 +3,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import { BaseAgent } from '../../agents/BaseAgent.js';
 import { getUtilityModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
+import { readGraphStatus } from './graphStatus.js';
 import { assertProjectAccess, projectAccessWhere } from '../../utils/ownership.js';
 
 // Graph Extraction Prompt
@@ -56,36 +57,35 @@ Input Text:
 /**
  * Extract a knowledge graph for a project. Runs strictly on the caller's own BYOK key.
  *
+ * Failures are thrown: swallowing them told the queue the job had succeeded, so it was never
+ * retried and nobody learned the graph was missing.
+ *
  * @param {{ provider?: string, apiKey?: string, modelName?: string }} [providerConfig] -
  *   resolved user key; when absent (scripts, backfills) extraction is skipped rather than
  *   falling back to any platform key.
+ * @returns {Promise<{ stored: true } | { skipped: true }>}
  */
 export const extractGraph = async (text, projectId, prismaClient = prisma, providerConfig = null, sourceAnalysisId = null) => {
-    try {
-        if (process.env.MOCK_AI !== 'true' && !providerConfig?.apiKey) {
-            logger.warn("Skipping Graph Extraction: no user provider key supplied.");
-            return;
-        }
-
-        const provider = providerConfig?.provider || 'GEMINI';
-        let modelName = providerConfig?.modelName;
-        if (provider === 'GEMINI') {
-            try { modelName = getUtilityModel(); } catch { modelName = undefined; }
-        }
-        const agent = new BaseAgent("Graph Extractor", { provider, apiKey: providerConfig?.apiKey, modelName });
-        const prompt = GRAPH_EXTRACTION_PROMPT.replace("{{text}}", text);
-
-        const graphData = await agent.callLLM(prompt, 0.2, true);
-
-        if (!graphData || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
-            logger.warn({ msg: "Graph extraction returned malformed shape", projectId, sourceAnalysisId });
-            return;
-        }
-        await storeGraph(graphData, projectId, prismaClient, sourceAnalysisId);
-
-    } catch (error) {
-        logger.error({ msg: "Graph Extraction Failed", error: error.message });
+    if (process.env.MOCK_AI !== 'true' && !providerConfig?.apiKey) {
+        logger.warn("Skipping Graph Extraction: no user provider key supplied.");
+        return { skipped: true };
     }
+
+    const provider = providerConfig?.provider || 'GEMINI';
+    let modelName = providerConfig?.modelName;
+    if (provider === 'GEMINI') {
+        try { modelName = getUtilityModel(); } catch { modelName = undefined; }
+    }
+    const agent = new BaseAgent("Graph Extractor", { provider, apiKey: providerConfig?.apiKey, modelName });
+    const prompt = GRAPH_EXTRACTION_PROMPT.replace("{{text}}", text);
+
+    const graphData = await agent.callLLM(prompt, 0.2, true);
+
+    if (!graphData || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
+        throw new Error('Graph extraction returned an unusable result');
+    }
+    await storeGraph(graphData, projectId, prismaClient, sourceAnalysisId);
+    return { stored: true };
 };
 
 const nodeKey = (name, type) => `${name}::${type}`;
@@ -452,6 +452,12 @@ export const getFullProjectGraph = async (projectId, userId, options = {}) => {
             ? activeEdges.filter((edge) => edgeSupportingAnalyses(edge).includes(analysisId))
             : activeEdges;
 
+        // Whether the build for this version worked, so an empty graph can say why it is empty.
+        const analysisRow = analysisId
+            ? await prisma.analysis.findFirst({ where: { id: analysisId, projectId }, select: { metadata: true } })
+            : null;
+        const extraction = readGraphStatus(analysisRow?.metadata, analysisId);
+
         let scopedNodes = nodes;
         if (analysisId) {
             const connectedIds = new Set();
@@ -489,6 +495,7 @@ export const getFullProjectGraph = async (projectId, userId, options = {}) => {
         return {
             nodes: enrichedNodes,
             edges,
+            ...(extraction && { extraction }),
             stats: {
                 nodeCount: enrichedNodes.length,
                 edgeCount: edges.length,

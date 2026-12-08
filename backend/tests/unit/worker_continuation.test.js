@@ -19,8 +19,10 @@ const mockFindUnique = jest.fn();
 const mockFindFirst = jest.fn();
 const mockUpdate = jest.fn().mockResolvedValue({});
 const mockExtractGraph = jest.fn().mockResolvedValue(undefined);
+const mockExecuteRaw = jest.fn().mockResolvedValue(1);
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
+        $executeRaw: mockExecuteRaw,
         analysis: {
             updateMany: mockUpdateMany,
             findUnique: mockFindUnique,
@@ -187,13 +189,26 @@ describe('processJob — pipeline continuation', () => {
         }, freshRes, jest.fn());
         expect(freshRes.statusCode).toBe(200);
         expect(mockExtractGraph).toHaveBeenCalledTimes(1);
-        expect(mockUpdate).toHaveBeenCalledWith({
-            where: { id: 'a1' },
-            data: {
-                metadata: {
-                    completedGraphDispatchIds: ['g-disp-1', 'g-disp-2']
-                }
-            }
-        });
+        // Merged into the stored metadata rather than written over it, and without moving
+        // updatedAt: edits made while the graph was building must survive.
+        const patches = mockExecuteRaw.mock.calls.map(([, json]) => JSON.parse(json));
+        expect(patches).toContainEqual({ completedGraphDispatchIds: ['g-disp-1', 'g-disp-2'] });
+        expect(patches).toContainEqual({ graphStatus: expect.objectContaining({ state: 'READY' }) });
+        expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('answers a failed graph build with an error so the queue retries it', async () => {
+        mockExtractGraph.mockRejectedValueOnce(new Error('provider unavailable'));
+        mockExecuteRaw.mockClear();
+        mockFindFirst.mockResolvedValueOnce({ userId: 'u1', inputText: 'Spec', projectId: 'p1', metadata: {} });
+        const next = jest.fn();
+
+        await extractGraphJob({
+            body: { analysisId: 'a1', projectId: 'p1', userId: 'u1', dispatchId: 'g-disp-3' }
+        }, mockRes(), next);
+
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'provider unavailable' }));
+        const patches = mockExecuteRaw.mock.calls.map(([, json]) => JSON.parse(json));
+        expect(patches).toEqual([{ graphStatus: expect.objectContaining({ state: 'RETRYING' }) }]);
     });
 });

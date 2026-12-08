@@ -11,6 +11,7 @@ import { resolveAnalysisAccess, resolveProjectAccess } from './utils/ownership.j
 import { hasMinimumRole } from './contracts/collab.js';
 import { withWorkerBudget } from './utils/providerDeadline.js';
 import { extractGraph } from './services/knowledge/graphService.js';
+import { trackGraphExtraction } from './services/knowledge/graphStatus.js';
 import { backfillMissingChunkVectors } from './services/knowledge/embeddingService.js';
 import { resolveProviderForUser } from './services/providers/providerKeyService.js';
 import { failInterruptedJob } from './services/analysisJobState.js';
@@ -71,10 +72,12 @@ if (SERVICE_ROLE !== 'api') {
                         if (!row?.inputText || (row.projectId && row.projectId !== projectId)) return;
                         const access = await resolveProjectAccess(projectId, userId).catch(() => null);
                         if (!access || (!hasMinimumRole(access.role, 'EDITOR') && row.userId !== userId)) return;
-                        const providerConfig = process.env.MOCK_AI === 'true'
-                            ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
-                            : await resolveProviderForUser(userId, row.metadata?.promptSettings);
-                        await withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, providerConfig, analysisId));
+                        await trackGraphExtraction(analysisId, async () => {
+                            const providerConfig = process.env.MOCK_AI === 'true'
+                                ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
+                                : await resolveProviderForUser(userId, row.metadata?.promptSettings);
+                            return withWorkerBudget(null, () => extractGraph(row.inputText, projectId, undefined, providerConfig, analysisId));
+                        }, { finalAttempt: !(job.attempts < job.maxAttempts) });
                         return;
                     }
 

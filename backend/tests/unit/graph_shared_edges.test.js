@@ -29,7 +29,8 @@ const graphEdge = {
     updateMany: jest.fn(async ({ where, data }) => db.edges.filter((e) => matches(e, where)).forEach((e) => Object.assign(e, data))),
     createMany: jest.fn(async ({ data }) => data.forEach((d) => db.edges.push({ id: `e${++db.seq}`, isActive: true, ...d })))
 };
-const prisma = { graphNode, graphEdge, $transaction: jest.fn(async (fn) => fn({ graphNode, graphEdge })) };
+const analysis = { findFirst: jest.fn(async () => null) };
+const prisma = { graphNode, graphEdge, analysis, $transaction: jest.fn(async (fn) => fn({ graphNode, graphEdge })) };
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: prisma }));
 const ownership = await import('../../src/utils/ownership.js');

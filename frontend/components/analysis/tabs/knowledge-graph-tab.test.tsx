@@ -171,4 +171,58 @@ describe("KnowledgeGraphTab", () => {
             )
         })
     })
+
+    const graphWith = (extraction: Record<string, unknown>, graph: unknown = { nodes: [], edges: [] }) => ({
+        ok: true,
+        json: async () => ({ data: { ...(graph as object), extraction } }),
+    })
+
+    it("says why a build failed and lets an editor try again", async () => {
+        mockAuthFetch.mockResolvedValue(graphWith({ state: "FAILED", reason: "Your AI provider's usage limit was reached. Try again later." }))
+        render(<KnowledgeGraphTab projectId="proj-1" analysisId="ana-1" canEdit={true} />)
+
+        const alert = await screen.findByRole("alert")
+        expect(alert).toHaveTextContent("could not be built")
+        expect(alert).toHaveTextContent("usage limit was reached")
+
+        mockAuthFetch.mockClear()
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+        await waitFor(() => {
+            expect(mockAuthFetch).toHaveBeenCalledWith(
+                expect.stringContaining("/analyze/ana-1/graph/extract"),
+                expect.objectContaining({ method: "POST" })
+            )
+        })
+        expect(await screen.findByRole("status")).toHaveTextContent("Building the knowledge graph")
+        expect(screen.queryByRole("alert")).toBeNull()
+    })
+
+    it("shows the failure to a viewer without offering a rebuild", async () => {
+        mockAuthFetch.mockResolvedValue(graphWith({ state: "FAILED", reason: null }))
+        render(<KnowledgeGraphTab projectId="proj-1" analysisId="ana-1" canEdit={false} />)
+
+        expect(await screen.findByRole("alert")).toBeInTheDocument()
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+    })
+
+    it("keeps checking while a build is running and draws the graph when it finishes", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        try {
+            mockAuthFetch
+                .mockResolvedValueOnce(graphWith({ state: "RUNNING" }))
+                .mockResolvedValue(graphWith({ state: "READY" }, SAMPLE_GRAPH))
+            render(<KnowledgeGraphTab projectId="proj-1" analysisId="ana-1" canEdit={true} />)
+
+            expect(await screen.findByRole("status")).toBeInTheDocument()
+            await vi.advanceTimersByTimeAsync(4100)
+
+            expect(await screen.findByTestId("rf-node-n1")).toBeInTheDocument()
+            expect(screen.queryByRole("status")).toBeNull()
+            const calls = mockAuthFetch.mock.calls.length
+            await vi.advanceTimersByTimeAsync(12000)
+            expect(mockAuthFetch.mock.calls.length).toBe(calls)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })

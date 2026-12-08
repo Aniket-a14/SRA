@@ -216,6 +216,14 @@ function buildMermaidFlowchart(nodes: GraphNode[], edges: GraphEdge[]): string {
     return lines.join("\n")
 }
 
+/** Where the build for this version stands, as the graph endpoint reports it. */
+interface GraphExtraction {
+    state: "RUNNING" | "RETRYING" | "READY" | "FAILED";
+    reason?: string | null;
+}
+
+const BUILD_POLL_MS = 4000
+
 interface KnowledgeGraphCanvasProps {
     projectId: string;
     analysisId?: string;
@@ -229,6 +237,7 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
     const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
     const [loading, setLoading] = useState(true)
     const [isRebuilding, setIsRebuilding] = useState(false)
+    const [extraction, setExtraction] = useState<GraphExtraction | null>(null)
     const [scopeMode, setScopeMode] = useState<"project" | "analysis">(analysisId ? "analysis" : "project")
     const [selectedType, setSelectedType] = useState<string>("ALL")
     const [selectedRelation, setSelectedRelation] = useState<string>("ALL")
@@ -244,8 +253,8 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
     const { fitView } = useReactFlow()
     const authFetch = useAuthFetch()
 
-    const fetchGraph = useCallback(async () => {
-        setLoading(true)
+    const fetchGraph = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+        if (!silent) setLoading(true)
         try {
             const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || ""
             const query = scopeMode === "analysis" && analysisId
@@ -255,6 +264,12 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
             if (!res.ok) throw new Error("Failed to fetch graph data")
             const result = await res.json()
             const graphData = result.data || result
+            const status: GraphExtraction | null = graphData.extraction || null
+            setExtraction(status)
+            // While a build is still going, a background check leaves the drawing alone so
+            // it does not re-lay itself out every few seconds.
+            if (silent && (status?.state === "RUNNING" || status?.state === "RETRYING")) return
+
             const fetchedNodes: GraphNode[] = graphData.nodes || []
             const fetchedEdges: GraphEdge[] = graphData.edges || []
 
@@ -262,15 +277,23 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
             setRawEdges(fetchedEdges)
         } catch (error) {
             console.error(error)
-            toast.error("Failed to load Knowledge Graph")
+            if (!silent) toast.error("Failed to load Knowledge Graph")
         } finally {
-            setLoading(false)
+            if (!silent) setLoading(false)
         }
     }, [projectId, analysisId, scopeMode, authFetch])
 
     useEffect(() => {
         Promise.resolve().then(() => fetchGraph())
     }, [fetchGraph])
+
+    const isBuilding = extraction?.state === "RUNNING" || extraction?.state === "RETRYING"
+
+    useEffect(() => {
+        if (!isBuilding) return
+        const timer = setInterval(() => void fetchGraph({ silent: true }), BUILD_POLL_MS)
+        return () => clearInterval(timer)
+    }, [isBuilding, fetchGraph])
 
     const availableRelations = useMemo(() => {
         return Array.from(new Set(rawEdges.map((e) => e.relation).filter(Boolean))).sort()
@@ -485,14 +508,13 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
             })
             if (!res.ok) {
                 const body = await res.json().catch(() => ({}))
-                throw new Error(body?.message || "Failed to queue graph extraction")
+                throw new Error(body?.message || "Could not start building the graph")
             }
-            toast.success("Knowledge graph extraction queued — refreshing shortly")
-            setTimeout(() => {
-                void fetchGraph()
-            }, 3500)
+            // Progress is reported per version, so watch it there.
+            setScopeMode("analysis")
+            setExtraction({ state: "RUNNING" })
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to rebuild graph")
+            toast.error(err instanceof Error ? err.message : "Could not start building the graph")
         } finally {
             setIsRebuilding(false)
         }
@@ -685,11 +707,11 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
                                 size="sm"
                                 className="h-8 text-xs gap-1"
                                 onClick={handleRebuildGraph}
-                                disabled={isRebuilding || loading}
+                                disabled={isRebuilding || isBuilding || loading}
                                 title="Re-extract knowledge graph from this analysis"
                             >
                                 <Sparkles className={cn("h-3.5 w-3.5", isRebuilding && "animate-pulse")} />
-                                {isRebuilding ? "Queuing..." : "Rebuild"}
+                                {isRebuilding || isBuilding ? "Building..." : "Rebuild"}
                             </Button>
                         )}
                         <Button
@@ -764,6 +786,28 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
                 </div>
             </div>
 
+            {scopeMode === "analysis" && isBuilding && (
+                <div role="status" className="border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    {extraction?.state === "RETRYING"
+                        ? "The first try did not work. Trying again..."
+                        : "Building the knowledge graph. This can take a minute."}
+                </div>
+            )}
+            {scopeMode === "analysis" && extraction?.state === "FAILED" && (
+                <div role="alert" className="border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-destructive">
+                        The knowledge graph for this version could not be {rawNodes.length > 0 ? "updated" : "built"}.
+                        {extraction.reason ? ` ${extraction.reason}` : ""}
+                    </span>
+                    {analysisId && canEdit && (
+                        <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={handleRebuildGraph} disabled={isRebuilding}>
+                            Try again
+                        </Button>
+                    )}
+                </div>
+            )}
+
             {/* Canvas Area */}
             <div ref={canvasRef} className="flex-1 relative">
                 {loading && (
@@ -791,9 +835,9 @@ const KnowledgeGraphCanvas = ({ projectId, analysisId, canEdit = false }: Knowle
                                 </Button>
                             )}
                             {analysisId && canEdit && (
-                                <Button type="button" size="sm" onClick={handleRebuildGraph} disabled={isRebuilding} className="gap-1.5">
+                                <Button type="button" size="sm" onClick={handleRebuildGraph} disabled={isRebuilding || isBuilding} className="gap-1.5">
                                     <Sparkles className="h-3.5 w-3.5" />
-                                    {isRebuilding ? "Queuing..." : "Extract Knowledge Graph"}
+                                    {isRebuilding || isBuilding ? "Building..." : "Build knowledge graph"}
                                 </Button>
                             )}
                         </div>

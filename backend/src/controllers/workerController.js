@@ -2,6 +2,7 @@ import { performAnalysis } from '../services/analysisService.js';
 import { runReconciliation } from '../services/reconciliationService.js';
 import { enqueueContinuation } from '../services/queueService.js';
 import { extractGraph } from '../services/knowledge/graphService.js';
+import { GRAPH_JOB_RETRIES, mergeAnalysisMetadata, trackGraphExtraction } from '../services/knowledge/graphStatus.js';
 import { resolveProviderForUser } from '../services/providers/providerKeyService.js';
 import { createStageBudget } from '../services/pipelineBudget.js';
 import { withWorkerBudget } from '../utils/providerDeadline.js';
@@ -177,23 +178,22 @@ export const extractGraphJob = async (req, res, next) => {
             return res.status(200).json({ success: true, deduplicated: true, analysisId, projectId });
         }
 
-        const providerConfig = process.env.MOCK_AI === 'true'
-            ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
-            : await resolveProviderForUser(userId, analysis.metadata?.promptSettings);
+        const retried = Number(req.get?.('Upstash-Retried') || req.headers?.['upstash-retried'] || 0);
 
-        await withSpan('worker.extract_graph', {
-            links: req.body?.traceparent ? [req.body.traceparent] : [],
-            attributes: { 'sra.analysis.id': analysisId, 'sra.project.id': projectId }
-        }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig, analysisId)));
+        await trackGraphExtraction(analysisId, async () => {
+            const providerConfig = process.env.MOCK_AI === 'true'
+                ? { provider: 'GEMINI', apiKey: null, modelName: null, userId }
+                : await resolveProviderForUser(userId, analysis.metadata?.promptSettings);
 
-        if (deliveryKey && typeof prisma.analysis?.update === 'function') {
-            const nextMetadata = {
-                ...(analysis.metadata || {}),
+            return withSpan('worker.extract_graph', {
+                links: req.body?.traceparent ? [req.body.traceparent] : [],
+                attributes: { 'sra.analysis.id': analysisId, 'sra.project.id': projectId }
+            }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig, analysisId)));
+        }, { finalAttempt: retried >= GRAPH_JOB_RETRIES });
+
+        if (deliveryKey) {
+            await mergeAnalysisMetadata(analysisId, {
                 completedGraphDispatchIds: [...processedDispatches, deliveryKey].slice(-20)
-            };
-            await prisma.analysis.update({
-                where: { id: analysisId },
-                data: { metadata: nextMetadata }
             }).catch((err) => {
                 log.warn({ msg: 'Could not record completedGraphDispatchId', analysisId, error: err.message });
             });
