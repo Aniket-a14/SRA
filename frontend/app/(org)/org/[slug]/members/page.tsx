@@ -248,7 +248,7 @@ export default function OrgMembersPage() {
                                                     value={m.role}
                                                     disabled={busy}
                                                     onChange={(e) => handleRoleChange(m.userId, e.target.value as OrgRole)}
-                                                    className="w-52 font-mono text-xs"
+                                                    className="w-52 text-xs"
                                                 >
                                                     {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((r) => (
                                                         <option key={r} value={r}>{roleLabel(r)}</option>
@@ -329,7 +329,7 @@ export default function OrgMembersPage() {
                                             }}
                                             className="flex-1"
                                         >
-                                            <option value="">Select a member to become OWNER...</option>
+                                            <option value="">Select the new owner...</option>
                                             {transferCandidates.map((m) => (
                                                 <option key={m.userId} value={m.userId}>
                                                     {m.user?.name ? `${m.user.name} (${m.user.email})` : m.user?.email} ({roleLabel(m.role)})

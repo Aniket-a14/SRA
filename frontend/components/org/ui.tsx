@@ -167,6 +167,8 @@ export function initials(name?: string | null): string {
 
 /** `ORG_SUITE_CREATED` → `Suite created`. Audit tables keep the raw code as a tooltip. */
 export function describeAction(action: string): string {
-    const words = String(action || "").replace(/^ORG_/, "").replace(/[_.]+/g, " ").trim().toLowerCase();
+    const words = String(action || "").replace(/^ORG_/, "").replace(/[_.]+/g, " ").trim().toLowerCase()
+        // The settings screen calls this "indexing"; the audit trail says the same.
+        .replace(/\bembeddings?\b/g, "indexing");
     return words ? words[0].toUpperCase() + words.slice(1) : "Event";
 }

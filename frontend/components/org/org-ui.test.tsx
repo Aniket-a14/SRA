@@ -7,6 +7,7 @@ describe("organization UI helpers", () => {
     it("turns audit codes into sentences", () => {
         expect(describeAction("ORG_SUITE_CREATED")).toBe("Suite created");
         expect(describeAction("template.archived")).toBe("Template archived");
+        expect(describeAction("ORG_EMBEDDING_POLICY_UPDATED")).toBe("Indexing policy updated");
         expect(describeAction("")).toBe("Event");
     });
 
