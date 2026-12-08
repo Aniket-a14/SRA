@@ -108,6 +108,16 @@ describe("Editorial Mermaid Theme, Viewport Bounds & Dynamic Appendices Studio",
         expect(initArgs.theme).toBe("base")
         expect(screen.getByRole("button", { name: /Expand diagram/i })).toBeInTheDocument()
         expect(screen.getByRole("button", { name: /Download PNG/i })).toBeInTheDocument()
+
+        // Light mode viewport never relies on Tailwind OS dark:bg-[#191815] override
+        expect(document.querySelector(".dark\\:bg-\\[\\#191815\\]")).toBeNull()
+
+        // Opening Expand dialog renders SVG immediately inside Radix DialogPortal host
+        fireEvent.click(screen.getByRole("button", { name: /Expand diagram/i }))
+        const host = await screen.findByTestId("expanded-svg-host")
+        await waitFor(() => {
+            expect(host.querySelector("svg")).not.toBeNull()
+        })
     })
 
     it("syncs AppendicesTab additions/edits into Yjs collabDoc, preserves diagram objects, and passes distinct syntaxExplanation", async () => {

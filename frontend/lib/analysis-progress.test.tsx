@@ -174,4 +174,18 @@ describe("useAnalysisProgress", () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
         expect(fetchMock).not.toHaveBeenCalled()
     })
+
+    it("preserves prior stage and status message when a non-token SSE event omits message", async () => {
+        const fetchMock = vi.fn().mockResolvedValue(sseResponse([
+            { stage: "developer_appendices", message: "Generating appendices and diagrams..." },
+            { stage: "drafting", token: "flowchart LR\n A-->B" },
+            { stage: "drafting", message: "" },
+            { stage: "reflection" },
+        ]))
+        vi.stubGlobal("fetch", fetchMock)
+
+        const { result } = renderHook(() => useAnalysisProgress("a1", true))
+        await waitFor(() => expect(result.current.event?.stage).toBe("reflection"))
+        expect(result.current.event?.message).toBe("Generating appendices and diagrams...")
+    })
 })

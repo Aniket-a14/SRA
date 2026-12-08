@@ -305,9 +305,12 @@ Evaluate the system's domain, workflows, architecture, data structures, lifecycl
    - sequenceDiagram: critical multi-actor / API handshake protocol.
    - entityRelationshipDiagram: relational schema (only when structured persistent entities exist).
    - dataFlowDiagram: structured multi-level Gane-Sarson DFD ("levels" 0, 1, optional level 2).
-2. Dynamic additionalDiagrams (2-5 high-value diagrams from the full Mermaid 12.4 catalog):
-   Choose the types that communicate each major capability best: stateDiagram-v2 (lifecycles), classDiagram (domain/service structure), C4Context/C4Container/C4Component/architecture-beta (system architecture), journey (UX flows), gantt/timeline (phases/milestones), requirementDiagram (traceability), mindmap/quadrantChart/pie/gitGraph/block-beta.
-   Every additionalDiagram entry MUST include "type", "title", "appliesTo", "rationale", "syntaxExplanation", "code", and "caption".
+2. Dynamic additionalDiagrams (2-5 high-value specialized diagrams from the full Mermaid 12.4 catalog):
+   Do NOT fold entity state lifecycles, C4 architecture boundaries, user journeys, schedules, or compliance traceability into flowchartDiagram. Whenever the specification describes state transitions, service/container boundaries, user workflows, rollout timelines, or formal SLAs, create distinct entries in appendices.analysisModels.additionalDiagrams chosen from:
+   stateDiagram-v2 (entity/order/hardware lifecycles), C4Context/C4Container/C4Component/architecture-beta (service boundaries & stores), classDiagram (domain model), journey (UX flows), gantt/timeline (release phases/milestones), requirementDiagram (SLA & compliance traceability), mindmap/quadrantChart/pie/gitGraph/block-beta.
+   Every additionalDiagrams entry MUST include "type", "title", "appliesTo", "rationale", "syntaxExplanation", "code", and "caption".
+   Example additionalDiagrams shape:
+   "additionalDiagrams": [{ "type": "stateDiagram-v2", "title": "Shipment Lifecycle", "appliesTo": "FR-3", "rationale": "Models deterministic state transitions cleanly", "syntaxExplanation": "Mermaid stateDiagram-v2 transitions", "code": "stateDiagram-v2\n  [*] --> QUEUED", "caption": "Order state lifecycle" }]
 3. tbdList collecting all unresolved TBD items from earlier sections.
 </task>
 

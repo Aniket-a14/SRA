@@ -121,6 +121,29 @@ function applySvgViewportStyle(
     svgEl.style.width = naturalSize ? `${Math.round(naturalSize.width)}px` : "100%"
 }
 
+function ExpandedSvgHost({
+    svg,
+    naturalSize,
+    modalZoom,
+}: {
+    svg: string | null
+    naturalSize: NaturalSize | null
+    modalZoom: number
+}) {
+    const hostRef = useRef<HTMLDivElement>(null)
+
+    useEffect(() => {
+        if (!hostRef.current || !svg) return
+        hostRef.current.innerHTML = svg
+        const svgEl = hostRef.current.querySelector("svg") as SVGSVGElement | null
+        if (svgEl) {
+            applySvgViewportStyle(svgEl, naturalSize, modalZoom, modalZoom === 1, false, true)
+        }
+    }, [svg, naturalSize, modalZoom])
+
+    return <div ref={hostRef} className="min-w-fit" data-testid="expanded-svg-host" />
+}
+
 export function MermaidRenderer({
     chart,
     title,
@@ -134,7 +157,6 @@ export function MermaidRenderer({
     variant = "fluid",
 }: MermaidRendererProps) {
     const ref = useRef<HTMLDivElement>(null)
-    const modalSvgRef = useRef<HTMLDivElement>(null)
     const scrollBoxRef = useRef<HTMLDivElement>(null)
     const panOrigin = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null)
 
@@ -263,15 +285,6 @@ export function MermaidRenderer({
         }
     }, [zoom, fitMode, naturalSize, isExport, renderedSvg])
 
-    useEffect(() => {
-        if (!expanded || !renderedSvg || !modalSvgRef.current) return
-        modalSvgRef.current.innerHTML = renderedSvg
-        const svgEl = modalSvgRef.current.querySelector("svg") as SVGSVGElement | null
-        if (svgEl) {
-            applySvgViewportStyle(svgEl, naturalSize, modalZoom, modalZoom === 1, false, true)
-        }
-    }, [expanded, renderedSvg, modalZoom, naturalSize])
-
     const handleCopySource = async () => {
         if (!sanitizedCode) return
         try {
@@ -378,6 +391,7 @@ export function MermaidRenderer({
     }
 
     const isTall = Boolean(naturalSize && naturalSize.height > 540 && fitMode && zoom === 1)
+    const viewportBg = isDarkTheme ? "bg-[#191815]" : "bg-[#faf9f5]"
 
     const interactiveToolbar = !isExport && variant !== "inline" && renderedSvg && !hasError ? (
         <div className="flex flex-wrap items-center gap-0.5 opacity-85 group-hover:opacity-100 transition-opacity">
@@ -506,7 +520,7 @@ export function MermaidRenderer({
 
     const expandedModal = !isExport && (
         <Dialog open={expanded} onOpenChange={setExpanded}>
-            <DialogContent className="max-w-[92vw] w-[92vw] h-[88vh] flex flex-col p-0 gap-0">
+            <DialogContent className="max-w-[95vw] sm:max-w-[92vw] w-[92vw] h-[88vh] flex flex-col p-0 gap-0">
                 <DialogHeader className="px-5 py-3 border-b border-border/80 flex flex-row items-center justify-between space-y-0">
                     <div className="flex items-center gap-2.5 min-w-0">
                         <span className="inline-flex items-center rounded-sm border border-foreground/15 bg-muted/50 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-muted-foreground shrink-0">
@@ -584,8 +598,8 @@ export function MermaidRenderer({
                         </Button>
                     </div>
                 </DialogHeader>
-                <div className="flex-1 overflow-auto bg-[#faf9f5] dark:bg-[#191815] p-6 flex items-start justify-center">
-                    <div ref={modalSvgRef} className="min-w-fit" />
+                <div className={cn("flex-1 overflow-auto p-6 flex items-start justify-center", viewportBg)}>
+                    <ExpandedSvgHost svg={renderedSvg} naturalSize={naturalSize} modalZoom={modalZoom} />
                 </div>
                 {(resolvedCaption || rationale) && (
                     <div className="px-5 py-2.5 border-t border-border/80 bg-card text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
@@ -618,7 +632,7 @@ export function MermaidRenderer({
                     onMouseLeave={handlePanEnd}
                     className={cn(
                         "w-full overflow-auto rounded-sm",
-                        !isExport && variant !== "inline" && "max-h-[520px] border border-foreground/10 bg-[#faf9f5] dark:bg-[#191815] p-4 cursor-grab active:cursor-grabbing"
+                        !isExport && variant !== "inline" && cn("max-h-[520px] border border-foreground/10 p-4 cursor-grab active:cursor-grabbing", viewportBg)
                     )}
                 >
                     <div
@@ -678,7 +692,7 @@ export function MermaidRenderer({
                     onMouseMove={handlePanMove}
                     onMouseUp={handlePanEnd}
                     onMouseLeave={handlePanEnd}
-                    className="overflow-auto max-h-[520px] min-h-[120px] bg-[#faf9f5] dark:bg-[#191815] p-4 flex items-start justify-center cursor-grab active:cursor-grabbing"
+                    className={cn("overflow-auto max-h-[520px] min-h-[120px] p-4 flex items-start justify-center cursor-grab active:cursor-grabbing", viewportBg)}
                 >
                     {hasError || !sanitizedCode ? (
                         <div className="text-muted-foreground text-xs p-4 text-center">

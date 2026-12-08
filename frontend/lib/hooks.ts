@@ -209,11 +209,15 @@ export function useAnalysisProgress(id: string | null, active: boolean, onTermin
                         return;
                     }
 
-                    setProgress(previous =>
-                        parsed.stage === "model_fallback"
-                            ? { ...parsed, stage: previous?.stage || "" }
-                            : parsed
-                    );
+                    setProgress(previous => {
+                        const nextStage = parsed.stage === "model_fallback"
+                            ? (previous?.stage || "")
+                            : (parsed.stage || previous?.stage || "");
+                        const nextMessage = typeof parsed.message === "string" && parsed.message.trim()
+                            ? parsed.message
+                            : previous?.message;
+                        return { ...parsed, stage: nextStage, message: nextMessage };
+                    });
                     if (parsed.terminal) {
                         doneRef.current = true;
                         onTerminalRef.current?.();
