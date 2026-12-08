@@ -19,6 +19,8 @@ jest.unstable_mockModule('../../src/services/auth/sessionService.js', () => ({
     validateSession: mockValidateSession,
     rotateSession: mockRotateSession,
     revokeSession: jest.fn(),
+    revokeSessions: jest.fn(),
+    retireSessionByToken: jest.fn(),
     getUserSessions: jest.fn()
 }));
 

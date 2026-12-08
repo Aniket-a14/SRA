@@ -1,4 +1,4 @@
-import { setRefreshCookie } from './authController.js';
+import { startBrowserSession } from './authController.js';
 import { registerOrganizationAccount } from '../services/auth/orgSignupService.js';
 
 export const signupOrganization = async (req, res, next) => {
@@ -18,7 +18,7 @@ export const signupOrganization = async (req, res, next) => {
             userAgent,
             ip
         );
-        setRefreshCookie(res, result.refreshToken);
+        await startBrowserSession(req, res, result.refreshToken);
         res.status(201).json({
             user: result.user,
             token: result.token,

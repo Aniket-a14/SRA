@@ -166,6 +166,12 @@ export const restoreAccountSchema = z.object({
     })
 });
 
+export const revokeSessionsSchema = z.object({
+    body: z.object({
+        sessionIds: z.array(z.guid("Invalid session ID")).min(1).max(500)
+    })
+});
+
 export const projectCreateSchema = z.object({
     body: z.object({
         name: z.string().trim().min(1, "Project name is required").max(100),

@@ -1,12 +1,12 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { signup, login, googleStart, googleCallback, githubStart, githubCallback, exchangeToken, getMe, refreshToken, logout, getSessions, revokeSessionEndpoint, exportMyData, getMyAuditLogs, deleteMyAccount, restoreMyAccount, REFRESH_TOKEN_COOKIE } from '../controllers/authController.js';
+import { signup, login, googleStart, googleCallback, githubStart, githubCallback, exchangeToken, getMe, refreshToken, logout, getSessions, revokeSessionEndpoint, revokeSessionsEndpoint, exportMyData, getMyAuditLogs, deleteMyAccount, restoreMyAccount, REFRESH_TOKEN_COOKIE } from '../controllers/authController.js';
 import { signupOrganization } from '../controllers/orgSignupController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { loginLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { requireTrustedOrigin } from '../middleware/csrfMiddleware.js';
-import { signupSchema, signupOrganizationSchema, loginSchema, restoreAccountSchema, createApiKeySchema, apiKeyIdParamSchema } from '../utils/validationSchemas.js';
+import { signupSchema, signupOrganizationSchema, loginSchema, restoreAccountSchema, createApiKeySchema, apiKeyIdParamSchema, revokeSessionsSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -43,6 +43,7 @@ router.post('/refresh', guardRefreshCookie, refreshToken);
 router.post('/logout', guardRefreshCookie, logout);
 router.get('/sessions', authenticate, getSessions);
 router.delete('/sessions/:sessionId', authenticate, requireScope('admin'), revokeSessionEndpoint);
+router.post('/sessions/revoke', authenticate, requireScope('admin'), validate(revokeSessionsSchema), revokeSessionsEndpoint);
 
 import { createKey, listKeys, revokeKey, revokeCurrentKey } from '../controllers/apiKeyController.js';
 

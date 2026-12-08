@@ -1,10 +1,11 @@
+import logger from '../config/logger.js';
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
 import { registerUser, loginUser, handleGoogleAuth, handleGithubAuth, getUserById, verifyCredentialsForRestore, toPublicUser } from '../services/auth/authService.js';
 import { requestAccountDeletion, cancelAccountDeletion } from '../services/auth/accountDeletionService.js';
 import { getGoogleAuthURL, getGoogleTokens, getGoogleUser } from '../config/googleOAuth.js';
 import { getGithubAuthURL, getGithubTokens, getGithubUser } from '../config/githubOAuth.js';
-import { validateSession, rotateSession, revokeSession, getUserSessions } from '../services/auth/sessionService.js';
+import { validateSession, rotateSession, revokeSession, revokeSessions, retireSessionByToken, getUserSessions } from '../services/auth/sessionService.js';
 import { signToken } from '../config/jwt.js';
 import { createExchangeCode, consumeExchangeCode } from '../services/auth/oauthExchangeService.js';
 import { exportUserData } from '../services/auth/dataExportService.js';
@@ -41,6 +42,23 @@ export const setRefreshCookie = (res, refreshToken) => {
     });
 };
 
+/**
+ * Hand a browser the refresh cookie for a new sign-in, ending whatever session the cookie it
+ * replaces belonged to.
+ */
+export const startBrowserSession = async (req, res, refreshToken) => {
+    const previous = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    if (previous && previous !== refreshToken) {
+        try {
+            await retireSessionByToken(previous);
+        } catch (error) {
+            // The sign-in itself succeeded; the stale row expires on its own.
+            logger.warn({ msg: 'Could not retire the previous session', error: error.message });
+        }
+    }
+    setRefreshCookie(res, refreshToken);
+};
+
 const clearRefreshCookie = (res) => {
     // clearCookie needs matching sameSite/secure attributes to reliably delete in all browsers.
     res.clearCookie(REFRESH_TOKEN_COOKIE, {
@@ -64,7 +82,7 @@ export const signup = async (req, res, next) => {
         const userAgent = req.headers['user-agent'];
 
         const result = await registerUser(email, password, name, userAgent, ip);
-        setRefreshCookie(res, result.refreshToken);
+        await startBrowserSession(req, res, result.refreshToken);
         res.status(201).json({ user: result.user, token: result.token });
     } catch (error) {
         next(error);
@@ -84,7 +102,7 @@ export const login = async (req, res, next) => {
         const userAgent = req.headers['user-agent'];
 
         const result = await loginUser(email, password, userAgent, ip);
-        setRefreshCookie(res, result.refreshToken);
+        await startBrowserSession(req, res, result.refreshToken);
         res.json({ user: result.user, token: result.token });
     } catch (error) {
         next(error);
@@ -221,7 +239,7 @@ export const exchangeToken = async (req, res, next) => {
             throw error;
         }
 
-        setRefreshCookie(res, payload.refreshToken);
+        await startBrowserSession(req, res, payload.refreshToken);
         res.json({ token: payload.token });
     } catch (error) {
         next(error);
@@ -438,6 +456,15 @@ export const revokeSessionEndpoint = async (req, res, next) => {
         const { sessionId } = req.params;
         await revokeSession(sessionId, req.user.userId);
         res.json({ message: "Session revoked" });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const revokeSessionsEndpoint = async (req, res, next) => {
+    try {
+        const revoked = await revokeSessions(req.body.sessionIds, req.user.userId);
+        res.json({ revoked });
     } catch (error) {
         next(error);
     }

@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import { getRedisClient } from '../../config/redis.js';
 import crypto from 'crypto';
+import logger from '../../config/logger.js';
 
 const SESSION_LIVE_CACHE_MAX_TTL_S = 60;
 const sessionCacheKey = (sessionId) => `sess:live:${sessionId}`;
@@ -66,6 +67,15 @@ export const createSession = async (userId, userAgent, ipAddress, options = {}) 
     expiresAt.setDate(expiresAt.getDate() + 7); // 7 day expiry
 
     const location = getFastLocation(ipAddress);
+
+    // Nothing else ever deletes a session that simply ran out, so they piled up for good.
+    // Sign-in is the natural moment to sweep this account's dead rows. Housekeeping only: a
+    // failure here must not stop someone signing in.
+    try {
+        await db.session.deleteMany({ where: { userId, expiresAt: { lt: new Date() } } });
+    } catch (error) {
+        logger.warn({ msg: 'Could not remove expired sessions', error: error.message });
+    }
 
     const session = await db.session.create({
         data: {
@@ -250,9 +260,47 @@ export const revokeSession = async (sessionId, userId) => {
     }
 };
 
+/**
+ * End the session behind a refresh token the caller is about to overwrite.
+ *
+ * A browser that signs in again while still holding a token replaces its cookie, which leaves
+ * the old session unreachable but listed as active until it expires. Presenting the token is
+ * the same proof logout accepts. Matching on user agent and address instead would sign out a
+ * second machine that merely looks like this one.
+ */
+export const retireSessionByToken = async (refreshToken) => {
+    if (!refreshToken) return;
+    const hash = hashRefreshToken(refreshToken);
+    const where = { OR: [{ tokenHash: hash }, { prevTokenHash: hash }] };
+    const found = await prisma.session.findMany({ where, select: { id: true, userId: true } });
+    for (const session of found) {
+        await revokeSession(session.id);
+    }
+};
+
+/**
+ * End several of one user's sessions in a single request.
+ * @returns {Promise<number>} How many were ended.
+ */
+export const revokeSessions = async (sessionIds, userId) => {
+    const owned = await prisma.session.findMany({
+        where: { id: { in: sessionIds }, userId },
+        select: { id: true }
+    });
+    if (owned.length === 0) return 0;
+
+    const ids = owned.map((session) => session.id);
+    const { count } = await prisma.session.deleteMany({ where: { id: { in: ids }, userId } });
+    const redis = getRedisClient();
+    if (redis) {
+        await Promise.all(ids.map((id) => redis.del(sessionCacheKey(id)).catch(() => {})));
+    }
+    return count;
+};
+
 export const getUserSessions = async (userId) => {
     return await prisma.session.findMany({
-        where: { userId },
+        where: { userId, revoked: false, expiresAt: { gt: new Date() } },
         orderBy: { lastUsedAt: 'desc' },
         select: {
             id: true,
