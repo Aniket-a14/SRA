@@ -162,6 +162,8 @@ export interface Analysis extends AnalysisResult {
     id: string
     userId: string
     resultQuality?: string
+    qualityGateStatus?: string
+    needsWorkReasons?: string[]
     knowledgeChunks?: unknown[]
     inputText?: string
     resultJson?: AnalysisResult

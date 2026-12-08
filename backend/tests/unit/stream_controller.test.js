@@ -68,6 +68,29 @@ describe('streamAnalysisProgress', () => {
         expect(res.end).toHaveBeenCalledTimes(1);
     });
 
+    it('includes qualityGateStatus and needsWorkReasons on terminal snapshot when NEEDS_WORK', async () => {
+        mockGetAnalysisById.mockResolvedValue({
+            status: 'COMPLETED',
+            resultQuality: 'PARTIAL',
+            qualityGateStatus: 'NEEDS_WORK',
+            needsWorkReasons: ['Missing requirement prose in Librarian Overrides.']
+        });
+
+        const req = makeReq();
+        const res = makeRes();
+        await streamAnalysisProgress(req, res, next);
+
+        const payload = JSON.parse(res.write.mock.calls[0][0].replace(/^data: /, ''));
+        expect(payload).toMatchObject({
+            terminal: true,
+            status: 'COMPLETED',
+            resultQuality: 'PARTIAL',
+            qualityGateStatus: 'NEEDS_WORK',
+            needsWorkReasons: ['Missing requirement prose in Librarian Overrides.'],
+            message: 'Analysis finished, but needs work.'
+        });
+    });
+
     it('degrades gracefully to a terminal "unavailable" event when Redis is not configured', async () => {
         mockGetAnalysisById.mockResolvedValue({ status: 'IN_PROGRESS' });
         mockGetRedisClient.mockReturnValue(null);

@@ -38,6 +38,7 @@ import { formatRelative } from "@/lib/format-date"
 import { cleanInputText } from "@/lib/utils"
 import { toast } from "sonner"
 import { ResumeWithModel } from "@/components/analysis/resume-with-model"
+import { getAnalysisQualityState } from "@/lib/analysis-quality"
 
 export interface ActivityTaskItem {
     id: string
@@ -48,6 +49,8 @@ export interface ActivityTaskItem {
     title?: string
     status?: string
     resultQuality?: string
+    qualityGateStatus?: string
+    needsWorkReasons?: string[]
     projectId?: string | null
     rootId?: string
     parentId?: string | null
@@ -297,6 +300,7 @@ function TaskCard({
     const isRunning = status === "PENDING" || status === "IN_PROGRESS" || status === "QUEUED"
     const isFailed = status === "FAILED"
     const isCompleted = status === "COMPLETED"
+    const qualityState = getAnalysisQualityState(task)
 
     return (
         <div className="rounded-lg border border-foreground/10 bg-card p-4 hover:border-foreground/25 transition-all space-y-3">
@@ -316,9 +320,15 @@ function TaskCard({
                             </Badge>
                         )}
                         {isCompleted && (
-                            <Badge className="h-5 px-1.5 text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border-transparent flex items-center gap-1">
-                                <CheckCircle2 className="h-3 w-3" />
-                                {(task.resultQuality || "").toUpperCase() === "PARTIAL" ? "Partial" : "Completed"}
+                            <Badge
+                                className={
+                                    qualityState.isNeedsWork
+                                        ? "h-5 px-1.5 text-[10px] font-mono bg-amber-500/15 text-amber-700 dark:text-amber-300 border-transparent flex items-center gap-1"
+                                        : "h-5 px-1.5 text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border-transparent flex items-center gap-1"
+                                }
+                            >
+                                {qualityState.isNeedsWork ? <AlertCircle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                                {qualityState.isNeedsWork ? "Needs work" : (qualityState.isPartial ? "Partial" : "Completed")}
                             </Badge>
                         )}
                         {isFailed && (
@@ -333,6 +343,17 @@ function TaskCard({
                     </p>
                 </div>
             </div>
+
+            {isCompleted && qualityState.isNeedsWork && qualityState.reasons.length > 0 && (
+                <div className="rounded bg-amber-500/5 border border-amber-500/20 p-2.5 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                    <p className="font-medium text-[11px] uppercase tracking-wider">Needs work</p>
+                    <ul className="list-disc list-inside space-y-0.5">
+                        {qualityState.reasons.slice(0, 3).map((reason, idx) => (
+                            <li key={idx} className="line-clamp-2 break-words">{reason}</li>
+                        ))}
+                    </ul>
+                </div>
+            )}
 
             {/* If failed, show failure reason */}
             {isFailed && task.failureReason && (

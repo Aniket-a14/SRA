@@ -14,7 +14,8 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network, MessageSquare, Table2, UploadCloud } from "lucide-react"
+import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network, MessageSquare, Table2, UploadCloud, AlertTriangle } from "lucide-react"
+import { getAnalysisQualityState } from "@/lib/analysis-quality"
 import { apiUrl, readApiJson } from "@/lib/org-api"
 import dynamic from "next/dynamic"
 import { toast } from "sonner"
@@ -600,6 +601,57 @@ export function DocumentCanvas({
                     )}
                     {/* Print-only executive cover page */}
                     <PrintCoverPage analysis={liveAnalysis} title={projectTitle} />
+
+                    {(() => {
+                        const qualityState = getAnalysisQualityState(liveAnalysis)
+                        if (!qualityState.isNeedsWork) return null
+                        return (
+                            <div
+                                role="status"
+                                aria-label="Quality gate needs work"
+                                className="mx-4 sm:mx-6 mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-2"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 font-semibold">
+                                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                                        <span>
+                                            Needs work
+                                            {typeof qualityState.qualityScore === "number" ? ` · Quality score ${qualityState.qualityScore}/100` : ""}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="secondary"
+                                            className="h-7 px-2.5 text-xs"
+                                            onClick={() => setIsInspectorOpen(true)}
+                                        >
+                                            View details
+                                        </Button>
+                                        {!collab.isFinalized && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-7 px-2.5 text-xs"
+                                                onClick={onImproveClick}
+                                            >
+                                                Improve
+                                            </Button>
+                                        )}
+                                    </div>
+                                </div>
+                                {qualityState.reasons.length > 0 && (
+                                    <ul className="list-disc list-inside space-y-1 text-amber-900/90 dark:text-amber-100/90">
+                                        {qualityState.reasons.map((reason, idx) => (
+                                            <li key={idx}>{reason}</li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        )
+                    })()}
 
                     {liveAnalysis.metadata?.ragSources && liveAnalysis.metadata.ragSources.length > 0 && (
                         <div className="px-4 sm:px-6 pt-2">

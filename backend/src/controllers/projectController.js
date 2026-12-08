@@ -13,6 +13,7 @@ import {
 } from '../utils/ownership.js';
 import { moveProjectWorkspace } from '../services/teamService.js';
 import logger from '../config/logger.js';
+import { stripInternalAnalysisMetadata } from '../services/qualityOutcome.js';
 import {
     DASHBOARD_CACHE_TTL_S,
     invalidateUserDashboardCaches,
@@ -169,6 +170,7 @@ export const getProject = async (req, res, next) => {
                         version: true,
                         status: true,
                         resultQuality: true,
+                        metadata: true,
                         isFinalized: true,
                         rootId: true,
                         parentId: true,
@@ -189,9 +191,19 @@ export const getProject = async (req, res, next) => {
             throw err;
         }
 
-        const { members: _omitMembers, organization: _omitOrganization, team, ...rest } = project;
+        const { members: _omitMembers, organization: _omitOrganization, team, analyses, ...rest } = project;
+        const formattedAnalyses = (analyses || []).map((a) => {
+            const slimMeta = stripInternalAnalysisMetadata(a.metadata);
+            return {
+                ...a,
+                metadata: slimMeta,
+                qualityGateStatus: slimMeta.qualityGateStatus || null,
+                needsWorkReasons: Array.isArray(slimMeta.needsWorkReasons) ? slimMeta.needsWorkReasons : []
+            };
+        });
         return successResponse(res, {
             ...rest,
+            analyses: formattedAnalyses,
             team: team ? { id: team.id, name: team.name, slug: team.slug } : null,
             myRole: evaluated.role,
             capabilities: evaluated.capabilities

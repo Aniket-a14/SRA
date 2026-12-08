@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { formatAbsolute } from "@/lib/format-date";
 import { ArrowLeft, Edit2, Trash2, FileText, Calendar, Plus, Users } from "lucide-react";
 import { ShareProjectDialog } from "@/components/collab/share-project-dialog";
+import { getAnalysisQualityState } from "@/lib/analysis-quality";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useRouter, useParams } from "next/navigation";
@@ -296,25 +297,33 @@ export default function ProjectDetailPage() {
 
                 {project?.analyses && project.analyses.length > 0 ? (
                     <div className="grid gap-3">
-                        {project.analyses.map(analysis => (
-                            <Link key={analysis.id} href={`/analysis/${analysis.id}`}>
-                                <div className="p-4 border border-foreground/10 hover:border-foreground/30 hover:bg-foreground/[0.02] transition-all duration-300">
-                                    <div className="flex justify-between items-center mb-1">
-                                        <h3 className="font-medium">{analysis.title || `Analysis ${analysis.version}`}</h3>
-                                        <span className="text-xs font-mono text-muted-foreground">v{analysis.version}</span>
+                        {project.analyses.map(analysis => {
+                            const qualityState = getAnalysisQualityState(analysis);
+                            return (
+                                <Link key={analysis.id} href={`/analysis/${analysis.id}`}>
+                                    <div className="p-4 border border-foreground/10 hover:border-foreground/30 hover:bg-foreground/[0.02] transition-all duration-300">
+                                        <div className="flex justify-between items-center mb-1">
+                                            <h3 className="font-medium">{analysis.title || `Analysis ${analysis.version}`}</h3>
+                                            <span className="text-xs font-mono text-muted-foreground">v{analysis.version}</span>
+                                        </div>
+                                        <p className="text-sm text-muted-foreground line-clamp-1">
+                                            {cleanInputText(analysis.inputText || "")}
+                                        </p>
+                                        {qualityState.isNeedsWork && qualityState.reasons.length > 0 && (
+                                            <p className="text-xs text-amber-700 dark:text-amber-300 line-clamp-2 mt-1.5">
+                                                {qualityState.reasons[0]}
+                                            </p>
+                                        )}
+                                        <div className="flex justify-between mt-2 text-xs text-muted-foreground font-mono">
+                                            <span>{formatAbsolute(analysis.createdAt)}</span>
+                                            <span className={qualityState.isNeedsWork ? "text-amber-600 dark:text-amber-400 font-medium" : undefined}>
+                                                {qualityState.label}
+                                            </span>
+                                        </div>
                                     </div>
-                                    <p className="text-sm text-muted-foreground line-clamp-1">
-                                        {cleanInputText(analysis.inputText || "")}
-                                    </p>
-                                    <div className="flex justify-between mt-2 text-xs text-muted-foreground font-mono">
-                                        <span>{formatAbsolute(analysis.createdAt)}</span>
-                                        <span>{analysis.status === "FAILED" ? (analysis.resultQuality === "PARTIAL" ? "Failed · partial draft" : "Failed") :
-                                            ["PENDING", "IN_PROGRESS", "QUEUED"].includes(analysis.status || "") ? "In progress" :
-                                                analysis.status === "COMPLETED" ? (analysis.resultQuality === "PARTIAL" ? "Partial" : "Complete") : analysis.status}</span>
-                                    </div>
-                                </div>
-                            </Link>
-                        ))}
+                                </Link>
+                            );
+                        })}
                     </div>
                 ) : (
                     <EmptyState

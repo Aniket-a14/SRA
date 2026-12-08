@@ -252,6 +252,42 @@ describe('performAnalysis — yielding in the tail', () => {
         expect(data.metadata).not.toHaveProperty('resumable');
     });
 
+    it('persists PARTIAL resultQuality and NEEDS_WORK reasons when the quality gate stays rejected', async () => {
+        mockReflectionLoop.mockResolvedValueOnce({
+            srsDraft: { projectTitle: 'Blocked Draft', introduction: { purpose: 'p' } },
+            loopCount: 2,
+            finalIndustryAudit: {
+                status: 'NEEDS_WORK',
+                overallScore: 82,
+                criticalIssues: ['Feature Librarian Overrides lacks specification prose.']
+            }
+        });
+        const qualityService = await import('../../src/services/qualityService.js');
+        qualityService.lintRequirements.mockReturnValueOnce({
+            status: 'NEEDS_WORK',
+            score: 82,
+            issues: ['Librarian Overrides FR #1 uses bare placeholder ID P-REQ-001.'],
+            deterministicFindings: []
+        });
+
+        await run(createStageBudget(240000));
+        const [{ data }] = mockCompletionUpdate.mock.calls.at(-1);
+        expect(data.status).toBe('COMPLETED');
+        expect(data.resultQuality).toBe('PARTIAL');
+        expect(data.metadata.qualityGateStatus).toBe('NEEDS_WORK');
+        expect(data.metadata.needsWorkReasons).toEqual(expect.arrayContaining([
+            'Librarian Overrides FR #1 uses bare placeholder ID P-REQ-001.',
+            'Feature Librarian Overrides lacks specification prose.',
+            'Quality score 82/100 is below the 85 approval threshold.'
+        ]));
+        expect(mockPublishProgress).toHaveBeenCalledWith('a1', expect.objectContaining({
+            terminal: true,
+            status: 'COMPLETED',
+            resultQuality: 'PARTIAL',
+            qualityGateStatus: 'NEEDS_WORK'
+        }));
+    });
+
     it('ends an invocation with no new progress without re-enqueuing it forever', async () => {
         analysisRow.metadata = { checkpoint: { poOutput: {}, archDone: true, ragContext: '' } };
         mockGenerateSrsSections.mockRejectedValueOnce(Object.assign(new Error('AI Request Timeout'), {

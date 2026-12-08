@@ -72,6 +72,33 @@ describe('projectController ownership boundary', () => {
             expect(next).not.toHaveBeenCalled();
         });
 
+        it('strips heavy checkpoint metadata from analyses while preserving NEEDS_WORK fields', async () => {
+            mockFindUnique.mockResolvedValue({
+                id: PROJECT_ID,
+                userId: OWNER,
+                analyses: [{
+                    id: 'a1',
+                    title: 'Spec v1',
+                    version: 1,
+                    status: 'COMPLETED',
+                    resultQuality: 'PARTIAL',
+                    metadata: {
+                        checkpoint: { srsDraft: { giant: true } },
+                        qualityGateStatus: 'NEEDS_WORK',
+                        needsWorkReasons: ['Score 82/100 below 85.']
+                    }
+                }]
+            });
+            const res = makeRes();
+
+            await getProject(makeReq(OWNER), res, next);
+
+            const sentProject = res.json.mock.calls[0][0].data;
+            expect(sentProject.analyses[0].metadata).not.toHaveProperty('checkpoint');
+            expect(sentProject.analyses[0].qualityGateStatus).toBe('NEEDS_WORK');
+            expect(sentProject.analyses[0].needsWorkReasons).toEqual(['Score 82/100 below 85.']);
+        });
+
         it('404s a non-owner without a distinct 403', async () => {
             mockFindUnique.mockResolvedValue({ id: PROJECT_ID, userId: OWNER, analyses: [] });
             const res = makeRes();

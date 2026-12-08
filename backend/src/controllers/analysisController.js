@@ -478,6 +478,8 @@ export const getAnalysis = async (req, res, next) => {
             title: analysis.title,
             status: analysis.status,
             resultQuality: analysis.resultQuality,
+            qualityGateStatus: analysis.qualityGateStatus,
+            needsWorkReasons: analysis.needsWorkReasons,
             version: analysis.version,
             projectId: analysis.projectId,
             rootId: analysis.rootId,

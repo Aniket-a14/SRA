@@ -187,9 +187,10 @@ Generate system features for ONLY the target features listed below. For each, pr
 3. State behaviour, never implementation. "What the system does" belongs here; "how it is built" belongs to design and is out of scope for this document.
 4. Stimulus/Response sequences follow "Stimulus: [external event] Response: [observable system behaviour]" and describe events crossing the system boundary, not internal steps.
 5. Cover exactly the target features listed below — no more, and none omitted.
+6. Every item in 'functionalRequirements' MUST be a complete, testable requirement sentence stating subject, "shall", condition, and observable outcome. NEVER output a bare requirement ID or placeholder (such as "P-REQ-001", "REQ-1", or "TBD") without full specification prose. Keep requirement IDs unique across features.
 </constraints>
 
-${NORMATIVE_LANGUAGE_RULES}
+${settings.repairInstruction ? `<correction_required>\n${sanitizePromptBlock(settings.repairInstruction)}\n</correction_required>\n` : ''}${NORMATIVE_LANGUAGE_RULES}
 ${REQUIREMENT_FORM}
 ${identifierRules(projectName)}
 
@@ -553,6 +554,7 @@ Return a JSON object whose top-level key is "${sectionId}" (no unrelated section
 1. Modify ONLY section "${sectionId}" and resolve all targeted issues.
 2. Follow all ${spec.name} method guidelines strictly: ${guidelines || sectionMeta?.guideline || ''}
 3. Preserve existing valid requirement identifiers where kept; assign fresh unique identifiers if splitting requirements.
+4. Every requirement entry MUST contain complete, testable specification prose. NEVER emit bare requirement IDs (such as "P-REQ-001") or placeholders without specification text.
 4. Keep specifications verifiable and traceable to the stakeholder intent and architecture.
 </constraints>
 

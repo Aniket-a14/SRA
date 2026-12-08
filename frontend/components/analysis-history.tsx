@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { formatRelative } from "@/lib/format-date"
 import { cleanInputText } from "@/lib/utils"
+import { getAnalysisQualityState } from "@/lib/analysis-quality"
 import { toast } from "sonner"
 import { EmptyState } from "@/components/ui/empty-state"
 
@@ -31,17 +32,20 @@ interface AnalysisHistoryItem {
     title?: string
     status?: string
     resultQuality?: string
+    qualityGateStatus?: string
+    needsWorkReasons?: string[]
+    metadata?: Record<string, unknown>
     resumable?: boolean
     failureReason?: string
 }
 
 /** Small status pill for a run's lifecycle state */
-function StatusPill({ status, resultQuality, resumable }: { status?: string; resultQuality?: string; resumable?: boolean }) {
-    const s = (status || "").toUpperCase()
+function StatusPill({ item }: { item: AnalysisHistoryItem }) {
+    const s = (item.status || "").toUpperCase()
     if (s === "FAILED") {
         return (
             <Badge className="h-6 px-2 text-xs shrink-0 border-transparent bg-destructive/10 text-destructive">
-                {resumable ? "Failed · resume" : "Failed"}
+                {item.resumable ? "Failed · resume" : "Failed"}
             </Badge>
         )
     }
@@ -52,7 +56,11 @@ function StatusPill({ status, resultQuality, resumable }: { status?: string; res
             </Badge>
         )
     }
-    if ((resultQuality || "").toUpperCase() === "PARTIAL") {
+    const quality = getAnalysisQualityState(item)
+    if (quality.isNeedsWork) {
+        return <Badge className="h-6 px-2 text-xs shrink-0 border-transparent bg-amber-500/15 text-amber-700 dark:text-amber-300">Needs work</Badge>
+    }
+    if (quality.isPartial) {
         return <Badge className="h-6 px-2 text-xs shrink-0 border-transparent bg-amber-500/10 text-amber-600">Partial</Badge>
     }
     return null
@@ -232,7 +240,7 @@ export function AnalysisHistory({ items }: AnalysisHistoryProps) {
                                             <CardTitle className="text-base font-semibold group-hover:text-primary transition-colors line-clamp-1">
                                                 {item.title || "Analysis"}
                                             </CardTitle>
-                                            <StatusPill status={item.status} resultQuality={item.resultQuality} resumable={item.resumable} />
+                                            <StatusPill item={item} />
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2 text-sm text-muted-foreground shrink-0">
@@ -245,6 +253,18 @@ export function AnalysisHistory({ items }: AnalysisHistoryProps) {
                                     <p className="text-sm text-muted-foreground line-clamp-2">
                                         {cleanInputText(item.inputPreview)}
                                     </p>
+
+                                    {(() => {
+                                        const quality = getAnalysisQualityState(item)
+                                        if (!quality.isNeedsWork || quality.reasons.length === 0) return null
+                                        return (
+                                            <ul className="mt-2 space-y-0.5 text-xs text-amber-700 dark:text-amber-300 list-disc list-inside">
+                                                {quality.reasons.slice(0, 2).map((reason, idx) => (
+                                                    <li key={idx} className="line-clamp-1">{reason}</li>
+                                                ))}
+                                            </ul>
+                                        )
+                                    })()}
 
                                     <div className="flex items-center gap-1 text-xs text-primary font-medium mt-3 opacity-0 -translate-x-2 transition-all duration-300 group-hover:opacity-100 group-hover:translate-x-0">
                                         {(item.status || "").toUpperCase() === "FAILED" ? "Resume analysis" : "View details"} <ArrowRight className="h-3 w-3" />

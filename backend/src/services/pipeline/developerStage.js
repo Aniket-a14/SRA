@@ -1,5 +1,6 @@
 import logger from '../../config/logger.js';
 import { createTokenBroadcaster } from './tokenStream.js';
+import { countFeatureEmptyRequirements } from '../../utils/requirementText.js';
 
 export const FEATURE_CHUNK_SIZE = 2;
 
@@ -132,6 +133,37 @@ export async function generateSrsSections({
                 nextFeatureIndex += chunk.length;
                 await save('developer_features');
                 emitProgress('developer_features', `Writing system features (${nextFeatureIndex}/${featureList.length})...`);
+            }
+        }
+
+        // Deterministic guard: regenerate individual features whose functionalRequirements
+        // carry ID-only stubs (e.g. "P-REQ-001") or empty arrays, leaving valid features untouched.
+        const failingIndices = [];
+        allFeatures.forEach((feat, idx) => {
+            if (countFeatureEmptyRequirements(feat) > 0) failingIndices.push(idx);
+        });
+        if (failingIndices.length > 0 && typeof devAgent.generateFeatures === 'function') {
+            for (const idx of failingIndices.slice(0, 6)) {
+                const broken = allFeatures[idx];
+                const beforeMissing = countFeatureEmptyRequirements(broken);
+                const featureName = broken?.name || `Feature #${idx + 1}`;
+                const outline = featureList.find((f) => f?.name === featureName) || featureList[idx] || { name: featureName };
+                const repairInstruction = `Feature "${featureName}" had ${beforeMissing} requirement entry(s) missing specification prose (bare ID or empty). Regenerate "${featureName}" with complete, testable requirement sentences for every requirement; never emit ID-only entries like "P-REQ-001".`;
+                await start('developer_features', `Regenerating empty requirements for "${featureName}"...`, true);
+                try {
+                    const { systemFeatures } = await devAgent.generateFeatures(
+                        text, srsShell, poOutput, archOutput, [outline], { ...developerPromptSettings, repairInstruction }
+                    );
+                    const candidate = Array.isArray(systemFeatures) && systemFeatures[0] ? systemFeatures[0] : null;
+                    if (candidate && typeof candidate === 'object' && Array.isArray(candidate.functionalRequirements) && countFeatureEmptyRequirements(candidate) < beforeMissing) {
+                        allFeatures[idx] = candidate;
+                        await save('developer_features');
+                        emitProgress('developer_features', `Repaired requirements for "${featureName}".`);
+                    }
+                } catch (err) {
+                    if (err?.invocationDeadline || err?.paused) throw err;
+                    logger.warn({ msg: 'Per-feature requirement regeneration failed, keeping current draft', featureName, error: err?.message });
+                }
             }
         }
 

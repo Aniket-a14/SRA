@@ -27,13 +27,24 @@ export const streamAnalysisProgress = async (req, res, next) => {
     const emitTerminalSnapshot = async (snapshot) => {
         const failed = snapshot.status === 'FAILED';
         const details = failed ? failureDetails(snapshot.metadata) : {};
+        const qualityGateStatus = snapshot.qualityGateStatus || snapshot.metadata?.qualityGateStatus || null;
+        const needsWorkReasons = Array.isArray(snapshot.needsWorkReasons)
+            ? snapshot.needsWorkReasons
+            : (Array.isArray(snapshot.metadata?.needsWorkReasons) ? snapshot.metadata.needsWorkReasons : []);
+        const needsWork = !failed && qualityGateStatus === 'NEEDS_WORK';
         await sse.writeEvent({
             stage: failed ? 'failed' : 'completed',
             terminal: true,
             status: snapshot.status,
             resultQuality: snapshot.resultQuality,
+            ...(qualityGateStatus ? { qualityGateStatus } : {}),
+            ...(needsWorkReasons.length > 0 ? { needsWorkReasons } : {}),
             ...details,
-            message: failed ? details.failureReason || 'Analysis failed.' : 'Already finished.'
+            message: failed
+                ? (details.failureReason || 'Analysis failed.')
+                : needsWork
+                    ? 'Analysis finished, but needs work.'
+                    : 'Already finished.'
         });
     };
 

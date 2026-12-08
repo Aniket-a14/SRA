@@ -62,25 +62,37 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
         }
     };
 
-    // Check inline IEEE-style "FR-1: ..." prefixes or object .id values using bounded linear scan (ReDoS-safe)
-    const extractReqPrefix = (text) => {
-        const slice = text.slice(0, 40);
-        let end = 0;
-        while (end < slice.length && /[A-Za-z0-9.-]/.test(slice[end])) end++;
-        while (end > 0 && (slice[end - 1] === '.' || slice[end - 1] === '-')) end--;
-        const candidate = slice.slice(0, end);
-        return /^[A-Z]{2,6}-[0-9][A-Za-z0-9.-]{0,30}$/.test(candidate) ? candidate : null;
-    };
+    const extractReqPrefix = extractRequirementPrefix;
 
     const inspectRequirementItem = (item, location, targetSectionId, model = 'ieee') => {
         if (typeof item === 'string') {
             const prefix = extractReqPrefix(item);
             if (prefix) recordReqId(prefix, targetSectionId, location);
+            if (!hasRealRequirementText(item)) {
+                addFinding(
+                    targetSectionId,
+                    'MAJOR',
+                    'EMPTY_REQUIREMENT_TEXT',
+                    `${location}: Requirement "${item.trim().slice(0, 40)}" has no specification prose (ID or placeholder only).`,
+                    20
+                );
+                return;
+            }
             checkAmbiguity(item, location, targetSectionId);
             return;
         }
         if (item && typeof item === 'object') {
             if (item.id) recordReqId(item.id, targetSectionId, location);
+            if (!hasRealRequirementText(item)) {
+                const label = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : 'entry';
+                addFinding(
+                    targetSectionId,
+                    'MAJOR',
+                    'EMPTY_REQUIREMENT_TEXT',
+                    `${location}: Requirement ${label} has no specification prose (ID or placeholder only).`,
+                    20
+                );
+            }
             checkAmbiguity(item, location, targetSectionId);
             if (model === 'iso-29148') {
                 const method = String(item.verificationMethod || '').trim().toLowerCase();
@@ -318,6 +330,25 @@ export const checkAlignment = async (originalInput, validationContext, srsOutput
     }
 
     return response.srs;
+};
+
+import {
+    extractRequirementPrefix,
+    stripRequirementPrefix,
+    hasRealRequirementText,
+    countFeatureEmptyRequirements,
+    findFeaturesFailingRequirementText
+} from '../utils/requirementText.js';
+import { stripInternalAnalysisMetadata, buildQualityOutcome } from './qualityOutcome.js';
+
+export {
+    extractRequirementPrefix,
+    stripRequirementPrefix,
+    hasRealRequirementText,
+    countFeatureEmptyRequirements,
+    findFeaturesFailingRequirementText,
+    stripInternalAnalysisMetadata,
+    buildQualityOutcome
 };
 
 import prisma from '../config/prisma.js';

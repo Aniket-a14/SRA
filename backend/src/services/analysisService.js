@@ -8,6 +8,7 @@ import {
     writeVersionedUserCache
 } from '../utils/userCache.js';
 import { lintRequirements, checkAlignment, recordQualityMetric } from './qualityService.js';
+import { buildQualityOutcome, stripInternalAnalysisMetadata } from './qualityOutcome.js';
 import { toLayer3Status } from '../utils/layer3Status.js';
 import { getLatestVersion } from '../utils/promptRegistry.js';
 import { extractGraph, traverseGraph } from './knowledge/graphService.js';
@@ -996,6 +997,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
     // Run Universal Quality Check (Linting) across ALL built-in & custom SRS formats.
     const qualityAudit = lintRequirements(resultJson, finalIndustryAudit, spec);
+    const qualityOutcome = buildQualityOutcome(qualityAudit, finalIndustryAudit);
     resultJson = {
         ...resultJson,
         formatId: spec.id,
@@ -1106,20 +1108,23 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             failureCode: _failureCode, retryable: _retryable, failedStage: _failedStage, resumable: _resumable,
             isPartial: _partial, diagramSummary: _diagramSummary,
             workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, workerExecutionToken: _execToken,
-            checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed, ...existingMeta
+            checkpointStage: _checkpointStage, checkpointRetryUsed: _retryUsed,
+            qualityGateStatus: _prevGateStatus, needsWorkReasons: _prevNeedsWorkReasons, ...existingMeta
         } = existing.metadata || {};
 
         const completionData = {
             resultJson,
             title,
             status: 'COMPLETED',
-            resultQuality: 'FULL',
+            resultQuality: qualityOutcome.resultQuality,
             stateVersion: { increment: 1 },
             isFinalized: false, // default
             projectId: finalProjectId, // Link to the (potentially new) project
             metadata: {
                 ...existingMeta,
                 ...analysisMeta, // Contains promptVersion
+                qualityGateStatus: qualityOutcome.qualityGateStatus,
+                ...(qualityOutcome.needsWorkReasons.length > 0 ? { needsWorkReasons: qualityOutcome.needsWorkReasons } : {}),
                 completionTime: new Date().toISOString()
             }
         };
@@ -1155,7 +1160,17 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
     if (transactionResult) {
         await invalidateUserAnalysesCache(userId);
-        emitProgress('completed', 'Analysis complete.', { terminal: true, status: 'COMPLETED', resultQuality: 'FULL' });
+        emitProgress(
+            'completed',
+            qualityOutcome.isNeedsWork ? 'Analysis finished, but needs work.' : 'Analysis complete.',
+            {
+                terminal: true,
+                status: 'COMPLETED',
+                resultQuality: qualityOutcome.resultQuality,
+                qualityGateStatus: qualityOutcome.qualityGateStatus,
+                ...(qualityOutcome.needsWorkReasons.length > 0 ? { needsWorkReasons: qualityOutcome.needsWorkReasons } : {})
+            }
+        );
 
         // Backfill projectId onto token usage events recorded before the deferred project existed.
         const { finalProjectId } = transactionResult;
@@ -1447,13 +1462,17 @@ export const getUserAnalyses = async (userId, { teamId = null } = {}) => {
             // Strip the (potentially large) resume checkpoint from the list payload — the
             // dashboard only needs a lightweight `resumable` flag + failure reason, not the
             // full checkpointed draft. The checkpoint stays in the DB row for the resume run.
-            const { checkpoint: _omit, workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...slimMeta } = a.metadata || {};
+            const slimMeta = stripInternalAnalysisMetadata(a.metadata);
+            const qualityGateStatus = slimMeta.qualityGateStatus || null;
+            const needsWorkReasons = Array.isArray(slimMeta.needsWorkReasons) ? slimMeta.needsWorkReasons : [];
 
             return {
                 ...a,
                 metadata: slimMeta,
                 status: a.status,
                 resultQuality: a.resultQuality,
+                qualityGateStatus,
+                needsWorkReasons,
                 resumable: Boolean(a.metadata?.resumable),
                 failureReason: a.metadata?.userFriendlyError || a.metadata?.failureReason || null,
                 inputPreview: preview.substring(0, 100) + (preview.length > 100 ? '...' : '')
@@ -1515,8 +1534,22 @@ export const getAnalysisById = async (userId, analysisId) => {
 
     // The resume checkpoint holds a full draft SRS and has no client consumer — `resumable`
     // and `failedStage` next to it are what the UI reads. Same strip as getUserAnalyses.
-    const { checkpoint: _omit, workerDispatchId: _dispatchId, workerDispatchClaimed: _claimed, ...slimMeta } = analysis.metadata || {};
-    return { ...analysis, myRole: role, capabilities, metadata: slimMeta };
+    const slimMeta = stripInternalAnalysisMetadata(analysis.metadata);
+    const derivedOutcome = analysis.resultJson?.qualityAudit
+        ? buildQualityOutcome(analysis.resultJson.qualityAudit, analysis.resultJson?.benchmarks?.qualityAudit)
+        : null;
+    const qualityGateStatus = slimMeta.qualityGateStatus || derivedOutcome?.qualityGateStatus || null;
+    const needsWorkReasons = Array.isArray(slimMeta.needsWorkReasons) && slimMeta.needsWorkReasons.length > 0
+        ? slimMeta.needsWorkReasons
+        : (derivedOutcome?.needsWorkReasons || []);
+    return {
+        ...analysis,
+        myRole: role,
+        capabilities,
+        qualityGateStatus,
+        needsWorkReasons,
+        metadata: slimMeta
+    };
 };
 
 // A finalized analysis has been shredded into KnowledgeChunk rows (see finalizeAnalysis

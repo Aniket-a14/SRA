@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { showNotification } from "./notifications";
+import { getAnalysisQualityState } from "./analysis-quality";
 
 const SEEN_KEY = "sra:notified-analyses";
 
@@ -9,6 +10,9 @@ export interface NotifiableAnalysis {
     title?: string;
     status?: string;
     resultQuality?: string;
+    qualityGateStatus?: string;
+    needsWorkReasons?: string[];
+    metadata?: Record<string, unknown>;
 }
 
 const TERMINAL = new Set(["COMPLETED", "FAILED"]);
@@ -79,15 +83,18 @@ export function useCompletionNotifications(
         for (const analysis of finished) {
             const name = analysis.title || "Your analysis";
             const failed = (analysis.status || "").toUpperCase() === "FAILED";
-            const partial = (analysis.resultQuality || "").toUpperCase() === "PARTIAL";
+            const qualityState = getAnalysisQualityState(analysis);
 
             const body = failed
                 ? "The run did not finish. Open it to resume from the last completed stage."
-                : partial
-                    ? "Finished with a partial result — some sections were skipped."
-                    : "Your requirements document is ready.";
+                : qualityState.isNeedsWork
+                    ? (qualityState.reasons[0] || "Quality checks flagged issues that need review.")
+                    : qualityState.isPartial
+                        ? "Finished with a partial result — some sections were skipped."
+                        : "Your requirements document is ready.";
 
             if (failed) toast.error(`${name}: analysis failed`, { description: body });
+            else if (qualityState.isNeedsWork) (toast.warning ?? toast.success)(`${name} needs work`, { description: body });
             else toast.success(`${name} is ready`, { description: body });
 
             showNotification(name, body, () => onOpenRef.current?.(analysis.id));

@@ -20,6 +20,7 @@ import {
 } from "lucide-react"
 import type { Analysis } from "@/types/analysis"
 import { formatRelative } from "@/lib/format-date"
+import { getAnalysisQualityState } from "@/lib/analysis-quality"
 
 interface TaskInspectorDialogProps {
     analysis: Analysis
@@ -36,13 +37,14 @@ export function TaskInspectorDialog({
     const provider = String(promptSettings.modelProvider || "GEMINI")
     const model = String(promptSettings.modelName || "Default model")
     const format = String(promptSettings.format || "ieee830")
-    const isPartial = analysis.resultQuality === "PARTIAL"
+    const qualityState = getAnalysisQualityState(analysis)
+    const isPartialDraftOnly = analysis.resultQuality === "PARTIAL" && !qualityState.isNeedsWork
     // A run that failed or is still going has not done these, whatever the record holds so far.
     const written = !analysis.status || analysis.status === "COMPLETED"
     const steps = [
         { name: "Read your notes", done: written },
         { name: "Wrote the draft", done: written },
-        { name: "Checked its quality", done: written && !isPartial },
+        { name: "Checked its quality", done: written && !isPartialDraftOnly },
         { name: "Saved for reuse", done: Boolean(analysis.isFinalized) },
     ]
 
@@ -83,10 +85,16 @@ export function TaskInspectorDialog({
                                     <Badge variant="outline" className="font-mono text-xs border-foreground/10">
                                         v{analysis.version}
                                     </Badge>
-                                    <Badge className="bg-emerald-500/10 text-emerald-600 border-transparent text-xs font-mono">
-                                        {analysis.status || "COMPLETED"}
+                                    <Badge
+                                        className={
+                                            qualityState.isNeedsWork
+                                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-transparent text-xs font-mono"
+                                                : "bg-emerald-500/10 text-emerald-600 border-transparent text-xs font-mono"
+                                        }
+                                    >
+                                        {qualityState.isNeedsWork ? "Needs work" : (analysis.status || "COMPLETED")}
                                     </Badge>
-                                    {isPartial && (
+                                    {isPartialDraftOnly && (
                                         <Badge className="bg-amber-500/10 text-amber-600 border-transparent text-xs font-mono">
                                             Partly finished
                                         </Badge>
@@ -152,7 +160,7 @@ export function TaskInspectorDialog({
                         </div>
 
                         {/* Quality score */}
-                        {auditScores && (
+                        {(auditScores || qualityState.isNeedsWork) && (
                             <div className="space-y-3">
                                 <h4 className="text-xs font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                                     <ShieldCheck className="h-4 w-4 text-primary" />
@@ -161,16 +169,24 @@ export function TaskInspectorDialog({
 
                                 <div className="p-4 rounded-xl border border-foreground/10 bg-card space-y-3">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-xs font-medium">Quality score</span>
-                                        <span className="font-mono text-sm font-semibold text-primary">
-                                            {typeof auditScores.score === "number" ? `${auditScores.score}/100` : "Passed"}
+                                        <span className="text-xs font-medium">
+                                            {qualityState.isNeedsWork ? "Needs work" : "Quality score"}
+                                        </span>
+                                        <span className={`font-mono text-sm font-semibold ${qualityState.isNeedsWork ? "text-amber-600 dark:text-amber-400" : "text-primary"}`}>
+                                            {typeof auditScores?.score === "number"
+                                                ? `${auditScores.score}/100`
+                                                : qualityState.isNeedsWork
+                                                    ? "Needs work"
+                                                    : "Passed"}
                                         </span>
                                     </div>
-                                    {Array.isArray(auditScores.issues) && auditScores.issues.length > 0 ? (
+                                    {(qualityState.reasons.length > 0 || (Array.isArray(auditScores?.issues) && auditScores.issues.length > 0)) ? (
                                         <div className="space-y-1 text-xs text-muted-foreground">
-                                            <p className="font-medium text-foreground">Things to look at:</p>
+                                            <p className="font-medium text-foreground">
+                                                {qualityState.isNeedsWork ? "Why it needs work:" : "Things to look at:"}
+                                            </p>
                                             <ul className="list-disc list-inside space-y-1">
-                                                {auditScores.issues.map((issue: string, idx: number) => (
+                                                {(qualityState.reasons.length > 0 ? qualityState.reasons : (auditScores?.issues as string[])).map((issue: string, idx: number) => (
                                                     <li key={idx}>{issue}</li>
                                                 ))}
                                             </ul>

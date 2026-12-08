@@ -13,6 +13,7 @@ import { updateAnalysis, runValidation, autoFixIssue, startAnalysis, finalizeAna
 import type { Analysis, StartAnalysisInput } from "@/types/analysis"
 import { SRSIntakeModel } from "@/types/srs-intake"
 import { cn } from "@/lib/utils"
+import { getAnalysisQualityState } from "@/lib/analysis-quality"
 
 import { toast } from "sonner"
 import { useLayer } from "@/lib/layer-context"
@@ -665,6 +666,11 @@ function AnalysisDetailContent() {
                         <span className="shrink-0 px-2 py-0.5 border border-foreground/10 text-xs font-mono rounded">
                             v{analysis.version}
                         </span>
+                        {getAnalysisQualityState(analysis).isNeedsWork && (
+                            <span className="shrink-0 px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-medium rounded-full border border-amber-500/30">
+                                Needs work
+                            </span>
+                        )}
                         {analysis.metadata?.optimized && (
                             <span className="hidden md:inline-flex shrink-0 px-2 py-0.5 bg-green-500/10 text-green-600 text-xs rounded-full border border-green-200 items-center gap-1">
                                 <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />

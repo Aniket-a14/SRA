@@ -3,6 +3,7 @@ import { lookupRefinement, storeRefinement } from '../knowledge/semanticPipeline
 import { normalizeFormatDoc } from '../../formats/normalize.js';
 import { compactFormatPriorSections } from '../../utils/promptCompaction.js';
 import { attachMermaidToDfd, normalizeDfdLevels } from '../../utils/dfdMermaid.js';
+import { countFeatureEmptyRequirements } from '../../utils/requirementText.js';
 
 export const MAX_LOOPS = 2;
 export const QUALITY_THRESHOLD = 85;
@@ -535,9 +536,67 @@ export async function runReflectionLoop({
         audit = undefined;
     }
 
+    const countMajorDet = (report) => (Array.isArray(report?.deterministicFindings)
+        ? report.deterministicFindings.filter((f) => ['CRITICAL', 'MAJOR'].includes(String(f?.severity || '').toUpperCase())).length
+        : 0);
+
+    // Targeted per-feature fallback: if IEEE systemFeatures still have prose-free requirements
+    // (e.g. "P-REQ-001"), regenerate ONLY those failing feature entries rather than discarding valid ones.
+    if ((!spec || spec.id === 'ieee830') && Array.isArray(srsDraft?.systemFeatures) && typeof devAgent?.generateFeatures === 'function') {
+        const srsShell = { introduction: srsDraft.introduction, overallDescription: srsDraft.overallDescription };
+        for (let idx = 0; idx < srsDraft.systemFeatures.length; idx++) {
+            const broken = srsDraft.systemFeatures[idx];
+            const missingBefore = countFeatureEmptyRequirements(broken);
+            if (missingBefore <= 0) continue;
+            const featureName = broken?.name || `Feature #${idx + 1}`;
+            const poList = Array.isArray(poOutput?.features) ? poOutput.features : [];
+            const outline = poList.find((f) => f?.name === featureName) || { name: featureName, description: broken?.description };
+            const repairInstruction = `Feature "${featureName}" still contains ${missingBefore} requirement(s) without specification prose (bare ID or empty). Write full, testable specification sentences for every requirement; never emit ID-only placeholders like "P-REQ-001".`;
+            try {
+                const regenerated = await devAgent.generateFeatures(
+                    text, srsShell, poOutput, archOutput, [outline], { projectName, repairInstruction }
+                );
+                const candidate = Array.isArray(regenerated?.systemFeatures) && regenerated.systemFeatures[0]
+                    ? regenerated.systemFeatures[0]
+                    : null;
+                if (candidate && Array.isArray(candidate.functionalRequirements) && countFeatureEmptyRequirements(candidate) < missingBefore) {
+                    srsDraft.systemFeatures[idx] = candidate;
+                    repairedSections.add('Features');
+                }
+            } catch (err) {
+                if (err?.invocationDeadline || err?.paused) throw err;
+                logger.warn({ msg: 'Post-reflection per-feature regeneration failed', featureName, error: err?.message });
+            }
+        }
+    }
+
+    if (typeof lintFn === 'function' && finalIndustryAudit && repairedSections.size > 0) {
+        const refreshedLint = lintFn(srsDraft, spec);
+        if (Array.isArray(refreshedLint?.deterministicFindings)) {
+            finalIndustryAudit.deterministicFindings = refreshedLint.deterministicFindings;
+            if (finalIndustryAudit.adjudication) {
+                finalIndustryAudit.adjudication.deterministicCriticalOrMajor = countMajorDet(refreshedLint);
+            }
+        }
+    }
+
     if (bestScore > 0 && srsDraft !== bestDraft) {
-        srsDraft = bestDraft;
-        finalIndustryAudit = bestAudit || finalIndustryAudit;
+        const currentMajorDet = typeof lintFn === 'function'
+            ? countMajorDet(lintFn(srsDraft, spec))
+            : countMajorDet(finalIndustryAudit);
+        const bestMajorDet = typeof lintFn === 'function'
+            ? countMajorDet(lintFn(bestDraft, spec))
+            : countMajorDet(bestAudit);
+        const shouldRevertToBest = bestMajorDet < currentMajorDet
+            || (bestMajorDet === currentMajorDet && repairedSections.size === 0);
+        if (shouldRevertToBest) {
+            srsDraft = bestDraft;
+            finalIndustryAudit = bestAudit || finalIndustryAudit;
+        }
+    }
+
+    if (finalIndustryAudit?.adjudication) {
+        finalIndustryAudit.adjudication.repairedSections = [...repairedSections];
     }
 
     return { srsDraft, loopCount, finalIndustryAudit };
