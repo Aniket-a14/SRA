@@ -3,8 +3,21 @@
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, GitFork, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import {
+    Field,
+    Loading,
+    NativeSelect,
+    Notice,
+    panelClass,
+    primaryActionClass,
+    secondaryActionClass,
+    StatusBadge,
+} from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson, SUITE_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -110,125 +123,99 @@ function OrgNewSuiteInner() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="New Multi-Document Suite"
-            subtitle="Provision a chained suite of interconnected validation or engineering deliverables."
+            title="New suite"
+            subtitle="Choose a lifecycle and describe the system. Each document links to the one above it."
             actions={
                 organization && (
-                    <Link
-                        href={`/org/${organization.slug}/suites`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)]"
-                    >
-                        <ArrowLeft className="w-3.5 h-3.5" /> Back to Suites
-                    </Link>
+                    <Button asChild variant="outline" className={secondaryActionClass}>
+                        <Link href={`/org/${organization.slug}/suites`}>
+                            <ArrowLeft className="h-4 w-4" /> All suites
+                        </Link>
+                    </Button>
                 )
             }
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading suite builder...</div>
+                <Loading label="Loading suite builder" />
             ) : (
-                <form onSubmit={handleCreate} className="org-card p-6 space-y-5 max-w-4xl">
-                    {error && (
-                        <div className="p-3 rounded border border-red-300 bg-red-50 text-xs text-red-700">{error}</div>
-                    )}
+                <form onSubmit={handleCreate} className={`${panelClass} max-w-3xl space-y-5 p-6`}>
+                    {error && <Notice>{error}</Notice>}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium">Suite Title</span>
-                            <input
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <Field label="Suite title">
+                            <Input
                                 type="text"
                                 required
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
                                 placeholder="e.g. LIMS v4 GAMP 5 Validation Pack"
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                             />
-                        </label>
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium">Lifecycle Blueprint</span>
-                            <select
-                                value={blueprintId}
-                                onChange={(e) => setBlueprintId(e.target.value)}
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            >
+                        </Field>
+                        <Field label="Lifecycle blueprint">
+                            <NativeSelect value={blueprintId} onChange={(e) => setBlueprintId(e.target.value)}>
                                 {blueprints.map((bp) => (
                                     <option key={bp.id} value={bp.id}>
                                         {bp.name}
                                     </option>
                                 ))}
-                            </select>
-                        </label>
+                            </NativeSelect>
+                        </Field>
                     </div>
 
                     {previewNodes.length > 0 && (
-                        <div className="p-4 rounded border border-[var(--org-border)] bg-[var(--org-surface-muted)] space-y-2">
-                            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--org-ink-muted)] flex items-center gap-1.5">
-                                <GitFork className="w-3.5 h-3.5" /> Suite Deliverable DAG ({previewNodes.length} documents)
-                            </div>
-                            <div className="flex flex-wrap gap-2">
+                        <div>
+                            <p className="mb-2 font-mono text-xs uppercase tracking-wide text-muted-foreground">
+                                {previewNodes.length} documents
+                            </p>
+                            <ol className="divide-y divide-border rounded-xl border border-border">
                                 {previewNodes.map((n) => (
-                                    <div key={n.slotKey} className="px-2.5 py-1.5 rounded border border-[var(--org-border)] bg-[var(--org-surface)] text-xs">
-                                        <span className="font-mono font-semibold text-[var(--org-accent)]">{n.category}</span>{" "}
-                                        <span>{n.label}</span>
+                                    <li key={n.slotKey} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                                        <StatusBadge className="w-12 font-mono">{n.category}</StatusBadge>
+                                        <span className="min-w-0 flex-1 truncate">{n.label}</span>
                                         {n.upstreamSlots && n.upstreamSlots.length > 0 && (
-                                            <span className="text-[10px] text-[var(--org-ink-muted)] ml-1">
-                                                ← {n.upstreamSlots.join(", ").toUpperCase()}
+                                            <span className="font-mono text-[10px] text-muted-foreground">
+                                                from {n.upstreamSlots.join(", ").toUpperCase()}
                                             </span>
                                         )}
-                                    </div>
+                                    </li>
                                 ))}
-                            </div>
+                            </ol>
                         </div>
                     )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium">Target Project (optional)</span>
-                            <select
-                                value={projectId}
-                                onChange={(e) => setProjectId(e.target.value)}
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            >
-                                <option value="">Auto-create Dedicated Suite Project</option>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <Field label="Project (optional)">
+                            <NativeSelect value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                                <option value="">Create a project for this suite</option>
                                 {projects.map((p) => (
                                     <option key={p.id} value={p.id}>{p.name}</option>
                                 ))}
-                            </select>
-                        </label>
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium">Attach Team Scope (optional)</span>
-                            <select
-                                value={teamId}
-                                onChange={(e) => setTeamId(e.target.value)}
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            >
+                            </NativeSelect>
+                        </Field>
+                        <Field label="Team (optional)">
+                            <NativeSelect value={teamId} onChange={(e) => setTeamId(e.target.value)}>
                                 <option value="">Organization-wide</option>
                                 {(organization.teams || []).map((t) => (
                                     <option key={t.id} value={t.id}>{t.name}</option>
                                 ))}
-                            </select>
-                        </label>
+                            </NativeSelect>
+                        </Field>
                     </div>
 
-                    <label className="block space-y-1">
-                        <span className="text-xs font-medium">System Scope &amp; Regulatory Brief</span>
-                        <textarea
+                    <Field label="System brief">
+                        <Textarea
                             rows={5}
                             value={systemBrief}
                             onChange={(e) => setSystemBrief(e.target.value)}
-                            placeholder="Describe the target software/system, compliance drivers (FDA 21 CFR Part 11, ISO 13485, SOC 2), and intended users..."
-                            className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                            placeholder="What the system does, who uses it, and which rules apply (FDA 21 CFR Part 11, ISO 13485, SOC 2)..."
                         />
-                    </label>
+                    </Field>
 
                     <div className="flex justify-end">
-                        <button
-                            type="submit"
-                            disabled={submitting}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                        >
-                            {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitFork className="w-3.5 h-3.5" />}
-                            {submitting ? "Creating Suite..." : "Create Suite Pipeline"}
-                        </button>
+                        <Button type="submit" disabled={submitting} className={primaryActionClass}>
+                            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                            {submitting ? "Creating suite..." : "Create suite"}
+                        </Button>
                     </div>
                 </form>
             )}
@@ -238,7 +225,7 @@ function OrgNewSuiteInner() {
 
 export default function OrgNewSuitePage() {
     return (
-        <Suspense fallback={<div className="p-8 text-xs text-[var(--org-ink-muted)]">Loading suite builder...</div>}>
+        <Suspense fallback={<div className="p-8"><Loading label="Loading suite builder" /></div>}>
             <OrgNewSuiteInner />
         </Suspense>
     );

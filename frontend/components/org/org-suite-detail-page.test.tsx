@@ -6,6 +6,7 @@ import OrgSuiteDetailPage from "@/app/(org)/org/[slug]/suites/[suiteId]/page";
 
 const mocks = vi.hoisted(() => ({
     authFetch: vi.fn(),
+    token: "session-token" as string | null,
     capturedBytes: null as Uint8Array | null,
     orgDetail: {
         organization: {
@@ -43,7 +44,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/auth-context", () => ({
-    useAuth: () => ({ user: { id: "u1", name: "Ada", email: "ada@acme-bio.com" }, logout: vi.fn() }),
+    useAuth: () => ({ token: mocks.token, user: { id: "u1", name: "Ada", email: "ada@acme-bio.com" }, logout: vi.fn() }),
 }));
 
 vi.mock("@/lib/hooks", () => ({
@@ -70,6 +71,7 @@ describe("OrgSuiteDetailPage", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.capturedBytes = null;
+        mocks.token = "session-token";
         if (!URL.createObjectURL) {
             Object.defineProperty(URL, "createObjectURL", { writable: true, value: vi.fn(() => "blob:suite") });
         } else {
@@ -81,6 +83,15 @@ describe("OrgSuiteDetailPage", () => {
             vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
         }
         vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    });
+
+    it("does not request the suite before the session token exists", async () => {
+        mocks.token = null;
+        mocks.authFetch.mockResolvedValue(new Response("{}", { status: 401 }));
+        render(<OrgSuiteDetailPage />);
+        // The load is deferred by a microtask, so let it run before looking.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(mocks.authFetch.mock.calls.filter(([url]) => String(url).includes("suite-1"))).toEqual([]);
     });
 
     it("labels scaffold nodes as Draft scaffold, exports only latest doc per slot with table/matrix sheets, and reports trace resolve errors", async () => {

@@ -3,9 +3,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { FolderKanban, Link2, Plus, Unlink, Users } from "lucide-react";
+import { ArrowUpRight, Link2, Plus, Unlink } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Loading, NativeSelect, Section, subtleLinkClass, plural } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -140,163 +143,142 @@ export default function OrgTeamsAndProjectsPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Teams & Projects"
-            subtitle="Create organization-managed engineering teams or attach existing standalone Teams cleanly."
+            title="Teams & projects"
+            subtitle="Create teams inside the organization, or attach teams that already exist."
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading teams and projects...</div>
+                <Loading label="Loading teams and projects" />
             ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Teams Column */}
-                    <section className="space-y-4">
-                        <div className="org-card p-4 space-y-4">
-                            <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5 text-[var(--org-teal)]" />
-                                Attach or Create Team
-                            </h2>
+                <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                    <div className="space-y-8">
+                        <Section label="Add a team">
                             {organization.capabilities?.canManageTeams ? (
-                                <>
+                                <div className="space-y-3">
                                     <form onSubmit={handleCreateTeam} className="flex gap-2">
-                                        <input
+                                        <Input
+                                            aria-label="New team name"
                                             value={newTeamName}
                                             onChange={(e) => setNewTeamName(e.target.value)}
                                             placeholder="New team name (e.g. Validation QA)"
-                                            className="flex-1 px-3 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                                            className="flex-1"
                                         />
-                                        <button
-                                            type="submit"
-                                            disabled={busy || !newTeamName.trim()}
-                                            className="px-3 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50 inline-flex items-center gap-1"
-                                        >
-                                            <Plus className="w-3.5 h-3.5" /> Create
-                                        </button>
+                                        <Button type="submit" disabled={busy || !newTeamName.trim()}>
+                                            <Plus className="h-4 w-4" /> Create
+                                        </Button>
                                     </form>
                                     {attachableTeams.length > 0 && (
-                                        <form onSubmit={handleAttachTeam} className="flex gap-2 pt-3 border-t border-[var(--org-border)]">
-                                            <select
+                                        <form onSubmit={handleAttachTeam} className="flex gap-2 border-t border-border pt-3">
+                                            <NativeSelect
+                                                aria-label="Existing team to attach"
                                                 value={selectedAttachTeamId}
                                                 onChange={(e) => setSelectedAttachTeamId(e.target.value)}
-                                                className="flex-1 px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                                className="flex-1"
                                             >
-                                                <option value="">Attach an existing standalone Team...</option>
+                                                <option value="">Attach an existing team...</option>
                                                 {attachableTeams.map((t) => (
                                                     <option key={t.id} value={t.id}>
-                                                        {t.name} ({t._count?.projects ?? 0} projects)
+                                                        {t.name} ({plural(t._count?.projects, "project")})
                                                     </option>
                                                 ))}
-                                            </select>
-                                            <button
-                                                type="submit"
-                                                disabled={busy || !selectedAttachTeamId}
-                                                className="px-3 py-1.5 rounded text-xs font-semibold border border-[var(--org-accent)] text-[var(--org-accent)] hover:bg-[var(--org-accent-soft)] disabled:opacity-50 inline-flex items-center gap-1"
-                                            >
-                                                <Link2 className="w-3.5 h-3.5" /> Attach
-                                            </button>
+                                            </NativeSelect>
+                                            <Button type="submit" variant="outline" disabled={busy || !selectedAttachTeamId}>
+                                                <Link2 className="h-4 w-4" /> Attach
+                                            </Button>
                                         </form>
                                     )}
-                                </>
+                                </div>
                             ) : (
-                                <p className="text-xs text-[var(--org-ink-muted)]">Only Organization Owners or Admins can attach or create teams.</p>
+                                <p className="text-sm text-muted-foreground">Only organization owners or admins can attach or create teams.</p>
                             )}
-                        </div>
+                        </Section>
 
-                        <div className="org-card overflow-hidden">
-                            <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)] flex items-center justify-between">
-                                <span className="text-xs font-semibold uppercase tracking-wide">Attached Teams ({teams.length})</span>
-                            </div>
+                        <Section label={`Attached teams (${teams.length})`} bodyClassName="">
                             {teams.length === 0 ? (
-                                <div className="p-6 text-xs text-[var(--org-ink-muted)]">No teams attached yet.</div>
+                                <p className="p-5 text-sm text-muted-foreground">No teams attached yet.</p>
                             ) : (
-                                <div className="divide-y divide-[var(--org-border)]">
+                                <div className="divide-y divide-border">
                                     {teams.map((t) => (
-                                        <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                                        <div key={t.id} className="flex items-center justify-between gap-3 px-5 py-4">
                                             <div className="min-w-0">
-                                                <div className="text-xs font-semibold truncate">{t.name}</div>
-                                                <div className="text-[11px] font-mono text-[var(--org-ink-muted)]">
-                                                    {t._count?.members ?? 0} members · {t._count?.projects ?? 0} projects · Lead: {t.owner?.name || t.owner?.email || "—"}
+                                                <div className="truncate text-sm font-medium">{t.name}</div>
+                                                <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                                                    {plural(t._count?.members, "member")} · {plural(t._count?.projects, "project")} · Lead: {t.owner?.name || t.owner?.email || "none"}
                                                 </div>
                                             </div>
                                             {organization.capabilities?.canManageTeams && (
-                                                <button
+                                                <Button
                                                     type="button"
+                                                    variant="ghost"
+                                                    size="sm"
                                                     disabled={busy}
                                                     onClick={() => handleDetachTeam(t.id, t.name)}
-                                                    className="px-2.5 py-1 rounded text-[11px] border border-[var(--org-border)] hover:border-[var(--org-danger)] hover:text-[var(--org-danger)] inline-flex items-center gap-1 shrink-0"
+                                                    className="text-muted-foreground hover:text-destructive"
                                                 >
-                                                    <Unlink className="w-3 h-3" /> Detach
-                                                </button>
+                                                    <Unlink className="h-3.5 w-3.5" /> Detach
+                                                </Button>
                                             )}
                                         </div>
                                     ))}
                                 </div>
                             )}
-                        </div>
-                    </section>
+                        </Section>
+                    </div>
 
-                    {/* Projects Column */}
-                    <section className="space-y-4">
+                    <div className="space-y-8">
                         {organization.capabilities?.canCreateDocuments && (
-                            <form onSubmit={handleCreateProject} className="org-card p-4 space-y-3">
-                                <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                                    <FolderKanban className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                                    New Organization Project
-                                </h2>
-                                <div className="flex flex-wrap gap-2">
-                                    <input
+                            <Section label="Add a project">
+                                <form onSubmit={handleCreateProject} className="space-y-3">
+                                    <Input
+                                        aria-label="New project name"
                                         value={newProjectName}
                                         onChange={(e) => setNewProjectName(e.target.value)}
                                         placeholder="Project name (e.g. LIMS v3 Validation)"
-                                        className="flex-1 min-w-[180px] px-3 py-1.5 text-xs rounded border border-[var(--org-border)]"
                                     />
-                                    <select
-                                        value={newProjectTeamId}
-                                        onChange={(e) => setNewProjectTeamId(e.target.value)}
-                                        className="px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                                    >
-                                        <option value="">Organization-wide (no team)</option>
-                                        {teams.map((t) => (
-                                            <option key={t.id} value={t.id}>{t.name}</option>
-                                        ))}
-                                    </select>
-                                    <button
-                                        type="submit"
-                                        disabled={busy || !newProjectName.trim()}
-                                        className="px-3 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                                    >
-                                        Create
-                                    </button>
-                                </div>
-                            </form>
+                                    <div className="flex gap-2">
+                                        <NativeSelect
+                                            aria-label="Owning team"
+                                            value={newProjectTeamId}
+                                            onChange={(e) => setNewProjectTeamId(e.target.value)}
+                                            className="flex-1"
+                                        >
+                                            <option value="">Organization-wide (no team)</option>
+                                            {teams.map((t) => (
+                                                <option key={t.id} value={t.id}>{t.name}</option>
+                                            ))}
+                                        </NativeSelect>
+                                        <Button type="submit" disabled={busy || !newProjectName.trim()}>
+                                            <Plus className="h-4 w-4" /> Create
+                                        </Button>
+                                    </div>
+                                </form>
+                            </Section>
                         )}
 
-                        <div className="org-card overflow-hidden">
-                            <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)]">
-                                <span className="text-xs font-semibold uppercase tracking-wide">Organization Projects ({projects.length})</span>
-                            </div>
+                        <Section label={`Projects (${projects.length})`} bodyClassName="">
                             {projects.length === 0 ? (
-                                <div className="p-6 text-xs text-[var(--org-ink-muted)]">No projects under this organization yet.</div>
+                                <p className="p-5 text-sm text-muted-foreground">No projects in this organization yet.</p>
                             ) : (
-                                <div className="divide-y divide-[var(--org-border)]">
+                                <div className="divide-y divide-border">
                                     {projects.map((p) => (
-                                        <div key={p.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                                        <div key={p.id} className="flex items-center justify-between gap-3 px-5 py-4">
                                             <div className="min-w-0">
-                                                <div className="text-xs font-semibold truncate">{p.name}</div>
-                                                <div className="text-[11px] font-mono text-[var(--org-ink-muted)]">
-                                                    {p.team ? `Team: ${p.team.name}` : "Org Root"} · {p._count?.analyses ?? 0} documents
+                                                <div className="truncate text-sm font-medium">{p.name}</div>
+                                                <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                                                    {p.team ? `Team: ${p.team.name}` : "Organization root"} · {plural(p._count?.analyses, "document")}
                                                 </div>
                                             </div>
                                             <Link
                                                 href={`/org/${organization.slug}/suites/new?projectId=${p.id}`}
-                                                className="text-xs font-medium text-[var(--org-accent)] shrink-0"
+                                                className={`${subtleLinkClass} flex shrink-0 items-center gap-1`}
                                             >
-                                                New Suite →
+                                                New suite <ArrowUpRight className="h-3.5 w-3.5" />
                                             </Link>
                                         </div>
                                     ))}
                                 </div>
                             )}
-                        </div>
-                    </section>
+                        </Section>
+                    </div>
                 </div>
             )}
         </OrgPortalShell>

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, ShieldAlert } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Loading, panelClass, primaryActionClass, secondaryActionClass } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
@@ -60,39 +62,39 @@ function AcceptOrgInviteInner() {
     }, [authLoading, authToken, tokenParam, router, authFetch]);
 
     return (
-        <OrgPortalShell title="Organization Invitation" subtitle="Verify and accept your enterprise access grant">
-            <div className="max-w-lg mx-auto org-card p-6 space-y-4 text-center">
+        <OrgPortalShell title="Invitation" subtitle="Accept your invite to join an organization.">
+            <div className={`${panelClass} mx-auto max-w-md space-y-3 p-8 text-center`}>
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                    {!tokenParam || status === "error" ? (
+                        <ShieldAlert className="h-5 w-5 text-destructive" />
+                    ) : status === "success" ? (
+                        <CheckCircle2 className="h-5 w-5 text-green-600" />
+                    ) : (
+                        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                    )}
+                </div>
                 {!tokenParam ? (
                     <>
-                        <ShieldAlert className="w-8 h-8 mx-auto text-[var(--org-warn)]" />
-                        <h2 className="text-sm font-semibold">Missing invite token</h2>
-                        <p className="text-xs text-[var(--org-ink-muted)]">Check the link shared by your organization administrator.</p>
+                        <h2 className="text-lg font-medium">Missing invite token</h2>
+                        <p className="text-sm text-muted-foreground">Check the link your organization administrator sent you.</p>
                     </>
                 ) : status === "accepting" || status === "idle" ? (
-                    <>
-                        <Loader2 className="w-7 h-7 mx-auto animate-spin text-[var(--org-accent)]" />
-                        <p className="text-xs text-[var(--org-ink-muted)]">Verifying invite credentials...</p>
-                    </>
+                    <p className="text-sm text-muted-foreground">Verifying invite credentials...</p>
                 ) : status === "success" ? (
                     <>
-                        <CheckCircle2 className="w-8 h-8 mx-auto text-[var(--org-teal)]" />
-                        <h2 className="text-sm font-semibold">Invitation Accepted</h2>
-                        <p className="text-xs text-[var(--org-ink-muted)]">{message}</p>
-                        <Link
-                            href={joinedSlug ? `/org/${joinedSlug}` : "/org"}
-                            className="inline-flex items-center px-4 py-2 rounded text-xs font-semibold bg-[var(--org-accent)] text-white"
-                        >
-                            Enter Organization Cockpit
-                        </Link>
+                        <h2 className="text-lg font-medium">Invitation Accepted</h2>
+                        <p className="text-sm text-muted-foreground">{message}</p>
+                        <Button asChild className={primaryActionClass}>
+                            <Link href={joinedSlug ? `/org/${joinedSlug}` : "/org"}>Open organization</Link>
+                        </Button>
                     </>
                 ) : (
                     <>
-                        <ShieldAlert className="w-8 h-8 mx-auto text-[var(--org-danger)]" />
-                        <h2 className="text-sm font-semibold">Invitation Error</h2>
-                        <p className="text-xs text-[var(--org-danger)]">{message}</p>
-                        <Link href="/org" className="text-xs font-medium text-[var(--org-accent)] underline">
-                            Return to Organizations
-                        </Link>
+                        <h2 className="text-lg font-medium">Invitation Error</h2>
+                        <p className="text-sm text-destructive">{message}</p>
+                        <Button asChild variant="outline" className={secondaryActionClass}>
+                            <Link href="/org">Back to organizations</Link>
+                        </Button>
                     </>
                 )}
             </div>
@@ -102,7 +104,7 @@ function AcceptOrgInviteInner() {
 
 export default function AcceptOrgInvitePage() {
     return (
-        <Suspense fallback={<div className="p-8 text-xs">Loading invite...</div>}>
+        <Suspense fallback={<div className="p-8"><Loading label="Loading invite" /></div>}>
             <AcceptOrgInviteInner />
         </Suspense>
     );

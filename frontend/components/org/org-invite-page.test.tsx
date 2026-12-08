@@ -78,7 +78,7 @@ describe("AcceptOrgInvitePage", () => {
             expect(screen.getByText("Invitation Accepted")).toBeInTheDocument();
         });
         expect(screen.getByText(/Joined Acme Bio with role APPROVER/i)).toBeInTheDocument();
-        expect(screen.getByRole("link", { name: /Enter Organization Cockpit/i })).toHaveAttribute(
+        expect(screen.getByRole("link", { name: /Open organization/i })).toHaveAttribute(
             "href",
             "/org/acme-bio"
         );

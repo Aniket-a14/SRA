@@ -3,9 +3,13 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building2, CheckCircle2, FileCode2, GitFork, Plus, ShieldCheck, Users } from "lucide-react";
+import { ArrowUpRight, Building2, FileCode2, GitFork, Plus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Field, Notice, panelClass, primaryActionClass, StatusBadge, plural } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationsList } from "@/lib/use-org-portal";
@@ -53,187 +57,85 @@ export default function OrganizationsDirectoryPage() {
     return (
         <OrgPortalShell
             organizations={organizations}
-            title="Organization Governance Portal"
-            subtitle="Separate enterprise control plane for custom document templates (URS, FRS, DS, IQ, OQ, PQ), multi-doc suites, attached teams, and baseline compliance."
+            title="Organizations"
+            subtitle="Shared templates, document suites and governance for your company."
             actions={
-                <button
-                    type="button"
-                    onClick={() => setShowCreate((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded text-xs font-semibold bg-[var(--org-accent)] text-[var(--org-accent-ink)] hover:opacity-95"
-                >
-                    <Plus className="w-3.5 h-3.5" />
-                    New Organization
-                </button>
+                <Button type="button" onClick={() => setShowCreate((prev) => !prev)} className={primaryActionClass}>
+                    <Plus className="h-4 w-4" /> New organization
+                </Button>
             }
         >
-            {/* Enterprise Value Banner */}
-            <div className="org-card p-5 mb-6 grid grid-cols-1 lg:grid-cols-4 gap-4 bg-gradient-to-r from-[#0b1220] to-[#132238] text-white border-[#1e293b]">
-                <div className="lg:col-span-2">
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-blue-300 mb-2">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        Enterprise Control Plane
-                    </div>
-                    <h2 className="text-base font-semibold tracking-tight">
-                        Standardize how every product &amp; compliance team authors requirements
-                    </h2>
-                    <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                        Upload your company templates, connect standalone engineering Teams under one governance umbrella, enforce baseline approvers by document category, and export unified multi-sheet Excel workbooks or ReqIF bundles.
-                    </p>
-                </div>
-                <div className="flex flex-col justify-center gap-2 text-xs text-slate-200 border-t lg:border-t-0 lg:border-l border-white/10 pt-3 lg:pt-0 lg:pl-4">
-                    <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                        <span>URS / FRS / DS / IQ / OQ / PQ Suites</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                        <span>Attach Existing Teams Cleanly</span>
-                    </div>
-                </div>
-                <div className="flex flex-col justify-center gap-2 text-xs text-slate-200 border-t lg:border-t-0 lg:border-l border-white/10 pt-3 lg:pt-0 lg:pl-4">
-                    <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                        <span>Round-Trip Excel, CSV &amp; ReqIF</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                        <span>Org AI Keys &amp; Immutable Audit Trail</span>
-                    </div>
-                </div>
-            </div>
-
             {showCreate && (
-                <form onSubmit={handleCreate} className="org-card p-5 mb-6 space-y-4">
-                    <div className="flex items-center justify-between border-b border-[var(--org-border)] pb-3">
-                        <h3 className="text-sm font-semibold">Initialize Organization</h3>
-                        <button
-                            type="button"
-                            onClick={() => setShowCreate(false)}
-                            className="text-xs text-[var(--org-ink-muted)] hover:text-[var(--org-ink)]"
-                        >
-                            Cancel
-                        </button>
+                <form onSubmit={handleCreate} className={`${panelClass} mb-6 space-y-4 p-5`}>
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-medium">Create an organization</h2>
+                        <Button type="button" variant="ghost" size="icon" aria-label="Close create organization form" onClick={() => setShowCreate(false)}>
+                            <X className="h-4 w-4" />
+                        </Button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium text-[var(--org-ink)]">Organization Name *</span>
-                            <input
-                                required
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                placeholder="e.g. Acme BioSystems Corp"
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            />
-                        </label>
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium text-[var(--org-ink)]">URL Slug (optional)</span>
-                            <input
-                                value={slug}
-                                onChange={(e) => setSlug(e.target.value)}
-                                placeholder="acme-biosystems"
-                                pattern="[a-z0-9][a-z0-9-]*"
-                                className="w-full px-3 py-2 text-xs font-mono rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            />
-                        </label>
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium text-[var(--org-ink)]">Corporate Domain (optional)</span>
-                            <input
-                                value={domain}
-                                onChange={(e) => setDomain(e.target.value)}
-                                placeholder="acme-bio.com"
-                                className="w-full px-3 py-2 text-xs font-mono rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            />
-                        </label>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                        <Field label="Name">
+                            <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Acme BioSystems" />
+                        </Field>
+                        <Field label="URL slug (optional)">
+                            <Input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="acme-biosystems" pattern="[a-z0-9][a-z0-9-]*" className="font-mono" />
+                        </Field>
+                        <Field label="Company domain (optional)">
+                            <Input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="acme-bio.com" className="font-mono" />
+                        </Field>
                     </div>
                     <div className="flex justify-end">
-                        <button
-                            type="submit"
-                            disabled={submitting || !name.trim()}
-                            className="px-4 py-2 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                        >
-                            {submitting ? "Creating..." : "Create Organization"}
-                        </button>
+                        <Button type="submit" disabled={submitting || !name.trim()}>
+                            {submitting ? "Creating..." : "Create organization"}
+                        </Button>
                     </div>
                 </form>
             )}
 
-            {error && (
-                <div className="org-card p-4 mb-4 border-[var(--org-danger)] bg-[var(--org-danger-soft)] text-xs text-[var(--org-danger)]">
-                    {error}
-                </div>
-            )}
+            {error && <Notice className="mb-4">{error}</Notice>}
 
             {loading ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {[1, 2, 3].map((idx) => (
-                        <div key={idx} className="org-card p-5 h-36 animate-pulse bg-[var(--org-surface-muted)]" />
+                        <Skeleton key={idx} className="h-44 rounded-2xl" />
                     ))}
                 </div>
             ) : organizations.length === 0 ? (
-                <div className="org-card p-10 text-center space-y-3">
-                    <Building2 className="w-8 h-8 mx-auto text-[var(--org-ink-muted)]" />
-                    <h3 className="text-sm font-semibold">No organizations yet</h3>
-                    <p className="text-xs text-[var(--org-ink-muted)] max-w-md mx-auto">
-                        Create your organization workspace to upload custom SRS/URS/FRS/IQ/OQ/PQ templates, attach existing engineering teams, and govern multi-document requirements suites.
+                <div className="rounded-2xl border border-dashed border-border px-4 py-16 text-center">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                        <Building2 className="h-5 w-5 text-muted-foreground" />
+                    </div>
+                    <h2 className="text-lg font-medium">No organizations yet</h2>
+                    <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+                        Create one to share company templates, attach teams and run document suites.
                     </p>
-                    <button
-                        type="button"
-                        onClick={() => setShowCreate(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-[var(--org-accent)] text-white"
-                    >
-                        <Plus className="w-3.5 h-3.5" />
-                        Create First Organization
-                    </button>
+                    <Button type="button" onClick={() => setShowCreate(true)} className={`${primaryActionClass} mt-5`}>
+                        <Plus className="h-4 w-4" /> New organization
+                    </Button>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {organizations.map((org) => (
                         <Link
                             key={org.id}
                             href={`/org/${org.slug}`}
-                            className="org-card p-5 flex flex-col justify-between gap-4 hover:border-[var(--org-accent)] transition-colors group"
+                            className={`${panelClass} group flex flex-col p-5 transition-colors hover:border-foreground/20`}
                         >
-                            <div>
-                                <div className="flex items-start justify-between gap-2">
-                                    <div>
-                                        <h3 className="text-sm font-semibold text-[var(--org-ink)] group-hover:text-[var(--org-accent)]">
-                                            {org.name}
-                                        </h3>
-                                        <p className="text-[11px] font-mono text-[var(--org-ink-muted)] mt-0.5">
-                                            /org/{org.slug}{org.domain ? ` · ${org.domain}` : ""}
-                                        </p>
-                                    </div>
-                                    <span className="org-badge text-[10px]">{org.myRole}</span>
-                                </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h2 className="truncate text-lg font-semibold">{org.name}</h2>
+                                <StatusBadge>{org.myRole}</StatusBadge>
                             </div>
-
-                            <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--org-border)] text-center org-tabular">
-                                <div>
-                                    <div className="text-xs font-semibold">{org._count?.teams ?? 0}</div>
-                                    <div className="text-[10px] text-[var(--org-ink-muted)] flex items-center justify-center gap-0.5">
-                                        <Users className="w-2.5 h-2.5" /> Teams
-                                    </div>
-                                </div>
-                                <div>
-                                    <div className="text-xs font-semibold">{org._count?.templates ?? 0}</div>
-                                    <div className="text-[10px] text-[var(--org-ink-muted)] flex items-center justify-center gap-0.5">
-                                        <FileCode2 className="w-2.5 h-2.5" /> Tpls
-                                    </div>
-                                </div>
-                                <div>
-                                    <div className="text-xs font-semibold">{org._count?.suites ?? 0}</div>
-                                    <div className="text-[10px] text-[var(--org-ink-muted)] flex items-center justify-center gap-0.5">
-                                        <GitFork className="w-2.5 h-2.5" /> Suites
-                                    </div>
-                                </div>
-                                <div>
-                                    <div className="text-xs font-semibold">{org._count?.analyses ?? 0}</div>
-                                    <div className="text-[10px] text-[var(--org-ink-muted)]">Docs</div>
-                                </div>
+                            <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+                                /org/{org.slug}{org.domain ? ` · ${org.domain}` : ""}
+                            </p>
+                            <div className="mt-6 flex flex-wrap gap-4 text-xs text-muted-foreground">
+                                <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" /> {plural(org._count?.teams, "team")}</span>
+                                <span className="flex items-center gap-1"><FileCode2 className="h-3.5 w-3.5" /> {plural(org._count?.templates, "template")}</span>
+                                <span className="flex items-center gap-1"><GitFork className="h-3.5 w-3.5" /> {plural(org._count?.suites, "suite")}</span>
                             </div>
-
-                            <div className="flex items-center justify-end text-xs font-medium text-[var(--org-accent)]">
-                                Open Control Plane <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                            <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs">
+                                <span className="text-muted-foreground">{plural(org._count?.analyses, "document")}</span>
+                                <span className="flex items-center gap-1 font-medium">Open <ArrowUpRight className="h-3.5 w-3.5" /></span>
                             </div>
                         </Link>
                     ))}

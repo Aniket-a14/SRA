@@ -3,8 +3,11 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { FileText, Filter, UploadCloud } from "lucide-react";
+import { FileText, Upload } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Loading, panelClass, primaryActionClass, StatusBadge } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -46,94 +49,83 @@ export default function OrgDocumentsRegistryPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Document Registry"
-            subtitle="Controlled inventory of all URS, FRS, DS, IQ, OQ, PQ, RTM, and SRS versions across this organization."
+            title="Documents"
+            subtitle="Every specification version across the organization."
             actions={
                 organization && (
-                    <Link
-                        href={`/org/${organization.slug}/import`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white"
-                    >
-                        <UploadCloud className="w-3.5 h-3.5" /> Import Document
-                    </Link>
+                    <Button asChild className={primaryActionClass}>
+                        <Link href={`/org/${organization.slug}/import`}>
+                            <Upload className="h-4 w-4" /> Import
+                        </Link>
+                    </Button>
                 )
             }
         >
-            <div className="org-card overflow-hidden">
-                <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)] flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-medium">
-                        <Filter className="w-3.5 h-3.5 text-[var(--org-ink-muted)]" />
-                        <span>Category Filter:</span>
-                        <div className="flex flex-wrap gap-1">
-                            {CATEGORIES.map((cat) => (
-                                <button
-                                    key={cat}
-                                    type="button"
-                                    onClick={() => setCategory(cat)}
-                                    className={`px-2 py-0.5 rounded text-[11px] font-mono border ${
-                                        category === cat
-                                            ? "bg-[var(--org-accent)] text-white border-[var(--org-accent)]"
-                                            : "bg-[var(--org-surface)] text-[var(--org-ink-muted)] border-[var(--org-border)]"
-                                    }`}
-                                >
-                                    {cat}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-
-                {loading || docsLoading ? (
-                    <div className="p-8 text-xs text-[var(--org-ink-muted)]">Loading document inventory...</div>
-                ) : documents.length === 0 ? (
-                    <div className="p-10 text-center space-y-2">
-                        <FileText className="w-7 h-7 mx-auto text-[var(--org-ink-muted)]" />
-                        <p className="text-xs text-[var(--org-ink-muted)]">No documents match this filter yet.</p>
-                    </div>
-                ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs border-collapse org-tabular">
-                            <thead className="bg-[var(--org-surface-muted)] text-[11px] font-mono text-[var(--org-ink-muted)] border-b border-[var(--org-border)]">
-                                <tr>
-                                    <th className="px-4 py-2 font-medium">Title</th>
-                                    <th className="px-4 py-2 font-medium">Category</th>
-                                    <th className="px-4 py-2 font-medium">Version</th>
-                                    <th className="px-4 py-2 font-medium">Project</th>
-                                    <th className="px-4 py-2 font-medium">Baseline</th>
-                                    <th className="px-4 py-2 font-medium text-right">Updated</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[var(--org-border)]">
-                                {documents.map((doc) => (
-                                    <tr key={doc.id} className="hover:bg-[var(--org-surface-muted)]">
-                                        <td className="px-4 py-2.5 font-medium">
-                                            <Link
-                                                href={`/org/${slug}/documents/${doc.id}`}
-                                                className="text-[var(--org-accent)] hover:underline"
-                                            >
-                                                {doc.title}
-                                            </Link>
-                                        </td>
-                                        <td className="px-4 py-2.5">
-                                            <span className="org-badge text-[10px]">{doc.documentCategory || "SRS"}</span>
-                                        </td>
-                                        <td className="px-4 py-2.5 font-mono">v{doc.version}</td>
-                                        <td className="px-4 py-2.5 text-[var(--org-ink-muted)]">
-                                            {doc.project?.name || "Organization Root"}
-                                        </td>
-                                        <td className="px-4 py-2.5">
-                                            <span className="org-badge text-[10px]">{doc.baseline?.state || doc.status}</span>
-                                        </td>
-                                        <td className="px-4 py-2.5 text-right font-mono text-[11px] text-[var(--org-ink-muted)]">
-                                            {new Date(doc.updatedAt).toLocaleDateString()}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
+            <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by category">
+                {CATEGORIES.map((cat) => (
+                    <button
+                        key={cat}
+                        type="button"
+                        aria-pressed={category === cat}
+                        onClick={() => setCategory(cat)}
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                            category === cat
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border text-muted-foreground hover:text-foreground"
+                        }`}
+                    >
+                        {cat === "ALL" ? "All" : cat === "CUSTOM" ? "Custom" : cat}
+                    </button>
+                ))}
             </div>
+
+            {loading || docsLoading ? (
+                <Loading label="Loading documents" />
+            ) : documents.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border px-4 py-16 text-center">
+                    <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                        <FileText className="h-5 w-5 text-muted-foreground" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">No documents match this filter yet.</p>
+                </div>
+            ) : (
+                <div className={`${panelClass} overflow-hidden`}>
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead className="px-5">Title</TableHead>
+                                <TableHead>Category</TableHead>
+                                <TableHead>Version</TableHead>
+                                <TableHead>Project</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead className="px-5 text-right">Updated</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {documents.map((doc) => (
+                                <TableRow key={doc.id}>
+                                    <TableCell className="px-5 font-medium">
+                                        <Link href={`/org/${slug}/documents/${doc.id}`} className="hover:underline">
+                                            {doc.title}
+                                        </Link>
+                                    </TableCell>
+                                    <TableCell>
+                                        <StatusBadge className="font-mono">{doc.documentCategory || "SRS"}</StatusBadge>
+                                    </TableCell>
+                                    <TableCell className="font-mono text-xs">v{doc.version}</TableCell>
+                                    <TableCell className="text-muted-foreground">{doc.project?.name || "Organization root"}</TableCell>
+                                    <TableCell>
+                                        <StatusBadge>{doc.baseline?.state || doc.status}</StatusBadge>
+                                    </TableCell>
+                                    <TableCell className="px-5 text-right text-xs text-muted-foreground">
+                                        {new Date(doc.updatedAt).toLocaleDateString()}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
         </OrgPortalShell>
     );
 }

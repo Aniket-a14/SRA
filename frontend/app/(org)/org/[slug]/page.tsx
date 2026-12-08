@@ -3,18 +3,10 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import {
-    Activity,
-    FileCode2,
-    FileText,
-    FolderKanban,
-    GitFork,
-    Plus,
-    ShieldCheck,
-    UploadCloud,
-    Users,
-} from "lucide-react";
+import { FileText, Plus, UploadCloud } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { describeAction, Loading, Notice, primaryActionClass, secondaryActionClass, Section, StatStrip, StatusBadge, subtleLinkClass, plural } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -55,178 +47,117 @@ export default function OrganizationCockpitPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title={organization ? `${organization.name} Governance Cockpit` : "Organization Cockpit"}
-            subtitle={organization ? `Enterprise workspace (${organization.domain || organization.slug}) · Role: ${organization.myRole}` : "Loading workspace"}
+            title={organization?.name || "Organization"}
+            subtitle="Templates, suites and documents shared across your organization."
             actions={
                 organization && (
                     <>
-                        <Link
-                            href={`/org/${organization.slug}/import`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)] bg-[var(--org-surface)] hover:bg-[var(--org-surface-muted)]"
-                        >
-                            <UploadCloud className="w-3.5 h-3.5" />
-                            Import Existing SRS
-                        </Link>
-                        {organization.capabilities?.canManageTemplates && (
-                            <Link
-                                href={`/org/${organization.slug}/templates/new`}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)] bg-[var(--org-surface)] hover:bg-[var(--org-surface-muted)]"
-                            >
-                                <FileCode2 className="w-3.5 h-3.5" />
-                                New Template
+                        <Button asChild variant="outline" className={secondaryActionClass}>
+                            <Link href={`/org/${organization.slug}/import`}>
+                                <UploadCloud className="h-4 w-4" /> Import
                             </Link>
+                        </Button>
+                        {organization.capabilities?.canManageTemplates && (
+                            <Button asChild variant="outline" className={secondaryActionClass}>
+                                <Link href={`/org/${organization.slug}/templates/new`}>New template</Link>
+                            </Button>
                         )}
-                        <Link
-                            href={`/org/${organization.slug}/suites/new`}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white hover:opacity-95"
-                        >
-                            <Plus className="w-3.5 h-3.5" />
-                            New Document Suite
-                        </Link>
+                        <Button asChild className={primaryActionClass}>
+                            <Link href={`/org/${organization.slug}/suites/new`}>
+                                <Plus className="h-4 w-4" /> New suite
+                            </Link>
+                        </Button>
                     </>
                 )
             }
         >
             {error ? (
-                <div className="org-card p-6 text-xs text-[var(--org-danger)]">{error}</div>
+                <Notice>{error}</Notice>
             ) : loading || !organization ? (
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                        <div key={n} className="org-card p-4 h-24 animate-pulse bg-[var(--org-surface-muted)]" />
-                    ))}
-                </div>
+                <Loading label="Loading organization" />
             ) : (
-                <div className="space-y-6">
-                    {/* KPI Strip */}
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 org-tabular">
-                        <Link href={`/org/${organization.slug}/templates`} className="org-card p-4 hover:border-[var(--org-accent)]">
-                            <div className="text-[11px] font-mono uppercase text-[var(--org-ink-muted)] flex items-center justify-between">
-                                Templates <FileCode2 className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                            </div>
-                            <div className="text-2xl font-semibold mt-1">{organization._count?.templates ?? 0}</div>
-                            <div className="text-[11px] text-[var(--org-ink-muted)] mt-0.5">Org standards</div>
-                        </Link>
-                        <Link href={`/org/${organization.slug}/teams`} className="org-card p-4 hover:border-[var(--org-accent)]">
-                            <div className="text-[11px] font-mono uppercase text-[var(--org-ink-muted)] flex items-center justify-between">
-                                Attached Teams <FolderKanban className="w-3.5 h-3.5 text-[var(--org-teal)]" />
-                            </div>
-                            <div className="text-2xl font-semibold mt-1">{organization._count?.teams ?? 0}</div>
-                            <div className="text-[11px] text-[var(--org-ink-muted)] mt-0.5">{organization._count?.projects ?? 0} projects</div>
-                        </Link>
-                        <Link href={`/org/${organization.slug}/suites`} className="org-card p-4 hover:border-[var(--org-accent)]">
-                            <div className="text-[11px] font-mono uppercase text-[var(--org-ink-muted)] flex items-center justify-between">
-                                Doc Suites <GitFork className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                            </div>
-                            <div className="text-2xl font-semibold mt-1">{organization._count?.suites ?? 0}</div>
-                            <div className="text-[11px] text-[var(--org-ink-muted)] mt-0.5">URS / FRS / V-Model</div>
-                        </Link>
-                        <Link href={`/org/${organization.slug}/documents`} className="org-card p-4 hover:border-[var(--org-accent)]">
-                            <div className="text-[11px] font-mono uppercase text-[var(--org-ink-muted)] flex items-center justify-between">
-                                Documents <FileText className="w-3.5 h-3.5 text-slate-600" />
-                            </div>
-                            <div className="text-2xl font-semibold mt-1">{organization._count?.analyses ?? 0}</div>
-                            <div className="text-[11px] text-[var(--org-ink-muted)] mt-0.5">Versioned specs</div>
-                        </Link>
-                        <Link href={`/org/${organization.slug}/members`} className="org-card p-4 hover:border-[var(--org-accent)]">
-                            <div className="text-[11px] font-mono uppercase text-[var(--org-ink-muted)] flex items-center justify-between">
-                                Members <Users className="w-3.5 h-3.5 text-slate-600" />
-                            </div>
-                            <div className="text-2xl font-semibold mt-1">{organization._count?.members ?? 0}</div>
-                            <div className="text-[11px] text-[var(--org-ink-muted)] mt-0.5">RBAC governed</div>
-                        </Link>
-                    </div>
+                <div className="space-y-8">
+                    <StatStrip
+                        stats={[
+                            { label: "Documents", value: organization._count?.analyses ?? 0, caption: "Versioned specs", href: `/org/${organization.slug}/documents` },
+                            { label: "Suites", value: organization._count?.suites ?? 0, caption: "URS to RTM", href: `/org/${organization.slug}/suites` },
+                            { label: "Templates", value: organization._count?.templates ?? 0, caption: "Company standards", href: `/org/${organization.slug}/templates` },
+                            { label: "Teams", value: organization._count?.teams ?? 0, caption: plural(organization._count?.projects, "project"), href: `/org/${organization.slug}/teams` },
+                            { label: "Members", value: organization._count?.members ?? 0, caption: "Role governed", href: `/org/${organization.slug}/members` },
+                        ]}
+                    />
 
-                    {/* Two-Column Workbench */}
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        <div className="lg:col-span-2 org-card overflow-hidden">
-                            <div className="px-4 py-3 border-b border-[var(--org-border)] flex items-center justify-between bg-[var(--org-surface-muted)]">
-                                <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--org-ink)]">
-                                    Recent Organization Documents
-                                </h2>
-                                <Link href={`/org/${organization.slug}/documents`} className="text-xs font-medium text-[var(--org-accent)]">
-                                    View all
-                                </Link>
-                            </div>
+                    <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
+                        <Section
+                            className="lg:col-span-2"
+                            label="Recent documents"
+                            bodyClassName=""
+                            action={<Link href={`/org/${organization.slug}/documents`} className={subtleLinkClass}>View all</Link>}
+                        >
                             {recentDocs.length === 0 ? (
-                                <div className="p-8 text-center text-xs text-[var(--org-ink-muted)]">
-                                    No organization documents yet. Create a document suite or import an existing specification.
-                                </div>
+                                <p className="p-8 text-center text-sm text-muted-foreground">
+                                    No documents yet. Create a suite or import an existing specification.
+                                </p>
                             ) : (
-                                <div className="divide-y divide-[var(--org-border)]">
+                                <div className="divide-y divide-border">
                                     {recentDocs.map((doc) => (
                                         <Link
                                             key={doc.id}
                                             href={`/org/${organization.slug}/documents/${doc.id}`}
-                                            className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--org-surface-muted)]"
+                                            className="flex items-center gap-3 px-5 py-4 transition-colors hover:bg-muted/40"
                                         >
-                                            <div className="min-w-0">
-                                                <div className="text-xs font-medium truncate">{doc.title}</div>
-                                                <div className="text-[11px] font-mono text-[var(--org-ink-muted)] mt-0.5">
-                                                    v{doc.version} · {doc.project?.name || "Organization Root"}
+                                            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                            <div className="min-w-0 flex-1">
+                                                <div className="truncate text-sm font-medium">{doc.title}</div>
+                                                <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                                                    v{doc.version} · {doc.project?.name || "Organization root"}
                                                 </div>
                                             </div>
-                                            <div className="flex items-center gap-2 shrink-0">
-                                                {doc.documentCategory && (
-                                                    <span className="org-badge text-[10px]">{doc.documentCategory}</span>
-                                                )}
-                                                <span className="org-badge text-[10px]">{doc.baseline?.state || doc.status}</span>
-                                            </div>
+                                            {doc.documentCategory && <StatusBadge className="font-mono">{doc.documentCategory}</StatusBadge>}
+                                            <StatusBadge>{describeAction(doc.baseline?.state || doc.status)}</StatusBadge>
                                         </Link>
                                     ))}
                                 </div>
                             )}
-                        </div>
+                        </Section>
 
-                        <div className="space-y-4">
-                            <div className="org-card p-4 space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--org-teal)]" />
-                                        Compliance Policy Snapshot
-                                    </h2>
-                                    <Link href={`/org/${organization.slug}/policies`} className="text-xs text-[var(--org-accent)]">
-                                        Configure
-                                    </Link>
-                                </div>
-                                <dl className="space-y-2 text-xs">
-                                    <div className="flex justify-between">
-                                        <dt className="text-[var(--org-ink-muted)]">Default Format</dt>
-                                        <dd className="font-mono font-medium">{organization.policies?.defaultFormatId || "ieee830"}</dd>
+                        <div className="space-y-8">
+                            <Section
+                                label="Policy"
+                                action={<Link href={`/org/${organization.slug}/policies`} className={subtleLinkClass}>Configure</Link>}
+                            >
+                                <dl className="space-y-3 text-sm">
+                                    <div className="flex justify-between gap-3">
+                                        <dt className="text-muted-foreground">Default format</dt>
+                                        <dd className="font-mono text-xs">{organization.policies?.defaultFormatId || "ieee830"}</dd>
                                     </div>
-                                    <div className="flex justify-between">
-                                        <dt className="text-[var(--org-ink-muted)]">Org Key Fallback</dt>
-                                        <dd className="font-mono font-medium">
-                                            {organization.policies?.requireOrgProviderKeys ? "Enforced" : "Shared Allowed"}
-                                        </dd>
+                                    <div className="flex justify-between gap-3">
+                                        <dt className="text-muted-foreground">Organization AI key</dt>
+                                        <dd>{organization.policies?.requireOrgProviderKeys ? "Required" : "Optional"}</dd>
                                     </div>
                                 </dl>
-                            </div>
+                            </Section>
 
-                            <div className="org-card overflow-hidden">
-                                <div className="px-4 py-3 border-b border-[var(--org-border)] flex items-center justify-between bg-[var(--org-surface-muted)]">
-                                    <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                                        <Activity className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                                        Recent Audit Trail
-                                    </h2>
-                                    <Link href={`/org/${organization.slug}/policies`} className="text-xs text-[var(--org-accent)]">
-                                        Full log
-                                    </Link>
-                                </div>
+                            <Section
+                                label="Recent activity"
+                                bodyClassName=""
+                                action={<Link href={`/org/${organization.slug}/policies`} className={subtleLinkClass}>Full log</Link>}
+                            >
                                 {recentLogs.length === 0 ? (
-                                    <div className="p-4 text-xs text-[var(--org-ink-muted)]">No events recorded yet.</div>
+                                    <p className="p-5 text-sm text-muted-foreground">No events recorded yet.</p>
                                 ) : (
-                                    <div className="divide-y divide-[var(--org-border)]">
+                                    <div className="divide-y divide-border">
                                         {recentLogs.map((log) => (
-                                            <div key={log.id} className="px-4 py-2.5 text-[11px]">
-                                                <div className="font-mono font-semibold text-[var(--org-ink)]">{log.action}</div>
-                                                <div className="text-[var(--org-ink-muted)] mt-0.5 truncate">
+                                            <div key={log.id} className="px-5 py-3">
+                                                <div className="text-sm">{describeAction(log.action)}</div>
+                                                <div className="mt-0.5 truncate text-xs text-muted-foreground">
                                                     {log.user?.name || log.user?.email || "System"} · {new Date(log.createdAt).toLocaleString()}
                                                 </div>
                                             </div>
                                         ))}
                                     </div>
                                 )}
-                            </div>
+                            </Section>
                         </div>
                     </div>
                 </div>

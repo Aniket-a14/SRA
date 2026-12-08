@@ -4,12 +4,14 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, RefreshCw } from "lucide-react";
+import { DocumentCanvas } from "@/components/analysis/document-canvas";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Loading, Notice, secondaryActionClass } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { apiUrl, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
-import { DocumentCanvas } from "@/components/analysis/document-canvas";
 import type { Analysis } from "@/types/analysis";
 
 export default function OrgDocumentDetailPage() {
@@ -47,32 +49,28 @@ export default function OrgDocumentDetailPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title={analysis?.title || "Specification Document"}
-            subtitle={analysis ? `Version v${analysis.version} · ${analysis.status}` : "Loading document workspace"}
+            title={analysis?.title || "Document"}
+            subtitle={analysis ? `Version ${analysis.version} · ${analysis.status}` : "Loading document"}
+            wide
             actions={
-                <div className="flex items-center gap-2">
-                    <Link
-                        href={slug ? `/org/${slug}/documents` : "/org"}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)] bg-[var(--org-surface)]"
-                    >
-                        <ArrowLeft className="w-3.5 h-3.5" /> Back to Registry
-                    </Link>
-                    <button
-                        type="button"
-                        onClick={loadDoc}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs border border-[var(--org-border)] bg-[var(--org-surface)]"
-                    >
-                        <RefreshCw className="w-3.5 h-3.5" /> Refresh
-                    </button>
-                </div>
+                <>
+                    <Button asChild variant="outline" className={secondaryActionClass}>
+                        <Link href={slug ? `/org/${slug}/documents` : "/org"}>
+                            <ArrowLeft className="h-4 w-4" /> All documents
+                        </Link>
+                    </Button>
+                    <Button type="button" variant="outline" className={secondaryActionClass} onClick={loadDoc}>
+                        <RefreshCw className="h-4 w-4" /> Refresh
+                    </Button>
+                </>
             }
         >
             {error ? (
-                <div className="org-card p-6 text-xs text-[var(--org-danger)]">{error}</div>
+                <Notice>{error}</Notice>
             ) : loading || !analysis || !token ? (
-                <div className="org-card p-10 text-xs text-[var(--org-ink-muted)]">Loading collaborative specification...</div>
+                <Loading label="Loading document" />
             ) : (
-                <div className="org-card overflow-hidden">
+                <div className="overflow-hidden rounded-2xl border border-border">
                     <DocumentCanvas
                         analysis={analysis}
                         analysisId={analysisId}

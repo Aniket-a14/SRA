@@ -2,9 +2,13 @@
 
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
-import { AlertTriangle, Copy, Trash2, UserPlus, Users } from "lucide-react";
+import { Copy, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { initials, Loading, NativeSelect, Notice, Section, StatusBadge } from "@/components/org/ui";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
@@ -148,22 +152,18 @@ export default function OrgMembersPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Members & Governance Roles"
-            subtitle="Manage enterprise roles: OWNER, ADMIN, STANDARDS_ARCHITECT, APPROVER, MEMBER, and AUDITOR."
+            title="Members"
+            subtitle="Who belongs to the organization and what each role can do."
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading organization roster...</div>
+                <Loading label="Loading organization roster" />
             ) : (
-                <div className="space-y-6">
+                <div className="space-y-8">
                     {organization.capabilities?.canManageMembers && (
-                        <div className="org-card p-4 space-y-3">
-                            <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                                <UserPlus className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                                Issue Organization Invitation
-                            </h2>
+                        <Section label="Invite someone">
                             <form onSubmit={handleInvite} className="space-y-2">
-                                <div className="flex flex-wrap gap-2">
-                                    <input
+                                <div className="flex flex-col gap-2 sm:flex-row">
+                                    <Input
                                         type="email"
                                         aria-label="Invitee email"
                                         required={emailRequired}
@@ -174,27 +174,23 @@ export default function OrgMembersPage() {
                                                 ? `Invitee email (required for ${inviteRole})`
                                                 : "Restrict to email (optional for MEMBER)"
                                         }
-                                        className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                                        className="flex-1"
                                     />
-                                    <select
+                                    <NativeSelect
                                         aria-label="Invite role"
                                         value={inviteRole}
                                         onChange={(e) => setInviteRole(e.target.value as OrgRole)}
-                                        className="px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                        className="sm:w-56"
                                     >
                                         {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((role) => (
                                             <option key={role} value={role}>{role}</option>
                                         ))}
-                                    </select>
-                                    <button
-                                        type="submit"
-                                        disabled={busy || (emailRequired && !inviteEmail.trim())}
-                                        className="px-4 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                                    >
-                                        Generate Invite Link
-                                    </button>
+                                    </NativeSelect>
+                                    <Button type="submit" disabled={busy || (emailRequired && !inviteEmail.trim())}>
+                                        Create invite link
+                                    </Button>
                                 </div>
-                                <p className="text-[11px] text-[var(--org-ink-muted)]">
+                                <p className="text-xs text-muted-foreground">
                                     {emailRequired
                                         ? `Email is required to invite ${inviteRole}. Open invite links are only permitted for MEMBER.`
                                         : "Optional for MEMBER: leave blank to generate an open invite link, or enter an email to lock the invite."}
@@ -202,29 +198,26 @@ export default function OrgMembersPage() {
                             </form>
 
                             {lastInviteUrl && (
-                                <div className="flex items-center justify-between gap-2 p-2.5 rounded bg-[var(--org-accent-soft)] border border-blue-200 text-xs">
-                                    <code className="truncate font-mono text-[11px]">{lastInviteUrl}</code>
-                                    <button
+                                <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-4 py-2">
+                                    <code className="truncate font-mono text-xs">{lastInviteUrl}</code>
+                                    <Button
                                         type="button"
+                                        variant="outline"
+                                        size="sm"
                                         onClick={() => {
                                             navigator.clipboard?.writeText(lastInviteUrl);
                                             toast.success("Copied invite link");
                                         }}
-                                        className="px-2 py-1 rounded bg-white border border-[var(--org-border)] text-[11px] inline-flex items-center gap-1 shrink-0"
                                     >
-                                        <Copy className="w-3 h-3" /> Copy
-                                    </button>
+                                        <Copy className="h-3.5 w-3.5" /> Copy
+                                    </Button>
                                 </div>
                             )}
-                        </div>
+                        </Section>
                     )}
 
-                    <div className="org-card overflow-hidden">
-                        <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)] flex items-center gap-2">
-                            <Users className="w-3.5 h-3.5 text-[var(--org-ink-muted)]" />
-                            <h2 className="text-xs font-semibold uppercase tracking-wide">Active Roster ({members.length})</h2>
-                        </div>
-                        <div className="divide-y divide-[var(--org-border)]">
+                    <Section label={`Members (${members.length})`} bodyClassName="">
+                        <div className="divide-y divide-border">
                             {members.map((m) => {
                                 const isOwner = m.userId === organization.ownerId || m.role === "OWNER";
                                 const canEdit =
@@ -232,95 +225,100 @@ export default function OrgMembersPage() {
                                     !isOwner &&
                                     (m.role !== "ADMIN" || organization.capabilities?.canManageAdmins);
                                 return (
-                                    <div key={m.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                                        <div className="min-w-0">
-                                            <div className="text-xs font-semibold truncate">
-                                                {m.user?.name || m.user?.email}
-                                                {m.userId === user?.id && <span className="ml-2 org-badge text-[10px]">You</span>}
+                                    <div key={m.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="flex min-w-0 items-center gap-3">
+                                            <Avatar className="h-8 w-8">
+                                                <AvatarFallback className="text-xs">
+                                                    {initials(m.user?.name || m.user?.email)}
+                                                </AvatarFallback>
+                                            </Avatar>
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2 text-sm font-medium">
+                                                    <span className="truncate">{m.user?.name || m.user?.email}</span>
+                                                    {m.userId === user?.id && <StatusBadge>You</StatusBadge>}
+                                                </div>
+                                                <div className="truncate font-mono text-xs text-muted-foreground">{m.user?.email}</div>
                                             </div>
-                                            <div className="text-[11px] font-mono text-[var(--org-ink-muted)]">{m.user?.email}</div>
                                         </div>
-                                        <div className="flex items-center gap-2 shrink-0">
+                                        <div className="flex shrink-0 items-center gap-2 pl-11 sm:pl-0">
                                             {canEdit ? (
-                                                <select
+                                                <NativeSelect
                                                     aria-label={`Role for ${m.user?.email}`}
                                                     value={m.role}
                                                     disabled={busy}
                                                     onChange={(e) => handleRoleChange(m.userId, e.target.value as OrgRole)}
-                                                    className="px-2 py-1 text-xs font-mono rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                                    className="w-52 font-mono text-xs"
                                                 >
                                                     {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((r) => (
                                                         <option key={r} value={r}>{r}</option>
                                                     ))}
-                                                </select>
+                                                </NativeSelect>
                                             ) : (
-                                                <span className="org-badge text-[10px]">{m.role}</span>
+                                                <StatusBadge className="font-mono">{m.role}</StatusBadge>
                                             )}
 
                                             {canEdit && (
-                                                <button
+                                                <Button
                                                     type="button"
+                                                    variant="ghost"
+                                                    size="icon"
                                                     disabled={busy}
                                                     onClick={() => handleRemoveMember(m.userId)}
-                                                    className="p-1.5 rounded border border-[var(--org-border)] text-[var(--org-ink-muted)] hover:text-[var(--org-danger)] hover:border-[var(--org-danger)]"
+                                                    className="text-muted-foreground hover:text-destructive"
                                                     title="Remove member"
+                                                    aria-label={`Remove ${m.user?.email}`}
                                                 >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
+                                                    <Trash2 className="h-4 w-4" />
+                                                </Button>
                                             )}
                                         </div>
                                     </div>
                                 );
                             })}
                         </div>
-                    </div>
+                    </Section>
 
                     {invites.length > 0 && (
-                        <div className="org-card overflow-hidden">
-                            <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)]">
-                                <h2 className="text-xs font-semibold uppercase tracking-wide">Pending Invitations ({invites.length})</h2>
-                            </div>
-                            <div className="divide-y divide-[var(--org-border)]">
+                        <Section label={`Pending invitations (${invites.length})`} bodyClassName="">
+                            <div className="divide-y divide-border">
                                 {invites.map((inv) => (
-                                    <div key={inv.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                                        <div>
-                                            <span className="font-mono font-medium">{inv.email || "Open Invite Token"}</span>
-                                            <span className="mx-2 org-badge text-[10px]">{inv.role}</span>
-                                            <span className="text-[11px] text-[var(--org-ink-muted)]">
+                                    <div key={inv.id} className="flex items-center justify-between gap-3 px-5 py-3">
+                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                            <span className="truncate font-mono text-xs">{inv.email || "Open invite link"}</span>
+                                            <StatusBadge className="font-mono">{inv.role}</StatusBadge>
+                                            <span className="text-xs text-muted-foreground">
                                                 Expires {new Date(inv.expiresAt).toLocaleDateString()}
                                             </span>
                                         </div>
-                                        <button
+                                        <Button
                                             type="button"
+                                            variant="ghost"
+                                            size="sm"
                                             disabled={busy}
                                             onClick={() => handleRevokeInvite(inv.id)}
-                                            className="text-xs text-[var(--org-danger)] hover:underline"
+                                            className="text-destructive hover:text-destructive"
                                         >
                                             Revoke
-                                        </button>
+                                        </Button>
                                     </div>
                                 ))}
                             </div>
-                        </div>
+                        </Section>
                     )}
 
                     {isCurrentOwner && (
-                        <div className="org-card p-4 space-y-3 border-amber-300/70">
-                            <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5 text-amber-800">
-                                <AlertTriangle className="w-3.5 h-3.5" />
-                                Transfer Organization Ownership
-                            </h2>
-                            <p className="text-xs text-[var(--org-ink-muted)]">
+                        <Section label="Transfer ownership">
+                            <p className="mb-4 text-sm text-muted-foreground">
                                 Transfer ownership of {organization.name} to another active member. You will be demoted to ADMIN and any pending ADMIN invites you issued will be revoked.
                             </p>
                             {transferCandidates.length === 0 ? (
-                                <p className="text-xs text-[var(--org-ink-muted)]">
+                                <p className="text-sm text-muted-foreground">
                                     Add at least one other member to transfer organization ownership.
                                 </p>
                             ) : (
                                 <div className="space-y-3">
-                                    <div className="flex flex-wrap gap-2">
-                                        <select
+                                    <div className="flex flex-col gap-2 sm:flex-row">
+                                        <NativeSelect
                                             aria-label="New organization owner"
                                             value={transferTargetUserId}
                                             disabled={busy}
@@ -328,28 +326,28 @@ export default function OrgMembersPage() {
                                                 setTransferTargetUserId(e.target.value);
                                                 setConfirmingTransfer(false);
                                             }}
-                                            className="flex-1 min-w-[220px] px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                            className="flex-1"
                                         >
                                             <option value="">Select a member to become OWNER...</option>
                                             {transferCandidates.map((m) => (
                                                 <option key={m.userId} value={m.userId}>
-                                                    {m.user?.name ? `${m.user.name} (${m.user.email})` : m.user?.email} — {m.role}
+                                                    {m.user?.name ? `${m.user.name} (${m.user.email})` : m.user?.email} ({m.role})
                                                 </option>
                                             ))}
-                                        </select>
-                                        <button
+                                        </NativeSelect>
+                                        <Button
                                             type="button"
+                                            variant="outline"
                                             disabled={busy || !transferTargetUserId}
                                             onClick={() => setConfirmingTransfer(true)}
-                                            className="px-4 py-1.5 rounded text-xs font-semibold bg-amber-700 text-white disabled:opacity-50"
                                         >
                                             Transfer Ownership
-                                        </button>
+                                        </Button>
                                     </div>
 
                                     {confirmingTransfer && selectedTransferMember && (
-                                        <div className="p-3 rounded border border-amber-300 bg-amber-50/70 space-y-2 text-xs">
-                                            <p className="font-medium text-amber-900">
+                                        <Notice tone="warning" className="space-y-3">
+                                            <p>
                                                 Confirm ownership transfer of &ldquo;{organization.name}&rdquo; to{" "}
                                                 <span className="font-mono">
                                                     {selectedTransferMember.user?.name || selectedTransferMember.user?.email}
@@ -357,28 +355,18 @@ export default function OrgMembersPage() {
                                                 ? You will become an ADMIN and lose owner-only privileges.
                                             </p>
                                             <div className="flex items-center gap-2">
-                                                <button
-                                                    type="button"
-                                                    disabled={busy}
-                                                    onClick={handleTransferOwnership}
-                                                    className="px-3 py-1.5 rounded text-xs font-semibold bg-red-700 text-white disabled:opacity-50"
-                                                >
+                                                <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={handleTransferOwnership}>
                                                     Confirm Transfer
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    disabled={busy}
-                                                    onClick={() => setConfirmingTransfer(false)}
-                                                    className="px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)] bg-[var(--org-surface)]"
-                                                >
+                                                </Button>
+                                                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmingTransfer(false)}>
                                                     Cancel
-                                                </button>
+                                                </Button>
                                             </div>
-                                        </div>
+                                        </Notice>
                                     )}
                                 </div>
                             )}
-                        </div>
+                        </Section>
                     )}
                 </div>
             )}

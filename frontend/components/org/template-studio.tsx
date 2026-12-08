@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Code2, FileUp, Loader2, Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Code2, FileUp, Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { Field, NativeSelect, Notice, primaryActionClass, secondaryActionClass, Section } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useAuthFetch } from "@/lib/hooks";
 import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import type { FormatField, FormatSection, SectionKind, TableColumnSpec, TableColumnType } from "@/lib/formats/types";
@@ -416,70 +419,50 @@ export function TemplateStudio({
     };
 
     return (
-        <form onSubmit={handleSaveTemplate} className="space-y-6">
-            {/* Upload existing company template compiler */}
-            <div className="org-card p-5 space-y-3 bg-[var(--org-surface-muted)]">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                            Compile From Existing Company Template
-                        </h2>
-                        <p className="text-xs text-[var(--org-ink-muted)] mt-0.5">
-                            Upload an `.xlsx`, `.csv`, `.tsv`, `.docx`, `.pdf`, `.md`, or `.reqif` file to auto-extract sheets, columns, dropdown enums, and outline sections into FormatSpecV2.
-                        </p>
-                    </div>
-                    <div>
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            accept=".xlsx,.csv,.tsv,.docx,.pdf,.md,.txt,.reqif,.xml"
-                            className="hidden"
-                            onChange={handleUploadCompile}
-                            aria-label="Upload company template file"
-                        />
-                        <button
-                            type="button"
-                            disabled={compiling}
-                            onClick={() => fileInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded text-xs font-semibold border border-[var(--org-border)] bg-[var(--org-surface)] hover:border-[var(--org-accent)] disabled:opacity-50"
-                        >
-                            {compiling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />}
-                            {compiling ? "Compiling..." : "Upload & Infer Structure"}
-                        </button>
-                    </div>
+        <form onSubmit={handleSaveTemplate} className="space-y-8">
+            <Section label="Start from a file you already use">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <p className="max-w-2xl text-sm text-muted-foreground">
+                        Upload an .xlsx, .csv, .tsv, .docx, .pdf, .md or .reqif file. Its sheets, columns, dropdown values and headings fill in the form below.
+                    </p>
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".xlsx,.csv,.tsv,.docx,.pdf,.md,.txt,.reqif,.xml"
+                        className="hidden"
+                        onChange={handleUploadCompile}
+                        aria-label="Upload company template file"
+                    />
+                    <Button
+                        type="button"
+                        variant="outline"
+                        className={secondaryActionClass}
+                        disabled={compiling}
+                        onClick={() => fileInputRef.current?.click()}
+                    >
+                        {compiling ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+                        {compiling ? "Reading file..." : "Upload a file"}
+                    </Button>
                 </div>
                 {warnings.length > 0 && (
-                    <ul className="text-[11px] text-amber-700 list-disc pl-4 space-y-0.5">
-                        {warnings.map((w, i) => <li key={i}>{w}</li>)}
-                    </ul>
+                    <Notice tone="warning" className="mt-4">
+                        <ul className="list-disc space-y-0.5 pl-4">
+                            {warnings.map((w, i) => <li key={i}>{w}</li>)}
+                        </ul>
+                    </Notice>
                 )}
-            </div>
+            </Section>
 
-            {error && (
-                <div className="p-3 rounded border border-red-300 bg-red-50 text-xs text-red-700">{error}</div>
-            )}
-            {statusMessage && (
-                <div className="p-3 rounded border border-emerald-300 bg-emerald-50 text-xs text-emerald-800">{statusMessage}</div>
-            )}
+            {error && <Notice role="alert">{error}</Notice>}
+            {statusMessage && <Notice tone="success">{statusMessage}</Notice>}
 
-            {/* Template Identity */}
-            <div className="org-card p-5 space-y-4">
-                <h2 className="text-xs font-semibold uppercase tracking-wide">1. Document Identity &amp; Governance</h2>
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <label className="md:col-span-2 block space-y-1">
-                        <span className="text-xs font-medium">Template Name</span>
-                        <input
-                            type="text"
-                            required
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                        />
-                    </label>
-                    <label className="block space-y-1">
-                        <span className="text-xs font-medium">Document Category</span>
-                        <select
+            <Section label="1. Details" bodyClassName="space-y-4 p-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                    <Field label="Template name" className="md:col-span-2">
+                        <Input type="text" required value={name} onChange={(e) => setName(e.target.value)} />
+                    </Field>
+                    <Field label="Document Category">
+                        <NativeSelect
                             value={category}
                             onChange={(e) => {
                                 const nextCat = e.target.value as DocumentCategory;
@@ -488,106 +471,54 @@ export function TemplateStudio({
                                     setIdPrefix(nextCat);
                                 }
                             }}
-                            className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                         >
                             {DOCUMENT_CATEGORIES.map((c) => (
                                 <option key={c} value={c}>{c}</option>
                             ))}
-                        </select>
-                    </label>
-                    <label className="block space-y-1">
-                        <span className="text-xs font-medium">ID Prefix</span>
-                        <input
+                        </NativeSelect>
+                    </Field>
+                    <Field label="ID prefix">
+                        <Input
                             type="text"
                             maxLength={16}
                             value={idPrefix}
                             onChange={(e) => setIdPrefix(e.target.value.toUpperCase())}
                             placeholder="URS"
-                            className="w-full px-3 py-2 text-xs font-mono rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                            className="font-mono"
                         />
-                    </label>
+                    </Field>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-                    <label className="md:col-span-2 block space-y-1">
-                        <span className="text-xs font-medium">Description</span>
-                        <input
-                            type="text"
-                            value={description}
-                            onChange={(e) => setDescription(e.target.value)}
-                            className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                        />
-                    </label>
-                    <div className="flex items-center justify-between gap-3">
-                        <label className="block space-y-1 flex-1">
-                            <span className="text-xs font-medium">Depth Tier</span>
-                            <select
-                                value={tier}
-                                onChange={(e) => setTier(e.target.value as "light" | "detailed")}
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            >
-                                <option value="detailed">Detailed</option>
-                                <option value="light">Light</option>
-                            </select>
-                        </label>
-                        <label className="flex items-center gap-2 text-xs font-medium pb-2 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={isDefault}
-                                onChange={(e) => setIsDefault(e.target.checked)}
-                            />
-                            Default for {category}
-                        </label>
-                    </div>
-                </div>
-            </div>
-
-            {/* Sections Composer */}
-            <div className="org-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-xs font-semibold uppercase tracking-wide">
-                        2. Document Sections ({sections.length})
-                    </h2>
-                    <div className="flex flex-wrap gap-1.5">
-                        <button
-                            type="button"
-                            onClick={() => addSection("prose")}
-                            className="px-2.5 py-1 rounded text-[11px] font-medium border border-[var(--org-border)] hover:border-[var(--org-accent)]"
-                        >
-                            + Prose Section
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => addSection("requirement-group")}
-                            className="px-2.5 py-1 rounded text-[11px] font-medium border border-[var(--org-border)] hover:border-[var(--org-accent)]"
-                        >
-                            + Requirements Section
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => addSection("table")}
-                            className="px-2.5 py-1 rounded text-[11px] font-medium border border-[var(--org-border)] hover:border-[var(--org-accent)]"
-                        >
-                            + Custom Table
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => addSection("traceability-matrix")}
-                            className="px-2.5 py-1 rounded text-[11px] font-medium border border-[var(--org-border)] hover:border-[var(--org-accent)]"
-                        >
-                            + RTM Sheet
-                        </button>
-                    </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                    <Field label="Description" className="md:col-span-3">
+                        <Input type="text" value={description} onChange={(e) => setDescription(e.target.value)} />
+                    </Field>
+                    <Field label="Depth">
+                        <NativeSelect value={tier} onChange={(e) => setTier(e.target.value as "light" | "detailed")}>
+                            <option value="detailed">Detailed</option>
+                            <option value="light">Light</option>
+                        </NativeSelect>
+                    </Field>
                 </div>
 
-                <div className="space-y-3">
+                <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-foreground"
+                        checked={isDefault}
+                        onChange={(e) => setIsDefault(e.target.checked)}
+                    />
+                    Use as the default {category} template
+                </label>
+            </Section>
+
+            <Section label={`2. Sections (${sections.length})`} bodyClassName="">
+                <div className="divide-y divide-border">
                     {sections.map((sec, idx) => (
-                        <div key={sec._key} className="p-4 rounded border border-[var(--org-border)] bg-[var(--org-surface)] space-y-3">
-                            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-                                <div className="md:col-span-1 text-xs font-mono font-semibold text-[var(--org-ink-muted)]">
-                                    §{idx + 1}
-                                </div>
-                                <input
+                        <div key={sec._key} className="space-y-3 px-5 py-4">
+                            <div className="grid grid-cols-1 items-center gap-2 md:grid-cols-[2rem_minmax(0,4fr)_minmax(0,3fr)_minmax(0,3fr)_auto]">
+                                <div className="font-mono text-xs text-muted-foreground">§{idx + 1}</div>
+                                <Input
                                     type="text"
                                     value={sec.title}
                                     onChange={(e) => {
@@ -598,18 +529,17 @@ export function TemplateStudio({
                                         });
                                     }}
                                     aria-label={`Section ${idx + 1} title`}
-                                    placeholder="Section Title"
-                                    className="md:col-span-4 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                                    placeholder="Section title"
                                 />
-                                <input
+                                <Input
                                     type="text"
                                     value={sec.id}
                                     onChange={(e) => updateSection(idx, { id: e.target.value })}
                                     aria-label={`Section ${idx + 1} key`}
                                     placeholder="sectionKey"
-                                    className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono rounded border border-[var(--org-border)]"
+                                    className="font-mono text-xs"
                                 />
-                                <select
+                                <NativeSelect
                                     value={sec.kind}
                                     onChange={(e) => {
                                         const nextKind = e.target.value as SectionKind;
@@ -629,73 +559,77 @@ export function TemplateStudio({
                                         });
                                     }}
                                     aria-label={`Section ${idx + 1} kind`}
-                                    className="md:col-span-3 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                                 >
                                     {SECTION_KINDS.map((k) => (
                                         <option key={k.value} value={k.value}>{k.label}</option>
                                     ))}
-                                </select>
-                                <div className="md:col-span-2 flex items-center justify-end gap-1">
-                                    <button
+                                </NativeSelect>
+                                <div className="flex items-center justify-end">
+                                    <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon"
                                         onClick={() => moveSection(idx, -1)}
                                         disabled={idx === 0}
-                                        className="p-1.5 rounded border border-[var(--org-border)] disabled:opacity-40"
                                         title="Move up"
+                                        aria-label={`Move section ${idx + 1} up`}
                                     >
-                                        <ArrowUp className="w-3 h-3" />
-                                    </button>
-                                    <button
+                                        <ArrowUp className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon"
                                         onClick={() => moveSection(idx, 1)}
                                         disabled={idx === sections.length - 1}
-                                        className="p-1.5 rounded border border-[var(--org-border)] disabled:opacity-40"
                                         title="Move down"
+                                        aria-label={`Move section ${idx + 1} down`}
                                     >
-                                        <ArrowDown className="w-3 h-3" />
-                                    </button>
-                                    <button
+                                        <ArrowDown className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
                                         type="button"
+                                        variant="ghost"
+                                        size="icon"
                                         onClick={() => removeSection(idx)}
                                         disabled={sections.length <= 1}
-                                        className="p-1.5 rounded border border-[var(--org-border)] text-red-600 disabled:opacity-40"
+                                        className="text-muted-foreground hover:text-destructive"
                                         title="Remove section"
+                                        aria-label={`Remove section ${idx + 1}`}
                                     >
-                                        <Trash2 className="w-3 h-3" />
-                                    </button>
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
                                 </div>
                             </div>
 
                             {sec.kind === "table" && (
-                                <div className="pl-4 border-l-2 border-[var(--org-accent)] space-y-2">
+                                <div className="space-y-2 border-l-2 border-border pl-4">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-[11px] font-semibold text-[var(--org-ink-muted)] uppercase">Table Columns</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => addTableColumn(idx)}
-                                            className="text-[11px] font-medium text-[var(--org-accent)] hover:underline"
-                                        >
-                                            + Add Column
-                                        </button>
+                                        <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Columns</span>
+                                        <Button type="button" variant="ghost" size="sm" onClick={() => addTableColumn(idx)}>
+                                            <Plus className="h-3.5 w-3.5" /> Add column
+                                        </Button>
                                     </div>
                                     {(sec.columns || []).map((col, cIdx) => (
-                                        <div key={col._key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
-                                            <input
+                                        <div key={col._key} className="grid grid-cols-1 items-center gap-2 md:grid-cols-12">
+                                            <Input
                                                 type="text"
                                                 value={col.label}
                                                 onChange={(e) => updateTableColumn(idx, cIdx, { label: e.target.value, id: toSlugId(e.target.value, col.id) })}
-                                                placeholder="Column Label"
-                                                className="md:col-span-4 px-2 py-1 text-xs rounded border border-[var(--org-border)]"
+                                                aria-label={`Section ${idx + 1} column ${cIdx + 1} label`}
+                                                placeholder="Column label"
+                                                className="md:col-span-4"
                                             />
-                                            <select
+                                            <NativeSelect
                                                 value={col.type}
                                                 onChange={(e) => updateTableColumn(idx, cIdx, { type: e.target.value as TableColumnType, _enumText: undefined })}
-                                                className="md:col-span-3 px-2 py-1 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                                aria-label={`Section ${idx + 1} column ${cIdx + 1} type`}
+                                                className="md:col-span-3"
                                             >
                                                 {COLUMN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                                            </select>
+                                            </NativeSelect>
                                             {col.type === "enum" ? (
-                                                <input
+                                                <Input
                                                     type="text"
                                                     value={col._enumText ?? (col.enumValues || []).join(", ")}
                                                     onChange={(e) =>
@@ -709,64 +643,69 @@ export function TemplateStudio({
                                                             _enumText: undefined,
                                                         })
                                                     }
-                                                    placeholder="Comma-separated enum values"
-                                                    className="md:col-span-4 px-2 py-1 text-xs rounded border border-[var(--org-border)]"
+                                                    aria-label={`Section ${idx + 1} column ${cIdx + 1} options`}
+                                                    placeholder="Options, separated by commas"
+                                                    className="md:col-span-4"
                                                 />
                                             ) : (
-                                                <span className="md:col-span-4 text-[11px] font-mono text-[var(--org-ink-muted)] px-2">{col.id}</span>
+                                                <span className="truncate px-2 font-mono text-xs text-muted-foreground md:col-span-4">{col.id}</span>
                                             )}
-                                            <button
+                                            <Button
                                                 type="button"
+                                                variant="ghost"
+                                                size="icon"
                                                 onClick={() => removeTableColumn(idx, cIdx)}
-                                                className="md:col-span-1 text-red-600 text-xs justify-self-end"
+                                                className="justify-self-end text-muted-foreground hover:text-destructive md:col-span-1"
                                                 title="Remove column"
+                                                aria-label={`Remove column ${cIdx + 1} from section ${idx + 1}`}
                                             >
-                                                <Trash2 className="w-3 h-3" />
-                                            </button>
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </Button>
                                         </div>
                                     ))}
                                 </div>
                             )}
 
                             {sec.kind === "group" && (
-                                <div className="pl-4 border-l-2 border-[var(--org-border)] space-y-2">
+                                <div className="space-y-2 border-l-2 border-border pl-4">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-[11px] font-semibold text-[var(--org-ink-muted)] uppercase">Group Subfields</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => addGroupField(idx)}
-                                            className="text-[11px] font-medium text-[var(--org-accent)] hover:underline"
-                                        >
-                                            + Add Field
-                                        </button>
+                                        <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Fields</span>
+                                        <Button type="button" variant="ghost" size="sm" onClick={() => addGroupField(idx)}>
+                                            <Plus className="h-3.5 w-3.5" /> Add field
+                                        </Button>
                                     </div>
                                     {(sec.fields || []).map((field, fIdx) => (
-                                        <div key={field._key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
-                                            <input
+                                        <div key={field._key} className="grid grid-cols-1 items-center gap-2 md:grid-cols-12">
+                                            <Input
                                                 type="text"
                                                 value={field.label}
                                                 onChange={(e) => updateGroupField(idx, fIdx, { label: e.target.value, id: toSlugId(e.target.value, field.id) })}
-                                                placeholder="Field Label"
-                                                className="md:col-span-5 px-2 py-1 text-xs rounded border border-[var(--org-border)]"
+                                                aria-label={`Section ${idx + 1} field ${fIdx + 1} label`}
+                                                placeholder="Field label"
+                                                className="md:col-span-5"
                                             />
-                                            <select
+                                            <NativeSelect
                                                 value={field.kind}
                                                 onChange={(e) => updateGroupField(idx, fIdx, { kind: e.target.value as FormatField["kind"] })}
-                                                className="md:col-span-4 px-2 py-1 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                                aria-label={`Section ${idx + 1} field ${fIdx + 1} kind`}
+                                                className="md:col-span-4"
                                             >
                                                 <option value="prose">Prose</option>
                                                 <option value="list">Bullet List</option>
                                                 <option value="shell-list">Requirement Shells</option>
-                                            </select>
-                                            <span className="md:col-span-2 text-[11px] font-mono text-[var(--org-ink-muted)]">{field.id}</span>
-                                            <button
+                                            </NativeSelect>
+                                            <span className="truncate font-mono text-xs text-muted-foreground md:col-span-2">{field.id}</span>
+                                            <Button
                                                 type="button"
+                                                variant="ghost"
+                                                size="icon"
                                                 onClick={() => removeGroupField(idx, fIdx)}
-                                                className="md:col-span-1 text-red-600 text-xs justify-self-end"
+                                                className="justify-self-end text-muted-foreground hover:text-destructive md:col-span-1"
                                                 title="Remove field"
+                                                aria-label={`Remove field ${fIdx + 1} from section ${idx + 1}`}
                                             >
-                                                <Trash2 className="w-3 h-3" />
-                                            </button>
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </Button>
                                         </div>
                                     ))}
                                 </div>
@@ -774,46 +713,46 @@ export function TemplateStudio({
                         </div>
                     ))}
                 </div>
-            </div>
-
-            {/* Custom Attributes */}
-            <div className="org-card p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                    <div>
-                        <h2 className="text-xs font-semibold uppercase tracking-wide">
-                            3. Custom Requirement Attributes ({customAttributes.length})
-                        </h2>
-                        <p className="text-[11px] text-[var(--org-ink-muted)]">
-                            Attached as spreadsheet columns and Excel data-validation dropdowns on every requirement row.
-                        </p>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={addCustomAttr}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium border border-[var(--org-border)] hover:border-[var(--org-accent)]"
-                    >
-                        <Plus className="w-3 h-3" /> Add Attribute
-                    </button>
+                <div className="flex flex-wrap gap-2 border-t border-border px-5 py-3">
+                    <Button type="button" variant="outline" size="sm" onClick={() => addSection("prose")}>+ Prose Section</Button>
+                    <Button type="button" variant="outline" size="sm" onClick={() => addSection("requirement-group")}>+ Requirements Section</Button>
+                    <Button type="button" variant="outline" size="sm" onClick={() => addSection("table")}>+ Custom Table</Button>
+                    <Button type="button" variant="outline" size="sm" onClick={() => addSection("traceability-matrix")}>+ RTM Sheet</Button>
                 </div>
+            </Section>
 
+            <Section
+                label={`3. Requirement attributes (${customAttributes.length})`}
+                action={
+                    <Button type="button" variant="ghost" size="sm" onClick={addCustomAttr}>
+                        <Plus className="h-3.5 w-3.5" /> Add attribute
+                    </Button>
+                }
+                bodyClassName="space-y-2 p-5"
+            >
+                <p className="text-xs text-muted-foreground">
+                    Extra columns on every requirement row. Lists become dropdowns in the Excel export.
+                </p>
                 {customAttributes.map((attr, idx) => (
-                    <div key={attr._key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
-                        <input
+                    <div key={attr._key} className="grid grid-cols-1 items-center gap-2 md:grid-cols-12">
+                        <Input
                             type="text"
                             value={attr.label}
                             onChange={(e) => updateCustomAttr(idx, { label: e.target.value, id: toSlugId(e.target.value, attr.id) })}
-                            placeholder="Attribute Label"
-                            className="md:col-span-4 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                            aria-label={`Attribute ${idx + 1} label`}
+                            placeholder="Attribute label"
+                            className="md:col-span-4"
                         />
-                        <select
+                        <NativeSelect
                             value={attr.type}
                             onChange={(e) => updateCustomAttr(idx, { type: e.target.value as TableColumnType, _enumText: undefined })}
-                            className="md:col-span-3 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                            aria-label={`Attribute ${idx + 1} type`}
+                            className="md:col-span-3"
                         >
                             {COLUMN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                        </select>
+                        </NativeSelect>
                         {attr.type === "enum" ? (
-                            <input
+                            <Input
                                 type="text"
                                 value={attr._enumText ?? (attr.enumValues || []).join(", ")}
                                 onChange={(e) =>
@@ -827,46 +766,41 @@ export function TemplateStudio({
                                         _enumText: undefined,
                                     })
                                 }
-                                placeholder="Enum options (comma-separated)"
-                                className="md:col-span-4 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                                aria-label={`Attribute ${idx + 1} options`}
+                                placeholder="Options, separated by commas"
+                                className="md:col-span-4"
                             />
                         ) : (
-                            <span className="md:col-span-4 text-[11px] font-mono text-[var(--org-ink-muted)] px-2">{attr.id}</span>
+                            <span className="truncate px-2 font-mono text-xs text-muted-foreground md:col-span-4">{attr.id}</span>
                         )}
-                        <button
+                        <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             onClick={() => removeCustomAttr(idx)}
-                            className="md:col-span-1 text-red-600 justify-self-end"
+                            className="justify-self-end text-muted-foreground hover:text-destructive md:col-span-1"
                             title="Remove attribute"
+                            aria-label={`Remove attribute ${idx + 1}`}
                         >
-                            <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                            <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
                     </div>
                 ))}
-            </div>
+            </Section>
 
-            {/* Footer Actions & JSON Preview */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                    type="button"
-                    onClick={() => setShowJsonPreview((p) => !p)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded text-xs font-medium border border-[var(--org-border)]"
-                >
-                    <Code2 className="w-3.5 h-3.5" />
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowJsonPreview((p) => !p)}>
+                    <Code2 className="h-3.5 w-3.5" />
                     {showJsonPreview ? "Hide FormatSpecV2 JSON" : "Inspect FormatSpecV2 JSON"}
-                </button>
-                <button
-                    type="submit"
-                    disabled={saving}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                >
-                    {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                    {saving ? "Saving Template..." : "Publish Organization Template"}
-                </button>
+                </Button>
+                <Button type="submit" disabled={saving} className={primaryActionClass}>
+                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    {saving ? "Saving template..." : "Publish Organization Template"}
+                </Button>
             </div>
 
             {showJsonPreview && (
-                <pre className="p-4 rounded border border-[var(--org-border)] bg-[var(--org-surface-muted)] text-[11px] font-mono overflow-x-auto max-h-96">
+                <pre className="max-h-96 overflow-auto rounded-2xl border border-border bg-muted/40 p-4 font-mono text-xs">
                     {JSON.stringify(formatSpecPreview, null, 2)}
                 </pre>
             )}

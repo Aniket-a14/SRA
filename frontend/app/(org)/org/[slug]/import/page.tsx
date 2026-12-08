@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { ImportSrsPanel } from "@/components/analysis/import-srs-panel";
+import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Field, Loading, NativeSelect, panelClass } from "@/components/org/ui";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -40,42 +41,32 @@ export default function OrgImportPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Import Existing SRS / Requirements"
-            subtitle="Hydrate existing Word (.docx), Excel (.xlsx), CSV, ReqIF, PDF, or Markdown files into your organization's template or inferred schema."
+            title="Import"
+            subtitle="Bring in a Word, Excel, CSV, ReqIF, PDF or Markdown specification."
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading importer...</div>
+                <Loading label="Loading importer" />
             ) : (
-                <div className="org-card p-6 space-y-5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pb-4 border-b border-[var(--org-border)]">
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium">Target Project (optional)</span>
-                            <select
-                                value={selectedProjectId}
-                                onChange={(e) => setSelectedProjectId(e.target.value)}
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            >
-                                <option value="">Auto-create Organization Project from Filename</option>
+                <div className={`${panelClass} max-w-3xl space-y-5 p-6`}>
+                    <div className="grid grid-cols-1 gap-4 border-b border-border pb-5 md:grid-cols-2">
+                        <Field label="Project (optional)">
+                            <NativeSelect value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)}>
+                                <option value="">New project named after the file</option>
                                 {projects.map((p) => (
                                     <option key={p.id} value={p.id}>
                                         {p.name}{p.team ? ` (${p.team.name})` : ""}
                                     </option>
                                 ))}
-                            </select>
-                        </label>
-                        <label className="block space-y-1">
-                            <span className="text-xs font-medium">Attach Team Scope (optional)</span>
-                            <select
-                                value={selectedTeamId}
-                                onChange={(e) => setSelectedTeamId(e.target.value)}
-                                className="w-full px-3 py-2 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                            >
+                            </NativeSelect>
+                        </Field>
+                        <Field label="Team (optional)">
+                            <NativeSelect value={selectedTeamId} onChange={(e) => setSelectedTeamId(e.target.value)}>
                                 <option value="">Organization-wide</option>
                                 {(organization.teams || []).map((t) => (
                                     <option key={t.id} value={t.id}>{t.name}</option>
                                 ))}
-                            </select>
-                        </label>
+                            </NativeSelect>
+                        </Field>
                     </div>
 
                     <ImportSrsPanel

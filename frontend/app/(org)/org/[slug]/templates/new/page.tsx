@@ -6,6 +6,8 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { TemplateStudio } from "@/components/org/template-studio";
+import { Loading, Notice, secondaryActionClass } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
 
 export default function OrgNewTemplatePage() {
@@ -18,25 +20,24 @@ export default function OrgNewTemplatePage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Template Studio"
-            subtitle="Compose a custom FormatSpecV2 template visually or compile one from an existing Excel, CSV, Word, or Markdown company standard."
+            title="New template"
+            subtitle="Build a format section by section, or start from a file your company already uses."
             actions={
                 organization && (
-                    <Link
-                        href={`/org/${organization.slug}/templates`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)]"
-                    >
-                        <ArrowLeft className="w-3.5 h-3.5" /> Back to Templates
-                    </Link>
+                    <Button asChild variant="outline" className={secondaryActionClass}>
+                        <Link href={`/org/${organization.slug}/templates`}>
+                            <ArrowLeft className="h-4 w-4" /> All templates
+                        </Link>
+                    </Button>
                 )
             }
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading Template Studio...</div>
+                <Loading label="Loading template editor" />
             ) : !organization.capabilities?.canManageTemplates ? (
-                <div className="org-card p-6 text-xs text-red-700">
+                <Notice>
                     Your role ({organization.myRole}) cannot create or modify organization templates. Ask an Owner, Admin, or Standards Architect.
-                </div>
+                </Notice>
             ) : (
                 <TemplateStudio
                     organizationId={organization.id}

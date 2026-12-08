@@ -2,9 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { Activity, KeyRound, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Field, Loading, NativeSelect, Section, StatusBadge } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -145,40 +149,21 @@ export default function OrgPoliciesKeysAuditPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Policies, Shared Keys & Audit Trail"
-            subtitle="Configure category-level baseline approval gates, shared enterprise AI keys, and compliance telemetry."
+            title="Policies & audit"
+            subtitle="Who can approve each document type, the shared AI keys, and the audit trail."
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading governance controls...</div>
+                <Loading label="Loading policies" />
             ) : (
-                <div className="space-y-6">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                        {/* Governance Policies */}
-                        <form onSubmit={handleSavePolicies} className="org-card p-5 space-y-4">
-                            <div className="flex items-center justify-between border-b border-[var(--org-border)] pb-3">
-                                <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
-                                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--org-teal)]" />
-                                    Standards &amp; Approval Policy
-                                </h2>
-                                {organization.capabilities?.canManagePolicies && (
-                                    <button
-                                        type="submit"
-                                        disabled={saving}
-                                        className="px-3 py-1 rounded text-xs font-semibold bg-[var(--org-accent)] text-white inline-flex items-center gap-1 disabled:opacity-50"
-                                    >
-                                        <Save className="w-3 h-3" /> Save
-                                    </button>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <label className="space-y-1 block">
-                                    <span className="text-xs font-medium">Default Format Standard</span>
-                                    <select
+                <div className="space-y-8">
+                    <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                        <form onSubmit={handleSavePolicies}>
+                            <Section label="Standards and approval" bodyClassName="space-y-5 p-5">
+                                <Field label="Default format">
+                                    <NativeSelect
                                         disabled={!organization.capabilities?.canManagePolicies}
                                         value={defaultFormatId}
                                         onChange={(e) => setDefaultFormatId(e.target.value)}
-                                        className="w-full px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                                     >
                                         <option value="ieee830">IEEE 830</option>
                                         <option value="iso29148">ISO/IEC/IEEE 29148</option>
@@ -186,154 +171,146 @@ export default function OrgPoliciesKeysAuditPage() {
                                         <option value="agile-prd">Agile PRD</option>
                                         <option value="urs">GxP URS</option>
                                         <option value="frs">Functional Spec (FRS)</option>
-                                    </select>
-                                </label>
-                                <label className="flex items-center gap-2 text-xs pt-5 cursor-pointer">
+                                    </NativeSelect>
+                                </Field>
+                                <label className="flex cursor-pointer items-center gap-2 text-sm">
                                     <input
                                         type="checkbox"
+                                        className="h-4 w-4 accent-foreground"
                                         disabled={!organization.capabilities?.canManagePolicies}
                                         checked={requireOrgKeys}
                                         onChange={(e) => setRequireOrgKeys(e.target.checked)}
                                     />
-                                    <span>Prefer / require organization shared BYOK keys</span>
+                                    Require the organization&apos;s shared keys
                                 </label>
-                            </div>
 
-                            <div className="space-y-2 pt-2 border-t border-[var(--org-border)]">
-                                <div className="text-[11px] font-mono uppercase text-[var(--org-ink-muted)]">
-                                    Minimum Org Role Required to Approve Baseline by Document Category
-                                </div>
-                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                    {POLICY_CATEGORIES.map((cat) => (
-                                        <label key={cat} className="flex items-center justify-between gap-2 p-2 rounded bg-[var(--org-surface-muted)] border border-[var(--org-border)] text-xs">
-                                            <span className="font-mono font-semibold">{cat}</span>
-                                            <select
-                                                disabled={!organization.capabilities?.canManagePolicies}
-                                                value={categoryApprovers[cat] || "APPROVER"}
-                                                onChange={(e) => setCategoryApprovers((prev) => ({ ...prev, [cat]: e.target.value as OrgRole }))}
-                                                className="text-[11px] font-mono bg-white border border-[var(--org-border)] rounded px-1 py-0.5"
-                                            >
-                                                <option value="APPROVER">APPROVER</option>
-                                                <option value="STANDARDS_ARCHITECT">ARCHITECT</option>
-                                                <option value="ADMIN">ADMIN</option>
-                                                <option value="OWNER">OWNER</option>
-                                            </select>
-                                        </label>
-                                    ))}
-                                </div>
-                            </div>
+                                <fieldset>
+                                    <legend className="mb-2 text-sm font-medium">Lowest role that can approve a baseline</legend>
+                                    <div className="divide-y divide-border rounded-xl border border-border">
+                                        {POLICY_CATEGORIES.map((cat) => (
+                                            <label key={cat} className="flex items-center justify-between gap-3 px-4 py-2">
+                                                <span className="font-mono text-xs">{cat}</span>
+                                                <NativeSelect
+                                                    disabled={!organization.capabilities?.canManagePolicies}
+                                                    value={categoryApprovers[cat] || "APPROVER"}
+                                                    onChange={(e) => setCategoryApprovers((prev) => ({ ...prev, [cat]: e.target.value as OrgRole }))}
+                                                    className="h-8 w-40 font-mono text-xs"
+                                                >
+                                                    <option value="APPROVER">APPROVER</option>
+                                                    <option value="STANDARDS_ARCHITECT">ARCHITECT</option>
+                                                    <option value="ADMIN">ADMIN</option>
+                                                    <option value="OWNER">OWNER</option>
+                                                </NativeSelect>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </fieldset>
+
+                                {organization.capabilities?.canManagePolicies && (
+                                    <div className="flex justify-end">
+                                        <Button type="submit" disabled={saving}>Save policy</Button>
+                                    </div>
+                                )}
+                            </Section>
                         </form>
 
-                        {/* Organization Provider Keys */}
-                        <div className="org-card p-5 space-y-4">
-                            <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5 border-b border-[var(--org-border)] pb-3">
-                                <KeyRound className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                                Shared Organization AI Keys
-                            </h2>
+                        <Section label="Shared AI keys">
                             {!organization.capabilities?.canManageKeys ? (
-                                <p className="text-xs text-[var(--org-ink-muted)]">Only Organization Owners and Admins can manage shared AI provider credentials.</p>
+                                <p className="text-sm text-muted-foreground">Only organization owners and admins can manage shared AI keys.</p>
                             ) : (
-                                <>
+                                <div className="space-y-4">
                                     <form onSubmit={handleSaveKey} className="space-y-2">
                                         <div className="grid grid-cols-3 gap-2">
-                                            <select
+                                            <NativeSelect
+                                                aria-label="AI provider"
                                                 value={newKeyProvider}
                                                 onChange={(e) => setNewKeyProvider(e.target.value)}
-                                                className="px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                                             >
                                                 {PROVIDERS.map((p) => (
                                                     <option key={p} value={p}>{p}</option>
                                                 ))}
-                                            </select>
-                                            <input
+                                            </NativeSelect>
+                                            <Input
+                                                aria-label="Key label"
                                                 value={newKeyLabel}
                                                 onChange={(e) => setNewKeyLabel(e.target.value)}
                                                 placeholder="Label (optional)"
-                                                className="col-span-2 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                                                className="col-span-2"
                                             />
                                         </div>
                                         <div className="flex gap-2">
-                                            <input
+                                            <Input
                                                 type="password"
+                                                aria-label="API key"
                                                 value={newKeyValue}
                                                 onChange={(e) => setNewKeyValue(e.target.value)}
-                                                placeholder="Paste encrypted enterprise API key..."
-                                                className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded border border-[var(--org-border)]"
+                                                placeholder="Paste API key"
+                                                className="flex-1 font-mono"
                                             />
-                                            <button
-                                                type="submit"
-                                                disabled={saving || !newKeyValue.trim()}
-                                                className="px-3.5 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                                            >
-                                                Store Key
-                                            </button>
+                                            <Button type="submit" disabled={saving || !newKeyValue.trim()}>Store key</Button>
                                         </div>
                                     </form>
-                                    <div className="divide-y divide-[var(--org-border)] border-t border-[var(--org-border)]">
+                                    <div className="divide-y divide-border border-t border-border">
                                         {keys.length === 0 ? (
-                                            <p className="py-3 text-xs text-[var(--org-ink-muted)]">No shared keys configured; members use personal BYOK keys.</p>
+                                            <p className="pt-3 text-sm text-muted-foreground">No shared keys yet. Members use their own keys.</p>
                                         ) : (
                                             keys.map((k) => (
-                                                <div key={k.id} className="py-2.5 flex items-center justify-between text-xs">
-                                                    <div>
-                                                        <span className="org-badge text-[10px] mr-2">{k.provider}</span>
-                                                        <span className="font-mono text-[var(--org-ink-muted)]">{k.maskedKey}</span>
-                                                        {k.label && <span className="ml-2 text-[var(--org-ink-muted)]">({k.label})</span>}
+                                                <div key={k.id} className="flex items-center justify-between gap-3 py-2.5">
+                                                    <div className="flex min-w-0 items-center gap-2">
+                                                        <StatusBadge className="font-mono">{k.provider}</StatusBadge>
+                                                        <span className="truncate font-mono text-xs text-muted-foreground">{k.maskedKey}</span>
+                                                        {k.label && <span className="truncate text-xs text-muted-foreground">({k.label})</span>}
                                                     </div>
-                                                    <button
+                                                    <Button
                                                         type="button"
+                                                        variant="ghost"
+                                                        size="icon"
                                                         disabled={saving}
                                                         onClick={() => handleDeleteKey(k.provider)}
-                                                        className="text-[var(--org-danger)] p-1 hover:bg-[var(--org-danger-soft)] rounded"
+                                                        aria-label={`Remove ${k.provider} key`}
+                                                        className="text-muted-foreground hover:text-destructive"
                                                     >
-                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
+                                                        <Trash2 className="h-4 w-4" />
+                                                    </Button>
                                                 </div>
                                             ))
                                         )}
                                     </div>
-                                </>
+                                </div>
                             )}
-                        </div>
+                        </Section>
                     </div>
 
-                    {/* Audit Log Table */}
-                    <div className="org-card overflow-hidden">
-                        <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)] flex items-center gap-2">
-                            <Activity className="w-3.5 h-3.5 text-[var(--org-accent)]" />
-                            <h2 className="text-xs font-semibold uppercase tracking-wide">Compliance Audit Trail ({auditLogs.length})</h2>
-                        </div>
+                    <Section label={`Audit trail (${auditLogs.length})`} bodyClassName="">
                         {auditLogs.length === 0 ? (
-                            <div className="p-6 text-xs text-[var(--org-ink-muted)]">No audit events recorded yet.</div>
+                            <p className="p-5 text-sm text-muted-foreground">No audit events yet.</p>
                         ) : (
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left text-xs border-collapse org-tabular">
-                                    <thead className="bg-[var(--org-surface-muted)] text-[11px] font-mono text-[var(--org-ink-muted)] border-b border-[var(--org-border)]">
-                                        <tr>
-                                            <th className="px-4 py-2 font-medium">Timestamp</th>
-                                            <th className="px-4 py-2 font-medium">Action</th>
-                                            <th className="px-4 py-2 font-medium">Actor</th>
-                                            <th className="px-4 py-2 font-medium">Resource</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[var(--org-border)]">
-                                        {auditLogs.map((log) => (
-                                            <tr key={log.id} className="hover:bg-[var(--org-surface-muted)]">
-                                                <td className="px-4 py-2 font-mono text-[11px] text-[var(--org-ink-muted)] whitespace-nowrap">
-                                                    {new Date(log.createdAt).toLocaleString()}
-                                                </td>
-                                                <td className="px-4 py-2 font-mono font-semibold">{log.action}</td>
-                                                <td className="px-4 py-2">{log.user?.email || log.user?.name || "System"}</td>
-                                                <td className="px-4 py-2 font-mono text-[11px] text-[var(--org-ink-muted)]">
-                                                    {log.resource}:{log.resourceId || "—"}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead className="px-5">Time</TableHead>
+                                        <TableHead>Action</TableHead>
+                                        <TableHead>Actor</TableHead>
+                                        <TableHead className="px-5">Resource</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {auditLogs.map((log) => (
+                                        <TableRow key={log.id}>
+                                            <TableCell className="whitespace-nowrap px-5 text-xs text-muted-foreground">
+                                                {new Date(log.createdAt).toLocaleString()}
+                                            </TableCell>
+                                            <TableCell className="font-mono text-xs">{log.action}</TableCell>
+                                            <TableCell className="text-xs">{log.user?.email || log.user?.name || "System"}</TableCell>
+                                            <TableCell className="px-5 font-mono text-xs text-muted-foreground">
+                                                {log.resource}:{log.resourceId || "n/a"}
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
                         )}
-                    </div>
+                    </Section>
                 </div>
             )}
         </OrgPortalShell>

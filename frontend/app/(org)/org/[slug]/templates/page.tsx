@@ -6,6 +6,8 @@ import { useParams } from "next/navigation";
 import { FileCode2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
+import { Loading, Notice, panelClass, primaryActionClass, SectionLabel, StatusBadge } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
 import { useAuthFetch } from "@/lib/hooks";
 import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
@@ -61,91 +63,81 @@ export default function OrgTemplatesListPage() {
         <OrgPortalShell
             organization={organization}
             organizations={organizations}
-            title="Templates Studio"
-            subtitle="Company-custom document schemas (FormatSpecV2) and built-in GxP / V-Model standards."
+            title="Templates"
+            subtitle="Your company's document formats, plus the built-in standards."
             actions={
                 organization?.capabilities?.canManageTemplates && (
-                    <Link
-                        href={`/org/${organization.slug}/templates/new`}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white"
-                    >
-                        <Plus className="w-3.5 h-3.5" /> Create / Upload Template
-                    </Link>
+                    <Button asChild className={primaryActionClass}>
+                        <Link href={`/org/${organization.slug}/templates/new`}>
+                            <Plus className="h-4 w-4" /> New template
+                        </Link>
+                    </Button>
                 )
             }
         >
             {loading || !organization ? (
-                <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading templates...</div>
+                <Loading label="Loading templates" />
             ) : (
-                <div className="space-y-6">
-                    {error && (
-                        <div role="alert" className="p-3 rounded border border-red-300 bg-red-50 text-xs text-red-700">
-                            {error}
-                        </div>
-                    )}
-                    <div className="org-card overflow-hidden">
-                        <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)]">
-                            <h2 className="text-xs font-semibold uppercase tracking-wide">
-                                Organization Custom Templates ({orgTemplates.length})
-                            </h2>
-                        </div>
+                <div className="space-y-10">
+                    {error && <Notice role="alert">{error}</Notice>}
+
+                    <section>
+                        <SectionLabel>Company templates ({orgTemplates.length})</SectionLabel>
                         {orgTemplates.length === 0 ? (
-                            <div className="p-8 text-center space-y-2">
-                                <FileCode2 className="w-7 h-7 mx-auto text-[var(--org-ink-muted)]" />
-                                <p className="text-xs text-[var(--org-ink-muted)]">
-                                    No custom company templates created yet. Upload an existing Word/Excel/CSV template or compose one visually.
+                            <div className="rounded-2xl border border-dashed border-border px-4 py-12 text-center">
+                                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                                    <FileCode2 className="h-5 w-5 text-muted-foreground" />
+                                </div>
+                                <p className="mx-auto max-w-md text-sm text-muted-foreground">
+                                    No company templates yet. Upload a Word, Excel or CSV template, or build one section by section.
                                 </p>
                             </div>
                         ) : (
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
+                            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                                 {orgTemplates.map((tpl) => (
-                                    <div key={tpl.id} className="p-4 rounded border border-[var(--org-border)] bg-[var(--org-surface)] space-y-2">
+                                    <div key={tpl.id} className={`${panelClass} flex flex-col p-5`}>
                                         <div className="flex items-start justify-between gap-2">
-                                            <div>
-                                                <div className="text-xs font-semibold">{tpl.name}</div>
-                                                <div className="text-[11px] font-mono text-[var(--org-ink-muted)]">
-                                                    v{tpl.version} · {tpl.slug} · {Array.isArray(tpl.formatSpecJson?.sections) ? tpl.formatSpecJson.sections.length : 0} sections
-                                                </div>
-                                            </div>
-                                            <span className="org-badge text-[10px]">{tpl.category}</span>
+                                            <h3 className="min-w-0 truncate text-base font-semibold">{tpl.name}</h3>
+                                            <StatusBadge className="font-mono">{tpl.category}</StatusBadge>
                                         </div>
-                                        {tpl.description && <p className="text-xs text-[var(--org-ink-muted)] line-clamp-2">{tpl.description}</p>}
+                                        <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+                                            v{tpl.version} · {tpl.slug} · {Array.isArray(tpl.formatSpecJson?.sections) ? tpl.formatSpecJson.sections.length : 0} sections
+                                        </p>
+                                        {tpl.description && <p className="mt-3 line-clamp-2 text-sm text-muted-foreground">{tpl.description}</p>}
                                         {organization.capabilities?.canManageTemplates && (
-                                            <div className="pt-1 flex justify-end">
-                                                <button
+                                            <div className="mt-auto flex justify-end pt-3">
+                                                <Button
                                                     type="button"
+                                                    variant="ghost"
+                                                    size="sm"
                                                     disabled={archivingId === tpl.id}
                                                     onClick={() => handleArchiveTemplate(tpl.id)}
-                                                    className="text-[11px] text-red-700 hover:underline disabled:opacity-50"
+                                                    className="text-muted-foreground hover:text-destructive"
                                                 >
                                                     {archivingId === tpl.id ? "Archiving..." : "Archive"}
-                                                </button>
+                                                </Button>
                                             </div>
                                         )}
                                     </div>
                                 ))}
                             </div>
                         )}
-                    </div>
+                    </section>
 
-                    <div className="org-card overflow-hidden">
-                        <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)]">
-                            <h2 className="text-xs font-semibold uppercase tracking-wide">
-                                Built-In Standards &amp; GxP / V-Model Presets ({systemTemplates.length})
-                            </h2>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 p-4">
+                    <section>
+                        <SectionLabel>Built-in standards ({systemTemplates.length})</SectionLabel>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             {systemTemplates.map((tpl) => (
-                                <div key={tpl.id} className="p-3 rounded border border-[var(--org-border)] bg-[var(--org-surface-muted)] space-y-1">
-                                    <div className="flex items-center justify-between gap-1">
-                                        <span className="text-xs font-semibold">{tpl.name}</span>
-                                        <span className="org-badge text-[10px]">{tpl.category}</span>
+                                <div key={tpl.id} className={`${panelClass} p-4`}>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <h3 className="text-sm font-medium">{tpl.name}</h3>
+                                        <StatusBadge className="font-mono">{tpl.category}</StatusBadge>
                                     </div>
-                                    <p className="text-[11px] text-[var(--org-ink-muted)] line-clamp-2">{tpl.description}</p>
+                                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{tpl.description}</p>
                                 </div>
                             ))}
                         </div>
-                    </div>
+                    </section>
                 </div>
             )}
         </OrgPortalShell>
