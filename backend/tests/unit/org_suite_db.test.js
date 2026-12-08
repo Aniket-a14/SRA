@@ -5,8 +5,9 @@ import crypto from 'crypto';
  * Suite creation against a real, migrated Postgres. A mocked client accepted a built-in
  * blueprint id that the real foreign key rejects, so no suite could be created at all.
  *
- * Opt-in, and local only (same database setup as org_account_deletion_db.test.js):
- *   ORG_PURGE_TEST_DB_URL=postgresql://postgres:postgres@127.0.0.1:55433/postgres <jest command> _db.test
+ * Opt-in, and local only (same database setup as org_account_deletion_db.test.js). Run the two
+ * with --runInBand: that file truncates every user between its cases.
+ *   ORG_PURGE_TEST_DB_URL=postgresql://postgres:postgres@127.0.0.1:55433/postgres <jest command> --runInBand _db.test
  */
 const url = process.env.ORG_PURGE_TEST_DB_URL;
 if (url && !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) {

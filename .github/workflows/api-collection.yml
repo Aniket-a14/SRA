@@ -72,7 +72,8 @@ jobs:
 
     # Opt-in locally, always on here: foreign keys and cascades that a mocked client cannot show.
     - name: Run database tests
-      run: pnpm --filter backend test -- _db.test
+      # One at a time: org_account_deletion_db truncates every user between its cases.
+      run: pnpm --filter backend test --runInBand _db.test
       env:
         ORG_PURGE_TEST_DB_URL: postgresql://postgres:postgres@localhost:5432/sra_bruno_ci
 
