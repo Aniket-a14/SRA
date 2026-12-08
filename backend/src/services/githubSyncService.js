@@ -140,7 +140,8 @@ export async function exportPortableWorkItems({ analysisId, userId, format = 'ma
 
     const items = reqs.map((req) => ({
         reqId: req.reqId,
-        title: `[${req.reqId}] ${req.groupName}: ${req.text.slice(0, 72)}`,
+        // `[SRA:<id>]` is what the webhook and `sra issues` match on; a bare `[<id>]` is invisible to both.
+        title: `[SRA:${req.reqId}] ${req.groupName}: ${req.text.slice(0, 72)}`,
         description: req.text,
         section: req.sectionTitle,
         priority: req.priority || 'Medium',
