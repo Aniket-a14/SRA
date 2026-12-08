@@ -36,11 +36,12 @@ describe("OrgModeGate", () => {
         expect(replace).not.toHaveBeenCalled();
     });
 
-    it("turns a personal or team session away, even for a member", async () => {
+    it("allows a dual-workspace account starting from studio mode when it holds org membership", async () => {
         writeAccountMode("studio");
         page();
-        await waitFor(() => expect(replace).toHaveBeenCalledWith("/projects"));
-        expect(screen.queryByText("Organization page")).toBeNull();
+        expect(await screen.findByText("Organization page")).toBeInTheDocument();
+        expect(readAccountMode()).toBe("organization");
+        expect(replace).not.toHaveBeenCalled();
     });
 
     it("turns away an account that belongs to no organization", async () => {

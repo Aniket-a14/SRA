@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn, plural } from "@/lib/utils";
 
 export const panelClass = "rounded-2xl border border-border bg-card/40";
+export const subtlePanelClass = "rounded-xl border border-border/80 bg-muted/25";
 export const primaryActionClass = "gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90";
 export const secondaryActionClass = "gap-2 rounded-lg";
 export const subtleLinkClass = "text-xs text-muted-foreground transition-colors hover:text-foreground";

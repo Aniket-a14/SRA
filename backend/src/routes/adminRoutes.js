@@ -1,0 +1,100 @@
+import express from 'express';
+import { z } from 'zod';
+import { authenticate } from '../middleware/authMiddleware.js';
+import { authLimiter } from '../middleware/rateLimiters.js';
+import { validate } from '../middleware/validationMiddleware.js';
+import { noStoreHeaders, requireSuperAdmin } from '../middleware/superAdminMiddleware.js';
+import {
+    deleteAdmin,
+    deleteAdminInvite,
+    getAdmins,
+    getAttention,
+    getDatabaseOps,
+    getGithub,
+    getVercel,
+    getVercelLogs,
+    patchOrRevokeAdmin,
+    postAcceptAdminInvite,
+    postAcknowledgeAlert,
+    postAdminInvite,
+    postGithubRerun,
+    postRecoverStalled,
+    postVercelRedeploy
+} from '../controllers/adminController.js';
+
+const router = express.Router();
+
+const acceptInviteSchema = z.object({
+    body: z.object({
+        token: z.string().trim().min(16).max(256)
+    })
+});
+
+const createInviteSchema = z.object({
+    body: z.object({
+        email: z.string().trim().email().max(254),
+        role: z.enum(['FULL_ADMIN', 'VIEWER']).default('VIEWER')
+    })
+});
+
+const updateAdminRoleSchema = z.object({
+    params: z.object({
+        adminId: z.string().uuid()
+    }),
+    body: z.object({
+        role: z.enum(['FULL_ADMIN', 'VIEWER'])
+    })
+});
+
+const ackAlertSchema = z.object({
+    body: z.object({
+        fingerprint: z.string().trim().min(3).max(160),
+        category: z.string().trim().min(2).max(40).optional(),
+        hours: z.number().int().min(1).max(168).optional(),
+        note: z.string().trim().max(200).optional()
+    })
+});
+
+const redeploySchema = z.object({
+    body: z.object({
+        targetKey: z.enum(['frontend', 'backend', 'pdf'])
+    })
+});
+
+const recoverStalledSchema = z.object({
+    body: z.object({
+        minAgeMinutes: z.number().int().min(15).max(1440).optional()
+    }).optional()
+});
+
+const idParamSchema = (paramName) => z.object({
+    params: z.object({
+        [paramName]: z.string().uuid()
+    })
+});
+
+router.use(noStoreHeaders);
+router.use(authenticate);
+
+// Invited user accepts before becoming an active PlatformAdmin (session-only + email match)
+router.post('/invites/accept', authLimiter, validate(acceptInviteSchema), postAcceptAdminInvite);
+
+// Read endpoints (VIEWER and FULL_ADMIN)
+router.get('/attention', requireSuperAdmin('VIEWER'), getAttention);
+router.get('/vercel/overview', requireSuperAdmin('VIEWER'), getVercel);
+router.get('/vercel/logs', requireSuperAdmin('VIEWER'), getVercelLogs);
+router.get('/github/overview', requireSuperAdmin('VIEWER'), getGithub);
+router.get('/db/overview', requireSuperAdmin('VIEWER'), getDatabaseOps);
+router.get('/admins', requireSuperAdmin('VIEWER'), getAdmins);
+
+// Mutation endpoints (FULL_ADMIN only)
+router.post('/attention/ack', requireSuperAdmin('FULL_ADMIN'), validate(ackAlertSchema), postAcknowledgeAlert);
+router.post('/vercel/redeploy', requireSuperAdmin('FULL_ADMIN'), validate(redeploySchema), postVercelRedeploy);
+router.post('/github/workflows/:runId/rerun', requireSuperAdmin('FULL_ADMIN'), postGithubRerun);
+router.post('/db/recover-stalled', requireSuperAdmin('FULL_ADMIN'), validate(recoverStalledSchema), postRecoverStalled);
+router.post('/admins/invites', requireSuperAdmin('FULL_ADMIN'), validate(createInviteSchema), postAdminInvite);
+router.delete('/admins/invites/:inviteId', requireSuperAdmin('FULL_ADMIN'), validate(idParamSchema('inviteId')), deleteAdminInvite);
+router.patch('/admins/:adminId', requireSuperAdmin('FULL_ADMIN'), validate(updateAdminRoleSchema), patchOrRevokeAdmin);
+router.delete('/admins/:adminId', requireSuperAdmin('FULL_ADMIN'), validate(idParamSchema('adminId')), deleteAdmin);
+
+export default router;

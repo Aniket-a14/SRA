@@ -2,6 +2,11 @@ import prisma from '../../config/prisma.js';
 import { getRedisClient } from '../../config/redis.js';
 import crypto from 'crypto';
 import logger from '../../config/logger.js';
+import {
+    computeSlidingSessionExpiry,
+    getSessionMaxAgeMs,
+    getSessionTtlMs
+} from '../../config/sessionPolicy.js';
 
 const SESSION_LIVE_CACHE_MAX_TTL_S = 60;
 const sessionCacheKey = (sessionId) => `sess:live:${sessionId}`;
@@ -61,10 +66,10 @@ export const hashRefreshToken = (token) => crypto.createHash('sha256').update(to
 
 export const createSession = async (userId, userAgent, ipAddress, options = {}) => {
     const { db = prisma, skipCache = false } = options;
-    // Generate random refresh token
+    const now = new Date();
     const refreshToken = crypto.randomBytes(40).toString('hex');
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // 7 day expiry
+    const expiresAt = new Date(now.getTime() + getSessionTtlMs());
+    const absoluteExpiresAt = new Date(now.getTime() + getSessionMaxAgeMs());
 
     const location = getFastLocation(ipAddress);
 
@@ -86,7 +91,8 @@ export const createSession = async (userId, userAgent, ipAddress, options = {}) 
             userAgent,
             ipAddress,
             location,
-            expiresAt
+            expiresAt,
+            absoluteExpiresAt
         }
     });
 
@@ -143,7 +149,9 @@ export const validateSession = async (refreshToken) => {
 
     if (!session) return null;
     if (session.revoked) return null;
-    if (new Date() > session.expiresAt) return null;
+    const now = new Date();
+    if (now > session.expiresAt) return null;
+    if (session.absoluteExpiresAt && now > session.absoluteExpiresAt) return null;
     // A soft-deleted account is unusable from the moment erasure is requested, including
     // via a refresh token issued before it — otherwise "delete my account" would leave a
     // working credential in the browser for the length of the grace window.
@@ -166,8 +174,7 @@ export const rotateSession = async (oldSession, newUserAgent, newIp) => {
     // Updating matches "Rotation" better.
 
     const newRefreshToken = crypto.randomBytes(40).toString('hex');
-    const newExpiresAt = new Date();
-    newExpiresAt.setDate(newExpiresAt.getDate() + 7);
+    const newExpiresAt = computeSlidingSessionExpiry(oldSession);
 
     const location = (newIp && newIp !== oldSession.ipAddress)
         ? getFastLocation(newIp)

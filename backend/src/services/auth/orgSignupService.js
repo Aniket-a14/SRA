@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import prisma from '../../config/prisma.js';
 import { hashPassword } from '../../utils/passwordUtils.js';
 import { signToken } from '../../config/jwt.js';
+import { isBootstrapSuperAdminEmail } from '../superAdmin/adminService.js';
 import { createSession } from './sessionService.js';
 import { toPublicUser } from './authService.js';
 import { auditOrgAction } from '../../middleware/auditLogger.js';
@@ -73,7 +74,8 @@ export const registerOrganizationAccount = async (
             data: {
                 email: trimmedEmail,
                 password: hashedPassword,
-                name
+                name,
+                hasPersonalWorkspace: isBootstrapSuperAdminEmail(trimmedEmail)
             }
         });
 

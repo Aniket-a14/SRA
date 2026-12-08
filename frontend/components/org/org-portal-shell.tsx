@@ -23,8 +23,10 @@ import {
     Menu,
     Plus,
     Settings,
+    Shield,
     ShieldCheck,
     UploadCloud,
+    User as UserIcon,
     Users,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -40,7 +42,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { initials, StatusBadge } from "@/components/org/ui";
-import { writeLastOrgSlug } from "@/lib/account-mode";
+import { writeAccountMode, writeLastOrgSlug } from "@/lib/account-mode";
 import { useAuth } from "@/lib/auth-context";
 import { cn, roleLabel } from "@/lib/utils";
 import type { OrganizationRecord } from "@/types/organization";
@@ -107,6 +109,8 @@ function Sidebar({
     const pathname = usePathname();
     const router = useRouter();
     const { user, logout } = useAuth();
+    const canSwitchToStudio = Boolean(user?.capabilities && user.capabilities.hasPersonalWorkspace !== false);
+    const isSuperAdmin = Boolean(user?.capabilities?.isSuperAdmin);
 
     return (
         <div
@@ -151,6 +155,44 @@ function Sidebar({
                             <Plus className="mr-2 h-3.5 w-3.5" />
                             All organizations
                         </DropdownMenuItem>
+                        {canSwitchToStudio && (
+                            <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuLabel className="font-mono text-[11px] uppercase text-muted-foreground">
+                                    Personal & Teams
+                                </DropdownMenuLabel>
+                                <DropdownMenuItem
+                                    onClick={() => {
+                                        writeAccountMode("studio");
+                                        router.push("/projects");
+                                    }}
+                                >
+                                    <UserIcon className="mr-2 h-3.5 w-3.5" />
+                                    Personal Workspace
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onClick={() => {
+                                        writeAccountMode("studio");
+                                        router.push("/teams");
+                                    }}
+                                >
+                                    <Users className="mr-2 h-3.5 w-3.5" />
+                                    Teams
+                                </DropdownMenuItem>
+                            </>
+                        )}
+                        {isSuperAdmin && (
+                            <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuLabel className="font-mono text-[11px] uppercase text-muted-foreground">
+                                    Platform Ops
+                                </DropdownMenuLabel>
+                                <DropdownMenuItem onClick={() => router.push("/admin")}>
+                                    <Shield className="mr-2 h-3.5 w-3.5 text-amber-500" />
+                                    Super Admin Portal
+                                </DropdownMenuItem>
+                            </>
+                        )}
                     </DropdownMenuContent>
                 </DropdownMenu>
 
@@ -231,6 +273,12 @@ function Sidebar({
                                 <BookOpen className="mr-2 h-4 w-4" />
                                 Documentation
                             </DropdownMenuItem>
+                            {isSuperAdmin && (
+                                <DropdownMenuItem onClick={() => router.push("/admin")}>
+                                    <Shield className="mr-2 h-4 w-4 text-amber-500" />
+                                    Super Admin Portal
+                                </DropdownMenuItem>
+                            )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={() => logout()} className="text-destructive focus:text-destructive">
                                 <LogOut className="mr-2 h-4 w-4" />

@@ -26,7 +26,12 @@ import {
     ChevronsUpDown,
     User as UserIcon,
     Check,
+    Building2,
+    Shield,
 } from "lucide-react"
+import { ORG_ENDPOINTS } from "@/lib/org-api"
+import { canSwitchToOrganizations, writeAccountMode, writeLastOrgSlug } from "@/lib/account-mode"
+import type { OrganizationRecord } from "@/types/organization"
 import { PipelineSteps, useOpenDocumentId } from "@/components/pipeline-steps"
 import { TeamSidebarSection } from "@/components/team-sidebar-section"
 import { analysesInWorkspace, projectsInWorkspace } from "@/lib/workspace-scope"
@@ -123,6 +128,17 @@ export function AppSidebar({
     }, [token])
     const { data: projectsData } = useSWR<ProjectSummary[]>(projectsSwrKey, swrFetcher, swrOptions)
     const allProjects = useMemo(() => (Array.isArray(projectsData) ? projectsData : []), [projectsData])
+    const { data: orgsPayload } = useSWR<{ data?: { organizations?: OrganizationRecord[] }; organizations?: OrganizationRecord[] }>(
+        token && canSwitchToOrganizations(user?.capabilities) ? [ORG_ENDPOINTS.list(), token] : null,
+        swrFetcher,
+        swrOptions
+    )
+
+    const organizations = useMemo(() => {
+        const list = orgsPayload?.data?.organizations ?? orgsPayload?.organizations
+        return Array.isArray(list) ? list : []
+    }, [orgsPayload])
+
     const projects = useMemo(() => projectsInWorkspace(allProjects, activeTeamId), [allProjects, activeTeamId])
     // Notifications above watch every run; the list below shows this workspace's.
     const recent = useMemo(
@@ -208,6 +224,48 @@ export function AppSidebar({
                             <span className="flex-1 truncate">Manage teams</span>
                             {isTeamsRoute && !activeTeam && <Check className="h-3.5 w-3.5 ml-2" />}
                         </DropdownMenuItem>
+                        {organizations.length > 0 && (
+                            <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuLabel className="text-[11px] font-mono uppercase text-muted-foreground">
+                                    Organizations
+                                </DropdownMenuLabel>
+                                {organizations.map((org) => (
+                                    <DropdownMenuItem
+                                        key={org.id}
+                                        onClick={() => {
+                                            writeLastOrgSlug(org.slug)
+                                            writeAccountMode("organization")
+                                            router.push(`/org/${org.slug}`)
+                                        }}
+                                    >
+                                        <Building2 className="mr-2 h-3.5 w-3.5" />
+                                        <span className="flex-1 truncate">{org.name}</span>
+                                    </DropdownMenuItem>
+                                ))}
+                                <DropdownMenuItem
+                                    onClick={() => {
+                                        writeAccountMode("organization")
+                                        router.push("/org")
+                                    }}
+                                >
+                                    <Building2 className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+                                    <span className="flex-1 truncate">All organizations</span>
+                                </DropdownMenuItem>
+                            </>
+                        )}
+                        {user?.capabilities?.isSuperAdmin && (
+                            <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuLabel className="text-[11px] font-mono uppercase text-muted-foreground">
+                                    Platform Ops
+                                </DropdownMenuLabel>
+                                <DropdownMenuItem onClick={() => router.push("/admin")}>
+                                    <Shield className="mr-2 h-3.5 w-3.5 text-amber-500" />
+                                    <span className="flex-1 truncate">Super Admin Portal</span>
+                                </DropdownMenuItem>
+                            </>
+                        )}
                     </DropdownMenuContent>
                 </DropdownMenu>
 
@@ -380,6 +438,12 @@ export function AppSidebar({
                                 <BookOpen className="mr-2 h-4 w-4" />
                                 Documentation
                             </DropdownMenuItem>
+                            {user?.capabilities?.isSuperAdmin && (
+                                <DropdownMenuItem onClick={() => router.push("/admin")}>
+                                    <Shield className="mr-2 h-4 w-4 text-amber-500" />
+                                    Super Admin Portal
+                                </DropdownMenuItem>
+                            )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
                                 <LogOut className="mr-2 h-4 w-4" />

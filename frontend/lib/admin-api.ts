@@ -1,0 +1,254 @@
+import { apiUrl } from "@/lib/org-api";
+
+export type PlatformAdminRole = "FULL_ADMIN" | "VIEWER";
+
+export interface AttentionAlert {
+    fingerprint: string;
+    category: string;
+    severity: "CRITICAL" | "WARNING" | "INFO";
+    title: string;
+    summary: string;
+    actionTab: "attention" | "vercel" | "github" | "database" | "admins";
+    externalUrl?: string | null;
+    acknowledged: boolean;
+    acknowledgedUntil: string | null;
+    acknowledgedNote: string | null;
+}
+
+export interface AttentionOverview {
+    checkedAt: string;
+    healthy: boolean;
+    callerRole: PlatformAdminRole;
+    counts: {
+        critical: number;
+        warning: number;
+        acknowledged: number;
+    };
+    alerts: AttentionAlert[];
+    integrations: {
+        vercelConfigured: boolean;
+        githubConfigured: boolean;
+        databaseStatus: string;
+        redisStatus: string;
+    };
+    quickMetrics: {
+        users: number;
+        organizations: number;
+        activeSessions: number;
+        stalledJobs: number;
+        failedAnalyses24h: number;
+        tokens24h: number;
+    };
+}
+
+export interface VercelEnvMetadata {
+    key: string;
+    targets: string[];
+    type: string;
+    updatedAt: string | null;
+    configuredInProd: boolean;
+}
+
+export interface VercelDeploymentSummary {
+    id: string;
+    name: string;
+    url: string | null;
+    state: string;
+    target: string;
+    gitBranch: string | null;
+    gitCommitSha: string | null;
+    gitCommitShort: string | null;
+    gitCommitMessage: string | null;
+    createdAt: string | null;
+    readyAt: string | null;
+    durationMs: number | null;
+    inspectorUrl: string | null;
+}
+
+export interface VercelLogEntry {
+    id: string;
+    timestamp: string | null;
+    level: "error" | "warning" | "info";
+    type: string;
+    statusCode: number | null;
+    path: string | null;
+    message: string;
+}
+
+export interface VercelTargetOverview {
+    key: "frontend" | "backend" | "pdf";
+    label: string;
+    configured: boolean;
+    envVar?: string;
+    projectId?: string;
+    deployments: VercelDeploymentSummary[];
+    latestProduction: VercelDeploymentSummary | null;
+    env: {
+        vars: VercelEnvMetadata[];
+        missingRequiredProdKeys: string[];
+        previewOnlyKeys: string[];
+    };
+    logs: VercelLogEntry[];
+    recentErrorCount: number;
+    logsError?: string | null;
+    fetchError?: string | null;
+}
+
+export interface VercelOverview {
+    configured: boolean;
+    targets: VercelTargetOverview[];
+}
+
+export interface GithubWorkflowRun {
+    id: number;
+    name: string;
+    workflowFile: string;
+    headBranch: string;
+    headSha: string | null;
+    shortSha: string | null;
+    status: string;
+    conclusion: string | null;
+    event: string;
+    isCriticalMain: boolean;
+    createdAt: string | null;
+    updatedAt: string | null;
+    htmlUrl: string | null;
+}
+
+export interface GithubDeploymentItem {
+    id: number;
+    environment: string;
+    ref: string;
+    sha: string | null;
+    shortSha: string | null;
+    state: string;
+    targetUrl: string | null;
+    createdAt: string | null;
+}
+
+export interface GithubOverview {
+    configured: boolean;
+    repo: string;
+    mainHead: {
+        sha: string;
+        shortSha: string;
+        date: string | null;
+        message: string;
+    } | null;
+    workflows: GithubWorkflowRun[];
+    deployments: GithubDeploymentItem[];
+    shaDrift: Array<{
+        targetKey: string;
+        label: string;
+        deployedShortSha: string;
+        mainShortSha: string;
+    }>;
+    fetchError?: string | null;
+}
+
+export interface DbOpsOverview {
+    checkedAt: string;
+    probes: {
+        database: { status: string; latencyMs: number };
+        redis: string;
+        embeddings: string;
+        queue: string;
+    };
+    inventory: {
+        users: number;
+        newUsers24h: number;
+        activeSessions: number;
+        lockedAccounts: number;
+        organizations: number;
+        teams: number;
+        projects: number;
+        analysesByStatus: Record<string, number>;
+        failedAnalyses24h: number;
+    };
+    stalledJobs: Array<{
+        ref: string | null;
+        status: string;
+        ageMinutes: number;
+        recoverable: boolean;
+        updatedAt: string;
+    }>;
+    tokenUsage24h: {
+        totalTokens: number;
+        byProvider: Array<{
+            provider: string;
+            requests: number;
+            totalTokens: number;
+            promptTokens: number;
+            completionTokens: number;
+        }>;
+    };
+    activeQuotaPressure: Array<{
+        provider: string;
+        modelName: string;
+        exhaustionKind: string;
+        affectedBuckets: number;
+        earliestResetAt: string | null;
+    }>;
+    securityAnomalies1h: Array<{
+        action: string;
+        status: string;
+        count: number;
+    }>;
+}
+
+export interface PlatformAdminRecord {
+    id: string;
+    userId: string;
+    email: string;
+    role: PlatformAdminRole;
+    isBootstrap: boolean;
+    status: "ACTIVE" | "REVOKED";
+    createdAt: string;
+    revokedAt: string | null;
+}
+
+export interface PlatformAdminInviteRecord {
+    id: string;
+    email: string;
+    role: PlatformAdminRole;
+    expiresAt: string;
+    createdAt: string;
+}
+
+export interface AdminsOverview {
+    callerRole: PlatformAdminRole;
+    admins: PlatformAdminRecord[];
+    pendingInvites: PlatformAdminInviteRecord[];
+    recentEvents: Array<{
+        id: string;
+        action: string;
+        resource: string | null;
+        status: string;
+        metadata: Record<string, unknown> | null;
+        createdAt: string;
+    }>;
+}
+
+export const ADMIN_ENDPOINTS = {
+    attention: (includeAck = false) =>
+        apiUrl(`/api/v1/admin/attention${includeAck ? "?includeAck=true" : ""}`),
+    ackAlert: () => apiUrl("/api/v1/admin/attention/ack"),
+    vercelOverview: (level: "error" | "error_warning" | "all" = "error_warning") =>
+        apiUrl(`/api/v1/admin/vercel/overview?level=${encodeURIComponent(level)}`),
+    vercelLogs: (target: string, level: string, deploymentId?: string | null) =>
+        apiUrl(
+            `/api/v1/admin/vercel/logs?target=${encodeURIComponent(target)}&level=${encodeURIComponent(level)}${
+                deploymentId ? `&deploymentId=${encodeURIComponent(deploymentId)}` : ""
+            }`
+        ),
+    vercelRedeploy: () => apiUrl("/api/v1/admin/vercel/redeploy"),
+    githubOverview: () => apiUrl("/api/v1/admin/github/overview"),
+    githubRerun: (runId: number) => apiUrl(`/api/v1/admin/github/workflows/${encodeURIComponent(String(runId))}/rerun`),
+    dbOverview: () => apiUrl("/api/v1/admin/db/overview"),
+    recoverStalled: () => apiUrl("/api/v1/admin/db/recover-stalled"),
+    admins: () => apiUrl("/api/v1/admin/admins"),
+    invites: () => apiUrl("/api/v1/admin/admins/invites"),
+    acceptInvite: () => apiUrl("/api/v1/admin/invites/accept"),
+    revokeInvite: (inviteId: string) => apiUrl(`/api/v1/admin/admins/invites/${encodeURIComponent(inviteId)}`),
+    adminRecord: (adminId: string) => apiUrl(`/api/v1/admin/admins/${encodeURIComponent(adminId)}`),
+};

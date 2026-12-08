@@ -72,6 +72,22 @@ export function useAccountMode(): AccountMode | null {
     return useSyncExternalStore(subscribe, readAccountMode, () => null)
 }
 
+export interface WorkspaceCapabilitiesLike {
+    hasPersonalWorkspace?: boolean
+    orgCount?: number
+    isSuperAdmin?: boolean
+}
+
+export function isOrgOnlyAccount(capabilities?: WorkspaceCapabilitiesLike | null): boolean {
+    if (!capabilities) return false
+    return capabilities.hasPersonalWorkspace === false && !capabilities.isSuperAdmin
+}
+
+export function canSwitchToOrganizations(capabilities?: WorkspaceCapabilitiesLike | null): boolean {
+    if (!capabilities) return false
+    return (capabilities.orgCount ?? 0) > 0
+}
+
 export type OrganizationModeRoute =
     /** A page the portal relies on, drawn inside the organization frame. */
     | { kind: "frame" }

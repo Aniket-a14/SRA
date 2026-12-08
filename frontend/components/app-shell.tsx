@@ -14,7 +14,8 @@ import { ActivityCenter } from "@/components/activity-center"
 import { NotificationCenter } from "@/components/notification-center"
 import { WelcomeBackNotifier } from "@/components/welcome-back-dialog"
 import { OrgFrame } from "@/components/org/org-frame"
-import { organizationModeRoute, readAccountMode, readLastOrgSlug, useAccountMode, writeAccountMode } from "@/lib/account-mode"
+import { isOrgOnlyAccount, organizationModeRoute, readAccountMode, readLastOrgSlug, useAccountMode, writeAccountMode } from "@/lib/account-mode"
+import { useAuth } from "@/lib/auth-context"
 
 function ShellContent({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
@@ -145,20 +146,31 @@ function ModeShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
     const router = useRouter()
     const mode = useAccountMode()
-    // The mode is only ever "organization" in the browser, so reading the location here is safe.
-    const route = mode === "organization"
+    const { user } = useAuth()
+    const orgOnly = isOrgOnlyAccount(user?.capabilities)
+    // Pure org-only accounts stay inside the organization portal; dual-workspace accounts
+    // switch freely into studio mode whenever they open a personal or team URL.
+    const route = orgOnly && mode === "organization"
         ? organizationModeRoute(pathname, window.location.search, readLastOrgSlug())
         : null
 
     React.useEffect(() => {
         const current = readAccountMode()
-        // A session from before modes existed belongs to the side it is first seen on.
-        if (current === null) writeAccountMode("studio")
+        if (current === null) {
+            writeAccountMode(orgOnly ? "organization" : "studio")
+            return
+        }
+        if (!orgOnly) {
+            if (current === "organization") {
+                writeAccountMode("studio")
+            }
+            return
+        }
         if (current !== "organization") return
         const next = organizationModeRoute(pathname, window.location.search, readLastOrgSlug())
         if (next.kind === "studio") writeAccountMode("studio")
         if (next.kind === "redirect") router.replace(next.to)
-    }, [pathname, mode, router])
+    }, [pathname, mode, router, orgOnly])
 
     if (route?.kind === "frame") return <OrgFrame>{children}</OrgFrame>
     if (route?.kind === "redirect") return <div className="min-h-screen bg-background" aria-busy="true" />

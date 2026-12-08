@@ -26,11 +26,32 @@ const isPublicMarketingRoute = () => {
 
 const SESSION_HINT_KEY = "sra:hasSession"
 
-interface User {
+export interface UserCapabilities {
+    hasPersonalWorkspace: boolean
+    orgCount: number
+    isSuperAdmin: boolean
+    superAdminRole: "FULL_ADMIN" | "VIEWER" | null
+}
+
+export interface User {
     id: string
     email: string
     name: string
     image?: string
+    capabilities?: UserCapabilities
+}
+
+function decodeJwtExpiryMs(jwtToken: string): number | null {
+    if (typeof window === "undefined" || !jwtToken) return null
+    const parts = jwtToken.split(".")
+    if (parts.length !== 3) return null
+    try {
+        const padded = parts[1].replace(/-/g, "+").replace(/_/g, "/")
+        const payload = JSON.parse(window.atob(padded))
+        return typeof payload?.exp === "number" ? payload.exp * 1000 : null
+    } catch {
+        return null
+    }
 }
 
 /**
@@ -50,6 +71,7 @@ interface AuthContextType {
     authenticateWithToken: (token: string) => Promise<void>
     /** Exchange the httpOnly refresh cookie for a fresh access token. */
     refreshAccessToken: () => Promise<RefreshResult>
+    refreshProfile: () => Promise<void>
     logout: () => void
     isLoading: boolean
 }
@@ -366,15 +388,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         router.push(destination)
     }, [fetchUser, router])
 
+    useEffect(() => {
+        if (!token) return
+        const expMs = decodeJwtExpiryMs(token)
+        if (!expMs) return
+
+        const leadMs = 90_000
+        const delay = Math.max(15_000, expMs - Date.now() - leadMs)
+        const timer = window.setTimeout(() => {
+            if (document.visibilityState === "visible") {
+                void refreshAccessToken({ silent: true })
+            }
+        }, delay)
+
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible" && expMs - Date.now() <= 120_000) {
+                void refreshAccessToken({ silent: true })
+            }
+        }
+
+        document.addEventListener("visibilitychange", onVisibilityChange)
+        return () => {
+            window.clearTimeout(timer)
+            document.removeEventListener("visibilitychange", onVisibilityChange)
+        }
+    }, [token, refreshAccessToken])
+
+    const refreshProfile = React.useCallback(async () => {
+        if (token) {
+            await fetchUser(token)
+        }
+    }, [token, fetchUser])
+
     const value = React.useMemo(() => ({
         user,
         token,
         login,
         authenticateWithToken,
         refreshAccessToken,
+        refreshProfile,
         logout,
         isLoading
-    }), [user, token, login, authenticateWithToken, refreshAccessToken, logout, isLoading]);
+    }), [user, token, login, authenticateWithToken, refreshAccessToken, refreshProfile, logout, isLoading]);
 
     return (
         <AuthContext.Provider value={value}>

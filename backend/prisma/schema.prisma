@@ -51,6 +51,7 @@ model User {
   // and because credential stuffing spreads across IPs — the per-IP limiter cannot see it.
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
+  hasPersonalWorkspace Boolean  @default(true)
   accounts             Account[]
   analyses             Analysis[]
   apiKeys              ApiKey[]
@@ -83,6 +84,12 @@ model User {
   ownedTemplates       DocumentTemplate[]    @relation("TemplateOwner")
   ownedBlueprints      DocumentSuiteBlueprint[] @relation("BlueprintOwner")
   createdSuites        AnalysisSuite[]       @relation("SuiteCreator")
+  platformAdmin              PlatformAdmin?            @relation("PlatformAdminUser")
+  platformAdminsGranted      PlatformAdmin[]           @relation("PlatformAdminGrantedBy")
+  platformAdminsRevoked      PlatformAdmin[]           @relation("PlatformAdminRevokedBy")
+  platformAdminInvitesSent   PlatformAdminInvite[]     @relation("PlatformAdminInvitedBy")
+  platformAdminInvitesAccepted PlatformAdminInvite[]   @relation("PlatformAdminAcceptedBy")
+  adminAlertAcknowledgements AdminAlertAcknowledgement[]
 
   @@index([deletedAt])
 }
@@ -104,8 +111,9 @@ model Session {
   successorConfirmed Boolean  @default(true)
   userAgent  String?
   ipAddress  String?
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  expiresAt         DateTime
+  absoluteExpiresAt DateTime?
+  createdAt         DateTime @default(now())
   lastUsedAt DateTime @default(now())
   revoked    Boolean  @default(false)
   location   String?
@@ -1185,4 +1193,68 @@ model CrossDocRequirementTrace {
   @@index([upstreamAnalysisId, upstreamReqId])
   @@index([downstreamAnalysisId, downstreamReqId])
   @@map("cross_doc_requirement_traces")
+}
+
+enum PlatformAdminRole {
+  FULL_ADMIN
+  VIEWER
+}
+
+enum PlatformAdminStatus {
+  ACTIVE
+  REVOKED
+}
+
+model PlatformAdmin {
+  id          String              @id @default(uuid())
+  userId      String              @unique
+  email       String              @unique
+  role        PlatformAdminRole   @default(VIEWER)
+  isBootstrap Boolean             @default(false)
+  status      PlatformAdminStatus @default(ACTIVE)
+  grantedById String?
+  createdAt   DateTime            @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+
+  user      User  @relation("PlatformAdminUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("PlatformAdminGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+  revokedBy User? @relation("PlatformAdminRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("platform_admins")
+}
+
+model PlatformAdminInvite {
+  id           String            @id @default(uuid())
+  email        String
+  role         PlatformAdminRole @default(VIEWER)
+  tokenHash    String            @unique
+  invitedById  String?
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  acceptedById String?
+  revokedAt    DateTime?
+  createdAt    DateTime          @default(now())
+
+  invitedBy  User? @relation("PlatformAdminInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  acceptedBy User? @relation("PlatformAdminAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([email, revokedAt, acceptedAt])
+  @@map("platform_admin_invites")
+}
+
+model AdminAlertAcknowledgement {
+  id               String   @id @default(uuid())
+  fingerprint      String   @unique
+  category         String
+  acknowledgedById String
+  note             String?
+  expiresAt        DateTime
+  createdAt        DateTime @default(now())
+
+  acknowledgedBy User @relation(fields: [acknowledgedById], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("admin_alert_acknowledgements")
 }

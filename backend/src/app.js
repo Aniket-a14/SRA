@@ -32,6 +32,7 @@ import suiteRoutes from './routes/suiteRoutes.js';
 import telemetryRoutes from './routes/telemetryRoutes.js';
 import mcpRoutes from './routes/mcpRoutes.js';
 import integrationsRoutes from './routes/integrationsRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
 // Note: the former unauthenticated `/internal/analyze` HTTP route was removed — it had no
 // caller and exposed an expensive AI endpoint anonymously. `analyzeText` remains an
 // in-process service function (used by validation/quality/refine services + controllers).
@@ -183,6 +184,7 @@ const pkg = require('../package.json');
         app.use(['/telemetry', '/api/telemetry', '/api/v1/telemetry'], telemetryRoutes);
         app.use(['/mcp', '/api/mcp', '/api/v1/mcp'], mcpRoutes);
         app.use(['/integrations', '/api/integrations', '/api/v1/integrations'], integrationsRoutes);
+        app.use(['/admin', '/api/admin', '/api/v1/admin'], adminRoutes);
     }
     if (mountWorker) {
         app.use(['/worker', '/api/worker', '/api/v1/worker'], workerRoutes);

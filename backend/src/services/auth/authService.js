@@ -3,6 +3,7 @@ import { hashPassword, comparePassword } from '../../utils/passwordUtils.js';
 import { signToken } from '../../config/jwt.js';
 import { createSession } from './sessionService.js';
 import { encryptData } from '../../utils/dataEncryption.js';
+import { ensureBootstrapSuperAdmin, getActivePlatformAdmin } from '../superAdmin/adminService.js';
 
 /**
  * The user fields that may leave the server.
@@ -65,10 +66,41 @@ export const registerUser = async (email, password, name, userAgent = null, ip =
         },
     });
 
+    await ensureBootstrapSuperAdmin(user).catch(() => {});
     const { refreshToken, sessionId } = await createSession(user.id, userAgent, ip);
     const token = signToken({ userId: user.id, email: user.email, sessionId });
 
     return { user: toPublicUser(user), token, refreshToken, sessionId };
+};
+
+export const getUserCapabilities = async (userId, userHint = null) => {
+    const userRow = userHint || await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, hasPersonalWorkspace: true }
+    });
+    if (!userRow) return null;
+
+    await ensureBootstrapSuperAdmin(userRow).catch(() => {});
+
+    const [orgCount, activeAdmin] = await Promise.all([
+        prisma.organization.count({
+            where: {
+                OR: [
+                    { ownerId: userId },
+                    { members: { some: { userId } } }
+                ]
+            }
+        }),
+        getActivePlatformAdmin(userId).catch(() => null)
+    ]);
+
+    const isSuperAdmin = Boolean(activeAdmin && activeAdmin.status === 'ACTIVE');
+    return {
+        hasPersonalWorkspace: isSuperAdmin ? true : (userRow.hasPersonalWorkspace !== false),
+        orgCount,
+        isSuperAdmin,
+        superAdminRole: isSuperAdmin ? activeAdmin.role : null
+    };
 };
 
 /**
@@ -146,6 +178,7 @@ export const loginUser = async (email, password, userAgent = null, ip = null) =>
         });
     }
 
+    await ensureBootstrapSuperAdmin(user).catch(() => {});
     const { refreshToken, sessionId } = await createSession(user.id, userAgent, ip);
     const token = signToken({ userId: user.id, email: user.email, sessionId });
 
@@ -249,16 +282,30 @@ export const handleGoogleAuth = async (googleUser, tokens, userAgent, ip) => {
         }
     }
 
+    await ensureBootstrapSuperAdmin(user).catch(() => {});
     const { refreshToken, sessionId } = await createSession(user.id, userAgent, ip);
     const token = signToken({ userId: user.id, email: user.email, sessionId });
     return { user: toPublicUser(user), token, refreshToken, sessionId };
 };
 
 export const getUserById = async (userId) => {
-    return await prisma.user.findUnique({
+    const user = await prisma.user.findUnique({
         where: { id: userId },
-        select: { id: true, email: true, name: true, image: true, createdAt: true },
+        select: { id: true, email: true, name: true, image: true, createdAt: true, hasPersonalWorkspace: true },
     });
+    if (!user) return null;
+
+    const capabilities = await getUserCapabilities(userId, user).catch(() => ({
+        hasPersonalWorkspace: user.hasPersonalWorkspace !== false,
+        orgCount: 0,
+        isSuperAdmin: false,
+        superAdminRole: null
+    }));
+
+    return {
+        ...toPublicUser(user),
+        capabilities
+    };
 };
 
 export const handleGithubAuth = async (githubUser, tokens, userAgent, ip) => {
@@ -316,6 +363,7 @@ export const handleGithubAuth = async (githubUser, tokens, userAgent, ip) => {
         }
     }
 
+    await ensureBootstrapSuperAdmin(user).catch(() => {});
     const { refreshToken, sessionId } = await createSession(user.id, userAgent, ip);
     const token = signToken({ userId: user.id, email: user.email, sessionId });
     return { user: toPublicUser(user), token, refreshToken, sessionId };

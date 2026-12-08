@@ -6,7 +6,8 @@ import { requestAccountDeletion, cancelAccountDeletion } from '../services/auth/
 import { getGoogleAuthURL, getGoogleTokens, getGoogleUser } from '../config/googleOAuth.js';
 import { getGithubAuthURL, getGithubTokens, getGithubUser } from '../config/githubOAuth.js';
 import { validateSession, rotateSession, revokeSession, revokeSessions, retireSessionByToken, getUserSessions } from '../services/auth/sessionService.js';
-import { signToken } from '../config/jwt.js';
+import { signToken, verifyToken } from '../config/jwt.js';
+import { getSessionTtlMs } from '../config/sessionPolicy.js';
 import { createExchangeCode, consumeExchangeCode } from '../services/auth/oauthExchangeService.js';
 import { exportUserData } from '../services/auth/dataExportService.js';
 
@@ -37,7 +38,7 @@ export const setRefreshCookie = (res, refreshToken) => {
         httpOnly: true,
         secure: true,
         sameSite: refreshCookieSameSite,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // matches Session.expiresAt (7 days)
+        maxAge: getSessionTtlMs(), // sliding session TTL (default 30 days)
         path: '/',
     });
 };
@@ -240,7 +241,9 @@ export const exchangeToken = async (req, res, next) => {
         }
 
         await startBrowserSession(req, res, payload.refreshToken);
-        res.json({ token: payload.token });
+        const decoded = verifyToken(payload.token);
+        const user = decoded?.userId ? await Promise.resolve(getUserById(decoded.userId)).catch(() => null) : null;
+        res.json({ token: payload.token, ...(user ? { user } : {}) });
     } catch (error) {
         next(error);
     }
@@ -412,7 +415,8 @@ export const refreshToken = async (req, res, next) => {
         const newAccessToken = signToken({ userId: session.userId, email: session.user.email, sessionId: session.id });
 
         setRefreshCookie(res, newRefreshToken);
-        res.json({ token: newAccessToken, user: toPublicUser(session.user) });
+        const enrichedUser = await Promise.resolve(getUserById(session.userId)).catch(() => null);
+        res.json({ token: newAccessToken, user: enrichedUser || toPublicUser(session.user) });
     } catch (error) {
         next(error);
     }

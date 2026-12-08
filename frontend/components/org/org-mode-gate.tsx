@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * Keeps organization pages to sessions that signed in to the organization portal and belong to
- * an organization. Accepting an invite is how a membership starts, so that page stays open.
+ * Guards organization pages: requires the signed-in user to belong to at least one
+ * organization. Dual-workspace accounts (personal + org) seamlessly switch into
+ * organization mode here without signing out; accounts with zero organizations are
+ * routed back to Studio, while invite acceptance remains open.
  */
 import React, { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loading } from "@/components/org/ui";
-import { readAccountMode, writeAccountMode } from "@/lib/account-mode";
+import { writeAccountMode } from "@/lib/account-mode";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
@@ -27,14 +29,10 @@ export function OrgModeGate({ children }: { children: React.ReactNode }) {
         let active = true;
         const sendToStudio = () => {
             writeAccountMode("studio");
-            toast.info("To open an organization, sign in on the Organization tab.", { id: "org-gate" });
+            toast.info("Join or create an organization first to open the Organization workspace.", { id: "org-gate" });
             router.replace("/projects");
         };
 
-        if (readAccountMode() === "studio") {
-            sendToStudio();
-            return;
-        }
         authFetch(ORG_ENDPOINTS.list())
             .then((res) => readApiJson<{ organizations: OrganizationRecord[] }>(res))
             .then((data) => {
