@@ -180,6 +180,10 @@ describe('Phase 5: Template Compiler & Multi-Document Suite Orchestration', () =
 
         expect(createdSuite.id).toBe('suite-1');
         expect(createdSuite.nodesJson.slots.map((s) => s.slotKey)).toEqual(['urs', 'frs', 'ds', 'iq', 'oq', 'pq', 'rtm']);
+        // A built-in blueprint has no database row: writing its id would violate the foreign key.
+        const stored = mockPrisma.analysisSuite.create.mock.calls[0][0].data;
+        expect(stored.blueprintId).toBeNull();
+        expect(stored.blueprintSnapshot.blueprintSlug).toBe('gamp5-validation');
 
         // Generate URS node first
         const createdDocs = [];

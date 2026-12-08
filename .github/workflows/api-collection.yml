@@ -70,6 +70,12 @@ jobs:
     - name: Apply migrations
       run: pnpm --filter backend exec prisma migrate deploy
 
+    # Opt-in locally, always on here: foreign keys and cascades that a mocked client cannot show.
+    - name: Run database tests
+      run: pnpm --filter backend test -- _db.test
+      env:
+        ORG_PURGE_TEST_DB_URL: postgresql://postgres:postgres@localhost:5432/sra_bruno_ci
+
     - name: Start backend
       # MOCK_AI/MOCK_QSTASH mean this run makes no real Gemini call and no real Upstash
       # publish — GEMINI_API_KEY/QSTASH_TOKEN below only need to satisfy env.js's zod schema,

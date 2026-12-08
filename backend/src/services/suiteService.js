@@ -48,8 +48,10 @@ async function resolveSuiteBlueprint(userId, blueprintId, customDocs = null) {
         };
     }
 
+    // Built-ins live in code only. Their id is no `document_suite_blueprints` row, so it must
+    // not reach the foreign key; the suite snapshot keeps the slug.
     const builtin = findBlueprintById(blueprintId);
-    if (builtin) return builtin;
+    if (builtin) return { ...builtin, id: null };
 
     if (blueprintId && typeof prisma.documentSuiteBlueprint?.findUnique === 'function') {
         const dbBp = await prisma.documentSuiteBlueprint.findUnique({ where: { id: blueprintId } });
