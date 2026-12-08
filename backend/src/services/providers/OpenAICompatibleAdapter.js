@@ -101,9 +101,9 @@ export class OpenAICompatibleAdapter {
     }
 
     _buildCompletionParams({ resolvedModel, messages, temperature, maxOutputTokens, jsonMode, responseSchema, stream = false }) {
-        // OpenAI o-series (o1/o3/o4) and gpt-5 reasoning models reject legacy `max_tokens`
-        // and non-default `temperature` values with HTTP 400; use `max_completion_tokens` there.
-        const isOpenAiReasoningModel = !this.isCustomBaseUrl && /^(?:o\d|gpt-5)(?:-|$)/i.test(String(resolvedModel || ''));
+        // OpenAI o-series (o1/o3/o4) and gpt-5+ models (including dotted variants like gpt-5.4-mini)
+        // reject legacy `max_tokens` and non-default `temperature` values with HTTP 400; use `max_completion_tokens`.
+        const isOpenAiReasoningModel = !this.isCustomBaseUrl && /^(?:o\d|gpt-[5-9])(?:[-.]|$)/i.test(String(resolvedModel || ''));
         return {
             model: resolvedModel,
             messages,

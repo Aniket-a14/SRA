@@ -104,5 +104,8 @@ describe('inferModelOutputCeiling', () => {
         expect(inferModelOutputCeiling('CLAUDE', 'claude-sonnet-5-5')).toBe(64000);
         expect(inferModelOutputCeiling('CLAUDE', 'claude-haiku-5-5')).toBe(64000);
         expect(inferModelOutputCeiling('CLAUDE', 'claude-fable-5-2')).toBe(64000);
+        expect(inferModelOutputCeiling('OPENAI', 'gpt-5.4-mini')).toBe(65536);
+        expect(inferModelOutputCeiling('GROK', 'grok-2-1212')).toBe(16384);
+        expect(inferModelOutputCeiling('GROK', 'grok-3-mini')).toBe(65536);
     });
 });

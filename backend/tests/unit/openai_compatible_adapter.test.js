@@ -142,4 +142,25 @@ describe('OpenAI-compatible adapters & Groq provider wiring', () => {
         expect(payload.max_tokens).toBeUndefined();
         expect(payload.temperature).toBeUndefined();
     });
+
+    it('treats dotted gpt-5.x models like gpt-5.4-mini as max_completion_tokens without temperature', async () => {
+        mockCreate.mockResolvedValue({
+            data: { choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }] },
+            response: { headers: new Headers() }
+        });
+
+        const openai = new OpenAIAdapter('sk-test');
+        await openai.generateContent({
+            prompt: 'Validate SRS brief in JSON',
+            temperature: 0.4,
+            maxOutputTokens: 4096,
+            jsonMode: true,
+            modelName: 'gpt-5.4-mini'
+        });
+
+        const payload = mockCreate.mock.calls[0][0];
+        expect(payload.max_completion_tokens).toBe(4096);
+        expect(payload.max_tokens).toBeUndefined();
+        expect(payload.temperature).toBeUndefined();
+    });
 });

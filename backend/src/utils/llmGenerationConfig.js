@@ -132,6 +132,8 @@ export function inferModelOutputCeiling(provider, modelName) {
 
     if (p === 'GROQ') return 16384;
 
+    if (p === 'GROK') return id.includes('grok-2') ? 16384 : 65536;
+
     if (p === 'GEMINI') {
         if (id.includes('gemini-1.5') || id.includes('gemini-1.0')) return 8192;
         if (id.includes('gemini-')) return 65536;

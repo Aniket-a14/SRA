@@ -10,7 +10,13 @@ import { isExhaustedQuota, buildExhaustedQuotaError } from "../utils/quotaErrors
 import { parseQuotaFailure, isPerDayQuota } from "../utils/rateLimitHeaders.js";
 import { recordUsage, recordExhausted } from "./providers/modelQuotaService.js";
 import logger from "../config/logger.js";
-import { OUTPUT_TOKEN_LIMITS, TEMPERATURES, resolveOutputTokenLimits, clampOutputTokens } from "../utils/llmGenerationConfig.js";
+import { TEMPERATURES, resolveOutputTokenLimits, clampOutputTokens, inferModelOutputCeiling } from "../utils/llmGenerationConfig.js";
+
+const resolveEffectiveOutputLimit = (requestedTokens, provider, modelName, providedCeiling, fallbackKey = 'mediumJson') => {
+  const ceiling = providedCeiling ?? inferModelOutputCeiling(provider, modelName);
+  const target = requestedTokens || resolveOutputTokenLimits(ceiling)[fallbackKey];
+  return clampOutputTokens(target, ceiling);
+};
 
 import { retrieveContext, formatRagContext } from "./knowledge/ragService.js";
 
@@ -157,9 +163,12 @@ ${text}
         prompt: systemPrompt ? text : finalPrompt,
         systemInstruction: masterPrompt || (isGemini ? undefined : "Return valid JSON that satisfies the requested task."),
         temperature: settings.temperature ?? TEMPERATURES.developer,
-        maxOutputTokens: clampOutputTokens(
-          settings.maxOutputTokens || resolveOutputTokenLimits(settings.outputTokenLimit).mediumJson,
-          settings.outputTokenLimit
+        maxOutputTokens: resolveEffectiveOutputLimit(
+          settings.maxOutputTokens,
+          normalizedProvider,
+          modelName,
+          settings.outputTokenLimit,
+          'mediumJson'
         ),
         jsonMode: isGemini ? true : !!targetSchema,
         responseSchema: settings.responseSchema,
@@ -280,9 +289,12 @@ ${text}
               prompt: `${systemPrompt ? text : finalPrompt}\n\n--- OUTPUT CORRECTION REQUIRED ---\nYour previous JSON did not match the required schema:\n${issues}\nReturn ONLY valid corrected JSON.`,
               systemInstruction: masterPrompt || (isGemini ? undefined : "Return valid JSON that satisfies the requested task."),
               temperature: Math.min(0.2, settings.temperature ?? TEMPERATURES.developer),
-              maxOutputTokens: clampOutputTokens(
-                settings.maxOutputTokens || resolveOutputTokenLimits(settings.outputTokenLimit).mediumJson,
-                settings.outputTokenLimit
+              maxOutputTokens: resolveEffectiveOutputLimit(
+                settings.maxOutputTokens,
+                normalizedProvider,
+                modelName,
+                settings.outputTokenLimit,
+                'mediumJson'
               ),
               jsonMode: true,
               responseSchema: settings.responseSchema,
@@ -370,7 +382,13 @@ Return ONLY the corrected code.
         prompt: finalPrompt,
         modelName,
         temperature: TEMPERATURES.logic,
-        maxOutputTokens: OUTPUT_TOKEN_LIMITS.smallJson,
+        maxOutputTokens: resolveEffectiveOutputLimit(
+          undefined,
+          normalizedProvider,
+          modelName,
+          undefined,
+          'smallJson'
+        ),
         jsonMode: false
       }), 30000) || "";
       break;
