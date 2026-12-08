@@ -31,7 +31,7 @@ import { PipelineSteps, useOpenDocumentId } from "@/components/pipeline-steps"
 import { TeamSidebarSection } from "@/components/team-sidebar-section"
 import { analysesInWorkspace, projectsInWorkspace } from "@/lib/workspace-scope"
 import { useWorkspace } from "@/lib/workspace-context"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
 import useSWR from "swr"
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils"
@@ -82,6 +82,7 @@ export function AppSidebar({
     onOpenActivityCenter
 }: AppSidebarProps) {
     const router = useRouter()
+    const pathname = usePathname()
     const { token, user, logout } = useAuth()
     const {
         teams,
@@ -91,6 +92,8 @@ export function AppSidebar({
         setPersonalWorkspace,
         selectTeamWorkspace,
     } = useWorkspace()
+    const isTeamsRoute = pathname === "/teams" || Boolean(pathname?.startsWith("/teams/"))
+    const showingTeams = isTeamsMode || isTeamsRoute
     const authFetch = useAuthFetch()
     const swrFetcher = useMemo(() => createAuthFetcher(authFetch), [authFetch])
 
@@ -156,13 +159,13 @@ export function AppSidebar({
                             className="w-full justify-between px-2.5 h-8 mb-2.5 text-xs border-foreground/15 bg-muted/20 hover:bg-foreground/5"
                         >
                             <span className="flex items-center gap-1.5 truncate">
-                                {isTeamsMode ? (
+                                {showingTeams ? (
                                     <Users className="h-3.5 w-3.5 shrink-0 text-primary" />
                                 ) : (
                                     <UserIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                                 )}
                                 <span className="truncate font-medium">
-                                    {activeTeam ? activeTeam.name : "Personal"}
+                                    {activeTeam ? activeTeam.name : isTeamsRoute ? "Teams" : "Personal"}
                                 </span>
                             </span>
                             <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-60" />
@@ -172,10 +175,15 @@ export function AppSidebar({
                         <DropdownMenuLabel className="text-[11px] font-mono uppercase text-muted-foreground">
                             Workspace Mode
                         </DropdownMenuLabel>
-                        <DropdownMenuItem onClick={() => setPersonalWorkspace()}>
+                        <DropdownMenuItem
+                            onClick={() => {
+                                setPersonalWorkspace()
+                                if (isTeamsRoute) router.push("/projects")
+                            }}
+                        >
                             <UserIcon className="mr-2 h-3.5 w-3.5" />
                             <span className="flex-1 truncate">Personal Workspace</span>
-                            {!isTeamsMode && <Check className="h-3.5 w-3.5 ml-2" />}
+                            {!showingTeams && <Check className="h-3.5 w-3.5 ml-2" />}
                         </DropdownMenuItem>
                         {teams.length > 0 && <DropdownMenuSeparator />}
                         {teams.length > 0 && (
@@ -197,7 +205,8 @@ export function AppSidebar({
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => router.push("/teams")}>
                             <Users className="mr-2 h-3.5 w-3.5" />
-                            Manage teams
+                            <span className="flex-1 truncate">Manage teams</span>
+                            {isTeamsRoute && !activeTeam && <Check className="h-3.5 w-3.5 ml-2" />}
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>

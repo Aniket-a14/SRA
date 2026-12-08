@@ -251,7 +251,6 @@ export function OrgPortalShell({
     title,
     subtitle,
     actions,
-    wide = false,
     bare = false,
     sidebarExtra,
 }: OrgPortalShellProps) {
@@ -293,12 +292,12 @@ export function OrgPortalShell({
 
             <main className="flex min-h-0 flex-1 flex-col md:pl-64">
                 {bare ? children : (
-                    <div className={cn(PAGE_CONTAINER, wide && "max-w-[1440px]")}>
+                    <div className={PAGE_CONTAINER}>
                         {(title || actions) && (
                             <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
                                 <div className="min-w-0">
                                     {title && <h1 className={PAGE_TITLE}>{title}</h1>}
-                                    {subtitle && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{subtitle}</p>}
+                                    {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
                                 </div>
                                 {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
                             </div>

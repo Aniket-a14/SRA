@@ -3,6 +3,8 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { plural } from "./utils"
 
+import { PAGE_COLUMN, PAGE_CONTAINER } from "./page-style"
+
 const root = join(__dirname, "..")
 const read = (file: string) => readFileSync(join(root, file), "utf8")
 
@@ -18,6 +20,13 @@ const PAGES = [
 ]
 
 describe("page layout", () => {
+    it("spans full available width without narrow max-w caps", () => {
+        expect(PAGE_CONTAINER).toContain("w-full")
+        expect(PAGE_CONTAINER).not.toMatch(/\bmax-w-/)
+        expect(PAGE_COLUMN).toContain("w-full")
+        expect(PAGE_COLUMN).not.toMatch(/\bmax-w-/)
+    })
+
     it.each(PAGES)("%s uses the shared container and title", (file) => {
         const source = read(file)
         expect(source).toContain("PAGE_CONTAINER")

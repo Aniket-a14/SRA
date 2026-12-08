@@ -138,7 +138,7 @@ function OrgNewSuiteInner() {
             {loading || !organization ? (
                 <Loading label="Loading suite builder" />
             ) : (
-                <form onSubmit={handleCreate} className={`${panelClass} max-w-3xl space-y-5 p-6`}>
+                <form onSubmit={handleCreate} className={`${panelClass} w-full space-y-5 p-6`}>
                     {error && <Notice>{error}</Notice>}
 
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

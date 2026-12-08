@@ -571,7 +571,7 @@ export function DocumentCanvas({
             </div>
 
             <div className="flex-1 overflow-y-auto">
-                <div className="flex flex-col gap-2 w-full max-w-5xl mx-auto">
+                <div className="flex flex-col gap-2 w-full">
                     {collab.hasRecoveryDraft && (
                         <div className="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
                             <span>

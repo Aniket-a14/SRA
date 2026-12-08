@@ -47,7 +47,7 @@ export default function OrgImportPage() {
             {loading || !organization ? (
                 <Loading label="Loading importer" />
             ) : (
-                <div className={`${panelClass} max-w-3xl space-y-5 p-6`}>
+                <div className={`${panelClass} w-full space-y-5 p-6`}>
                     <div className="grid grid-cols-1 gap-4 border-b border-border pb-5 md:grid-cols-2">
                         <Field label="Project (optional)">
                             <NativeSelect value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)}>

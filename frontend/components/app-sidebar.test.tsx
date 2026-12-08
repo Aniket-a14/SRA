@@ -1,11 +1,13 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppSidebar } from "@/components/app-sidebar";
 
 let pathname = "/projects";
 let params: Record<string, string> = {};
 let activeTeamId: string | null = null;
+const mockPush = vi.fn();
+const mockSetPersonalWorkspace = vi.fn();
 
 const projects = [
     { id: "p-mine", name: "My notes app" },
@@ -21,7 +23,17 @@ const analyses = [
 vi.mock("next/navigation", () => ({
     usePathname: () => pathname,
     useParams: () => params,
-    useRouter: () => ({ push: vi.fn() }),
+    useRouter: () => ({ push: mockPush }),
+}));
+vi.mock("@/components/ui/dropdown-menu", () => ({
+    DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    DropdownMenuSeparator: () => <hr />,
+    DropdownMenuItem: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
+        <button type="button" onClick={onClick}>{children}</button>
+    ),
 }));
 vi.mock("swr", () => ({
     default: (key: readonly [string, string] | null) => ({
@@ -47,7 +59,7 @@ vi.mock("@/lib/workspace-context", () => ({
         activeTeam: activeTeamId ? { id: activeTeamId, name: "Core" } : null,
         activeTeamId,
         isTeamsMode: Boolean(activeTeamId),
-        setPersonalWorkspace: vi.fn(),
+        setPersonalWorkspace: mockSetPersonalWorkspace,
         selectTeamWorkspace: vi.fn(),
     }),
 }));
@@ -57,6 +69,8 @@ describe("AppSidebar", () => {
         pathname = "/projects";
         params = {};
         activeTeamId = null;
+        mockPush.mockClear();
+        mockSetPersonalWorkspace.mockClear();
     });
 
     it("lists only personal work in the personal workspace", () => {
@@ -90,5 +104,16 @@ describe("AppSidebar", () => {
         params = { id: "a1" };
         render(<AppSidebar />);
         expect(screen.getByText("Document progress")).toBeInTheDocument();
+    });
+
+    it("shows Teams in the workspace switcher on /teams and routes back to /projects when switching to Personal", () => {
+        pathname = "/teams";
+        activeTeamId = null;
+        render(<AppSidebar />);
+
+        expect(screen.getByTestId("workspace-switcher")).toHaveTextContent("Teams");
+        fireEvent.click(screen.getByRole("button", { name: /Personal Workspace/i }));
+        expect(mockSetPersonalWorkspace).toHaveBeenCalledTimes(1);
+        expect(mockPush).toHaveBeenCalledWith("/projects");
     });
 });

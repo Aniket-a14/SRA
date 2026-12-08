@@ -8,10 +8,11 @@ import { VersionDiffViewer, type AnalysisDiff } from "@/components/version-diff-
 import { Button } from "@/components/ui/button"
 import { ArrowLeft } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
+import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 
 function CompareSkeleton() {
     return (
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
+        <div className={PAGE_CONTAINER}>
             <Skeleton className="h-8 w-40 mb-6" />
             <div className="grid gap-4 md:grid-cols-2">
                 {Array.from({ length: 2 }).map((_, i) => (
@@ -97,13 +98,13 @@ function CompareContent() {
     }
 
     return (
-        <div className="max-w-5xl mx-auto px-6 lg:px-12 py-12">
+        <div className={PAGE_CONTAINER}>
             <div className="mb-6 flex items-center gap-4">
                 <Button variant="ghost" onClick={() => router.back()}>
                     <ArrowLeft className="mr-2 h-4 w-4" />
                     Back
                 </Button>
-                <h1 className="text-2xl font-display">Version comparison</h1>
+                <h1 className={PAGE_TITLE}>Version comparison</h1>
             </div>
 
             {error ? (
