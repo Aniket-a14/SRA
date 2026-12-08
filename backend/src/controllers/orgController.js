@@ -25,6 +25,7 @@ import {
     saveOrgProviderKey
 } from '../services/providers/providerKeyService.js';
 import { discoverModels, ModelDiscoveryError } from '../services/providers/modelDiscovery.js';
+import { auditOrgAction } from '../middleware/auditLogger.js';
 import { assertOrgCapability } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 
@@ -247,6 +248,8 @@ export const putOrgKey = async (req, res, next) => {
             label,
             availableModels
         });
+        // The provider only: an audit record must never hold any part of the key.
+        await auditOrgAction(req.user.userId, organization.id, 'ORG_PROVIDER_KEY_SAVED', { provider });
         return successResponse(res, { key }, 'Organization provider key saved');
     } catch (error) {
         next(error);
@@ -257,6 +260,7 @@ export const deleteOrgKey = async (req, res, next) => {
     try {
         const { organization } = await assertOrgCapability(req.params.id, req.user.userId, 'canManageKeys');
         await deleteOrgProviderKey(organization.id, req.params.provider);
+        await auditOrgAction(req.user.userId, organization.id, 'ORG_PROVIDER_KEY_DELETED', { provider: req.params.provider });
         return successResponse(res, { deleted: true, provider: req.params.provider });
     } catch (error) {
         next(error);
