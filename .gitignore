@@ -27,6 +27,8 @@ coverage/
 .env
 .env.local
 /g_key.txt
+/gemini_key.txt
+/open_ai.txt
 
 # Backups
 /backups
