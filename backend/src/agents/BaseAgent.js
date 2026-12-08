@@ -5,7 +5,7 @@ import { geminiSchemaToZod, summarizeZodIssues, formatCompactSchema } from '../u
 import { isExhaustedQuota, buildExhaustedQuotaError } from '../utils/quotaErrors.js';
 import { parseQuotaFailure, isPerDayQuota, parseRetryAfterMs } from '../utils/rateLimitHeaders.js';
 import { recordUsage, recordExhausted } from '../services/providers/modelQuotaService.js';
-import { resolveOutputTokenLimits, clampOutputTokens } from '../utils/llmGenerationConfig.js';
+import { resolveOutputTokenLimits, clampOutputTokens, inferModelOutputCeiling } from '../utils/llmGenerationConfig.js';
 import { getAdapter, DEFAULT_MODELS, normalizeProvider } from '../services/providers/index.js';
 import { selectNextFallbackModel } from '../services/providers/modelFallbackService.js';
 import { recordStreamMetrics } from '../utils/telemetry.js';
@@ -145,8 +145,8 @@ export class BaseAgent {
         // Real ceilings for the selected model, captured during key discovery. Undefined
         // for older key records — every consumer falls back to the static budgets.
         this.inputTokenLimit = inputTokenLimit;
-        this.outputTokenLimit = outputTokenLimit;
-        this.tokenLimits = resolveOutputTokenLimits(outputTokenLimit);
+        this.outputTokenLimit = outputTokenLimit ?? inferModelOutputCeiling(this.provider, this._modelName);
+        this.tokenLimits = resolveOutputTokenLimits(this.outputTokenLimit);
         // User-approved ordered fallback chain (see callLLM) — a call that keeps failing
         // against this provider switches to the next approved one instead of exhausting
         // its retry budget against a provider that predictably won't recover in time.
@@ -171,8 +171,8 @@ export class BaseAgent {
             this._modelName = nextModel;
             this._apiKey = ctx.apiKey;
             this.inputTokenLimit = ctx.inputTokenLimit;
-            this.outputTokenLimit = ctx.outputTokenLimit;
-            this.tokenLimits = resolveOutputTokenLimits(ctx.outputTokenLimit);
+            this.outputTokenLimit = ctx.outputTokenLimit ?? inferModelOutputCeiling(nextProvider, nextModel);
+            this.tokenLimits = resolveOutputTokenLimits(this.outputTokenLimit);
             this._adapter = null;
         }
     }
@@ -487,19 +487,20 @@ export class BaseAgent {
                             reason: isServerError ? 'server_error' : isAuthError ? 'auth_error' : isPayloadTooLarge ? 'payload_too_large' : isTimeout ? 'timeout' : 'rate_limit'
                         });
                         attempted.push({ provider: candidate.provider, modelName: candidate.modelName });
+                        const nextCeiling = candidate.outputTokenLimit ?? inferModelOutputCeiling(candidate.provider, candidate.modelName);
                         this.provider = candidate.provider;
                         this.modelName = candidate.modelName;
                         this._apiKey = candidate.apiKey;
                         this.inputTokenLimit = candidate.inputTokenLimit;
-                        this.outputTokenLimit = candidate.outputTokenLimit;
-                        this.tokenLimits = resolveOutputTokenLimits(candidate.outputTokenLimit);
+                        this.outputTokenLimit = nextCeiling;
+                        this.tokenLimits = resolveOutputTokenLimits(nextCeiling);
                         this._adapter = null; // rebuilt by getAdapter() at the top of the next iteration
                         if (this._providerContext) {
                             this._providerContext.provider = candidate.provider;
                             this._providerContext.modelName = candidate.modelName;
                             this._providerContext.apiKey = candidate.apiKey;
                             this._providerContext.inputTokenLimit = candidate.inputTokenLimit;
-                            this._providerContext.outputTokenLimit = candidate.outputTokenLimit;
+                            this._providerContext.outputTokenLimit = nextCeiling;
                         }
                         try {
                             this.onModelFallback?.({ provider: candidate.provider, modelName: candidate.modelName, agent: this.name });

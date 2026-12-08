@@ -208,4 +208,35 @@ describe('BaseAgent.callLLM — provider fallback', () => {
             modelName: 'gemini-3.5-flash'
         }));
     });
+
+    it('clamps explicit 65536 Gemini output budgets down to 16384 when falling back to OpenAI gpt-4o-mini', async () => {
+        process.env.MOCK_AI = 'false';
+        mockSelectNextFallbackModel.mockResolvedValueOnce({
+            provider: 'OPENAI', modelName: 'gpt-4o-mini', apiKey: 'oai-key',
+            inputTokenLimit: undefined, outputTokenLimit: undefined
+        });
+        const capturedMaxTokens = [];
+        const agent = new BaseAgent('Lead Developer', {
+            provider: 'GEMINI',
+            modelName: 'gemini-3-flash-preview',
+            apiKey: 'gemini-key',
+            outputTokenLimit: 65536,
+            userId: 'u1',
+            allowModelFallback: true,
+            fallbackModels: [{ modelProvider: 'OPENAI', modelName: 'gpt-4o-mini' }]
+        });
+        let callIdx = 0;
+        agent.getAdapter = () => ({
+            generateContent: async (req) => {
+                capturedMaxTokens.push(req.maxOutputTokens);
+                callIdx++;
+                if (callIdx === 1) throw SERVER_ERROR;
+                return 'ok';
+            },
+            classifyError: () => ({ isRateLimit: false, isServerError: true, isAuthError: false })
+        });
+
+        await agent.callLLM('prompt', 0.2, false, null, 3, 50, { maxOutputTokens: 65536 });
+        expect(capturedMaxTokens).toEqual([65536, 16384]);
+    });
 });

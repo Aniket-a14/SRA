@@ -2,7 +2,8 @@ import { describe, it, expect } from '@jest/globals';
 import {
     OUTPUT_TOKEN_LIMITS,
     resolveOutputTokenLimits,
-    clampOutputTokens
+    clampOutputTokens,
+    inferModelOutputCeiling
 } from '../../src/utils/llmGenerationConfig.js';
 
 describe('resolveOutputTokenLimits', () => {
@@ -88,5 +89,16 @@ describe('clampOutputTokens', () => {
 
     it('passes the request through when no ceiling is known', () => {
         expect(clampOutputTokens(20000, undefined)).toBe(20000);
+    });
+});
+
+describe('inferModelOutputCeiling', () => {
+    it('caps gpt-4o and gpt-4o-mini at 16384 even when /models omits completion limits', () => {
+        expect(inferModelOutputCeiling('OPENAI', 'gpt-4o-mini')).toBe(16384);
+        expect(inferModelOutputCeiling('OPENAI', 'gpt-4o')).toBe(16384);
+        expect(inferModelOutputCeiling('OPENAI', 'gpt-4.1-mini')).toBe(32768);
+        expect(inferModelOutputCeiling('OPENAI', 'gpt-5-nano')).toBe(65536);
+        expect(inferModelOutputCeiling('CLAUDE', 'claude-3-5-sonnet-20241022')).toBe(8192);
+        expect(inferModelOutputCeiling('CLAUDE', 'claude-sonnet-4-5')).toBe(64000);
     });
 });

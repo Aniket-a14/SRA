@@ -103,6 +103,44 @@ export function resolveOutputTokenLimits(outputCeiling) {
 }
 
 /**
+ * Fallback output completion ceiling when a provider's `/models` endpoint omits
+ * `max_completion_tokens` / `outputTokenLimit` (e.g., OpenAI `/v1/models` returns ids only).
+ * Prevents sending Gemini's 65536 (or static 24096) budgets to models capped at 16384 like `gpt-4o-mini`.
+ *
+ * @param {string} [provider]
+ * @param {string} [modelName]
+ * @returns {number|undefined}
+ */
+export function inferModelOutputCeiling(provider, modelName) {
+    const p = String(provider || '').toUpperCase();
+    const id = String(modelName || '').toLowerCase();
+
+    if (p === 'OPENAI') {
+        if (/^(chatgpt-)?gpt-4o\b/.test(id) || id.includes('gpt-4o-mini')) return 16384;
+        if (/^gpt-4\.1/.test(id)) return 32768;
+        if (/^gpt-4(?:-turbo|-\d|$)/.test(id) || id.startsWith('gpt-3.5')) return 4096;
+        if (/^(gpt-[5-9]|o[1-9]\b)/.test(id)) return 65536;
+        return 16384;
+    }
+
+    if (p === 'CLAUDE') {
+        if (id.includes('claude-3-7') || /claude-(?:sonnet|opus|haiku)-[4-9]/.test(id)) return 64000;
+        if (id.includes('claude-3-5')) return 8192;
+        if (id.includes('claude-3-')) return 4096;
+        return 8192;
+    }
+
+    if (p === 'GROQ') return 16384;
+
+    if (p === 'GEMINI') {
+        if (id.includes('gemini-1.5') || id.includes('gemini-1.0')) return 8192;
+        if (id.includes('gemini-')) return 65536;
+    }
+
+    return undefined;
+}
+
+/**
  * Clamp a single requested budget to what the model permits.
  * @param {number} requested - the budget the caller asked for
  * @param {number} [outputCeiling] - the model's real maxOutputTokens

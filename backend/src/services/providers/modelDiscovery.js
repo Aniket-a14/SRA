@@ -4,6 +4,7 @@ import { normalizeProvider } from './index.js';
 import { XAI_BASE_URL } from './GrokAdapter.js';
 import { GROQ_BASE_URL } from './GroqAdapter.js';
 import logger from '../../config/logger.js';
+import { inferModelOutputCeiling } from '../../utils/llmGenerationConfig.js';
 
 /**
  * A verification error the caller can map to an HTTP status. `kind: 'auth'` means the
@@ -99,7 +100,7 @@ function isAuthError(error) {
     return status === 401 || status === 403 || /invalid.*api.*key|incorrect api key|unauthor/i.test(error?.message || '');
 }
 
-async function listOpenAICompatible(apiKey, { baseURL, includeRe, excludeRe }) {
+async function listOpenAICompatible(apiKey, { provider, baseURL, includeRe, excludeRe }) {
     const client = new OpenAI(baseURL ? { apiKey, baseURL } : { apiKey });
     const res = await client.models.list();
     const byId = new Map();
@@ -108,7 +109,8 @@ async function listOpenAICompatible(apiKey, { baseURL, includeRe, excludeRe }) {
         if (!id || byId.has(id)) continue;
         if ((includeRe && !includeRe.test(id)) || (excludeRe && excludeRe.test(id))) continue;
         const inputTokenLimit = Number.isInteger(m.context_window) && m.context_window > 0 ? m.context_window : undefined;
-        const outputTokenLimit = Number.isInteger(m.max_completion_tokens) && m.max_completion_tokens > 0 ? m.max_completion_tokens : undefined;
+        const rawOut = Number.isInteger(m.max_completion_tokens) && m.max_completion_tokens > 0 ? m.max_completion_tokens : undefined;
+        const outputTokenLimit = rawOut ?? inferModelOutputCeiling(provider, id);
         byId.set(id, {
             id,
             label: formatModelLabel(id),
@@ -121,16 +123,16 @@ async function listOpenAICompatible(apiKey, { baseURL, includeRe, excludeRe }) {
 }
 
 async function discoverOpenAI(apiKey) {
-    return listOpenAICompatible(apiKey, { includeRe: OPENAI_INCLUDE, excludeRe: OPENAI_EXCLUDE });
+    return listOpenAICompatible(apiKey, { provider: 'OPENAI', includeRe: OPENAI_INCLUDE, excludeRe: OPENAI_EXCLUDE });
 }
 
 async function discoverGrok(apiKey) {
     // xAI is OpenAI-compatible; its /models only returns grok* models already.
-    return listOpenAICompatible(apiKey, { baseURL: XAI_BASE_URL, excludeRe: /(embedding|image|vision-beta)/i });
+    return listOpenAICompatible(apiKey, { provider: 'GROK', baseURL: XAI_BASE_URL, excludeRe: /(embedding|image|vision-beta)/i });
 }
 
 async function discoverGroq(apiKey) {
-    return listOpenAICompatible(apiKey, { baseURL: GROQ_BASE_URL, excludeRe: GROQ_EXCLUDE });
+    return listOpenAICompatible(apiKey, { provider: 'GROQ', baseURL: GROQ_BASE_URL, excludeRe: GROQ_EXCLUDE });
 }
 
 async function discoverClaude(apiKey) {
