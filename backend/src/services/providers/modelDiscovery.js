@@ -144,7 +144,13 @@ async function discoverClaude(apiKey) {
     // first page, which hid any model past it from the picker.
     const models = [];
     for await (const m of client.models.list()) {
-        models.push({ id: m.id, label: m.display_name || formatModelLabel(m.id) });
+        const rawMax = Number.isInteger(m.max_tokens) && m.max_tokens > 0 ? m.max_tokens : undefined;
+        const outputTokenLimit = rawMax ?? inferModelOutputCeiling('CLAUDE', m.id);
+        models.push({
+            id: m.id,
+            label: m.display_name || formatModelLabel(m.id),
+            ...(outputTokenLimit && { outputTokenLimit })
+        });
     }
     return models;
 }

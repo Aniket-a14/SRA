@@ -100,5 +100,9 @@ describe('inferModelOutputCeiling', () => {
         expect(inferModelOutputCeiling('OPENAI', 'gpt-5-nano')).toBe(65536);
         expect(inferModelOutputCeiling('CLAUDE', 'claude-3-5-sonnet-20241022')).toBe(8192);
         expect(inferModelOutputCeiling('CLAUDE', 'claude-sonnet-4-5')).toBe(64000);
+        expect(inferModelOutputCeiling('CLAUDE', 'claude-opus-5-5')).toBe(64000);
+        expect(inferModelOutputCeiling('CLAUDE', 'claude-sonnet-5-5')).toBe(64000);
+        expect(inferModelOutputCeiling('CLAUDE', 'claude-haiku-5-5')).toBe(64000);
+        expect(inferModelOutputCeiling('CLAUDE', 'claude-fable-5-2')).toBe(64000);
     });
 });

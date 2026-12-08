@@ -125,17 +125,25 @@ describe('modelDiscovery', () => {
     });
 
     describe('discoverModels — Claude', () => {
-        it('returns claude models with their display names', async () => {
+        it('returns claude models with their display names and uses max_tokens or modern 64k fallback', async () => {
             mockAnthropicList.mockReturnValue(anthropicPages([
-                { id: 'claude-opus-4-8', display_name: 'Claude Opus 4.8' },
-                { id: 'claude-sonnet-5', display_name: 'Claude Sonnet 5' }
+                { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', max_tokens: 128000 },
+                { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5' },
+                { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' },
+                { id: 'claude-fable-5-2', display_name: 'Claude Fable 5.2' },
+                { id: 'claude-opus-4-8', display_name: 'Claude Opus 4.8' }
             ]));
 
             const { models } = await discoverModels('CLAUDE', 'sk-ant-valid');
-            expect(models).toEqual([
-                { id: 'claude-opus-4-8', label: 'Claude Opus 4.8' },
-                { id: 'claude-sonnet-5', label: 'Claude Sonnet 5' }
-            ]);
+            // Order is the ranking's business and is covered elsewhere; this is about limits.
+            expect(models).toHaveLength(5);
+            expect(models).toEqual(expect.arrayContaining([
+                { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', outputTokenLimit: 128000 },
+                { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', outputTokenLimit: 64000 },
+                { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', outputTokenLimit: 64000 },
+                { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', outputTokenLimit: 64000 },
+                { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', outputTokenLimit: 64000 }
+            ]));
         });
 
         it('lists models from every page, not only the first', async () => {

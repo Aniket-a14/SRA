@@ -124,10 +124,10 @@ export function inferModelOutputCeiling(provider, modelName) {
     }
 
     if (p === 'CLAUDE') {
-        if (id.includes('claude-3-7') || /claude-(?:sonnet|opus|haiku)-[4-9]/.test(id)) return 64000;
         if (id.includes('claude-3-5')) return 8192;
-        if (id.includes('claude-3-')) return 4096;
-        return 8192;
+        if (id.includes('claude-3-7')) return 64000;
+        if (/claude-3-(?:opus|sonnet|haiku)\b/.test(id) || id.includes('claude-2') || id.includes('claude-instant')) return 4096;
+        return 64000;
     }
 
     if (p === 'GROQ') return 16384;
