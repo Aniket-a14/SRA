@@ -10,12 +10,14 @@ const footerLinks = {
     { name: "Features", href: "/#features" },
     { name: "How it works", href: "/#how-it-works" },
     { name: "Architecture", href: "/#architecture" },
-    { name: "Integrations", href: "/#integrations" },
+    { name: "Pricing", href: "/pricing" },
+    { name: "Org Portal", href: "/auth/login?mode=org" },
     { name: "Changelog", href: "/changelog" },
   ],
   Developers: [
     { name: "Documentation", href: "/docs" },
-    { name: "CLI", href: "/#developers" },
+    { name: "CLI & MCP", href: "/#developers" },
+    { name: "Integrations", href: "/#integrations" },
     { name: "Security", href: "/#security" },
   ],
   Legal: [
@@ -45,8 +47,8 @@ export function FooterSection() {
 
               <p className="text-muted-foreground leading-relaxed mb-8 max-w-xs">
                 Smart Requirements Analyzer. Executive-grade IEEE 830, ISO/IEC/IEEE 29148,
-                Volere, and Agile PRD specifications engineered by a checkpointed
-                multi-agent pipeline.
+                Volere, Agile PRD, and GAMP 5 Validation Suites engineered by a checkpointed
+                multi-agent GraphRAG pipeline.
               </p>
             </div>
 

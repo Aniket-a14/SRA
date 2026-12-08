@@ -108,10 +108,9 @@ export function HeroSection() {
               isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
             }`}
           >
-            Turn stakeholder briefs into production-grade specifications across
-            IEEE 830, ISO/IEC/IEEE 29148, Volere, and Agile PRD standards.
-            Drafted by a five-agent GraphRAG pipeline, co-edited in real time,
-            and verified against source code.
+            Turn stakeholder briefs or legacy specs into verified architecture across
+            11 standards, custom DOCX/PDF templates, and GAMP 5 validation suites.
+            Powered by 6-stage GraphRAG agents, encrypted BYOK AI, and live code traceability.
           </p>
 
           {/* CTAs */}
@@ -153,10 +152,10 @@ export function HeroSection() {
           {[...Array(2)].map((_, i) => (
             <div key={i} className="flex gap-16">
               {[
-                { value: "4", label: "spec standards: IEEE 830, ISO 29148, Volere, PRD", company: "MULTI-STANDARD" },
+                { value: "11", label: "spec formats: IEEE 830, ISO 29148, Volere, PRD, GxP", company: "MULTI-STANDARD" },
                 { value: "5", label: "LLM providers with encrypted BYOK fallback", company: "PROVIDER-AGNOSTIC" },
+                { value: "3", label: "GraphRAG lanes: Cloudflare, OpenAI & Private TEI", company: "HYBRID RAG" },
                 { value: "6", label: "export targets including Tectonic LaTeX PDF", company: "PUBLICATION READY" },
-                { value: "2", label: "automated reflection passes per draft", company: "QUALITY GATED" },
               ].map((stat) => (
                 <div key={`${stat.company}-${i}`} className="flex items-baseline gap-4">
                   <span className="text-4xl lg:text-5xl font-display">{stat.value}</span>

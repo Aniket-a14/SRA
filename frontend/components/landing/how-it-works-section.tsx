@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from "react";
 const steps = [
   {
     number: "I",
-    title: "Capture the brief",
-    description: "Submit raw stakeholder notes, product docs, or a short problem statement and choose your target standard (IEEE 830, ISO 29148, Volere, or Agile PRD) and provider.",
+    title: "Capture, import, or compile templates",
+    description: "Start from stakeholder notes, import existing PDF/Word specs into versioned diffs, or compile custom DOCX/PDF templates across 11 built-in standards.",
     code: `POST /api/v1/analyze
 Authorization: Bearer <access_token>
 Content-Type: application/json
@@ -18,23 +18,24 @@ Content-Type: application/json
   },
   {
     number: "II",
-    title: "Multi-agent generation",
-    description: "Product Owner, Hybrid GraphRAG, Architect, and sectional Developer agents draft the specification in parallel, repair Mermaid diagrams, and iterate through the Critic reflection gate.",
-    code: `[ProductOwner]   refining scope & constraints...
-[HybridGraphRAG] retrieving vector + graph precedent...
-[Architect]      designing entities & components...
-[Developer]      drafting ISO 29148 sections (DAG)...
+    title: "Multi-agent generation & suites",
+    description: "Product Owner, Hybrid GraphRAG, Architect, and Developer agents draft specs or V-Model / GAMP 5 Validation Suites while tracing suspect links across versions.",
+    code: `[ProductOwner]   refining scope & baseline rules...
+[HybridGraphRAG] retrieving Cloudflare BGE + graph context...
+[Architect]      designing entities & NFR traceability...
+[Developer]      drafting ISO 29148 / URS->FRS sections...
 [MermaidRepair]  verified 4 diagrams (Mermaid 12.4)
-[Critic]         rubric score 91 / 100, approved`,
+[Critic]         rubric score 91 / 100 — baseline ready`,
   },
   {
     number: "III",
-    title: "Collaborate, export & verify",
-    description: "Co-edit live with teammates via Yjs CRDT, inspect the interactive Knowledge Graph, export native Tectonic LaTeX PDFs, and verify code traceability with sra CLI.",
+    title: "Sync via CLI, MCP & GitHub Issues",
+    description: "Co-edit live via Yjs CRDT, export Tectonic LaTeX PDFs, sync GitHub Issues, connect coding agents over MCP, and run impact checks from the terminal.",
     code: `$ sra init
 $ sra sync
-$ sra check
-$ sra push
+$ sra mcp-setup
+$ sra issues pull
+$ sra check && sra push
 
 # 14 / 16 requirements verified against repo files`,
   },

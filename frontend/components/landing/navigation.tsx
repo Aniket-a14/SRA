@@ -14,6 +14,7 @@ const navLinks = [
   { name: "Architecture", href: "/#architecture" },
   { name: "CLI", href: "/#developers" },
   { name: "Docs", href: "/docs" },
+  { name: "Pricing", href: "/pricing" },
   { name: "Changelog", href: "/changelog" },
 ];
 
@@ -113,6 +114,9 @@ export function Navigation() {
               </>
             ) : (
               <>
+                <a href="/auth/login?mode=org" className={`text-foreground/70 hover:text-foreground transition-all duration-500 ${isScrolled ? "text-xs" : "text-sm"}`}>
+                  Org Portal
+                </a>
                 <a href="/auth/login" className={`text-foreground/70 hover:text-foreground transition-all duration-500 ${isScrolled ? "text-xs" : "text-sm"}`}>
                   Sign in
                 </a>
@@ -197,7 +201,15 @@ export function Navigation() {
                 <Link href="/projects"><LayoutDashboard className="h-5 w-5" /> Go to dashboard</Link>
               </Button>
             ) : (
-              <>
+              <div className="flex flex-col sm:flex-row gap-3 w-full">
+                <Button
+                  asChild
+                  variant="outline"
+                  className="flex-1 rounded-full h-14 text-base"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                >
+                  <a href="/auth/login?mode=org">Org Portal</a>
+                </Button>
                 <Button
                   asChild
                   variant="outline"
@@ -213,7 +225,7 @@ export function Navigation() {
                 >
                   <a href="/auth/signup">Get started</a>
                 </Button>
-              </>
+              </div>
             )}
           </div>
         </div>

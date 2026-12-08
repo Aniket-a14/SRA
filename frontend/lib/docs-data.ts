@@ -88,12 +88,12 @@ flowchart LR
                     {
                         id: "web-quickstart",
                         title: "Option A: Web Workspace Quickstart",
-                        content: `1. **Sign In**: Navigate to \`/auth/login\` and authenticate via Google OAuth or Email.
-2. **Add Provider Key**: Go to **Settings → AI Provider Keys** and enter your Google Gemini, OpenAI, Claude, Grok, or Groq API key.
-3. **Create Analysis**: Click **New Analysis** (\`⌘N\`), enter your project title (e.g., *"Healthcare Patient Intake Portal"*), and paste your unstructured business requirements or user stories.
-4. **Select Standard**: Choose your target specification standard (IEEE 830-1998, ISO 29148, Volere, or Agile PRD).
-5. **Monitor Live Stream**: Watch the multi-agent system process through Intake Mapping, Architecture Synthesis, and the 6Cs Quality Audit in real time.
-6. **Refine & Export**: Switch between **Conversation** mode (to prompt changes) and **Document** mode to download your specification in DOCX, Markdown, LaTeX, or Typst.`
+                        content: `1. **Sign In or Provision an Organization**: Navigate to \`/auth/login\` for Personal/Team sign-in via Google, GitHub, or Email—or switch to the **Organization** tab (\`/auth/login?mode=org\`) to sign in directly to an enterprise workspace or register a new Organization atomically.
+2. **Add Provider Key**: Go to **Settings → AI Provider Keys** (or Organization Governance Vault) and enter your Google Gemini, OpenAI, Anthropic Claude, xAI Grok, or OpenRouter API key.
+3. **Create Analysis**: Click **New Analysis** (\`⌘N\`), choose Personal, Team, or Organization scope, and paste stakeholder briefs or import an existing Word/PDF/Markdown document.
+4. **Select Standard or Custom Template**: Choose any of the 11 built-in formats (IEEE 830-1998, ISO 29148, Volere, Agile PRD, or GAMP 5 URS–RTM) or select a compiled organization template.
+5. **Monitor Live Stream**: Watch the 6-stage multi-agent pipeline process through Intake Mapping, Hybrid GraphRAG retrieval, Architecture Synthesis, and the Critic Quality Audit in real time.
+6. **Refine, Baseline & Export**: Co-edit live with Yjs CRDT, lock approved Baselines, inspect downstream change impact, and export in Tectonic LaTeX PDF, DOCX, Markdown, CSV, or Overleaf.`
                     },
                     {
                         id: "cli-quickstart",
@@ -119,23 +119,23 @@ flowchart LR
             },
             {
                 id: "byok-setup",
-                title: "BYOK (Bring Your Own Key) Multi-Provider Configuration",
-                summary: "Configure your own API keys for Google Gemini, OpenAI, Anthropic Claude, xAI Grok, or Groq with AES-256-GCM zero-trust encryption.",
-                content: `### Zero-Trust BYOK Security Model
+                title: "BYOK Multi-Provider & Hybrid Embeddings Configuration",
+                summary: "Configure your own API keys for Gemini, OpenAI, Claude, Grok, or OpenRouter with AES-256-GCM encryption—no platform Gemini key required.",
+                content: `### Zero-Trust BYOK & Zero Platform Gemini Dependency
 
-SRA operates on a strict **Bring Your Own Key (BYOK)** architecture for all generation workloads. Your API keys are encrypted at rest using AES-256-GCM symmetric encryption with unique initialization vectors (IVs) and authentication tags.
+SRA operates on a strict **Bring Your Own Key (BYOK)** architecture for all generation workloads, with optional **per-role model routing** (\`roleModels\`) and **opt-in quota fallback**. Your API keys are encrypted at rest using AES-256-GCM with unique initialization vectors (IVs) and authentication tags.
 
 > [!NOTE]
-> The platform's built-in Gemini key is used **strictly for vector embeddings** (\`gemini-embedding-2\`, dimension 768) to maintain dimensional consistency in the Supabase \`pgvector\` database. All generation, reasoning, and reflection workloads run through your own nominated provider key and discovered model list.
+> SRA does not require a platform Gemini key. Standard Personal and Team GraphRAG indexing runs on SRA's **Hybrid Embeddings Router** using **Cloudflare Workers AI** (\`@cf/baai/bge-base-en-v1.5\`, 768-d) with optional **OpenAI** (\`text-embedding-3-small\`) fallback aligned into PostgreSQL \`pgvector\` (768-d). Regulated Enterprise Organizations can enforce **Zero-3rd-Party Residency** via dedicated private or ops-managed TEI endpoints.
 
-#### Supported Providers:
+#### Supported LLM Providers:
 | Provider | Discovery | Best Used For |
 | :--- | :--- | :--- |
 | **Google Gemini** | Live model probe | Large context window drafting, fast iteration |
 | **OpenAI** | Live \`/models\` chat filter | Structured JSON synthesis, detailed technical schemas |
 | **Anthropic Claude** | Paginated \`/models\` | Complex domain reasoning, deep architecture, formal methods |
 | **xAI Grok** | OpenAI-compatible \`/models\` | Rapid alternative analysis, high-speed reflection audits |
-| **Groq** | OpenAI-compatible \`/models\` | Ultra-fast LPU inference across hosted open-weight models |`,
+| **OpenRouter** | OpenAI-compatible \`/models\` | Unified multi-model routing across frontier and open-weight models |`,
                 subsections: [
                     {
                         id: "key-encryption",
@@ -180,7 +180,7 @@ SRA operates on a strict **Bring Your Own Key (BYOK)** architecture for all gene
 | **Layer 2** | **Multi-Agent System** | Parallel business value modeling, architecture design, and document synthesis | \`ProductOwner\`, \`Architect\`, \`Developer\` |
 | **Layer 3** | **Objective Review** | Automated 6Cs quality audit and RAG faithfulness scoring | \`ReviewerAgent\`, \`CriticAgent\`, \`evalService\` |
 | **Layer 4** | **Refinement Hub** | Human-in-the-loop chat iterations, version branching, and self-healing diagrams | \`ChatAgent\`, \`DiagramRepair\` |
-| **Layer 5** | **Knowledge Indexing** | Semantic shredding and vector embedding into \`pgvector\` for reuse | \`ragService\`, \`embeddingService\` |`
+| **Layer 5** | **Hybrid Knowledge Indexing** | Semantic chunking and 768-d indexing via Cloudflare BGE, OpenAI fallback, or Enterprise TEI | \`ragService\`, \`hybridEmbeddingRouter\`, \`drivers\` |`
                     }
                 ]
             },
@@ -306,7 +306,16 @@ SRA includes an enterprise-grade document compilation engine that locks exports 
 3. **GitHub-Flavored Markdown (.md)**: Clean Markdown with embedded Mermaid diagrams, badges, and code blocks.
 4. **LaTeX (.tex) & Overleaf Integration**: Formal \`hyperref\` + \`booktabs\` LaTeX sources with one-click export to Overleaf Cloud.
 5. **Typst (.typ) & Complete Bundle (.zip)**: Fast Rust-based Typst output plus full multi-asset bundles packaging all document formats and vector diagrams.`,
-                subsections: []
+                subsections: [
+                    {
+                        id: "gxp-suites-and-templates",
+                        title: "V-Model / GAMP 5 Validation Suites & Custom Templates",
+                        content: `Beyond the 4 standalone SRS standards (\`ieee830\`, \`iso29148\`, \`volere\`, \`agile-prd\`), SRA ships **7 regulated Validation Suite specs** (\`urs\`, \`frs\`, \`ds\`, \`iq\`, \`oq\`, \`pq\`, \`rtm\`) orchestrated across 3 suite blueprints (\`unified-srs\`, \`gamp5-validation\`, \`v-model\`):
+- **Suite Trace Propagation**: Changes in upstream specifications (\`URS\` or \`FRS\`) automatically flag downstream \`DS\`, \`IQ/OQ/PQ\`, and \`RTM\` trace links as suspect until resolved.
+- **Custom DOCX/PDF Template Compiler**: Upload existing corporate Word or PDF specification templates via \`POST /api/v1/templates/compile\` to synthesize enforced JSON schemas scoped to \`PERSONAL\`, \`TEAM\`, or \`ORGANIZATION\`.
+- **Brownfield Spec Import & Evolve**: Import legacy specs into versioned SRA documents or trigger AI change-request evolution (\`POST /api/v1/analyze/:id/evolve\`).`
+                    }
+                ]
             }
         ]
     },
@@ -407,6 +416,20 @@ sra push --id <analysis-id>
 Inspects a local codebase repository, builds an Abstract Syntax Tree (AST) structural digest (modules, interfaces, database entities), and reverse-engineers a complete requirements specification:
 \`\`\`bash
 sra reverse --dir ./src --format ieee830 --output reverse-srs.json
+\`\`\`
+
+#### 6. \`sra impact\`, \`sra issues\`, \`sra import\`, \`sra templates\` & MCP Bridge
+Manage blast-radius checks, issue sync, legacy spec imports, and AI agent MCP tools directly from your terminal:
+\`\`\`bash
+# Inspect downstream blast radius when requirements change
+sra impact REQ-012
+
+# Sync GitHub Issues tagged with [SRA:<reqId>]
+sra issues pull
+
+# Import a legacy Word/Markdown/PDF spec or configure MCP for Cursor/Claude Code
+sra import ./legacy-srs.docx
+sra mcp-setup
 \`\`\``,
                 subsections: []
             },
@@ -556,6 +579,16 @@ data: {"status":"COMPLETED","analysisId":"dc71920c-14e2-4bf0-ab7c-211818f3206a"}
 - \`GET /POST /PATCH /DELETE /api/v1/collab/:id/comments\`: Persisted review threads anchored to specification sections with resolution status and moderation controls.
 - \`GET /api/v1/collab/:id/stream\` & \`POST /api/v1/collab/:id/presence\`: Authenticated SSE revision/presence/revocation stream and per-tab presence heartbeats.
 - \`GET /POST /PUT /DELETE /api/v1/teams/*\`: Shared Team Workspaces (\`OWNER\`, \`ADMIN\`, \`EDITOR\`, \`VIEWER\`), SHA-256 hashed URL-fragment invites (\`/teams/invite#token\`), custody-preserving project move/detach, and atomic member revocation.`
+                    },
+                    {
+                        id: "organizations-suites-and-templates",
+                        title: "5. Organizations, Validation Suites, Custom Templates & MCP",
+                        content: `Enterprise multi-team governance, GxP validation suites, and developer integrations:
+- \`POST /api/v1/auth/signup-organization\`: Atomically register a Founder/Owner account, provision the Organization with \`OWNER\` membership and default embedding/baseline policies, and open an authenticated session.
+- \`GET /POST /PUT /DELETE /api/v1/organizations/*\`: Manage Organization hubs (\`/org/[slug]\`), attach existing Teams, configure 6-role RBAC (\`OWNER\`, \`ADMIN\`, \`STANDARDS_ARCHITECT\`, \`APPROVER\`, \`MEMBER\`, \`AUDITOR\`), manage Org Vault keys, and enforce embedding residency policies.
+- \`GET /POST /api/v1/suites/*\`: Orchestrate multi-document Validation Suites (\`unified-srs\`, \`gamp5-validation\`, \`v-model\`), generate individual nodes (\`URS\` → \`FRS\` → \`DS\` → \`IQ/OQ/PQ\` → \`RTM\`), and resolve suspect trace links.
+- \`POST /api/v1/templates/compile\` & \`GET /api/v1/templates/*\`: Compile uploaded DOCX/PDF documents into schema-enforced custom templates across \`PERSONAL\`, \`TEAM\`, or \`ORGANIZATION\` scopes.
+- \`/api/v1/mcp\` & \`/api/v1/integrations/*\`: Dual-mode MCP tool server and bidirectional GitHub Issues webhook/sync integration.`
                     }
                 ]
             }
@@ -583,6 +616,13 @@ SRA enforces defense-in-depth across all system layers:
 3. **RAG Corpus Tenant Scoping**: Vector similarity searches scope private chunks to \`userId\` and project chunks exclusively to verified collaborators of that \`projectId\`.
 4. **Anti-Prompt Injection Sanitization**: All user inputs entering system prompts pass through choke-point sanitizers (\`constructMasterPrompt\`) in \`utils/promptSanitizer.js\`.`,
                 subsections: [
+                    {
+                        id: "org-rbac-and-residency",
+                        title: "Organization 6-Role RBAC & Zero-3rd-Party Embedding Residency",
+                        content: `Organization workspaces provide strict institutional governance:
+- **Hierarchical 6-Role RBAC**: \`OWNER\`, \`ADMIN\`, \`STANDARDS_ARCHITECT\`, \`APPROVER\`, \`MEMBER\`, and \`AUDITOR\` with non-disclosing \`404\` isolation across orgs, attached teams, templates, and suites.
+- **Embedding Residency Modes**: Configure organizations with \`lexical_only\`, \`private_tei\`, \`ops_managed_tei\`, \`org_byok_openai\`, or opt-in \`platform_hybrid\`. All private TEI URLs pass SSRF validation (\`validateTeiUrl\`) and optional bearer tokens are stored AES-256-GCM encrypted in organization policy JSON—ensuring zero data leaves controlled infrastructure for regulated teams.`
+                    },
                     {
                         id: "gdpr-compliance",
                         title: "GDPR Article 17 (Right to be Forgotten) Purge Engine",
@@ -691,6 +731,18 @@ When specifying microservice topologies:
 3. SRA constructs an AST digest of all controllers, database models, and external APIs.
 4. The cloud AI pipeline synthesizes a comprehensive IEEE 830 specification documenting the existing system's behavior.
 5. Use \`sra check --deep\` to establish a baseline traceability matrix for modern rewrite efforts.`,
+                subsections: []
+            },
+            {
+                id: "gamp5-org-residency",
+                title: "Recipe: Regulated GAMP 5 Validation Suite & Zero-3rd-Party TEI",
+                summary: "Provision an isolated Organization portal, lock embedding residency, and trace URS through IQ/OQ/PQ.",
+                content: `### GxP / Regulated Engineering Workflow
+
+1. **Provision Workspace**: Register directly at \`/auth/login?mode=org&action=register\` to create the Owner account and Organization workspace atomically.
+2. **Lock Residency**: Under **Organization Policies → Embedding Residency**, select \`private_tei\` (or \`ops_managed_tei\`) and keep \`allowThirdPartyEmbeddings\` disabled so GraphRAG never sends chunks to external embedding APIs.
+3. **Upload Corporate Templates**: Compile standard Word/PDF validation templates into schema-enforced \`ORGANIZATION\` templates.
+4. **Orchestrate Suite**: Create a \`gamp5-validation\` suite under \`/org/[slug]/suites/new\`, generate \`URS → FRS → DS → IQ/OQ/PQ → RTM\`, and freeze Baselines per stage with \`APPROVER\` sign-off.`,
                 subsections: []
             }
         ]

@@ -59,11 +59,11 @@ export function CtaSection() {
                 </h2>
 
                 <p className="text-xl text-muted-foreground mb-12 leading-relaxed max-w-xl">
-                  Turn stakeholder briefs into audited IEEE 830, ISO 29148, Volere, or Agile PRDs
-                  with live diagrams, team co-editing, native PDF exports, and repository traceability.
+                  Author across 11 built-in standards or custom DOCX/PDF templates, govern multi-document
+                  Validation Suites in Organization hubs, and keep engineering repos synchronized.
                 </p>
 
-                <div className="flex flex-col sm:flex-row items-start gap-4">
+                <div className="flex flex-wrap items-start gap-4">
                   <Button
                     asChild
                     size="lg"
@@ -80,7 +80,15 @@ export function CtaSection() {
                     variant="outline"
                     className="h-14 px-8 text-base rounded-full border-foreground/20 hover:bg-foreground/5"
                   >
-                    <Link href="/docs">Read the docs</Link>
+                    <Link href="/auth/login?mode=org&action=register">Create Organization</Link>
+                  </Button>
+                  <Button
+                    asChild
+                    size="lg"
+                    variant="outline"
+                    className="h-14 px-8 text-base rounded-full border-foreground/20 hover:bg-foreground/5"
+                  >
+                    <Link href="/pricing">View pricing</Link>
                   </Button>
                 </div>
               </div>

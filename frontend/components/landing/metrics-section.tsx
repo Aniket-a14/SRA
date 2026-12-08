@@ -45,10 +45,16 @@ function AnimatedCounter({ end, suffix = "", prefix = "" }: { end: number; suffi
 
 const metrics = [
   {
-    value: 4,
+    value: 11,
+    suffix: "+",
+    prefix: "",
+    label: "Built-in standards & custom templates",
+  },
+  {
+    value: 5,
     suffix: "",
     prefix: "",
-    label: "Supported SRS standards",
+    label: "Encrypted BYOK LLM providers",
   },
   {
     value: 6,
@@ -57,16 +63,10 @@ const metrics = [
     label: "Publication export formats",
   },
   {
-    value: 6,
-    suffix: "",
-    prefix: "",
-    label: "Quality dimensions scored",
-  },
-  {
     value: 85,
     suffix: " / 100",
     prefix: "",
-    label: "Automated approval gate",
+    label: "Automated baseline gate",
   },
 ];
 

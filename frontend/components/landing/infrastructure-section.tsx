@@ -3,11 +3,11 @@
 import { useEffect, useState, useRef } from "react";
 
 const pipelineStages = [
-  { city: "Product Owner", region: "Refines scope & constraints", latency: "Stage 1" },
-  { city: "Hybrid GraphRAG", region: "pgvector + BM25 + Knowledge Graph", latency: "Stage 2" },
-  { city: "Architect", region: "System & NFR blueprint", latency: "Stage 3" },
-  { city: "Sectional Developer", region: "Parallel DAG SRS drafting", latency: "Stage 4" },
-  { city: "Diagram & Graph Sync", region: "Mermaid 12.4 repair & topology", latency: "Stage 5" },
+  { city: "Product Owner", region: "Refines scope & org baseline policy", latency: "Stage 1" },
+  { city: "Hybrid GraphRAG", region: "Cloudflare BGE / OpenAI / Private TEI", latency: "Stage 2" },
+  { city: "Architect", region: "System & suite trace topology", latency: "Stage 3" },
+  { city: "Sectional Developer", region: "Parallel DAG drafting & custom templates", latency: "Stage 4" },
+  { city: "Diagram & Impact Sync", region: "Mermaid 12.4 repair & suspect traces", latency: "Stage 5" },
   { city: "Reviewer & Critic", region: "6-dimension gate (85/100)", latency: "Stage 6" },
 ];
 
@@ -67,12 +67,12 @@ export function InfrastructureSection() {
                 <div className="text-sm text-muted-foreground">Specialized stages</div>
               </div>
               <div>
-                <div className="text-4xl lg:text-5xl font-display mb-2">4</div>
-                <div className="text-sm text-muted-foreground">Supported SRS standards</div>
+                <div className="text-4xl lg:text-5xl font-display mb-2">11</div>
+                <div className="text-sm text-muted-foreground">Built-in spec formats</div>
               </div>
               <div>
-                <div className="text-4xl lg:text-5xl font-display mb-2">85</div>
-                <div className="text-sm text-muted-foreground">Quality threshold / 100</div>
+                <div className="text-4xl lg:text-5xl font-display mb-2">3</div>
+                <div className="text-sm text-muted-foreground">RAG residency lanes</div>
               </div>
             </div>
           </div>

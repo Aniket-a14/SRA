@@ -6,27 +6,27 @@ import { Shield, Lock, Eye, FileCheck } from "lucide-react";
 const securityFeatures = [
   {
     icon: Lock,
-    title: "AES-256-GCM key vault",
-    description: "BYOK credentials for Gemini, OpenAI, Claude, Grok, and Groq are encrypted at rest with AES-256-GCM and never exposed in plaintext.",
+    title: "AES-256-GCM BYOK & TEI vault",
+    description: "Credentials for Gemini, OpenAI, Claude, Grok, OpenRouter, and private TEI endpoints are encrypted at rest with AES-256-GCM and never leave the server in plaintext.",
   },
   {
     icon: Shield,
-    title: "Team & Project RBAC",
-    description: "Enforce granular Team Owner, Admin, Editor, and Viewer permissions with hashed URL-fragment invites, Google/GitHub OAuth, and non-disclosing 404 isolation.",
+    title: "6-Role Organization RBAC",
+    description: "Enforce Owner, Admin, Standards Architect, Approver, Member, and Auditor permissions across Teams, Validation Suites, custom templates, and locked baselines.",
   },
   {
     icon: Eye,
-    title: "Token rotation & Redis limits",
-    description: "SHA-256 refresh token rotation, first-party origin CSRF checks, and Upstash Redis sliding-window limits protect every auth, sync, and AI endpoint.",
+    title: "Zero-3rd-Party RAG residency",
+    description: "Run Cloudflare BGE + OpenAI hybrid indexing by default with zero platform Gemini dependency, or lock Organizations strictly to private or ops-managed TEI endpoints.",
   },
   {
     icon: FileCheck,
-    title: "Audit trail & GDPR compliance",
-    description: "Dedicated audit middleware logs security events alongside built-in GDPR Art. 15, 17, and 20 full account export and permanent erasure.",
+    title: "Immutable audits & GDPR",
+    description: "Tamper-evident organization audit logs, SHA-256 token rotation, CSP + CSRF guards, and built-in GDPR Art. 15, 17, and 20 full account export and permanent erasure.",
   },
 ];
 
-const certifications = ["AES-256-GCM", "Team & Project RBAC", "Token Rotation", "CSP + CSRF", "Redis Rate Limit", "GDPR Export"];
+const certifications = ["AES-256-GCM", "6-Role Org RBAC", "Zero-3rd-Party TEI", "Baseline Locks", "Org Audit Trail", "GDPR Export"];
 
 export function SecuritySection() {
   const [isVisible, setIsVisible] = useState(false);

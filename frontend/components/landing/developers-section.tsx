@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { Copy, Check } from "lucide-react";
 
 const codeExamples = [
@@ -8,47 +9,41 @@ const codeExamples = [
     label: "Install",
     code: `npm install -g @sra-srs/sra-cli
 
-# verify it's on your PATH
+# authenticate & verify setup
 sra doctor`,
   },
   {
-    label: "Init & sync",
+    label: "Trace & sync",
     code: `sra init
-# writes sra.config.json, adds it
-# to .gitignore automatically
-
 sra sync
-# pulls your finalized SRS down
-# as sra.spec.json`,
+sra impact FR-04
+sra check`,
   },
   {
-    label: "Check & push",
-    code: `sra check
-# verifies each requirement's
-# files exist in your source tree
-
+    label: "MCP & issues",
+    code: `sra mcp-setup
+sra issues pull
 sra push
-# sends verification results
-# back to the platform`,
+sra export --format latex-pdf`,
   },
 ];
 
 const features = [
   {
-    title: "Zero-config init",
-    description: "sra init writes a gitignored workspace config and binds your repo in seconds."
+    title: "MCP coding agent bridge",
+    description: "Run sra mcp-setup to connect Cursor, Claude Code, or Windsurf directly to your specs."
   },
   {
-    title: "Existence-checked",
-    description: "sra check verifies that every requirement's referenced source files exist in your codebase."
+    title: "Impact & drift checks",
+    description: "sra impact and sra check verify referenced source files and highlight suspect downstream links."
   },
   {
-    title: "Closed-loop sync",
-    description: "sra push writes verification status back to metadata.cliTraceability on the analysis timeline."
+    title: "GitHub Issues sync",
+    description: "Use sra issues pull/push to keep engineering tickets aligned with versioned requirements."
   },
   {
-    title: "Built-in diagnostics",
-    description: "sra doctor validates auth tokens, API connectivity, and local environment setup in one command."
+    title: "Import & templates",
+    description: "Ingest legacy Word/PDF specs with sra import or scaffold with custom organization templates."
   },
 ];
 
@@ -217,8 +212,14 @@ export function DevelopersSection() {
             </div>
 
             {/* Links */}
-            <div className="mt-6 flex items-center gap-6 text-sm">
+            <div className="mt-6 flex items-center justify-between gap-6 text-sm">
               <span className="text-muted-foreground font-mono text-xs">@sra-srs/sra-cli</span>
+              <Link
+                href="/docs/cli"
+                className="font-mono text-xs text-muted-foreground hover:text-foreground transition-colors"
+              >
+                CLI &amp; MCP Reference &rarr;
+              </Link>
             </div>
           </div>
         </div>

@@ -1,0 +1,26 @@
+---
+title: "Organization Hub, Hybrid GraphRAG Embeddings, Zero-3rd-Party TEI & Unified Pricing"
+description: "SRA 5.1.0 removes the platform Gemini key dependency via Cloudflare Workers AI + OpenAI Hybrid GraphRAG, adds dedicated Zero-3rd-Party TEI residency for Organizations, launches atomic Organization registration and unified Org login on /auth/login, ships GAMP 5 Validation Suites & Custom Templates docs, and introduces a dedicated /pricing experience."
+date: "2026-12-08"
+version: "5.1.0"
+tags: ["v5.1", "Organizations", "Hybrid GraphRAG", "Cloudflare AI", "Zero-3rd-Party TEI", "Pricing", "Suites"]
+milestone: true
+---
+
+Release 5.1.0 completes SRA's multi-tenant enterprise architecture and zero-platform-Gemini GraphRAG migration while unifying Personal, Team, and Organization onboarding across the public website.
+
+## Zero-Platform-Gemini Hybrid GraphRAG & Enterprise Residency
+
+- **Cloudflare Workers AI + OpenAI Hybrid Router (`hybridEmbeddingRouter`)**: Personal and standard Team workspaces now embed into PostgreSQL `pgvector` (768-d) using **Cloudflare Workers AI** (`@cf/baai/bge-base-en-v1.5`) with optional **OpenAI** (`text-embedding-3-small`) fallback—eliminating platform Gemini quota and key bottlenecks completely.
+- **Enterprise Zero-3rd-Party TEI Residency**: Organizations govern embedding residency explicitly across `lexical_only`, `private_tei`, `ops_managed_tei`, `org_byok_openai`, and opt-in `platform_hybrid`, backed by SSRF-guarded TEI URL validation (`validateTeiUrl`) and AES-256-GCM encrypted TEI bearer tokens.
+
+## Organization Workspaces, Suites & Unified Auth (`/auth/login?mode=org`)
+
+- **Atomic Organization Registration (`POST /api/v1/auth/signup-organization`)**: Provision an owner account, Organization slug/domain, `OWNER` RBAC membership, and default governance policies in a single database transaction.
+- **Separate Organization Sign In & Register on `/auth/login`**: Switch seamlessly between **Personal / Team** and **Organization** portals—including workspace-slug routing into `/org/[slug]`, OAuth SSO redirect preservation, and direct in-page Organization registration.
+- **GAMP 5 Validation Suites & Custom Template Compiler**: Documented end-to-end workflows for `11` built-in specification standards (`IEEE 830`, `ISO 29148`, `Volere`, `Agile PRD`, plus `URS`, `FRS`, `DS`, `IQ`, `OQ`, `PQ`, `RTM`), 3 suite blueprints, and uploaded DOCX/PDF custom schema compilation.
+
+## Website Overhaul & Separate `/pricing` Page
+
+- **Dedicated `/pricing` Experience**: Transparent BYOK-first tiers (**Personal `$0` Free forever**, **Team**, and **Organization**) with monthly/annual comparison matrix and **Dodo Payments** Merchant of Record checkout hooks.
+- **Updated Landing & Technical Documentation**: Refreshed architecture stages, security guarantees, CLI/MCP quickstarts, REST API catalog, and sitemap/robots SEO coverage across `/pricing` and `/org/`.

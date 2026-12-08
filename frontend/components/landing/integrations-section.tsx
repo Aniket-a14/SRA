@@ -3,13 +3,15 @@
 import { useEffect, useState, useRef } from "react";
 
 const integrations = [
-  { name: "Gemini", category: "LLM Provider" },
-  { name: "OpenAI", category: "LLM Provider" },
-  { name: "Claude", category: "LLM Provider" },
-  { name: "Grok", category: "LLM Provider" },
-  { name: "Groq", category: "LLM Provider" },
-  { name: "Google", category: "OAuth 2.0" },
-  { name: "GitHub", category: "OAuth 2.0" },
+  { name: "Gemini", category: "BYOK LLM Provider" },
+  { name: "OpenAI", category: "LLM & Embeddings" },
+  { name: "Claude", category: "BYOK LLM Provider" },
+  { name: "Grok", category: "BYOK LLM Provider" },
+  { name: "OpenRouter", category: "Multi-Model Routing" },
+  { name: "Cloudflare AI", category: "Workers BGE GraphRAG" },
+  { name: "Private TEI", category: "Zero-3rd-Party RAG" },
+  { name: "GitHub Issues", category: "Two-Way Spec Sync" },
+  { name: "MCP Server", category: "Coding Agent Tools" },
   { name: "PostgreSQL", category: "Database + pgvector" },
   { name: "Upstash Redis", category: "Rate Limiting + Pub/Sub" },
   { name: "Yjs", category: "CRDT Real-Time Sync" },
