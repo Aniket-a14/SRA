@@ -45,6 +45,8 @@ function getQueueMode() {
     return 'UNCONFIGURED';
 }
 
+const STALLED_ACTIVE_STATUSES = ['PENDING', 'IN_PROGRESS'];
+
 /**
  * Computes strictly non-PII, non-content operational database and queue telemetry.
  * Zero document bodies, titles, chat text, attachments, user emails, or org names are queried.
@@ -95,7 +97,7 @@ export async function getDbOpsOverview({ db = prisma, redisClient = getRedisClie
         }),
         db.analysis.findMany({
             where: {
-                status: { in: ['PROCESSING', 'QUEUED'] },
+                status: { in: STALLED_ACTIVE_STATUSES },
                 updatedAt: { lt: stalledCutoff }
             },
             orderBy: { updatedAt: 'asc' },
@@ -136,9 +138,10 @@ export async function getDbOpsOverview({ db = prisma, redisClient = getRedisClie
     ]);
 
     const statusCounts = {
+        DRAFT: 0,
+        PENDING: 0,
+        IN_PROGRESS: 0,
         COMPLETED: 0,
-        PROCESSING: 0,
-        QUEUED: 0,
         FAILED: 0
     };
     for (const row of analysesByStatus) {
@@ -224,7 +227,7 @@ export async function getDbOpsOverview({ db = prisma, redisClient = getRedisClie
 }
 
 /**
- * Safely marks orphaned analyses stuck in PROCESSING/QUEUED past `minAgeMinutes` as FAILED
+ * Safely marks orphaned analyses stuck in PENDING/IN_PROGRESS past `minAgeMinutes` as FAILED
  * so user workspaces do not spin indefinitely. Never queries content columns.
  */
 export async function recoverStalledAnalyses({
@@ -239,7 +242,7 @@ export async function recoverStalledAnalyses({
 
     const result = await db.analysis.updateMany({
         where: {
-            status: { in: ['PROCESSING', 'QUEUED'] },
+            status: { in: STALLED_ACTIVE_STATUSES },
             updatedAt: { lt: cutoff }
         },
         data: {

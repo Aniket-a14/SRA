@@ -125,7 +125,7 @@ describe('Zero-PII & Zero-User-Data Privacy Eval Suite', () => {
                 count: jest.fn().mockResolvedValue(1),
                 findMany: jest.fn().mockResolvedValue([{
                     id: fullAnalysisUuid,
-                    status: 'PROCESSING',
+                    status: 'IN_PROGRESS',
                     updatedAt: new Date(Date.now() - 40 * 60 * 1000),
                     createdAt: new Date(Date.now() - 45 * 60 * 1000)
                 }])
@@ -146,6 +146,8 @@ describe('Zero-PII & Zero-User-Data Privacy Eval Suite', () => {
         };
 
         const overview = await getDbOpsOverview({ db: mockDb, redisClient: null });
+        const findWhereStatusIn = mockDb.analysis.findMany.mock.calls[0][0]?.where?.status?.in || [];
+        expect(findWhereStatusIn).toEqual(['PENDING', 'IN_PROGRESS']);
         const serialized = JSON.stringify(overview);
         expect(serialized).not.toContain(fullAnalysisUuid);
         expect(overview.stalledJobs[0].ref).toBe(truncateOpaqueId('anl', fullAnalysisUuid));
