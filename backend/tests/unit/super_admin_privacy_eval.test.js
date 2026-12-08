@@ -133,7 +133,7 @@ describe('Zero-PII & Zero-User-Data Privacy Eval Suite', () => {
             tokenUsageEvent: {
                 groupBy: jest.fn().mockResolvedValue([{
                     provider: 'OPENAI',
-                    _sum: { totalTokens: 5000, promptTokens: 3000, completionTokens: 2000 },
+                    _sum: { inputTokens: 3000, outputTokens: 2000, cachedTokens: 0 },
                     _count: { _all: 4 }
                 }])
             },
@@ -148,6 +148,9 @@ describe('Zero-PII & Zero-User-Data Privacy Eval Suite', () => {
         const overview = await getDbOpsOverview({ db: mockDb, redisClient: null });
         const findWhereStatusIn = mockDb.analysis.findMany.mock.calls[0][0]?.where?.status?.in || [];
         expect(findWhereStatusIn).toEqual(['PENDING', 'IN_PROGRESS']);
+        const tokenSumKeys = Object.keys(mockDb.tokenUsageEvent.groupBy.mock.calls[0][0]?._sum || {}).sort();
+        expect(tokenSumKeys).toEqual(['cachedTokens', 'inputTokens', 'outputTokens']);
+        expect(overview.tokenUsage24h.totalTokens).toBe(5000);
         const serialized = JSON.stringify(overview);
         expect(serialized).not.toContain(fullAnalysisUuid);
         expect(overview.stalledJobs[0].ref).toBe(truncateOpaqueId('anl', fullAnalysisUuid));

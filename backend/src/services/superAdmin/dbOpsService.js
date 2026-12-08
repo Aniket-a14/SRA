@@ -112,7 +112,7 @@ export async function getDbOpsOverview({ db = prisma, redisClient = getRedisClie
         db.tokenUsageEvent.groupBy({
             by: ['provider'],
             where: { createdAt: { gte: twentyFourHoursAgo } },
-            _sum: { totalTokens: true, promptTokens: true, completionTokens: true },
+            _sum: { inputTokens: true, outputTokens: true, cachedTokens: true },
             _count: { _all: true }
         }),
         db.modelQuotaState.findMany({
@@ -159,13 +159,17 @@ export async function getDbOpsOverview({ db = prisma, redisClient = getRedisClie
         };
     });
 
-    const tokenUsageByProvider = tokenUsage24hRows.map((row) => ({
-        provider: row.provider,
-        requests: row._count?._all || 0,
-        totalTokens: row._sum?.totalTokens || 0,
-        promptTokens: row._sum?.promptTokens || 0,
-        completionTokens: row._sum?.completionTokens || 0
-    }));
+    const tokenUsageByProvider = tokenUsage24hRows.map((row) => {
+        const promptTokens = row._sum?.inputTokens || 0;
+        const completionTokens = row._sum?.outputTokens || 0;
+        return {
+            provider: row.provider,
+            requests: row._count?._all || 0,
+            totalTokens: promptTokens + completionTokens,
+            promptTokens,
+            completionTokens
+        };
+    });
     const totalTokens24h = tokenUsageByProvider.reduce((acc, item) => acc + item.totalTokens, 0);
 
     // Aggregate quota pressure across buckets without exposing any userId or error text
