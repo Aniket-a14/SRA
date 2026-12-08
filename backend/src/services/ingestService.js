@@ -256,7 +256,13 @@ async function extractPdfSegments(buffer) {
     for (let p = 1; p <= pageLimit; p += 1) {
         const page = await pdf.getPage(p);
         const tc = await page.getTextContent();
-        const pageText = (tc.items || []).map((item) => item.str || '').join(' ').replace(/\s+/g, ' ').trim();
+        // pdfjs already emits the spaces between words and marks line ends; adding our own
+        // between items split any word drawn in several runs ("of fl ine").
+        const pageText = (tc.items || [])
+            .map((item) => `${item.str || ''}${item.hasEOL ? ' ' : ''}`)
+            .join('')
+            .replace(/\s+/g, ' ')
+            .trim();
         if (pageText) {
             segments.push({ kind: 'pdf_text', page: p, provenance: 'pdfjs-dist', text: pageText });
         }
