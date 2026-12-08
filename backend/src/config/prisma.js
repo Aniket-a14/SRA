@@ -31,6 +31,14 @@ const pool = new Pool({
     connectionTimeoutMillis: 10000, // Fail connection attempt after 10s
 });
 const adapter = new PrismaPg(pool);
-const prisma = new PrismaClient({ adapter });
+/**
+ * Prisma allows an interactive transaction 5s to run and 2s to start. A serverless function
+ * talking to a pooled database spends hundreds of milliseconds per statement, and a second
+ * writer also waits on the first one's row lock, so those defaults failed ordinary concurrent
+ * edits. Calls that need more still pass their own options.
+ */
+export const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 };
+
+const prisma = new PrismaClient({ adapter, transactionOptions: TRANSACTION_OPTIONS });
 
 export default prisma;
