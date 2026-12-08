@@ -1385,6 +1385,17 @@ export const validateAnalysis = async (req, res, next) => {
         const { id } = req.params;
         const analysis = await requireAnalysisRole(id, req.user.userId, 'EDITOR');
 
+        // This checks a brief before generation and records the verdict as the draft's step.
+        // On a document that already exists it would put the page back to "not generated yet".
+        const isBrief = ['DRAFT', 'FAILED'].includes(analysis.status)
+            || ['DRAFT', 'VALIDATING', 'VALIDATED', 'NEEDS_FIX'].includes(analysis.metadata?.status);
+        if (!isBrief) {
+            const error = new Error('Only a draft brief can be checked; this specification is already generated.');
+            error.statusCode = 409;
+            error.code = 'NOT_A_DRAFT';
+            throw error;
+        }
+
         const draftData = analysis.metadata?.draftData || {};
 
         // CALL LAYER 2 AI VALIDATION
