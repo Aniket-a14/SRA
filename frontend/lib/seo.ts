@@ -124,13 +124,14 @@ export function buildRobotsConfig(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/docs", "/docs/", "/changelog", "/privacy", "/terms"],
+        allow: ["/", "/pricing", "/docs", "/docs/", "/changelog", "/privacy", "/terms"],
         disallow: [
           "/api/",
           "/auth/",
           "/analysis/",
           "/projects/",
           "/teams/",
+          "/org/",
           "/settings/",
         ],
       },
@@ -163,6 +164,12 @@ export function buildSitemapEntries(latestRelease?: ReleaseMetaSummary | null): 
       lastModified: latestReleaseDate,
       changeFrequency: "weekly",
       priority: 1.0,
+    },
+    {
+      url: canonicalUrl("/pricing"),
+      lastModified: latestReleaseDate,
+      changeFrequency: "weekly",
+      priority: 0.85,
     },
     {
       url: canonicalUrl("/docs"),
@@ -214,13 +221,13 @@ export function buildHomeJsonLd(latestRelease?: ReleaseMetaSummary | null) {
         ...(latestRelease?.version ? { softwareVersion: latestRelease.version } : {}),
         description: DEFAULT_DESCRIPTION,
         featureList: [
-          "Multi-agent AI SRS drafting (IEEE 830, ISO/IEC/IEEE 29148, Volere, Agile PRD)",
-          "Real-time Yjs CRDT collaborative editing and review threads",
-          "Team Workspaces with RBAC roles and project sharing",
-          "RAG knowledge graph and semantic requirement reuse",
-          "Publication-grade Tectonic LaTeX PDF and DOCX export",
-          "Bring Your Own Key (Gemini, OpenAI, Claude, Grok, Groq) with AES-256-GCM encryption",
-          "CLI bidirectional sync (@sra-srs/sra-cli)",
+          "Multi-agent AI specification drafting across 11 built-in standards & custom DOCX/PDF templates",
+          "Organization Workspaces with 6-role RBAC, GAMP 5 Validation Suites, & suspect-trace baselines",
+          "Hybrid Cloudflare Workers AI (768-d) + OpenAI GraphRAG & Enterprise Zero-3rd-Party TEI residency",
+          "Real-time Yjs CRDT collaborative editing, GitHub Issues sync, & MCP server",
+          "Publication-grade Tectonic LaTeX PDF, DOCX, Markdown, and CSV exports",
+          "Bring Your Own Key (Gemini, OpenAI, Claude, Grok, OpenRouter) with AES-256-GCM encryption",
+          "CLI bidirectional sync (@sra/cli)",
         ],
         offers: {
           "@type": "Offer",
@@ -324,6 +331,29 @@ export function buildChangelogJsonLd(latestRelease?: ReleaseMetaSummary | null) 
         itemListElement: [
           { "@type": "ListItem", position: 1, name: "Home", item: canonicalUrl("/") },
           { "@type": "ListItem", position: 2, name: "Changelog", item: canonicalUrl("/changelog") },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildPricingJsonLd() {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        name: "SRA Pricing",
+        description:
+          "Plans for solo engineers, shared teams, and regulated organizations using BYOK AI and private GraphRAG residency.",
+        url: canonicalUrl("/pricing"),
+        inLanguage: "en-US",
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: canonicalUrl("/") },
+          { "@type": "ListItem", position: 2, name: "Pricing", item: canonicalUrl("/pricing") },
         ],
       },
     ],

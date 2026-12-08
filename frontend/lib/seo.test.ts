@@ -8,6 +8,7 @@ import {
   buildDocArticleJsonLd,
   buildDocsOverviewJsonLd,
   buildHomeJsonLd,
+  buildPricingJsonLd,
   buildRobotsConfig,
   buildSitemapEntries,
   canonicalUrl,
@@ -26,6 +27,7 @@ describe("SEO utilities and metadata builders", () => {
     const urls = entries.map((entry) => entry.url);
 
     expect(urls).toContain(SITE_URL);
+    expect(urls).toContain(`${SITE_URL}/pricing`);
     expect(urls).toContain(`${SITE_URL}/docs`);
     expect(urls).toContain(`${SITE_URL}/changelog`);
     expect(urls).toContain(`${SITE_URL}/privacy`);
@@ -35,7 +37,7 @@ describe("SEO utilities and metadata builders", () => {
       expect(urls).toContain(`${SITE_URL}/docs/${category.slug}`);
     }
 
-    for (const privatePrefix of ["/auth", "/analysis", "/projects", "/teams", "/settings", "/api"]) {
+    for (const privatePrefix of ["/auth", "/analysis", "/projects", "/teams", "/org", "/settings", "/api"]) {
       expect(urls.some((url) => url.startsWith(`${SITE_URL}${privatePrefix}`))).toBe(false);
     }
   });
@@ -45,9 +47,9 @@ describe("SEO utilities and metadata builders", () => {
     const rule = Array.isArray(robots.rules) ? robots.rules[0] : robots.rules;
 
     expect(robots.sitemap).toBe(`${SITE_URL}/sitemap.xml`);
-    expect(rule?.allow).toEqual(expect.arrayContaining(["/", "/docs", "/changelog", "/privacy", "/terms"]));
+    expect(rule?.allow).toEqual(expect.arrayContaining(["/", "/pricing", "/docs", "/changelog", "/privacy", "/terms"]));
     expect(rule?.disallow).toEqual(
-      expect.arrayContaining(["/api/", "/auth/", "/analysis/", "/projects/", "/teams/", "/settings/"])
+      expect.arrayContaining(["/api/", "/auth/", "/analysis/", "/projects/", "/teams/", "/org/", "/settings/"])
     );
   });
 
@@ -84,6 +86,7 @@ describe("SEO utilities and metadata builders", () => {
     const [firstCategory] = getAllDocCategories();
     const article = buildDocArticleJsonLd(firstCategory);
     const changelog = buildChangelogJsonLd({ date: "2026-11-30" });
+    const pricing = buildPricingJsonLd();
 
     expect(home["@context"]).toBe("https://schema.org");
     expect(home["@graph"].map((n) => n["@type"])).toEqual(["WebSite", "SoftwareApplication"]);
@@ -95,5 +98,6 @@ describe("SEO utilities and metadata builders", () => {
       url: `${SITE_URL}/docs/${firstCategory.slug}`,
     });
     expect(changelog["@graph"].map((n) => n["@type"])).toEqual(["CollectionPage", "BreadcrumbList"]);
+    expect(pricing["@graph"].map((n) => n["@type"])).toEqual(["WebPage", "BreadcrumbList"]);
   });
 });

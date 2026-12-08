@@ -42,6 +42,7 @@ function resolveBackendOrigin(): string | null {
 function isStaticPublicPath(pathname: string): boolean {
     return (
         pathname === "/" ||
+        pathname === "/pricing" ||
         pathname === "/privacy" ||
         pathname === "/terms" ||
         pathname === "/changelog" ||

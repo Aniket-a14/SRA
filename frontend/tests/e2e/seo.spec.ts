@@ -79,9 +79,11 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
     const sitemapRes = await request.get("/sitemap.xml");
     expect(sitemapRes.status()).toBe(200);
     const sitemapXml = await sitemapRes.text();
+    expect(sitemapXml).toContain("<loc>https://sra-xi.vercel.app/pricing</loc>");
     expect(sitemapXml).toContain("<loc>https://sra-xi.vercel.app/docs/pipeline</loc>");
     expect(sitemapXml).toContain("<loc>https://sra-xi.vercel.app/changelog</loc>");
     expect(sitemapXml).not.toContain("/auth/");
+    expect(sitemapXml).not.toContain("/org/");
     expect(sitemapXml).not.toContain("/projects");
 
     const manifestRes = await request.get("/manifest.webmanifest");
@@ -97,5 +99,18 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
     const iconRes = await request.get("/icon");
     expect(iconRes.status()).toBe(200);
     expect(iconRes.headers()["content-type"]).toContain("image/png");
+  });
+
+  test("pricing page renders editorial tiers, billing toggle, and org registration CTA", async ({
+    page,
+  }) => {
+    await page.goto("/pricing");
+    await expect(page).toHaveTitle("Pricing | SRA");
+    await expect(page.getByRole("heading", { name: "Pricing built for BYOK engineering." })).toBeVisible();
+    await page.getByRole("button", { name: "Monthly" }).click();
+    await expect(page.getByText("$19")).toBeVisible();
+    await expect(page.getByText("$49")).toBeVisible();
+    const orgCta = page.getByRole("link", { name: /Create Organization workspace/i });
+    await expect(orgCta).toHaveAttribute("href", "/auth/login?mode=org&action=register");
   });
 });
