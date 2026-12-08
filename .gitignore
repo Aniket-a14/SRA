@@ -91,3 +91,4 @@ sra-backend-log-export-*.csv
 
 # npx skills lock file (local skill install state, not shared)
 skills-lock.json
+.env*
