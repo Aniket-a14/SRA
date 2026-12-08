@@ -176,6 +176,7 @@ model Analysis {
   isFinalized      Boolean                 @default(false)
   metadata         Json?
   vectorSignature  Unsupported("vector")?
+  embeddingModel   String?
   status           AnalysisLifecycleStatus @default(COMPLETED)
   resultQuality    AnalysisResultQuality   @default(FULL)
   parent           Analysis?               @relation("AnalysisHistory", fields: [parentId], references: [id])
@@ -214,6 +215,7 @@ model Analysis {
   @@index([projectId, status, createdAt(sort: Desc)])
   @@index([userId, status, createdAt(sort: Desc)])
   @@index([status])
+  @@index([isFinalized, embeddingModel])
   @@index([templateId])
   @@index([suiteId])
 }
@@ -661,7 +663,8 @@ model SemanticPipelineCache {
   /// Embeds the exact inputs the refinement was about to send (section content + feedback).
   /// Two entries match only if both agree, which is what makes replaying the cached output
   /// safe rather than merely plausible.
-  embedding Unsupported("vector")?
+  embedding      Unsupported("vector")?
+  embeddingModel String?
 
   /// refineSRS's return value, replayed verbatim on a hit.
   output Json
@@ -674,6 +677,7 @@ model SemanticPipelineCache {
 
   @@index([userId, sectionName])
   @@index([userId, sectionName, modelProvider, modelName, draftHash])
+  @@index([userId, sectionName, draftHash, embeddingModel])
   @@index([userId, projectId, sectionName, draftHash])
   @@index([lastHitAt])
 }
