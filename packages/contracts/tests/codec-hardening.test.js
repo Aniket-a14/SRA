@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildXlsxWorkbook, parseXlsxWorkbook } from '../src/xlsx.js';
 import { parseReqIf, serializeReqIf } from '../src/reqif.js';
 import { parseDelimitedTable, serializeDelimitedTable } from '../src/spreadsheet.js';
+import { scanElements, stripMarkup } from '../src/xml.js';
 
 /** Same-length rewrite inside a STORE-method archive, so ZIP offsets stay valid. */
 function workbookWithCellRef(ref, dataRows = 0) {
@@ -90,4 +91,28 @@ test('csv: quoted fields, leading whitespace and semicolon delimiters', () => {
     assert.deepEqual(parseDelimitedTable('ID;Description\nR-1;x, y\n').records[0], { ID: 'R-1', Description: 'x, y' });
     const text = serializeDelimitedTable(['a'], [['say "hi",\nthen leave']]);
     assert.equal(parseDelimitedTable(text).records[0].a, 'say "hi",\nthen leave');
+});
+
+test('xml: stripping markup leaves no raw "<" behind, whatever the nesting', () => {
+    for (const input of ['<<b>>x', '<scr<script>ipt>alert(1)', 'a <b', '<', '<<<<', '<p title="<i>">x</p>']) {
+        assert.ok(!stripMarkup(input).includes('<'), input);
+    }
+    assert.equal(stripMarkup('a<br/>b', () => ' '), 'a b');
+    // A ">" inside a quoted attribute does not end the tag.
+    assert.equal(stripMarkup('<p title="a>b">text</p>'), 'text');
+});
+
+test('xml: a tag name from the file is matched literally, not as a pattern', () => {
+    // "." in an element name is legal XML and must not match "X".
+    const [element] = scanElements('<a.b>one</aXb>two</a.b >', 'a\\.b');
+    assert.equal(element.inner, 'one</aXb>two');
+    assert.deepEqual([...scanElements('<row>1</rows></ro>', 'row')], []);
+});
+
+test('xml: hostile repetition stays linear', () => {
+    const started = Date.now();
+    stripMarkup('<'.repeat(1_000_000));
+    stripMarkup('<a "'.repeat(250_000));
+    [...scanElements(`${'<row>'.repeat(100_000)}${'</row '.repeat(100_000)}`, 'row')];
+    assert.ok(Date.now() - started < 2000);
 });

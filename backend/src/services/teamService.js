@@ -7,6 +7,7 @@ import {
     assertTeamAccess,
     computeTeamCapabilities,
     evaluateProjectAccess,
+    projectAccessInclude,
     invalidateProjectMembersCaches,
     invalidateTeamMembersCaches,
     resolveOrgAccess,
@@ -176,22 +177,7 @@ export async function getTeamDetails(teamId, userId) {
                 orderBy: { updatedAt: 'desc' },
                 include: {
                     _count: { select: { analyses: true, members: true } },
-                    members: {
-                        where: { userId },
-                        select: { id: true, role: true, userId: true }
-                    },
-                    team: {
-                        select: {
-                            id: true,
-                            name: true,
-                            slug: true,
-                            ownerId: true,
-                            members: {
-                                where: { userId },
-                                select: { id: true, role: true, userId: true }
-                            }
-                        }
-                    }
+                    ...projectAccessInclude(userId)
                 }
             }
         }
@@ -216,8 +202,8 @@ export async function getTeamDetails(teamId, userId) {
         })
         : [];
 
-    const projects = (team.projects || []).map(({ members: directMembers, team: projTeam, ...proj }) => {
-        const evaluated = evaluateProjectAccess({ ...proj, members: directMembers, team: projTeam }, userId);
+    const projects = (team.projects || []).map(({ members: directMembers, team: projTeam, organization, ...proj }) => {
+        const evaluated = evaluateProjectAccess({ ...proj, members: directMembers, team: projTeam, organization }, userId);
         return {
             ...proj,
             team: projTeam ? { id: projTeam.id, name: projTeam.name, slug: projTeam.slug } : null,

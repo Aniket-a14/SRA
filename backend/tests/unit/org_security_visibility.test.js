@@ -21,6 +21,26 @@ const {
     getOrganization
 } = await import('../../src/services/orgService.js');
 
+const { getProjects, getProject } = await import('../../src/controllers/projectController.js');
+const { getTeamDetails } = await import('../../src/services/teamService.js');
+
+/** Runs an Express handler and returns the payload it sends, or throws what it passes to next. */
+const call = (handler, userId, params = {}) => new Promise((resolve, reject) => {
+    const res = { status() { return this; }, json: (body) => resolve(body.data ?? body) };
+    handler({ user: { userId }, params, query: {} }, res, reject);
+});
+
+const accessRecord = (projectId, userId) => {
+    const shape = {
+        include: {
+            members: { where: { userId } },
+            team: { include: { members: true, organization: { include: { members: true } } } },
+            organization: { include: { members: true } }
+        }
+    };
+    return evaluateProjectAccess(db.hydrate('project', db.get('project', projectId), shape), userId);
+};
+
 const evaluatorSees = (projectId, userId) => {
     const shape = {
         include: {
@@ -107,5 +127,36 @@ describe('organization document counts', () => {
     it('getOrganization counts the same documents the list shows', async () => {
         const org = await getOrganization('member', 'org');
         expect(org._count.analyses).toBe(2);
+    });
+});
+
+describe('project endpoints report the same role the access evaluator grants', () => {
+    it('GET /projects and GET /projects/:id agree for every role and project shape, leaking no org members', async () => {
+        const wrong = [];
+        for (const userId of users) {
+            const listed = new Map((await call(getProjects, userId)).map((p) => [p.id, p]));
+            for (const project of db.rows.project) {
+                const expected = accessRecord(project.id, userId)?.role;
+                const row = listed.get(project.id);
+                if (row?.myRole !== expected) wrong.push(`list ${userId} ${project.id}: ${row?.myRole} != ${expected}`);
+                const single = await call(getProject, userId, { id: project.id }).catch((err) => ({ error: err.statusCode }));
+                if (single.myRole !== expected) wrong.push(`get ${userId} ${project.id}: ${single.myRole ?? single.error} != ${expected}`);
+                for (const body of [row, single]) {
+                    if (body && ('organization' in body || 'members' in body)) wrong.push(`leak ${userId} ${project.id}`);
+                }
+            }
+        }
+        expect(wrong).toEqual([]);
+    });
+
+    it('the team page gives organization specialists their inherited role, not the VIEWER fallback', async () => {
+        for (const userId of ['architect', 'approver', 'admin', 'teammate']) {
+            const { projects } = await getTeamDetails('orgTeam', userId);
+            expect(projects.length).toBeGreaterThan(0);
+            for (const project of projects) {
+                expect([userId, project.id, project.myRole]).toEqual([userId, project.id, accessRecord(project.id, userId).role]);
+                expect(project).not.toHaveProperty('organization');
+            }
+        }
     });
 });

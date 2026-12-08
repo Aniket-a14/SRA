@@ -5,6 +5,7 @@ import { api } from '../api/api-client.js';
 import { readSpec } from '../lib/spec.js';
 import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
+import { buildReqIfPayload, buildRequirementSheet, buildSpecSheets } from '../lib/contracts/sheet.js';
 import { serializeDelimitedTable } from '../lib/contracts/spreadsheet.js';
 import { buildXlsxWorkbook } from '../lib/contracts/xlsx.js';
 import { serializeReqIf } from '../lib/contracts/reqif.js';
@@ -114,20 +115,14 @@ export function buildCliMcpHandlers() {
             return unwrap(await api.get(`/api/templates${suffix}`));
         },
 
+        // The same builders as `sra export` and the web app, so table sections are never dropped.
         async exportTable({ analysisId, format = 'csv' }) {
             const analysis = unwrap(await api.get(`/api/analyze/${analysisId}?mode=sync`));
             const doc = analysis?.resultJson || analysis || {};
             const formatId = doc.formatId || 'ieee830';
             const spec = doc.formatSpecSnapshot || getFallbackFormatSpec(formatId) || { id: formatId, name: formatId, sections: [] };
-            const reqs = extractCanonicalRequirements(doc, spec);
-            const columns = [
-                { key: 'reqId', header: 'Requirement ID' },
-                { key: 'sectionTitle', header: 'Section' },
-                { key: 'text', header: 'Description' },
-                { key: 'priority', header: 'Priority' },
-                { key: 'verificationMethod', header: 'Verification' }
-            ];
             if (format === 'reqif') {
+                const payload = buildReqIfPayload(doc, spec);
                 return {
                     analysisId,
                     format,
@@ -135,25 +130,25 @@ export function buildCliMcpHandlers() {
                         identifier: analysisId,
                         projectTitle: doc.projectTitle || 'Untitled Specification',
                         formatName: spec.name || spec.id,
-                        requirements: reqs,
-                        customAttributeKeys: (spec.customAttributes || []).map((a) => a.label || a.id)
+                        ...payload
                     }),
-                    rowCount: reqs.length
+                    rowCount: payload.requirements.length
                 };
             }
+            const { columns, rows } = buildRequirementSheet(doc, spec);
             if (format === 'xlsx') {
-                const bytes = buildXlsxWorkbook([{ name: spec.idPrefix || 'Requirements', columns, rows: reqs }]);
-                return { analysisId, format, base64: Buffer.from(bytes).toString('base64'), rowCount: reqs.length };
+                const bytes = buildXlsxWorkbook(buildSpecSheets(doc, spec));
+                return { analysisId, format, base64: Buffer.from(bytes).toString('base64'), rowCount: rows.length };
             }
             return {
                 analysisId,
                 format,
                 content: serializeDelimitedTable(
                     columns.map((c) => c.header),
-                    reqs.map((r) => columns.map((c) => r[c.key] ?? '')),
+                    rows.map((r) => columns.map((c) => r[c.key] ?? '')),
                     { delimiter: format === 'tsv' ? '\t' : ',' }
                 ),
-                rowCount: reqs.length
+                rowCount: rows.length
             };
         },
 

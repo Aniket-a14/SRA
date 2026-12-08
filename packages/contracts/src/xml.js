@@ -72,6 +72,38 @@ function findTagEnd(xml, from) {
 }
 
 /**
+ * Markup to its text content in one pass. `replaceTag` gets the tag body (between `<` and `>`)
+ * and returns what stands in its place. The result never holds a raw `<`, even for broken input:
+ * a `<` that opens no complete tag is dropped and the characters after it stay as text.
+ */
+export function stripMarkup(markup, replaceTag = () => '') {
+    const source = String(markup);
+    let text = '';
+    let copiedUpTo = 0;
+    for (let open = source.indexOf('<'); open !== -1; open = source.indexOf('<', copiedUpTo)) {
+        const end = findTagEnd(source, open + 1);
+        text += source.slice(copiedUpTo, open);
+        if (end !== -1) text += replaceTag(source.slice(open + 1, end));
+        copiedUpTo = end === -1 ? open + 1 : end + 1;
+    }
+    return text + source.slice(copiedUpTo);
+}
+
+/**
+ * The first `</name>` at or after `from`. A plain string search: `name` comes from the
+ * uploaded file, so it is never compiled into a regular expression.
+ */
+function findClosingTag(xml, name, from) {
+    const needle = `</${name}`;
+    for (let index = xml.indexOf(needle, from); index !== -1; index = xml.indexOf(needle, index + 1)) {
+        let end = index + needle.length;
+        while (end < xml.length && ' \t\r\n'.includes(xml[end])) end++;
+        if (xml[end] === '>') return { index, end: end + 1 };
+    }
+    return null;
+}
+
+/**
  * Every opening tag whose name matches `namePattern` (a regex source).
  * @returns {Generator<{ name: string, attrs: string, selfClosing: boolean, contentStart: number }>}
  */
@@ -109,14 +141,12 @@ export function* scanElements(xml, namePattern) {
         }
         // No closer after an earlier opener means none after this one either.
         if (unclosed.has(tag.name)) continue;
-        const close = new RegExp(`</${tag.name}\\s*>`, 'gi');
-        close.lastIndex = tag.contentStart;
-        const end = close.exec(xml);
+        const end = findClosingTag(xml, tag.name, tag.contentStart);
         if (!end) {
             unclosed.add(tag.name);
             continue;
         }
-        consumedUpTo = close.lastIndex;
+        consumedUpTo = end.end;
         yield { name: tag.name, attrs: tag.attrs, inner: xml.slice(tag.contentStart, end.index) };
     }
 }

@@ -150,6 +150,25 @@ describe('Phase 5 CLI & MCP: Export, Import, Templates & Suite Traceability', ()
         }
     });
 
+    test('MCP exportTable keeps table sections in every format', async () => {
+        const doc = {
+            formatId: 'iq',
+            projectTitle: 'Skid IQ',
+            testScripts: [{ testId: 'IQ-1', action: 'Check 24V supply', expectedResult: '24V', passFail: 'Pass' }]
+        };
+        mockGet.mockResolvedValue({ data: { id: 'ana-iq', resultJson: doc } });
+        const handlers = buildCliMcpHandlers();
+
+        for (const format of ['csv', 'tsv', 'reqif']) {
+            const result = await handlers.exportTable({ analysisId: 'ana-iq', format });
+            expect(result.rowCount).toBe(1);
+            expect(result.content).toContain('Check 24V supply');
+        }
+        const xlsx = await handlers.exportTable({ analysisId: 'ana-iq', format: 'xlsx' });
+        const parsed = await parseXlsxWorkbook(new Uint8Array(Buffer.from(xlsx.base64, 'base64')));
+        expect(JSON.stringify(parsed.sheets)).toContain('Check 24V supply');
+    });
+
     test('exportSpec uses shared sheet builders for table docs, writes _sra_meta specSnapshotJson, and refuses overwrite without --force', async () => {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-cli-export-table-'));
         try {

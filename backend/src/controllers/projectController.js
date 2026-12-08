@@ -6,6 +6,7 @@ import {
     assertTeamAccess,
     computeProjectCapabilities,
     evaluateProjectAccess,
+    projectAccessInclude,
     invalidateProjectMembersCaches,
     invalidateTeamMembersCaches,
     projectAccessWhere
@@ -114,32 +115,18 @@ export const getProjects = async (req, res, next) => {
                         description: true,
                         userId: true,
                         teamId: true,
+                        organizationId: true,
                         createdAt: true,
                         updatedAt: true,
                         _count: {
                             select: { analyses: true, members: true }
                         },
-                        members: {
-                            where: { userId },
-                            select: { role: true, userId: true }
-                        },
-                        team: {
-                            select: {
-                                id: true,
-                                name: true,
-                                slug: true,
-                                ownerId: true,
-                                members: {
-                                    where: { userId },
-                                    select: { role: true, userId: true }
-                                }
-                            }
-                        }
+                        ...projectAccessInclude(userId)
                     }
                 });
 
-                const formatted = projects.map(({ members, team, ...rest }) => {
-                    const evaluated = evaluateProjectAccess({ ...rest, members, team }, userId);
+                const formatted = projects.map(({ members, team, organization, ...rest }) => {
+                    const evaluated = evaluateProjectAccess({ ...rest, members, team, organization }, userId);
                     return {
                         ...rest,
                         team: team ? { id: team.id, name: team.name, slug: team.slug } : null,
@@ -190,22 +177,7 @@ export const getProject = async (req, res, next) => {
                         updatedAt: true
                     }
                 },
-                members: {
-                    where: { userId },
-                    select: { id: true, role: true, userId: true }
-                },
-                team: {
-                    select: {
-                        id: true,
-                        name: true,
-                        slug: true,
-                        ownerId: true,
-                        members: {
-                            where: { userId },
-                            select: { id: true, role: true, userId: true }
-                        }
-                    }
-                },
+                ...projectAccessInclude(userId),
                 _count: { select: { members: true } }
             }
         });
@@ -217,7 +189,7 @@ export const getProject = async (req, res, next) => {
             throw err;
         }
 
-        const { members: _omitMembers, team, ...rest } = project;
+        const { members: _omitMembers, organization: _omitOrganization, team, ...rest } = project;
         return successResponse(res, {
             ...rest,
             team: team ? { id: team.id, name: team.name, slug: team.slug } : null,

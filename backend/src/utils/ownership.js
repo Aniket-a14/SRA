@@ -271,6 +271,21 @@ const TEAM_ACCESS_INCLUDE = {
     }
 };
 
+/**
+ * Every relation `evaluateProjectAccess` reads, narrowed to the caller's own memberships.
+ * A query that uses `select` must also pick `userId`, `teamId` and `organizationId`.
+ * Callers strip `members`, `team` and `organization` before responding.
+ */
+export const projectAccessInclude = (userId) => {
+    const members = { where: { userId }, select: { id: true, role: true, userId: true } };
+    const organization = { select: { ownerId: true, members } };
+    return {
+        members,
+        organization,
+        team: { select: { id: true, name: true, slug: true, ownerId: true, organizationId: true, members, organization } }
+    };
+};
+
 function resolveOrgMemberRole(org, userId) {
     if (!org || !userId) return null;
     if (org.ownerId === userId) return 'OWNER';

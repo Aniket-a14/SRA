@@ -1,13 +1,15 @@
-import { firstElement, scanElements, scanOpenTags, xmlEscape, xmlEscapeAttribute, xmlUnescape } from './xml.js';
+import { firstElement, scanElements, scanOpenTags, stripMarkup, xmlEscape, xmlEscapeAttribute, xmlUnescape } from './xml.js';
 
 const MAX_REQIF_BYTES = 10 * 1024 * 1024;
 
+const LINE_BREAK_TAG = /^(?:(?:[A-Za-z0-9]+:)?br\s*\/?|\/(?:[A-Za-z0-9]+:)?(?:p|div|li|tr|h[1-6])\s*)$/i;
+
 /** XHTML content to plain text: block ends become newlines, markup goes, THEN entities decode. */
 function xhtmlToText(markup) {
-    const flowed = String(markup)
-        .replace(/[ \t\r\n]+/g, ' ')
-        .replace(/<(?:[A-Za-z0-9]+:)?br\s*\/?>|<\/(?:[A-Za-z0-9]+:)?(?:p|div|li|tr|h[1-6])\s*>/gi, '\n')
-        .replace(/<[^<>]*>/g, '');
+    const flowed = stripMarkup(
+        String(markup).replace(/[ \t\r\n]+/g, ' '),
+        (tag) => (LINE_BREAK_TAG.test(tag) ? '\n' : '')
+    );
     return xmlUnescape(flowed).split('\n').map((line) => line.trim()).filter(Boolean).join('\n');
 }
 

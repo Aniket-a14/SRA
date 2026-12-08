@@ -103,7 +103,10 @@ export function createFakeOrgDb() {
 
     function hydrate(table, row, args = {}) {
         if (!row) return null;
-        const out = { ...row };
+        // `select` narrows the columns as Prisma does, so a query that forgets one fails here too.
+        const out = args.select
+            ? Object.fromEntries(Object.keys(args.select).filter((k) => args.select[k] === true && !RELATIONS[table]?.[k]).map((k) => [k, row[k] ?? null]))
+            : { ...row };
         const shape = args.include || args.select || {};
         for (const [name, spec] of Object.entries(shape)) {
             if (!spec) continue;
