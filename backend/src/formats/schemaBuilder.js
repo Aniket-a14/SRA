@@ -42,41 +42,72 @@ const DIAGRAMS_SCHEMA = {
  */
 export const VERIFICATION_METHODS = ['Inspection', 'Analysis', 'Demonstration', 'Test'];
 
-/** A single requirement item, shaped by the format's requirement model. */
-const requirementItemSchema = (model) => {
+const applyCustomAttributeProps = (properties, required, customAttributes = []) => {
+    for (const attr of Array.isArray(customAttributes) ? customAttributes : []) {
+        const attrId = attr?.id || attr?.key;
+        if (!attrId) continue;
+        const attrType = attr.type || attr.kind;
+        const opts = Array.isArray(attr.enumValues) ? attr.enumValues : attr.options;
+        if (attrType === 'boolean') {
+            properties[attrId] = { type: SchemaType.BOOLEAN, description: attr.label || attrId };
+        } else if (attrType === 'number') {
+            properties[attrId] = { type: SchemaType.NUMBER, description: attr.label || attrId };
+        } else if (attrType === 'enum' && Array.isArray(opts) && opts.length > 0) {
+            properties[attrId] = {
+                type: SchemaType.STRING,
+                description: `${attr.label || attrId}. Must be one of: ${opts.join(', ')}.`,
+            };
+        } else {
+            properties[attrId] = { type: SchemaType.STRING, description: attr.label || attrId };
+        }
+        if (attr.required && !required.includes(attrId)) {
+            required.push(attrId);
+        }
+    }
+};
+
+/** A single requirement item, shaped by the format's requirement model and optional customAttributes. */
+const requirementItemSchema = (model, customAttributes = []) => {
     if (model === 'iso-29148') {
-        // 29148 §5.2.8 gives requirements attributes rather than leaving them bare sentences.
-        // The text field is named `description` deliberately: it is the key every existing
-        // consumer already reads for object-shaped requirements (the frontend's `isShell`
-        // guard, the DOCX exporter, and the CLI's reqToString), so this model renders and
-        // round-trips without touching any of them.
+        const properties = {
+            id: STR,
+            description: { type: SchemaType.STRING, description: 'The atomic "The system shall …" requirement statement.' },
+            rationale: { type: SchemaType.STRING, description: 'Why this requirement exists — recoverable intent for whoever changes it later.' },
+            verificationMethod: {
+                type: SchemaType.STRING,
+                description: `How compliance is confirmed. Exactly one of: ${VERIFICATION_METHODS.join(', ')}.`,
+            },
+            source: { type: SchemaType.STRING, description: 'The stakeholder need or input statement this derives from.' },
+        };
+        const required = ['description', 'verificationMethod'];
+        applyCustomAttributeProps(properties, required, customAttributes);
         return {
             type: SchemaType.OBJECT,
-            properties: {
-                id: STR,
-                description: { type: SchemaType.STRING, description: 'The atomic "The system shall …" requirement statement.' },
-                rationale: { type: SchemaType.STRING, description: 'Why this requirement exists — recoverable intent for whoever changes it later.' },
-                verificationMethod: {
-                    type: SchemaType.STRING,
-                    description: `How compliance is confirmed. Exactly one of: ${VERIFICATION_METHODS.join(', ')}.`,
-                },
-                source: { type: SchemaType.STRING, description: 'The stakeholder need or input statement this derives from.' },
-            },
-            required: ['description', 'verificationMethod'],
+            properties,
+            required,
         };
     }
     if (model === 'volere-shell') {
+        const properties = {
+            id: STR,
+            description: STR,
+            rationale: { type: SchemaType.STRING, description: 'Why this requirement exists.' },
+            fitCriterion: { type: SchemaType.STRING, description: 'Measurable acceptance test for the requirement.' },
+            source: STR,
+        };
+        const required = ['description', 'fitCriterion'];
+        applyCustomAttributeProps(properties, required, customAttributes);
         return {
             type: SchemaType.OBJECT,
-            properties: {
-                id: STR,
-                description: STR,
-                rationale: { type: SchemaType.STRING, description: 'Why this requirement exists.' },
-                fitCriterion: { type: SchemaType.STRING, description: 'Measurable acceptance test for the requirement.' },
-                source: STR,
-            },
-            required: ['description', 'fitCriterion'],
+            properties,
+            required,
         };
+    }
+    if (Array.isArray(customAttributes) && customAttributes.length > 0) {
+        const properties = { id: STR, description: STR };
+        const required = ['description'];
+        applyCustomAttributeProps(properties, required, customAttributes);
+        return { type: SchemaType.OBJECT, properties, required };
     }
     // 'ieee' / default → atomic "The system shall…" string.
     return STR;
@@ -84,7 +115,7 @@ const requirementItemSchema = (model) => {
 
 const shellListSchema = () => ({ type: SchemaType.ARRAY, items: requirementItemSchema('volere-shell') });
 
-const featureListSchema = (requirementModel) => ({
+const featureListSchema = (requirementModel, customAttributes = []) => ({
     type: SchemaType.ARRAY,
     items: {
         type: SchemaType.OBJECT,
@@ -92,11 +123,43 @@ const featureListSchema = (requirementModel) => ({
             name: STR,
             description: STR,
             stimulusResponseSequences: STR_ARRAY,
-            functionalRequirements: { type: SchemaType.ARRAY, items: requirementItemSchema(requirementModel) },
+            functionalRequirements: { type: SchemaType.ARRAY, items: requirementItemSchema(requirementModel, customAttributes) },
         },
         required: ['name', 'description', 'functionalRequirements'],
     },
 });
+
+const tableSchema = (section) => {
+    const properties = {};
+    const required = [];
+    applyCustomAttributeProps(properties, required, section?.columns || []);
+    if (Object.keys(properties).length === 0) {
+        properties.item = STR;
+    }
+    return {
+        type: SchemaType.ARRAY,
+        items: {
+            type: SchemaType.OBJECT,
+            properties,
+            ...(required.length ? { required } : {}),
+        },
+    };
+};
+
+const traceabilityMatrixSchema = {
+    type: SchemaType.ARRAY,
+    items: {
+        type: SchemaType.OBJECT,
+        properties: {
+            sourceReqId: STR,
+            targetReqId: STR,
+            verificationId: STR,
+            coverageStatus: { type: SchemaType.STRING, description: 'Covered | Partial | Pending | Suspect' },
+            notes: STR,
+        },
+        required: ['sourceReqId', 'targetReqId', 'coverageStatus'],
+    },
+};
 
 const userClassesSchema = {
     type: SchemaType.ARRAY,
@@ -181,15 +244,29 @@ const groupSchema = (section) => {
     return { type: SchemaType.OBJECT, properties, ...(required.length ? { required } : {}) };
 };
 
+const mergeCustomAttrs = (spec, section) => {
+    const map = new Map();
+    for (const a of spec?.customAttributes || []) {
+        const key = a?.id || a?.key;
+        if (key) map.set(key, a);
+    }
+    for (const a of section?.customAttributes || []) {
+        const key = a?.id || a?.key;
+        if (key) map.set(key, a);
+    }
+    return [...map.values()];
+};
+
 /** Map one section descriptor to its Gemini schema fragment. */
 const sectionSchema = (section, spec) => {
     const model = section.requirementModel || spec.requirementModel || 'ieee';
+    const customAttrs = mergeCustomAttrs(spec, section);
     switch (section.kind) {
         case 'prose': return STR;
         case 'list': return STR_ARRAY;
         case 'group': return groupSchema(section);
-        case 'feature-list': return featureListSchema(model);
-        case 'requirement-group': return { type: SchemaType.ARRAY, items: requirementItemSchema(model) };
+        case 'feature-list': return featureListSchema(model, customAttrs);
+        case 'requirement-group': return { type: SchemaType.ARRAY, items: requirementItemSchema(model, customAttrs) };
         case 'user-classes': return userClassesSchema;
         case 'stakeholders': return stakeholdersSchema;
         case 'personas': return personasSchema;
@@ -197,6 +274,8 @@ const sectionSchema = (section, spec) => {
         case 'issues': return issuesSchema;
         case 'glossary': return glossarySchema;
         case 'diagrams': return DIAGRAMS_SCHEMA;
+        case 'table': return tableSchema(section);
+        case 'traceability-matrix': return traceabilityMatrixSchema;
         default: return STR;
     }
 };

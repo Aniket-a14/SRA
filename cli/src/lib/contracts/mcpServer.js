@@ -140,5 +140,55 @@ export function createSraMcpServer({ handlers, scopes = ['read', 'write'], versi
         }
     );
 
+    server.registerTool(
+        'sra_list_templates',
+        {
+            description: 'List system, team, and organization FormatSpecV2 document templates and categories.',
+            inputSchema: {
+                organizationId: z.string().min(1).optional(),
+                category: z.string().min(1).optional()
+            }
+        },
+        async ({ organizationId, category }) => {
+            const scopeErr = requireScope('read');
+            if (scopeErr) return asError(scopeErr);
+            const data = await handlers.listTemplates({ organizationId: organizationId || null, category: category || null });
+            return asText(data);
+        }
+    );
+
+    server.registerTool(
+        'sra_export_table',
+        {
+            description: 'Export an analysis specification into canonical CSV, TSV, ReqIF 1.2 XML, or base64 XLSX workbook.',
+            inputSchema: {
+                analysisId: z.string().min(1),
+                format: z.enum(['csv', 'tsv', 'reqif', 'xlsx']).optional()
+            }
+        },
+        async ({ analysisId, format = 'csv' }) => {
+            const scopeErr = requireScope('read');
+            if (scopeErr) return asError(scopeErr);
+            const data = await handlers.exportTable({ analysisId, format });
+            return asText(data);
+        }
+    );
+
+    server.registerTool(
+        'sra_suite_traces',
+        {
+            description: 'Fetch a multi-document suite DAG status, deliverables, and cross-document traceability suspect links.',
+            inputSchema: {
+                suiteId: z.string().min(1)
+            }
+        },
+        async ({ suiteId }) => {
+            const scopeErr = requireScope('read');
+            if (scopeErr) return asError(scopeErr);
+            const data = await handlers.getSuiteTraces({ suiteId });
+            return asText(data);
+        }
+    );
+
     return server;
 }

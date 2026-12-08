@@ -70,10 +70,29 @@ const normalizeRequirementList = (list) => {
     });
 };
 
+const normalizeTableEnumColumns = (rows, columns = []) => {
+    if (!Array.isArray(rows) || !Array.isArray(columns) || columns.length === 0) return rows;
+    const enumColumns = columns.filter((c) => c?.type === 'enum' && Array.isArray(c.enumValues) && c.enumValues.length > 0);
+    if (enumColumns.length === 0) return rows;
+    return rows.map((row) => {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+        let next = row;
+        for (const col of enumColumns) {
+            const rawVal = row[col.id];
+            if (typeof rawVal !== 'string' || !rawVal.trim()) continue;
+            const match = col.enumValues.find((v) => v.toLowerCase() === rawVal.trim().toLowerCase());
+            if (match && match !== rawVal) {
+                if (next === row) next = { ...row };
+                next[col.id] = match;
+            }
+        }
+        return next;
+    });
+};
+
 /**
- * Walk a generated document and canonicalise every requirement's verification method.
- * Only sections whose requirement model actually carries one are touched, so this is a no-op
- * for IEEE 830, Volere and the Agile PRD.
+ * Walk a generated document and canonicalise every requirement's verification method
+ * as well as declared enum table columns.
  */
 export const normalizeFormatDoc = (doc, spec) => {
     if (!doc || typeof doc !== 'object' || !spec?.sections) return doc;
@@ -81,11 +100,16 @@ export const normalizeFormatDoc = (doc, spec) => {
     const out = { ...doc };
 
     for (const section of spec.sections) {
-        const model = section.requirementModel || spec.requirementModel;
-        if (model !== 'iso-29148') continue;
-
         const value = out[section.id];
         if (value === undefined || value === null) continue;
+
+        if (section.kind === 'table') {
+            out[section.id] = normalizeTableEnumColumns(value, section.columns);
+            continue;
+        }
+
+        const model = section.requirementModel || spec.requirementModel;
+        if (model !== 'iso-29148') continue;
 
         if (section.kind === 'feature-list' && Array.isArray(value)) {
             out[section.id] = value.map(feature => (

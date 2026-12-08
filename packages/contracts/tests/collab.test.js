@@ -271,4 +271,118 @@ describe('@sra/contracts collaborative Yjs codec', () => {
         assert.equal(recoveredDiag.appendices.analysisModels.dataFlowDiagram, undefined);
         assert.deepEqual(recoveredDiag.appendices.tbdList, ['Confirm SLA']);
     });
+
+    it('round-trips FormatSpecV2 custom templates with table sections, traceability-matrix, and customAttributes', () => {
+        const customSpec = {
+            id: 'pharma-iq-custom',
+            name: 'Pharma IQ Custom',
+            category: 'IQ',
+            idPrefix: 'IQ',
+            customAttributes: [
+                { id: 'gampCategory', label: 'GAMP Category', type: 'enum', enumValues: ['Cat 1', 'Cat 4', 'Cat 5'] },
+                { id: 'ownerRole', label: 'Owner Role', type: 'text' }
+            ],
+            sections: [
+                {
+                    id: 'overview',
+                    number: '1',
+                    title: 'System Overview',
+                    kind: 'group',
+                    fields: [{ id: 'purpose', label: 'Purpose', kind: 'prose' }]
+                },
+                {
+                    id: 'functionalSpec',
+                    number: '2',
+                    title: 'Requirements',
+                    kind: 'feature-list',
+                    requirementModel: 'iso-29148'
+                },
+                {
+                    id: 'iqChecklist',
+                    number: '3',
+                    title: 'Installation Qualification Matrix',
+                    kind: 'table',
+                    columns: [
+                        { id: 'stepId', label: 'Step ID', type: 'text', required: true },
+                        { id: 'verificationItem', label: 'Verification Item', type: 'text', required: true },
+                        { id: 'result', label: 'Result', type: 'enum', enumValues: ['Pass', 'Fail', 'N/A'] }
+                    ]
+                },
+                {
+                    id: 'rtmLinks',
+                    number: '4',
+                    title: 'RTM Links',
+                    kind: 'traceability-matrix',
+                    sourceSection: 'functionalSpec',
+                    targetSection: 'iqChecklist'
+                }
+            ]
+        };
+
+        const customResult = {
+            formatId: 'pharma-iq-custom',
+            formatSpecSnapshot: customSpec,
+            projectTitle: 'Bioreactor IQ',
+            overview: { purpose: 'Verify cleanroom PLC installation.' },
+            functionalSpec: [
+                {
+                    name: 'PLC Hardware Check',
+                    description: 'Check PLC firmware and IO cards.',
+                    functionalRequirements: [
+                        {
+                            id: 'IQ-1',
+                            description: 'Controller shall run firmware >= 4.2.',
+                            rationale: 'Validated baseline',
+                            priority: 'High',
+                            customAttributes: { gampCategory: 'Cat 4', ownerRole: 'Automation QA' }
+                        }
+                    ]
+                }
+            ],
+            iqChecklist: [
+                { stepId: 'IQ-CHK-1', verificationItem: 'Inspect PLC serial label', result: 'Pass' }
+            ],
+            rtmLinks: [
+                { sourceReqId: 'IQ-1', targetReqId: 'IQ-CHK-1', verificationId: 'SOP-101', coverageStatus: 'Covered', notes: 'Verified' }
+            ]
+        };
+
+        const doc = hydrateYDocFromResultJson(new Y.Doc(), customResult, customSpec);
+        const recovered = yDocToResultJson(doc, customResult, customSpec);
+
+        assert.equal(recovered.overview.purpose, 'Verify cleanroom PLC installation.');
+        assert.deepEqual(
+            recovered.functionalSpec[0].functionalRequirements[0].customAttributes,
+            { gampCategory: 'Cat 4', ownerRole: 'Automation QA' }
+        );
+        assert.deepEqual(recovered.iqChecklist, [
+            { stepId: 'IQ-CHK-1', verificationItem: 'Inspect PLC serial label', result: 'Pass' }
+        ]);
+        assert.deepEqual(recovered.rtmLinks, [
+            { sourceReqId: 'IQ-1', targetReqId: 'IQ-CHK-1', verificationId: 'SOP-101', coverageStatus: 'Covered', notes: 'Verified' }
+        ]);
+
+        // Verify Live Grid / addCollectionRecord handles 'table' sections and priority customAttrs preservation
+        const tblMap = doc.getMap('srs').get('iqChecklist');
+        addCollectionRecord(doc, tblMap, 'table', {
+            stepId: 'IQ-CHK-2',
+            verificationItem: 'Verify HEPA filter DP sensor',
+            result: 'Pending'
+        });
+        const firstFeatKey = [...doc.getMap('srs').get('functionalSpec').keys()][0];
+        const reqListMap = doc.getMap('srs').get('functionalSpec').get(firstFeatKey).get('functionalRequirements');
+        addCollectionRecord(doc, reqListMap, 'requirement', {
+            id: 'IQ-2',
+            description: 'Controller shall alarm on DP out of range.',
+            priority: 'Must'
+        });
+        const afterAdd = yDocToResultJson(doc, customResult, customSpec);
+        assert.equal(afterAdd.iqChecklist.length, 2);
+        assert.deepEqual(afterAdd.iqChecklist[1], {
+            stepId: 'IQ-CHK-2',
+            verificationItem: 'Verify HEPA filter DP sensor',
+            result: 'Pending'
+        });
+        assert.equal(afterAdd.functionalSpec[0].functionalRequirements[1].priority, 'Must');
+    });
 });

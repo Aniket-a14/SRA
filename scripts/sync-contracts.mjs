@@ -7,6 +7,14 @@ import {
     volere,
     agilePrd,
     FORMAT_SPECS,
+    SUITE_FORMAT_SPECS,
+    ALL_BUILTIN_FORMAT_SPECS,
+    SUITE_FORMAT_LIST,
+    BUILTIN_SUITE_BLUEPRINTS,
+    VALID_SECTION_KINDS,
+    VALID_FIELD_KINDS,
+    VALID_TABLE_COLUMN_TYPES,
+    DOCUMENT_CATEGORIES,
     DEFAULT_FORMAT_ID,
     FORMAT_LIST
 } from '../packages/contracts/src/formats.js';
@@ -46,8 +54,11 @@ function stripFrontendFields(spec) {
             number: section.number,
             title: section.title,
             kind: section.kind,
+            ...(section.idPrefix ? { idPrefix: section.idPrefix } : {}),
             ...(section.requirementModel ? { requirementModel: section.requirementModel } : {}),
             ...(section.appendix ? { appendix: true } : {}),
+            ...(section.columns ? { columns: section.columns } : {}),
+            ...(section.customAttributes ? { customAttributes: section.customAttributes } : {}),
             ...(section.fields
                 ? {
                     fields: section.fields.map((f) => ({
@@ -98,10 +109,25 @@ const cliMcpServerSource = `// AUTO-GENERATED from @sra/mcp-server — run "pnpm
 const collabContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/collab.js'), 'utf8');
 const backendCollabSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${collabContractRaw.replace("from './formats.js';", "from '../formats/index.js';")}`;
 const frontendCollabSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${collabContractRaw.replace("from './formats.js';", "from '@/lib/formats';")}`;
+const spreadsheetContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/spreadsheet.js'), 'utf8');
+const spreadsheetContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${spreadsheetContractRaw}`;
+const xlsxContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/xlsx.js'), 'utf8');
+const xlsxContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${xlsxContractRaw}`;
+const reqifContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/reqif.js'), 'utf8');
+const reqifContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${reqifContractRaw}`;
+const formatsRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/formats.js'), 'utf8');
+const backendContractsFormatsSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${formatsRaw}`;
 
 const STRIPPED_FORMAT_SPECS = Object.fromEntries(
-    Object.entries(FORMAT_SPECS).map(([id, spec]) => [id, stripFrontendFields(spec)])
+    Object.entries(ALL_BUILTIN_FORMAT_SPECS).map(([id, spec]) => [id, stripFrontendFields(spec)])
 );
+const STRIPPED_SUITE_SPECS = Object.fromEntries(
+    Object.entries(SUITE_FORMAT_SPECS).map(([id, spec]) => [id, stripFrontendFields(spec)])
+);
+
+const frontendSuiteExports = Object.entries(SUITE_FORMAT_SPECS)
+    .map(([id, spec]) => `export const ${id}: FormatSpec = ${serializeFrontendSpec(spec)};`)
+    .join('\n\n');
 
 const TARGETS = [
     {
@@ -121,12 +147,28 @@ const TARGETS = [
         content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nexport const agilePrd = ${JSON.stringify(agilePrd, null, 4)};\n`
     },
     {
+        file: path.join(ROOT, 'backend/src/formats/specs/contractsFormats.js'),
+        content: backendContractsFormatsSource
+    },
+    {
         file: path.join(ROOT, 'frontend/lib/formats/specs.ts'),
-        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nimport type { FormatSpec } from "./types";\n\nexport const ieee830: FormatSpec = ${serializeFrontendSpec(ieee830)};\n\nexport const iso29148: FormatSpec = ${serializeFrontendSpec(iso29148)};\n\nexport const volere: FormatSpec = ${serializeFrontendSpec(volere)};\n\nexport const agilePrd: FormatSpec = ${serializeFrontendSpec(agilePrd)};\n`
+        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nimport type { FormatSpec, SuiteBlueprint } from "./types";\n\nexport const ieee830: FormatSpec = ${serializeFrontendSpec(ieee830)};\n\nexport const iso29148: FormatSpec = ${serializeFrontendSpec(iso29148)};\n\nexport const volere: FormatSpec = ${serializeFrontendSpec(volere)};\n\nexport const agilePrd: FormatSpec = ${serializeFrontendSpec(agilePrd)};\n\n${frontendSuiteExports}\n\nexport const SUITE_FORMAT_SPECS: Record<string, FormatSpec> = {\n    urs,\n    frs,\n    ds,\n    iq,\n    oq,\n    pq,\n    rtm,\n};\n\nexport const BUILTIN_SUITE_BLUEPRINTS: SuiteBlueprint[] = ${JSON.stringify(BUILTIN_SUITE_BLUEPRINTS, null, 4)};\n`
     },
     {
         file: path.join(ROOT, 'cli/src/lib/fallbackFormats.js'),
-        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nexport const DEFAULT_FORMAT_ID = ${JSON.stringify(DEFAULT_FORMAT_ID)};\n\nexport const FORMAT_IDS = Object.freeze(${JSON.stringify(FORMAT_IDS)});\n\nexport const FALLBACK_FORMATS = Object.freeze(${JSON.stringify(FORMAT_LIST, null, 4)});\n\nexport const FALLBACK_FORMAT_SPECS = Object.freeze(${JSON.stringify(STRIPPED_FORMAT_SPECS, null, 4)});\n`
+        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nexport const DEFAULT_FORMAT_ID = ${JSON.stringify(DEFAULT_FORMAT_ID)};\n\nexport const FORMAT_IDS = Object.freeze(${JSON.stringify(FORMAT_IDS)});\n\nexport const FALLBACK_FORMATS = Object.freeze(${JSON.stringify(FORMAT_LIST, null, 4)});\n\nexport const FALLBACK_SUITE_FORMATS = Object.freeze(${JSON.stringify(SUITE_FORMAT_LIST, null, 4)});\n\nexport const FALLBACK_SUITE_BLUEPRINTS = Object.freeze(${JSON.stringify(BUILTIN_SUITE_BLUEPRINTS, null, 4)});\n\nexport const FALLBACK_FORMAT_SPECS = Object.freeze(${JSON.stringify(STRIPPED_FORMAT_SPECS, null, 4)});\n\nexport const FALLBACK_SUITE_SPECS = Object.freeze(${JSON.stringify(STRIPPED_SUITE_SPECS, null, 4)});\n`
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/spreadsheet.js'),
+        content: spreadsheetContractSource
+    },
+    {
+        file: path.join(ROOT, 'frontend/lib/contracts/spreadsheet.js'),
+        content: spreadsheetContractSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/spreadsheet.js'),
+        content: spreadsheetContractSource
     },
     {
         file: path.join(ROOT, 'backend/src/services/providers/constants.js'),
@@ -179,6 +221,34 @@ const TARGETS = [
     {
         file: path.join(ROOT, 'cli/src/lib/contracts/mcpServer.js'),
         content: cliMcpServerSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/spreadsheet.js'),
+        content: spreadsheetContractSource
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/xlsx.js'),
+        content: xlsxContractSource
+    },
+    {
+        file: path.join(ROOT, 'frontend/lib/contracts/xlsx.js'),
+        content: xlsxContractSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/xlsx.js'),
+        content: xlsxContractSource
+    },
+    {
+        file: path.join(ROOT, 'backend/src/contracts/reqif.js'),
+        content: reqifContractSource
+    },
+    {
+        file: path.join(ROOT, 'frontend/lib/contracts/reqif.js'),
+        content: reqifContractSource
+    },
+    {
+        file: path.join(ROOT, 'cli/src/lib/contracts/reqif.js'),
+        content: reqifContractSource
     }
 ];
 
