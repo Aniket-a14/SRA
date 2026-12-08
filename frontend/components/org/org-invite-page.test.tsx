@@ -32,6 +32,8 @@ vi.mock("@/lib/hooks", () => ({
 describe("AcceptOrgInvitePage", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        window.sessionStorage.clear();
+        window.history.replaceState(null, "", "/org/invite");
         mocks.searchParams = new URLSearchParams("token=inv-token-123");
         mocks.auth = {
             token: "jwt-1",
@@ -99,5 +101,29 @@ describe("AcceptOrgInvitePage", () => {
             expect(screen.getByText("Invitation Error")).toBeInTheDocument();
         });
         expect(screen.getByText("This invite has expired")).toBeInTheDocument();
+    });
+
+    it("reads the token from the link fragment and removes it from the address bar", async () => {
+        mocks.searchParams = new URLSearchParams();
+        window.history.replaceState(null, "", "/org/invite#frag-token-456");
+        mocks.authFetch.mockResolvedValue(new Response("{}", { status: 500 }));
+
+        render(<AcceptOrgInvitePage />);
+
+        await waitFor(() => expect(mocks.authFetch).toHaveBeenCalledTimes(1));
+        expect(JSON.parse(mocks.authFetch.mock.calls[0][1].body)).toEqual({ token: "frag-token-456" });
+        expect(window.location.hash).toBe("");
+    });
+
+    it("keeps the token out of the sign-in redirect URL", async () => {
+        mocks.searchParams = new URLSearchParams();
+        window.history.replaceState(null, "", "/org/invite#frag-token-456");
+        mocks.auth = { ...mocks.auth, token: null };
+
+        render(<AcceptOrgInvitePage />);
+
+        await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+        expect(mocks.push).toHaveBeenCalledWith("/auth/login?next=%2Forg%2Finvite");
+        expect(window.sessionStorage.getItem("sra:pendingOrgInvite")).toContain("frag-token-456");
     });
 });

@@ -159,7 +159,10 @@ describe('invites cannot outlive the inviter authority', () => {
     });
 
     it('still issues an open MEMBER link', async () => {
-        await expect(createOrgInvite('owner', 'org', { role: 'MEMBER' })).resolves.toHaveProperty('inviteUrl');
+        const invite = await createOrgInvite('owner', 'org', { role: 'MEMBER' });
+        // In the fragment, so the token is never sent to a server or written to its logs.
+        expect(new URL(invite.inviteUrl).hash).toBe(`#${invite.token}`);
+        expect(new URL(invite.inviteUrl).search).toBe('');
     });
 
     it('never issues an OWNER invite', async () => {

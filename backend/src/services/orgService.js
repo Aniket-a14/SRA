@@ -669,7 +669,7 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
     return {
         invite,
         token: rawToken,
-        inviteUrl: `${FRONTEND_URL()}/org/invite?token=${rawToken}`
+        inviteUrl: `${FRONTEND_URL()}/org/invite#${rawToken}`
     };
 }
 
