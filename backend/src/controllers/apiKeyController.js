@@ -43,3 +43,21 @@ export const revokeKey = async (req, res, next) => {
         next(error);
     }
 };
+
+/**
+ * A key revoking itself, which `sra auth logout` does. No scope is needed: the only thing
+ * this can do is take away the access of the credential making the request.
+ */
+export const revokeCurrentKey = async (req, res, next) => {
+    try {
+        if (!req.user.apiKeyId) {
+            const error = new Error('This request is not signed with an API key');
+            error.statusCode = 400;
+            throw error;
+        }
+        await revokeApiKey(req.user.apiKeyId, req.user.userId);
+        res.json({ message: "Key revoked" });
+    } catch (error) {
+        next(error);
+    }
+};

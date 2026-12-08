@@ -70,8 +70,8 @@ export const revokeApiKey = async (id, userId) => {
 /**
  * Resolve a raw API key to its owner and granted scopes.
  *
- * Returns `{ user, scopes }` rather than a bare user so the caller can enforce authority;
- * returning only the user is what made every key implicitly an admin key.
+ * Returns `{ user, scopes, keyId }` rather than a bare user so the caller can enforce
+ * authority; returning only the user is what made every key implicitly an admin key.
  */
 export const verifyApiKey = async (rawKey) => {
     const hashed = hashKey(rawKey);
@@ -92,6 +92,7 @@ export const verifyApiKey = async (rawKey) => {
     }
 
     return {
+        keyId: apiKey.id,
         user: apiKey.user,
         scopes: apiKey.scopes?.length ? apiKey.scopes : DEFAULT_API_KEY_SCOPES
     };

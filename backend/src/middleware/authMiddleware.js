@@ -23,10 +23,10 @@ export const authenticate = async (req, res, next) => {
         try {
             const result = await verifyApiKey(token);
             if (!result) throw new Error('Invalid API Key');
-            const { user, scopes } = result;
+            const { user, scopes, keyId } = result;
             // `scopes` is what requireScope reads. A session-authenticated user is the
             // account itself and holds every scope; a key holds only what it was granted.
-            req.user = { userId: user.id, email: user.email, scopes, authMethod: 'apiKey' };
+            req.user = { userId: user.id, email: user.email, scopes, authMethod: 'apiKey', apiKeyId: keyId };
             return next();
         } catch (_e) {
             const error = new Error('Invalid or revoked API Key');

@@ -42,14 +42,16 @@ router.post('/me/restore', loginLimiter, validate(restoreAccountSchema), restore
 router.post('/refresh', guardRefreshCookie, refreshToken);
 router.post('/logout', guardRefreshCookie, logout);
 router.get('/sessions', authenticate, getSessions);
-router.delete('/sessions/:sessionId', authenticate, revokeSessionEndpoint);
+router.delete('/sessions/:sessionId', authenticate, requireScope('admin'), revokeSessionEndpoint);
 
-import { createKey, listKeys, revokeKey } from '../controllers/apiKeyController.js';
+import { createKey, listKeys, revokeKey, revokeCurrentKey } from '../controllers/apiKeyController.js';
 
 // Key management is 'admin': without it, a leaked read-only key could mint itself a fully
 // privileged one, and the scope system would be decorative.
 router.post('/keys', authenticate, requireScope('admin'), validate(createApiKeySchema), createKey);
 router.get('/keys', authenticate, listKeys);
+// Before '/keys/:id', which would otherwise read "current" as an id.
+router.delete('/keys/current', authenticate, revokeCurrentKey);
 router.delete('/keys/:id', authenticate, requireScope('admin'), validate(apiKeyIdParamSchema), revokeKey);
 
 export default router;
