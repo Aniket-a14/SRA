@@ -164,6 +164,12 @@ export default function SignupPage() {
                         Sign in
                     </Link>
                 </p>
+                <p className="text-center text-xs text-muted-foreground mt-2">
+                    Setting up a company workspace?{" "}
+                    <Link href="/auth/login?mode=org&action=register" className="text-foreground hover:underline underline-offset-4 font-medium">
+                        Register Organization
+                    </Link>
+                </p>
             </div>
         </div>
     )

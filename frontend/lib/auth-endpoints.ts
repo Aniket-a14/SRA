@@ -6,7 +6,7 @@
  * a third-party cookie — blocked by Safari, and by Chrome in Incognito. Everything else in
  * the app calls NEXT_PUBLIC_BACKEND_URL directly and authenticates with a bearer header.
  */
-export type CookieAuthEndpoint = "login" | "signup" | "refresh" | "logout" | "exchange"
+export type CookieAuthEndpoint = "login" | "signup" | "signup-organization" | "refresh" | "logout" | "exchange"
 
 export const authEndpoint = (name: CookieAuthEndpoint) => `/api/auth/${name}`
 

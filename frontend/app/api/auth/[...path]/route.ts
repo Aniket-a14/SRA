@@ -26,7 +26,7 @@ const getBackendUrl = () => (process.env.INTERNAL_BACKEND_URL || process.env.NEX
  * that also attaches the caller's cookie — the allowlist is what keeps it a proxy for five
  * known paths rather than for the whole API.
  */
-const PROXIED = new Set(["login", "signup", "refresh", "logout", "exchange"])
+const PROXIED = new Set(["login", "signup", "signup-organization", "refresh", "logout", "exchange"])
 
 /** Headers worth carrying upstream. The rest are the platform's and belong to this hop. */
 const FORWARDED = ["content-type", "authorization", "cookie", "origin", "referer", "user-agent", "traceparent", "tracestate", "x-request-id"]

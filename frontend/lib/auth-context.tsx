@@ -20,7 +20,7 @@ const onAuthRoute = () =>
 const isPublicMarketingRoute = () => {
     if (typeof window === "undefined") return false
     const p = window.location.pathname
-    return p === "/" || p === "/changelog" || p === "/privacy" || p === "/terms" || p === "/docs" || p.startsWith("/docs/")
+    return p === "/" || p === "/pricing" || p === "/changelog" || p === "/privacy" || p === "/terms" || p === "/docs" || p.startsWith("/docs/")
 }
 
 const SESSION_HINT_KEY = "sra:hasSession"
@@ -45,7 +45,7 @@ export type RefreshResult =
 interface AuthContextType {
     user: User | null
     token: string | null
-    login: (token: string, user: User) => void
+    login: (token: string, user: User, redirectTo?: string) => void
     authenticateWithToken: (token: string) => Promise<void>
     /** Exchange the httpOnly refresh cookie for a fresh access token. */
     refreshAccessToken: () => Promise<RefreshResult>
@@ -60,8 +60,12 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
  */
 let inFlightRefresh: Promise<RefreshResult> | null = null
 
-function resolvePostAuthDestination(): string {
-    if (typeof window === "undefined") return "/projects"
+function resolvePostAuthDestination(fallback = "/projects"): string {
+    const safeFallback =
+        fallback.startsWith("/") && !fallback.startsWith("//") && !fallback.startsWith("/\\")
+            ? fallback
+            : "/projects"
+    if (typeof window === "undefined") return safeFallback
     const next = new URLSearchParams(window.location.search).get("next")
     if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
         return next
@@ -77,7 +81,7 @@ function resolvePostAuthDestination(): string {
     } catch {
         // Ignore sessionStorage restrictions.
     }
-    return "/projects"
+    return safeFallback
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -338,14 +342,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
 
-    const login = React.useCallback((newToken: string, newUser: User) => {
+    const login = React.useCallback((newToken: string, newUser: User, redirectTo?: string) => {
         sessionGenRef.current += 1
         localStorage.setItem("user", JSON.stringify(newUser))
         localStorage.setItem(SESSION_HINT_KEY, "1")
         setToken(newToken)
         setUser(newUser)
         broadcastTokenRefreshed(newToken)
-        router.push(resolvePostAuthDestination())
+        router.push(resolvePostAuthDestination(redirectTo || "/projects"))
     }, [router])
 
     const authenticateWithToken = React.useCallback(async (newToken: string) => {
