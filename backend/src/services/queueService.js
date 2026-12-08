@@ -178,7 +178,9 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
     // later in the worker. Skipped under MOCK_AI, which never makes a real provider call.
     if (process.env.MOCK_AI !== 'true') {
         try {
-            await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName);
+            await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName, {
+                organizationId: settings?.organizationId || null
+            });
         } catch (keyErr) {
             keyErr.statusCode = 400;
             throw keyErr;
@@ -209,6 +211,14 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         const duplicate = await findMatchingActiveJob(tx, lookup, inputHash, settingsHash);
         if (duplicate) return duplicate;
 
+        const templateFields = {
+            ...(settings?.templateId ? { templateId: settings.templateId } : {}),
+            ...(settings?.templateVersion ? { templateVersion: Number(settings.templateVersion) } : {}),
+            ...(settings?.documentCategory ? { documentCategory: settings.documentCategory } : {}),
+            ...(settings?.suiteId ? { suiteId: settings.suiteId } : {}),
+            ...(settings?.suiteSlotKey ? { suiteSlotKey: settings.suiteSlotKey } : {})
+        };
+
         let createdRow;
         if (!finalRootId) {
             finalRootId = newId;
@@ -223,6 +233,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                     rootId: finalRootId,
                     parentId: normalizedParentId,
                     projectId: normalizedProjectId,
+                    ...templateFields,
                     status: 'PENDING',
                     resultQuality: 'NONE',
                     metadata: {
@@ -245,6 +256,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 rootId: finalRootId,
                 parentId: normalizedParentId,
                 projectId: normalizedProjectId,
+                ...templateFields,
                 status: 'PENDING',
                 resultQuality: 'NONE',
                 metadata: {

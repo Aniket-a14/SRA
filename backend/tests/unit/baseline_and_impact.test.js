@@ -8,6 +8,14 @@ jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertAnalysisCapability: mockAssertCapability,
     analysisAccessWhere: jest.fn(() => ({})),
     projectAccessWhere: jest.fn(() => ({})),
+    organizationAccessWhere: jest.fn(() => ({})),
+    assertOrgAccess: jest.fn(),
+    assertOrgCapability: jest.fn(),
+    resolveOrgAccess: jest.fn(),
+    teamAccessWhere: jest.fn(() => ({})),
+    hasMinimumOrgRole: jest.fn(() => true),
+    ORG_ROLE_RANK: {},
+    computeOrgCapabilities: jest.fn(() => ({})),
     invalidateProjectMembersCaches: jest.fn()
 }));
 

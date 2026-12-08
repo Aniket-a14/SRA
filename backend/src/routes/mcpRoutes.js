@@ -6,8 +6,13 @@ import { projectAccessWhere, assertAnalysisAccess, assertProjectAccess } from '.
 import { getBaselineForAnalysis } from '../services/baselineService.js';
 import { analyzeChangeImpact } from '../services/impactService.js';
 import { buildContractsForAnalysis } from '../services/codegen/index.js';
-import { getFormat, resolveFormatId } from '../formats/index.js';
+import { getFormat, resolveFormatId, resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
+import { serializeDelimitedTable } from '../contracts/spreadsheet.js';
+import { buildXlsxWorkbook } from '../contracts/xlsx.js';
+import { serializeReqIf } from '../contracts/reqif.js';
+import { listTemplates } from '../services/templateService.js';
+import { getSuite } from '../services/suiteService.js';
 
 export function buildBackendMcpHandlers(userId) {
     return {
@@ -135,6 +140,87 @@ export function buildBackendMcpHandlers(userId) {
                 orderBy: [{ reqId: 'asc' }, { filePath: 'asc' }]
             });
             return { analysisId, links: rows };
+        },
+
+        async listTemplates({ organizationId = null, category = null }) {
+            const templates = await listTemplates(userId, { organizationId, category, includeSystem: true });
+            return {
+                templates: templates.map((t) => ({
+                    id: t.id,
+                    slug: t.slug,
+                    name: t.name,
+                    category: t.category,
+                    scope: t.scope,
+                    isSystem: Boolean(t.isSystem),
+                    version: t.version
+                }))
+            };
+        },
+
+        async exportTable({ analysisId, format = 'csv' }) {
+            const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
+            const doc = analysis.resultJson || {};
+            const spec = resolveFormatSpec(doc);
+            const reqs = extractCanonicalRequirements(doc, spec);
+            const columns = [
+                { key: 'reqId', header: 'Requirement ID' },
+                { key: 'sectionTitle', header: 'Section' },
+                { key: 'text', header: 'Description' },
+                { key: 'priority', header: 'Priority' },
+                { key: 'verificationMethod', header: 'Verification' }
+            ];
+            if (format === 'reqif') {
+                const xml = serializeReqIf({
+                    identifier: analysisId,
+                    projectTitle: doc.projectTitle || 'Untitled Specification',
+                    formatName: spec.name || spec.id,
+                    requirements: reqs,
+                    customAttributeKeys: (spec.customAttributes || []).map((a) => a.label || a.id)
+                });
+                return { analysisId, format, contentType: 'application/xml', content: xml, rowCount: reqs.length };
+            }
+            if (format === 'xlsx') {
+                const bytes = buildXlsxWorkbook([
+                    { name: spec.idPrefix || 'Requirements', columns, rows: reqs }
+                ]);
+                return {
+                    analysisId,
+                    format,
+                    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    base64: Buffer.from(bytes).toString('base64'),
+                    rowCount: reqs.length
+                };
+            }
+            const delimiter = format === 'tsv' ? '\t' : ',';
+            const text = serializeDelimitedTable(
+                columns.map((c) => c.header),
+                reqs.map((r) => columns.map((c) => r[c.key] ?? '')),
+                { delimiter }
+            );
+            return {
+                analysisId,
+                format,
+                contentType: format === 'tsv' ? 'text/tab-separated-values' : 'text/csv',
+                content: text,
+                rowCount: reqs.length
+            };
+        },
+
+        async getSuiteTraces({ suiteId }) {
+            const suite = await getSuite(userId, suiteId);
+            return {
+                suiteId: suite.id,
+                name: suite.name,
+                suspectCount: suite.suspectCount,
+                slots: (suite.slots || []).map((s) => ({
+                    slotKey: s.slotKey,
+                    label: s.label,
+                    category: s.category,
+                    status: s.status,
+                    analysisId: s.analysisId
+                })),
+                traces: suite.traces || []
+            };
         }
     };
 }

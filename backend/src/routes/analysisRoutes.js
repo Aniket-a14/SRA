@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
+import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, postImportSrs, postImportMergeSrs, postEvolveSrs, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
 import { streamAnalysisProgress } from '../controllers/streamController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { aiLimiter, pdfLimiter } from '../middleware/rateLimiters.js';
@@ -17,7 +17,7 @@ import {
     autoFixSchema,
     expandFeatureSchema,
     repairDiagramSchema,
-    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema, finalizeAnalysisSchema, getAnalysisContractsSchema, baselineSubmitSchema, baselineReviewSchema, changeImpactSchema, traceabilityLinksSchema, ingestBriefSchema } from '../utils/validationSchemas.js';
+    deleteAnalysisSchema, resumeAnalysisSchema, exportPdfSchema, finalizeAnalysisSchema, getAnalysisContractsSchema, baselineSubmitSchema, baselineReviewSchema, changeImpactSchema, traceabilityLinksSchema, ingestBriefSchema, importSrsSchema, importMergeSrsSchema, evolveSrsSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -26,6 +26,9 @@ router.use(authenticate);
 // Analysis Routes — apply strict aiLimiter only to AI execution/mutation routes so reads skip extra Redis RTTs.
 router.post('/', aiLimiter, requireScope('write'), validate(analyzeSchema), analyze);
 router.post('/ingest', aiLimiter, requireScope('write'), validate(ingestBriefSchema), ingestAnalysisBrief);
+router.post('/import', aiLimiter, requireScope('write'), validate(importSrsSchema), postImportSrs);
+router.post('/:id/import-merge', aiLimiter, requireScope('write'), validate(importMergeSrsSchema), postImportMergeSrs);
+router.post('/:id/evolve', aiLimiter, requireScope('write'), validate(evolveSrsSchema), postEvolveSrs);
 router.get('/job/:id', requireScope('read'), validate(idParamSchema), checkJobStatus);
 router.get('/', requireScope('read'), getHistory);
 router.get('/history/:rootId', requireScope('read'), validate(rootIdParamSchema), getHistoryForRoot);

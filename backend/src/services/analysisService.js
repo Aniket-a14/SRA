@@ -17,7 +17,7 @@ import { extractAnalysisModels } from '../utils/mermaidUtils.js';
 import { runReflectionLoop } from './pipeline/reflectionStage.js';
 import { generateSrsSections } from './pipeline/developerStage.js';
 import { generateFormatDoc } from './pipeline/formatGenerator.js';
-import { getFormat, isValidFormatId, DEFAULT_FORMAT_ID } from '../formats/index.js';
+import { getFormat, isValidFormatId, DEFAULT_FORMAT_ID, resolveFormatSpec } from '../formats/index.js';
 import { ProductOwnerAgent } from '../agents/ProductOwnerAgent.js';
 import { ArchitectAgent } from '../agents/ArchitectAgent.js';
 import { DeveloperAgent } from '../agents/DeveloperAgent.js';
@@ -116,10 +116,11 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     // resolves it, and they are user-funded AI calls too.
     let providerConfig = null;
 
-    // Resolve the target SRS format up front (outside the try) so it's available for the
-    // final lint/persist step too. Defaults to IEEE-830 (the legacy sectional pipeline).
-    const formatId = settings.format && isValidFormatId(settings.format) ? settings.format : DEFAULT_FORMAT_ID;
-    const spec = getFormat(formatId);
+    // Resolve the target SRS format / FormatSpecV2 snapshot up front (outside the try) so it's
+    // available for the final lint/persist step too. Defaults to IEEE-830 (the legacy pipeline).
+    const spec = settings?.formatSpecSnapshot
+        ? resolveFormatSpec({ formatId: settings.format, formatSpecSnapshot: settings.formatSpecSnapshot })
+        : getFormat(settings.format && isValidFormatId(settings.format) ? settings.format : DEFAULT_FORMAT_ID);
 
     // Section-level progress for the SSE stream endpoint (GET /api/analysis/:id/stream) —
     // best-effort only, never lets a broadcast failure affect the actual pipeline run.
@@ -290,7 +291,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // was selected without a configured key, rather than silently falling back to Gemini.
         const { provider, apiKey, modelName, inputTokenLimit, outputTokenLimit } = process.env.MOCK_AI === 'true'
             ? { provider: 'GEMINI', apiKey: null, modelName: null }
-            : await resolveProviderKey(userId, settings.modelProvider, settings.modelName);
+            : await resolveProviderKey(userId, settings.modelProvider, settings.modelName, {
+                organizationId: settings?.organizationId || null
+            });
         // userId rides along so every agent call can be attributed to the key it spends —
         // quota is tracked per user per model, which is what lets the picker say *which*
         // model is out and lets a failed run be resumed on a different one.
@@ -985,12 +988,16 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         throw terminalError;
     }
 
-    // Run Universal Quality Check (Linting) across ALL 4 SRS formats (`ieee830`, `iso29148`, `volere`, `agile-prd`).
+    // Run Universal Quality Check (Linting) across ALL built-in & custom SRS formats.
     const qualityAudit = lintRequirements(resultJson, finalIndustryAudit, spec);
     resultJson = {
         ...resultJson,
         formatId: spec.id,
         formatName: spec.name,
+        ...(spec.category ? { documentCategory: spec.category } : {}),
+        ...(spec.custom || settings?.formatSpecSnapshot || settings?.templateId
+            ? { formatSpecSnapshot: settings?.formatSpecSnapshot || spec }
+            : {}),
         qualityAudit,
         promptSettings: settings // Store settings
     };
@@ -1193,9 +1200,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
  *
  * @returns {Promise<import('../generated/prisma/index.js').Analysis>} the created draft row
  */
-export const createDraftAnalysis = async (userId, srsData, projectId, settings = {}) => {
+export const createDraftAnalysis = async (userId, srsData, projectId, settings = {}, scopeMeta = {}) => {
     const projectName = srsData.details?.projectName?.content || "Draft Project";
     const purpose = srsData.details?.fullDescription?.content || "";
+    const resolvedFormatSpec = settings?.formatSpecSnapshot
+        ? resolveFormatSpec({ formatId: settings?.format, formatSpecSnapshot: settings.formatSpecSnapshot })
+        : null;
 
     return prisma.analysis.create({
         data: {
@@ -1203,6 +1213,11 @@ export const createDraftAnalysis = async (userId, srsData, projectId, settings =
             inputText: JSON.stringify(srsData), // Serialize structured input
             resultJson: { // Schema-satisfying placeholder until the pipeline fills it in
                 projectTitle: projectName,
+                ...(resolvedFormatSpec ? {
+                    formatId: resolvedFormatSpec.id,
+                    formatName: resolvedFormatSpec.name,
+                    formatSpecSnapshot: resolvedFormatSpec
+                } : {}),
                 introduction: {
                     projectName,
                     purpose,
@@ -1240,6 +1255,11 @@ export const createDraftAnalysis = async (userId, srsData, projectId, settings =
             version: 1,
             title: (srsData.details?.projectName?.content || "Draft Analysis") + " (Draft)",
             projectId,
+            ...(scopeMeta?.templateId ? { templateId: scopeMeta.templateId } : {}),
+            ...(scopeMeta?.templateVersion ? { templateVersion: scopeMeta.templateVersion } : {}),
+            ...(scopeMeta?.documentCategory ? { documentCategory: scopeMeta.documentCategory } : {}),
+            ...(scopeMeta?.suiteId ? { suiteId: scopeMeta.suiteId } : {}),
+            ...(scopeMeta?.suiteSlotKey ? { suiteSlotKey: scopeMeta.suiteSlotKey } : {}),
             status: "DRAFT", // Pipeline lifecycle status (typed column)
             metadata: {
                 trigger: 'initial',

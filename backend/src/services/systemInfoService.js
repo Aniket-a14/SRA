@@ -94,6 +94,9 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
                 routes: [
                     'POST /',
                     'POST /ingest',
+                    'POST /import',
+                    'POST /:id/import-merge',
+                    'POST /:id/evolve',
                     'GET /',
                     'GET /job/:id',
                     'GET /history/:rootId',
@@ -171,6 +174,33 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
                     'DELETE /:id/projects/:projectId'
                 ]
             },
+            organizations: {
+                basePaths: ['/api/v1/organizations', '/api/organizations', '/organizations'],
+                routes: [
+                    'POST /invites/accept',
+                    'GET /',
+                    'POST /',
+                    'GET /:id',
+                    'PUT /:id',
+                    'DELETE /:id',
+                    'POST /:id/leave',
+                    'POST /:id/invites',
+                    'DELETE /:id/invites/:inviteId',
+                    'PATCH /:id/members/:memberId',
+                    'DELETE /:id/members/:memberId',
+                    'GET /:id/attachable-teams',
+                    'POST /:id/teams',
+                    'POST /:id/teams/attach',
+                    'DELETE /:id/teams/:teamId',
+                    'GET /:id/projects',
+                    'POST /:id/projects',
+                    'GET /:id/documents',
+                    'GET /:id/audit-logs',
+                    'GET /:id/keys',
+                    'PUT /:id/keys',
+                    'DELETE /:id/keys/:provider'
+                ]
+            },
             validation: {
                 basePaths: ['/api/v1/validation', '/api/validation', '/validation'],
                 routes: ['POST /']
@@ -186,6 +216,30 @@ function buildEndpoints({ mountApi, mountWorker, hasSwagger }) {
             formats: {
                 basePaths: ['/api/v1/formats', '/api/formats', '/formats'],
                 routes: ['GET /', 'GET /:id']
+            },
+            templates: {
+                basePaths: ['/api/v1/templates', '/api/templates', '/templates'],
+                routes: [
+                    'GET /',
+                    'POST /',
+                    'POST /compile-upload',
+                    'GET /blueprints',
+                    'POST /blueprints',
+                    'GET /:id',
+                    'PUT /:id',
+                    'DELETE /:id'
+                ]
+            },
+            suites: {
+                basePaths: ['/api/v1/suites', '/api/suites', '/suites'],
+                routes: [
+                    'GET /',
+                    'POST /',
+                    'GET /:id',
+                    'POST /:id/nodes/:slotKey/generate',
+                    'GET /:id/traces',
+                    'POST /:id/traces/:traceId/resolve'
+                ]
             },
             settings: {
                 basePaths: ['/api/v1/settings', '/api/settings', '/settings'],

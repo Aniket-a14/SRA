@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import prisma from '../config/prisma.js';
 import { getFormat, resolveFormatId } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
-import { assertAnalysisAccess, assertAnalysisCapability } from '../utils/ownership.js';
+import { hasMinimumOrgRole, assertAnalysisAccess, assertAnalysisCapability, resolveOrgAccess } from '../utils/ownership.js';
 
 const TRACE_STATUS_MAP = Object.freeze({
     verified: 'VERIFIED',
@@ -198,6 +198,18 @@ export async function reviewBaseline({ analysisId, userId, decision, notes = nul
         const error = new Error('decision must be APPROVE, REQUEST_CHANGES, or REOPEN');
         error.statusCode = 400;
         throw error;
+    }
+    const analysisOrgId = analysis.project?.organizationId || analysis.project?.team?.organizationId || analysis.organizationId || null;
+    if (analysisOrgId && normalizedDecision === 'APPROVE') {
+        const orgResolved = await resolveOrgAccess(analysisOrgId, userId, client);
+        const rule = orgResolved?.organization?.policies?.baselineRulesByCategory?.[analysis.documentCategory || 'SRS'];
+        const requiredOrgRole = rule?.requiredApproverRole || 'APPROVER';
+        if (!orgResolved || !hasMinimumOrgRole(orgResolved.role, requiredOrgRole)) {
+            const error = new Error(`Organization baseline policy requires ${requiredOrgRole} role to approve ${analysis.documentCategory || 'SRS'} documents.`);
+            error.statusCode = 403;
+            error.code = 'ORG_APPROVAL_POLICY_DENIED';
+            throw error;
+        }
     }
 
     return client.$transaction(async (tx) => {

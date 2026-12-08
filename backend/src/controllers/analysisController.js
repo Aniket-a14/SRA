@@ -22,7 +22,8 @@ import { sanitizeError } from '../utils/errorSanitizer.js';
 import { ErrorCodes } from '../utils/errorCodes.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import { ensureProjectExists } from '../services/projectService.js';
-import { getFormat } from '../formats/index.js';
+import { getFormat, resolveFormatSpec } from '../formats/index.js';
+import { resolveEffectiveFormatSpec } from '../services/templateService.js';
 import { buildContractsForAnalysis, ALLOWED_CONTRACT_TYPES } from '../services/codegen/index.js';
 import {
     getBaselineForAnalysis,
@@ -34,11 +35,14 @@ import {
 } from '../services/baselineService.js';
 import { analyzeChangeImpact } from '../services/impactService.js';
 import { ingestBriefArtifact } from '../services/ingestService.js';
+import { importExistingSrs, importMergeAnalysis, evolveAnalysis } from '../services/srsImportService.js';
 import {
     analysisAccessWhere,
     assertAnalysisAccess,
     assertAnalysisCapability,
+    assertOrgCapability,
     assertProjectAccess,
+    assertTeamAccess,
     invalidateProjectMembersCaches
 } from '../utils/ownership.js';
 import { normalizeScore } from '../services/pipeline/reflectionStage.js';
@@ -72,6 +76,80 @@ export const analyze = async (req, res, next) => {
         let { text, srsData, validationResult } = req.body;
 
         let projectName = "Project";
+        const effectiveTemplateId = req.body.templateId || req.body.settings?.templateId || null;
+        let effectiveOrgId = req.body.organizationId || null;
+
+        if (effectiveOrgId) {
+            await assertOrgCapability(effectiveOrgId, req.user.userId, 'canCreateDocuments');
+        }
+        if (req.body.teamId) {
+            await assertTeamAccess(req.body.teamId, req.user.userId, 'EDITOR');
+            if (effectiveOrgId && typeof prisma.team?.findUnique === 'function') {
+                const teamRow = await prisma.team.findUnique({ where: { id: req.body.teamId }, select: { id: true, organizationId: true } });
+                if (!teamRow || teamRow.organizationId !== effectiveOrgId) {
+                    const err = new Error('Selected team does not belong to the target organization');
+                    err.statusCode = 403;
+                    return next(err);
+                }
+            }
+        }
+        if (req.body.projectId && typeof prisma.project?.findUnique === 'function') {
+            const resolvedProj = await assertProjectAccess(req.body.projectId, req.user.userId, 'EDITOR');
+            const projOrgId = resolvedProj?.project?.organizationId || resolvedProj?.project?.team?.organizationId || null;
+            if (effectiveOrgId && projOrgId !== effectiveOrgId) {
+                const err = new Error('Selected project does not belong to the target organization');
+                err.statusCode = 403;
+                return next(err);
+            }
+            if (!effectiveOrgId && projOrgId) {
+                effectiveOrgId = projOrgId;
+            }
+        }
+        if (req.body.suiteId && typeof prisma.analysisSuite?.findUnique === 'function') {
+            const suiteRow = await prisma.analysisSuite.findUnique({
+                where: { id: req.body.suiteId },
+                select: { id: true, organizationId: true, projectId: true }
+            });
+            if (!suiteRow) {
+                const err = new Error('Document suite not found');
+                err.statusCode = 404;
+                return next(err);
+            }
+            if (suiteRow.organizationId) {
+                await assertOrgCapability(suiteRow.organizationId, req.user.userId, 'canCreateDocuments');
+            } else if (suiteRow.projectId) {
+                await assertProjectAccess(suiteRow.projectId, req.user.userId, 'EDITOR');
+            }
+            if (effectiveOrgId && suiteRow.organizationId && suiteRow.organizationId !== effectiveOrgId) {
+                const err = new Error('Selected suite does not belong to the target organization');
+                err.statusCode = 403;
+                return next(err);
+            }
+        }
+
+        const resolvedTemplate = (effectiveTemplateId || req.body.settings?.formatSpecSnapshot)
+            ? await resolveEffectiveFormatSpec({
+                formatId: req.body.settings?.format,
+                templateId: effectiveTemplateId,
+                formatSpecSnapshot: req.body.settings?.formatSpecSnapshot,
+                userId: req.user.userId
+            })
+            : null;
+        const extraSettings = {
+            ...(resolvedTemplate ? {
+                format: resolvedTemplate.spec.id,
+                templateId: resolvedTemplate.templateId || undefined,
+                templateVersion: resolvedTemplate.templateVersion,
+                documentCategory: req.body.documentCategory || resolvedTemplate.documentCategory,
+                formatSpecSnapshot: resolvedTemplate.isCustom || resolvedTemplate.templateId ? resolvedTemplate.spec : undefined
+            } : {}),
+            ...(effectiveOrgId ? { organizationId: effectiveOrgId } : {}),
+            ...(req.body.suiteId ? { suiteId: req.body.suiteId } : {}),
+            ...(req.body.suiteSlotKey ? { suiteSlotKey: req.body.suiteSlotKey } : {})
+        };
+        const resolvedSettings = Object.keys(extraSettings).length > 0
+            ? { ...(req.body.settings || {}), ...extraSettings }
+            : req.body.settings;
 
         // LAYER 3 INTEGRATION: Unified Input Handling
         if (srsData) {
@@ -88,11 +166,26 @@ export const analyze = async (req, res, next) => {
                     text,
                     ...(req.body.teamId !== undefined ? [req.body.teamId] : [])
                 );
+                const hasDraftOrgMeta = Boolean(
+                    effectiveOrgId
+                    || resolvedTemplate?.templateId
+                    || req.body.documentCategory
+                    || resolvedSettings?.documentCategory
+                    || req.body.suiteId
+                    || req.body.suiteSlotKey
+                );
                 const newAnalysis = await createDraftAnalysis(
                     req.user.userId,
                     srsData,
                     draftProjectId,
-                    req.body.settings
+                    resolvedSettings,
+                    ...(hasDraftOrgMeta ? [{
+                        templateId: resolvedTemplate?.templateId || null,
+                        templateVersion: resolvedTemplate?.templateVersion || 1,
+                        documentCategory: resolvedSettings?.documentCategory || req.body.documentCategory || null,
+                        suiteId: req.body.suiteId || null,
+                        suiteSlotKey: req.body.suiteSlotKey || null
+                    }] : [])
                 );
                 if (Array.isArray(req.body.artifactIds) && req.body.artifactIds.length > 0 && typeof prisma.analysisSourceArtifact?.updateMany === 'function') {
                     await prisma.analysisSourceArtifact.updateMany({
@@ -184,7 +277,7 @@ export const analyze = async (req, res, next) => {
             : req.body.projectId;
 
         const job = await addAnalysisJob(req.user.userId, sanitizedText, targetProjectId, {
-            ...req.body.settings,
+            ...resolvedSettings,
             projectName, // Force extraction/propagation
             reuseMetadata // Pass tiered reuse info to worker
         }, req.body.parentId, req.body.rootId, { traceId: req.id });
@@ -429,8 +522,24 @@ export const updateAnalysis = async (req, res, next) => {
                     await assertBaselineEditableInPlace(id, tx);
                 }
                 const baseResult = lockedRow?.resultJson ?? currentAnalysis.resultJson;
+                let mergedCustom = baseResult?.customSections;
+                if (resultUpdates.customSections && typeof resultUpdates.customSections === 'object') {
+                    const baseSpec = resolveFormatSpec({
+                        formatId: baseResult?.formatId,
+                        formatSpecSnapshot: baseResult?.formatSpecSnapshot
+                    });
+                    const allowedCustomIds = new Set((baseSpec.sections || []).map((s) => s.id));
+                    mergedCustom = { ...(baseResult?.customSections || {}) };
+                    for (const [secKey, secVal] of Object.entries(resultUpdates.customSections)) {
+                        if (allowedCustomIds.has(secKey)) mergedCustom[secKey] = secVal;
+                    }
+                }
                 const nextResult = hasContentChanges
-                    ? { ...baseResult, ...resultUpdates }
+                    ? {
+                        ...baseResult,
+                        ...resultUpdates,
+                        ...(mergedCustom !== undefined ? { customSections: mergedCustom } : {})
+                    }
                     : baseResult;
                 const row = await tx.analysis.update({
                     where: { id },
@@ -496,8 +605,23 @@ export const updateAnalysis = async (req, res, next) => {
             ...resultUpdates
         };
 
-        // Re-run Quality Check (IEEE linter is structural to legacy IEEE-830; preserve/pass audit on non-legacy formats)
-        const docSpec = getFormat(newResultJson.formatId);
+        const docSpec = resolveFormatSpec({
+            formatId: newResultJson.formatId,
+            formatSpecSnapshot: newResultJson.formatSpecSnapshot
+        });
+        if (resultUpdates.customSections && typeof resultUpdates.customSections === 'object') {
+            const allowedCustomIds = new Set((docSpec.sections || []).map((s) => s.id));
+            const filteredCustom = {};
+            for (const [secKey, secVal] of Object.entries(resultUpdates.customSections)) {
+                if (allowedCustomIds.has(secKey)) {
+                    filteredCustom[secKey] = secVal;
+                }
+            }
+            newResultJson.customSections = {
+                ...(currentAnalysis.resultJson?.customSections || {}),
+                ...filteredCustom
+            };
+        }
         const qualityAudit = docSpec.legacyPipeline
             ? lintRequirements({ ...newResultJson })
             : (currentAnalysis.resultJson?.qualityAudit || { score: 0, issues: [] });
@@ -559,6 +683,11 @@ export const updateAnalysis = async (req, res, next) => {
                 rootId: rootId,
                 parentId: currentAnalysis.id,
                 projectId: currentAnalysis.projectId,
+                templateId: currentAnalysis.templateId || null,
+                templateVersion: currentAnalysis.templateVersion || 1,
+                documentCategory: currentAnalysis.documentCategory || null,
+                suiteId: currentAnalysis.suiteId || null,
+                suiteSlotKey: currentAnalysis.suiteSlotKey || null,
                 metadata: newMetadata
             }));
             if (newMetadata.cliTraceability) {
@@ -736,6 +865,11 @@ export const regenerate = async (req, res, next) => {
                 rootId: rootId,
                 parentId: currentAnalysis.id,
                 projectId: currentAnalysis.projectId,
+                templateId: currentAnalysis.templateId || null,
+                templateVersion: currentAnalysis.templateVersion || 1,
+                documentCategory: currentAnalysis.documentCategory || null,
+                suiteId: currentAnalysis.suiteId || null,
+                suiteSlotKey: currentAnalysis.suiteSlotKey || null,
                 metadata: {
                     ...currentAnalysis.metadata,
                     trigger: 'refinement',
@@ -1478,6 +1612,68 @@ export const ingestAnalysisBrief = async (req, res, next) => {
             providerConfig
         });
         return successResponse(res, artifact, 'Brief artifact ingested', 201);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postImportSrs = async (req, res, next) => {
+    try {
+        const result = await importExistingSrs({
+            userId: req.user.userId,
+            filename: req.body.filename,
+            mimeType: req.body.mimeType || null,
+            base64Data: req.body.base64Data || null,
+            textData: req.body.textData || null,
+            projectId: req.body.projectId || null,
+            teamId: req.body.teamId || null,
+            organizationId: req.body.organizationId || null,
+            templateId: req.body.templateId || null,
+            formatId: req.body.formatId || null,
+            inferCustomTemplate: Boolean(req.body.inferCustomTemplate),
+            title: req.body.title || null,
+            dryRun: Boolean(req.body.dryRun),
+            modelProvider: req.body.modelProvider || null,
+            modelName: req.body.modelName || null
+        });
+        return successResponse(
+            res,
+            result,
+            result.preview ? 'Import preview ready' : 'Existing SRS imported',
+            result.preview ? 200 : 201
+        );
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postImportMergeSrs = async (req, res, next) => {
+    try {
+        const result = await importMergeAnalysis({
+            userId: req.user.userId,
+            analysisId: req.params.id,
+            filename: req.body.filename,
+            mimeType: req.body.mimeType || null,
+            base64Data: req.body.base64Data || null,
+            textData: req.body.textData || null,
+            dryRun: Boolean(req.body.dryRun),
+            inPlace: Boolean(req.body.inPlace)
+        });
+        return successResponse(res, result, result.preview ? 'Merge diff preview ready' : 'Analysis updated from spreadsheet');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postEvolveSrs = async (req, res, next) => {
+    try {
+        const result = await evolveAnalysis({
+            userId: req.user.userId,
+            analysisId: req.params.id,
+            changeRequest: req.body.changeRequest,
+            dryRun: Boolean(req.body.dryRun)
+        });
+        return successResponse(res, result, result.preview ? 'Delta evolution preview ready' : 'New version created from change request');
     } catch (error) {
         next(error);
     }

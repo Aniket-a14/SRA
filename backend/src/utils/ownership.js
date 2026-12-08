@@ -17,6 +17,67 @@ export const PROJECT_ROLE_RANK = Object.freeze({
     OWNER: 3
 });
 
+export const ORG_ROLE_RANK = Object.freeze({
+    AUDITOR: 1,
+    MEMBER: 2,
+    APPROVER: 3,
+    STANDARDS_ARCHITECT: 4,
+    ADMIN: 5,
+    OWNER: 6
+});
+
+export function hasMinimumOrgRole(heldRole, requiredRole = 'AUDITOR') {
+    return (ORG_ROLE_RANK[heldRole] || 0) >= (ORG_ROLE_RANK[requiredRole] || Number.MAX_SAFE_INTEGER);
+}
+
+export function orgRoleToTeamRole(orgRole) {
+    if (!orgRole) return null;
+    if (orgRole === 'OWNER') return 'OWNER';
+    if (orgRole === 'ADMIN') return 'ADMIN';
+    if (orgRole === 'STANDARDS_ARCHITECT' || orgRole === 'APPROVER') return 'VIEWER';
+    return null;
+}
+
+export function orgRoleToProjectRole(orgRole, { hasTeam = false } = {}) {
+    if (!orgRole) return null;
+    if (orgRole === 'OWNER') return 'OWNER';
+    if (orgRole === 'ADMIN') return 'OWNER';
+    if (orgRole === 'APPROVER' || orgRole === 'STANDARDS_ARCHITECT') return 'EDITOR';
+    if (orgRole === 'MEMBER') return hasTeam ? null : 'EDITOR';
+    if (orgRole === 'AUDITOR') return 'VIEWER';
+    return null;
+}
+
+export function computeOrgCapabilities(orgRole) {
+    return {
+        canView: Boolean(orgRole),
+        canViewAuditLogs: hasMinimumOrgRole(orgRole, 'AUDITOR'),
+        canCreateDocuments: hasMinimumOrgRole(orgRole, 'MEMBER') && orgRole !== 'AUDITOR',
+        canApproveBaselines: orgRole === 'APPROVER' || hasMinimumOrgRole(orgRole, 'ADMIN'),
+        canManageTemplates: orgRole === 'STANDARDS_ARCHITECT' || hasMinimumOrgRole(orgRole, 'ADMIN'),
+        canManageTeams: hasMinimumOrgRole(orgRole, 'ADMIN'),
+        canManageMembers: hasMinimumOrgRole(orgRole, 'ADMIN'),
+        canManagePolicies: hasMinimumOrgRole(orgRole, 'ADMIN'),
+        canManageKeys: hasMinimumOrgRole(orgRole, 'ADMIN'),
+        canManageAdmins: orgRole === 'OWNER',
+        canDeleteOrg: orgRole === 'OWNER'
+    };
+}
+
+export const organizationAccessWhere = (userId) => ({
+    OR: [
+        { ownerId: userId },
+        { members: { some: { userId } } }
+    ]
+});
+
+export const organizationGovernanceWhere = (userId) => ({
+    OR: [
+        { ownerId: userId },
+        { members: { some: { userId, role: { in: ['OWNER', 'ADMIN'] } } } }
+    ]
+});
+
 export function hasMinimumTeamRole(heldRole, requiredRole = 'VIEWER') {
     return (TEAM_ROLE_RANK[heldRole] || 0) >= (TEAM_ROLE_RANK[requiredRole] || Number.MAX_SAFE_INTEGER);
 }
@@ -74,14 +135,23 @@ export const projectAccessWhere = (userId) => ({
     OR: [
         { userId, teamId: null },
         { members: { some: { userId } } },
-        { team: { OR: [{ ownerId: userId }, { members: { some: { userId } } }] } }
+        { team: { OR: [{ ownerId: userId }, { members: { some: { userId } } }, { organization: organizationGovernanceWhere(userId) }] } },
+        { organization: organizationAccessWhere(userId) }
+    ]
+});
+
+export const teamAccessWhere = (userId) => ({
+    OR: [
+        { ownerId: userId },
+        { members: { some: { userId } } },
+        { organization: organizationGovernanceWhere(userId) }
     ]
 });
 
 /**
  * Prisma filter matching any Analysis visible to `userId`.
  * Unattached (`projectId: null`) rows remain private to their author (`analysis.userId`);
- * project-backed rows inherit team + project membership rules.
+ * project-backed rows inherit Org + Team + Project membership rules.
  */
 export const analysisAccessWhere = (userId) => ({
     OR: [
@@ -101,9 +171,17 @@ export const analysisVisibilitySql = (userId, projectId = null) => Prisma.sql`
         AND (
             (a."projectId" IS NULL AND a."userId" = ${userId})
             OR a."projectId" IN (
-                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL
+                SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL AND "organizationId" IS NULL
                 UNION
                 SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
+                UNION
+                SELECT op.id FROM "Project" op
+                INNER JOIN "organizations" o ON op."organizationId" = o.id
+                WHERE o."ownerId" = ${userId}
+                UNION
+                SELECT op.id FROM "Project" op
+                INNER JOIN "organization_members" om ON op."organizationId" = om."organizationId"
+                WHERE om."userId" = ${userId}
                 UNION
                 SELECT tp.id FROM "Project" tp
                 INNER JOIN "teams" t ON tp."teamId" = t.id
@@ -112,6 +190,11 @@ export const analysisVisibilitySql = (userId, projectId = null) => Prisma.sql`
                 SELECT tp.id FROM "Project" tp
                 INNER JOIN "team_members" tm ON tp."teamId" = tm."teamId"
                 WHERE tm."userId" = ${userId}
+                UNION
+                SELECT tp.id FROM "Project" tp
+                INNER JOIN "teams" t ON tp."teamId" = t.id
+                INNER JOIN "organization_members" om ON t."organizationId" = om."organizationId"
+                WHERE om."userId" = ${userId} AND om.role IN ('OWNER', 'ADMIN')
             )
         )
     )
@@ -143,22 +226,44 @@ const forbiddenError = (message = 'Insufficient permissions for this project') =
     return error;
 };
 
-const TEAM_ACCESS_INCLUDE = {
+const ORG_ACCESS_INCLUDE = {
     select: {
         id: true,
         name: true,
         slug: true,
         ownerId: true,
+        policies: true,
         members: {
             select: { id: true, role: true, userId: true }
         }
     }
 };
 
+const TEAM_ACCESS_INCLUDE = {
+    select: {
+        id: true,
+        name: true,
+        slug: true,
+        ownerId: true,
+        organizationId: true,
+        members: {
+            select: { id: true, role: true, userId: true }
+        },
+        organization: ORG_ACCESS_INCLUDE
+    }
+};
+
+function resolveOrgMemberRole(org, userId) {
+    if (!org || !userId) return null;
+    if (org.ownerId === userId) return 'OWNER';
+    const m = Array.isArray(org.members) ? org.members.find((row) => !row.userId || row.userId === userId) : null;
+    return m?.role || null;
+}
+
 export function evaluateProjectAccess(project, userId) {
     if (!project || !userId) return null;
 
-    const directOwner = !project.teamId && project.userId === userId;
+    const directOwner = !project.teamId && !project.organizationId && project.userId === userId;
     const directMember = Array.isArray(project.members)
         ? project.members.find((m) => !m.userId || m.userId === userId)
         : null;
@@ -174,24 +279,79 @@ export function evaluateProjectAccess(project, userId) {
                 : null;
             teamRole = tm?.role || null;
         }
+        if (!teamRole && project.team.organizationId && project.team.organization) {
+            const viaOrgRole = resolveOrgMemberRole(project.team.organization, userId);
+            teamRole = orgRoleToTeamRole(viaOrgRole);
+        }
     }
 
-    const inheritedRole = teamRoleToProjectRole(teamRole);
+    const orgRecord = project.organization || project.team?.organization || null;
+    const orgRole = resolveOrgMemberRole(orgRecord, userId);
+    const orgProjectRole = orgRoleToProjectRole(orgRole, { hasTeam: Boolean(project.teamId) });
+
+    const inheritedTeamProjectRole = teamRoleToProjectRole(teamRole);
+    const inheritedRole = pickHigherProjectRole(inheritedTeamProjectRole, orgProjectRole);
     const effectiveRole = pickHigherProjectRole(directRole, inheritedRole);
     if (!effectiveRole) return null;
 
-    const grantSource = directRole && inheritedRole
-        ? ((PROJECT_ROLE_RANK[directRole] || 0) >= (PROJECT_ROLE_RANK[inheritedRole] || 0) ? 'direct' : 'team')
-        : (directRole ? 'direct' : 'team');
+    let grantSource = 'direct';
+    if (!directRole || (PROJECT_ROLE_RANK[inheritedRole] || 0) > (PROJECT_ROLE_RANK[directRole] || 0)) {
+        grantSource = (PROJECT_ROLE_RANK[orgProjectRole] || 0) > (PROJECT_ROLE_RANK[inheritedTeamProjectRole] || 0)
+            ? 'organization'
+            : 'team';
+    }
 
     const capabilities = computeProjectCapabilities({ effectiveRole, teamRole, grantSource });
     return {
         role: effectiveRole,
         teamRole,
+        orgRole,
         grantSource,
         capabilities,
         isOwner: effectiveRole === 'OWNER'
     };
+}
+
+export async function resolveOrgAccess(orgIdOrSlug, userId, db = prisma) {
+    if (!orgIdOrSlug || !userId || typeof db.organization?.findFirst !== 'function') return null;
+    const organization = await db.organization.findFirst({
+        where: { OR: [{ id: orgIdOrSlug }, { slug: orgIdOrSlug }] },
+        include: {
+            members: {
+                where: { userId },
+                select: { id: true, role: true, userId: true }
+            }
+        }
+    });
+    if (!organization) return null;
+
+    const role = resolveOrgMemberRole(organization, userId);
+    if (!role) return null;
+
+    return {
+        organization,
+        role,
+        isOwner: role === 'OWNER',
+        capabilities: computeOrgCapabilities(role)
+    };
+}
+
+export async function assertOrgAccess(orgIdOrSlug, userId, minRole = 'AUDITOR', db = prisma) {
+    const resolved = await resolveOrgAccess(orgIdOrSlug, userId, db);
+    if (!resolved) throw notFoundError('Organization');
+    if (!hasMinimumOrgRole(resolved.role, minRole)) {
+        throw forbiddenError('Insufficient permissions for this organization');
+    }
+    return resolved;
+}
+
+export async function assertOrgCapability(orgIdOrSlug, userId, capabilityKey, db = prisma) {
+    const resolved = await resolveOrgAccess(orgIdOrSlug, userId, db);
+    if (!resolved) throw notFoundError('Organization');
+    if (!resolved.capabilities?.[capabilityKey]) {
+        throw forbiddenError('Insufficient permissions for this organization');
+    }
+    return resolved;
 }
 
 /**
@@ -205,17 +365,27 @@ export async function resolveTeamAccess(teamId, userId, db = prisma) {
             members: {
                 where: { userId },
                 select: { id: true, role: true }
-            }
+            },
+            ...(typeof db.organization?.findUnique === 'function' ? { organization: ORG_ACCESS_INCLUDE } : {})
         }
     });
     if (!team) return null;
 
-    const role = team.ownerId === userId ? 'OWNER' : (team.members?.[0]?.role || null);
+    let role = team.ownerId === userId ? 'OWNER' : (team.members?.[0]?.role || null);
+    let orgRole = null;
+    if (team.organization) {
+        orgRole = resolveOrgMemberRole(team.organization, userId);
+        const inherited = orgRoleToTeamRole(orgRole);
+        if (inherited && (TEAM_ROLE_RANK[inherited] || 0) > (TEAM_ROLE_RANK[role] || 0)) {
+            role = inherited;
+        }
+    }
     if (!role) return null;
 
     return {
         team,
         role,
+        orgRole,
         isOwner: role === 'OWNER',
         capabilities: computeTeamCapabilities(role)
     };
@@ -255,6 +425,7 @@ export async function resolveProjectAccess(projectId, userId, db = prisma) {
         return null;
     }
 
+    const includeOrg = typeof db.organization?.findUnique === 'function';
     const project = await db.project.findUnique({
         where: { id: projectId },
         include: {
@@ -262,7 +433,15 @@ export async function resolveProjectAccess(projectId, userId, db = prisma) {
                 where: { userId },
                 select: { id: true, role: true, userId: true }
             },
-            team: TEAM_ACCESS_INCLUDE
+            team: includeOrg
+                ? TEAM_ACCESS_INCLUDE
+                : {
+                    select: {
+                        id: true, name: true, slug: true, ownerId: true,
+                        members: { select: { id: true, role: true, userId: true } }
+                    }
+                },
+            ...(includeOrg ? { organization: ORG_ACCESS_INCLUDE } : {})
         }
     });
     if (!project) return null;
@@ -320,6 +499,16 @@ export async function resolveAnalysisAccess(analysisId, userId, db = prisma) {
         return null;
     }
 
+    const includeOrg = typeof db.organization?.findUnique === 'function';
+    const teamInclude = includeOrg
+        ? TEAM_ACCESS_INCLUDE
+        : {
+            select: {
+                id: true, name: true, slug: true, ownerId: true,
+                members: { select: { id: true, role: true, userId: true } }
+            }
+        };
+
     let analysis = await db.analysis.findUnique({
         where: { id: analysisId },
         include: {
@@ -328,12 +517,14 @@ export async function resolveAnalysisAccess(analysisId, userId, db = prisma) {
                     id: true,
                     userId: true,
                     teamId: true,
+                    organizationId: true,
                     name: true,
                     members: {
                         where: { userId },
                         select: { id: true, role: true, userId: true }
                     },
-                    team: TEAM_ACCESS_INCLUDE
+                    team: teamInclude,
+                    ...(includeOrg ? { organization: ORG_ACCESS_INCLUDE } : {})
                 }
             }
         }
@@ -366,7 +557,8 @@ export async function resolveAnalysisAccess(analysisId, userId, db = prisma) {
                     where: { userId },
                     select: { id: true, role: true, userId: true }
                 },
-                team: TEAM_ACCESS_INCLUDE
+                team: teamInclude,
+                ...(includeOrg ? { organization: ORG_ACCESS_INCLUDE } : {})
             }
         }).catch(() => null);
     }

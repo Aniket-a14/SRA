@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listAllSectionIds } from '../formats/index.js';
+import { listAllSectionIds, ALL_BUILTIN_FORMAT_SPECS, DOCUMENT_CATEGORIES } from '../formats/index.js';
 import { CANONICAL_PROVIDERS, PROVIDER_INPUT_VALUES } from '../services/providers/constants.js';
 
 /**
@@ -49,7 +49,11 @@ export const clientAiSettingsSchema = z.object({
     modelProvider: z.enum(PROVIDER_INPUT_VALUES).optional(),
     modelName: z.string().optional(),
     promptVersion: z.string().max(20).optional(),
-    format: z.enum(['ieee830', 'iso29148', 'volere', 'agile-prd']).optional(),
+    format: z.string().min(2).max(64).refine(
+        (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
+        { message: 'Unsupported format identifier' }
+    ).optional(),
+    templateId: z.guid("Invalid template ID").optional(),
     // Model fallback is opt-in and ordered. The backend only considers these exact
     // provider/model pairs, so a quota failure never silently changes the user's provider,
     // billing source, or quality/cost preference.
@@ -96,6 +100,11 @@ export const analyzeSchema = z.object({
             .max(50000, "Text input exceeds 50,000 characters"),
         projectId: z.union([z.guid(), z.literal(""), z.null()]).optional(),
         teamId: z.union([z.guid(), z.literal(""), z.null()]).optional(),
+        organizationId: z.union([z.guid(), z.literal(""), z.null()]).optional(),
+        templateId: z.guid("Invalid template ID").optional(),
+        suiteId: z.guid("Invalid suite ID").optional(),
+        suiteSlotKey: z.string().trim().min(1).max(64).optional(),
+        documentCategory: z.enum(DOCUMENT_CATEGORIES).optional(),
         parentId: z.guid().optional(),
         rootId: z.guid().optional(),
         settings: clientAiSettingsSchema.optional(),
@@ -255,6 +264,7 @@ const CROSS_FORMAT_RESULT_KEYS = [
 const writableResultKeys = Object.fromEntries(
     [...new Set([...CROSS_FORMAT_RESULT_KEYS, ...listAllSectionIds()])].map(key => [key, z.any().optional()])
 );
+writableResultKeys.customSections = z.record(z.string(), z.any()).optional();
 
 export const updateAnalysisSchema = z.object({
     params: z.object({ id: z.guid("Invalid analysis ID") }),
@@ -637,4 +647,230 @@ export const ingestBriefSchema = z.object({
     }).refine((v) => Boolean(v.base64Data || v.textData), {
         message: "Provide base64Data or textData to ingest"
     })
+});
+
+export const createTemplateSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(2, "Template name must be at least 2 characters").max(120),
+        slug: z.string().trim().max(80).optional(),
+        description: z.string().trim().max(1000).nullable().optional(),
+        category: z.enum(['SRS', 'URS', 'FRS', 'DS', 'IQ', 'OQ', 'PQ', 'RTM', 'PRD', 'CUSTOM']).default('CUSTOM'),
+        scope: z.enum(['PERSONAL', 'TEAM', 'ORGANIZATION']).optional(),
+        organizationId: z.guid("Invalid organization ID").nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional(),
+        formatSpecJson: z.record(z.string(), z.any()),
+        exportProfileJson: z.record(z.string(), z.any()).nullable().optional(),
+        isDefault: z.boolean().optional()
+    })
+});
+
+export const updateTemplateSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        name: z.string().trim().min(2).max(120).optional(),
+        description: z.string().trim().max(1000).nullable().optional(),
+        category: z.enum(['SRS', 'URS', 'FRS', 'DS', 'IQ', 'OQ', 'PQ', 'RTM', 'PRD', 'CUSTOM']).optional(),
+        formatSpecJson: z.record(z.string(), z.any()).optional(),
+        exportProfileJson: z.record(z.string(), z.any()).nullable().optional(),
+        isDefault: z.boolean().optional(),
+        isArchived: z.boolean().optional(),
+        publishNewVersion: z.boolean().optional(),
+        inPlace: z.boolean().optional()
+    })
+});
+
+export const createBlueprintSchema = z.object({
+    body: z.object({
+        organizationId: z.guid("Invalid organization ID"),
+        name: z.string().trim().min(2).max(120),
+        slug: z.string().trim().max(80).optional(),
+        description: z.string().trim().max(1000).nullable().optional(),
+        documentsJson: z.array(z.object({
+            slotKey: z.string().trim().min(1).max(64),
+            title: z.string().trim().min(1).max(120),
+            category: z.enum(['SRS', 'URS', 'FRS', 'DS', 'IQ', 'OQ', 'PQ', 'RTM', 'PRD', 'CUSTOM']),
+            templateId: z.string().trim().min(1).max(120),
+            dependsOn: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+            idPrefix: z.string().trim().max(24).optional(),
+            required: z.boolean().optional()
+        })).min(1).max(20),
+        isDefault: z.boolean().optional()
+    })
+});
+
+export const orgParamSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) })
+});
+
+export const createOrgSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(2, "Organization name must be at least 2 characters").max(120),
+        slug: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Slug must be lowercase alphanumeric/dashes").optional(),
+        domain: z.string().trim().max(120).nullable().optional(),
+        branding: z.record(z.string(), z.any()).nullable().optional(),
+        policies: z.record(z.string(), z.any()).nullable().optional()
+    })
+});
+
+export const updateOrgSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        name: z.string().trim().min(2).max(120).optional(),
+        domain: z.string().trim().max(120).nullable().optional(),
+        branding: z.record(z.string(), z.any()).nullable().optional(),
+        policies: z.record(z.string(), z.any()).nullable().optional()
+    }).refine((b) => Object.keys(b).length > 0, { message: 'Provide at least one field to update' })
+});
+
+export const createOrgInviteSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        role: z.enum(['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER', 'AUDITOR']).default('MEMBER'),
+        email: z.string().email().nullable().optional(),
+        expiresInDays: z.number().int().min(1).max(30).optional()
+    })
+});
+
+export const acceptOrgInviteSchema = z.object({
+    body: z.object({
+        token: z.string().trim().min(10, "Invite token is required")
+    })
+});
+
+export const updateOrgMemberRoleSchema = z.object({
+    params: z.object({
+        id: z.string().trim().min(1),
+        memberId: z.string().trim().min(1)
+    }),
+    body: z.object({
+        role: z.enum(['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER', 'AUDITOR'])
+    })
+});
+
+export const attachTeamOrgSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        teamId: z.guid("Invalid team ID")
+    })
+});
+
+export const createOrgTeamSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        name: z.string().trim().min(2).max(120),
+        description: z.string().trim().max(500).nullable().optional()
+    })
+});
+
+export const createOrgProjectSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        name: z.string().trim().min(1).max(120),
+        description: z.string().trim().max(500).nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional()
+    })
+});
+
+export const orgProviderKeySchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        provider: z.enum(CANONICAL_PROVIDERS),
+        apiKey: z.string().min(1).max(500),
+        label: z.string().max(100).nullable().optional()
+    })
+});
+
+export const importSrsSchema = z.object({
+    body: z.object({
+        filename: z.string().trim().min(1, "Filename is required").max(200),
+        mimeType: z.string().trim().max(120).nullable().optional(),
+        base64Data: z.string().max(14_000_000).nullable().optional(),
+        textData: z.string().max(500_000).nullable().optional(),
+        projectId: z.guid("Invalid project ID").nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional(),
+        organizationId: z.guid("Invalid organization ID").nullable().optional(),
+        templateId: z.string().trim().max(120).nullable().optional(),
+        formatId: z.string().trim().max(120).nullable().optional(),
+        inferCustomTemplate: z.boolean().optional(),
+        title: z.string().trim().max(200).nullable().optional(),
+        dryRun: z.boolean().optional(),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional()
+    }).refine((v) => Boolean(v.base64Data || v.textData), {
+        message: "Provide base64Data or textData to import"
+    })
+});
+
+export const importMergeSrsSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        filename: z.string().trim().min(1, "Filename is required").max(200),
+        mimeType: z.string().trim().max(120).nullable().optional(),
+        base64Data: z.string().max(14_000_000).nullable().optional(),
+        textData: z.string().max(500_000).nullable().optional(),
+        dryRun: z.boolean().optional(),
+        inPlace: z.boolean().optional()
+    }).refine((v) => Boolean(v.base64Data || v.textData), {
+        message: "Provide base64Data or textData to merge"
+    })
+});
+
+export const evolveSrsSchema = z.object({
+    params: z.object({ id: z.guid("Invalid analysis ID") }),
+    body: z.object({
+        changeRequest: z.string().trim().min(3, "Change request description is required").max(10_000),
+        dryRun: z.boolean().optional()
+    })
+});
+
+export const compileTemplateUploadSchema = z.object({
+    body: z.object({
+        filename: z.string().trim().min(1, "Filename is required").max(200),
+        mimeType: z.string().trim().max(120).nullable().optional(),
+        base64Data: z.string().max(14_000_000).nullable().optional(),
+        textData: z.string().max(500_000).nullable().optional(),
+        name: z.string().trim().max(120).nullable().optional(),
+        category: z.enum(['SRS', 'URS', 'FRS', 'DS', 'IQ', 'OQ', 'PQ', 'RTM', 'PRD', 'CUSTOM']).optional(),
+        scope: z.enum(['PERSONAL', 'TEAM', 'ORGANIZATION']).optional(),
+        organizationId: z.guid("Invalid organization ID").nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional(),
+        idPrefix: z.string().trim().max(16).nullable().optional(),
+        save: z.boolean().optional()
+    }).refine((v) => Boolean(v.base64Data || v.textData), {
+        message: "Provide base64Data or textData to compile a template"
+    })
+});
+
+export const createSuiteSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(2, "Suite name is required").max(160),
+        description: z.string().trim().max(2000).nullable().optional(),
+        blueprintId: z.string().trim().min(1).max(120).default('gamp5-validation'),
+        organizationId: z.guid("Invalid organization ID").nullable().optional(),
+        projectId: z.guid("Invalid project ID").nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional(),
+        systemBrief: z.string().trim().max(20_000).optional()
+    })
+});
+
+export const generateSuiteNodeSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID"),
+        slotKey: z.string().trim().min(1).max(64)
+    }),
+    body: z.object({
+        templateId: z.string().trim().max(120).nullable().optional(),
+        formatId: z.string().trim().max(120).nullable().optional(),
+        systemBriefOverride: z.string().trim().max(20_000).nullable().optional()
+    }).optional()
+});
+
+export const resolveSuiteTraceSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID"),
+        traceId: z.guid("Invalid trace link ID")
+    }),
+    body: z.object({
+        isSuspect: z.boolean().default(false)
+    }).optional()
 });

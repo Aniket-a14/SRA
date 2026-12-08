@@ -17,12 +17,21 @@ import { normalizeProvider, DEFAULT_MODELS } from './index.js';
  * @returns {Promise<{ apiKey: string, modelName: string, provider: string }>}
  * @throws {Error} (statusCode 400) if the user has no active key for the chosen provider
  */
-export async function resolveProviderKey(userId, provider, requestedModelName = null) {
+export async function resolveProviderKey(userId, provider, requestedModelName = null, { organizationId = null } = {}) {
     const normalized = normalizeProvider(provider);
 
-    const record = await prisma.userProviderKey.findUnique({
+    let record = await prisma.userProviderKey.findUnique({
         where: { userId_provider: { userId, provider: normalized } }
     });
+
+    if ((!record || !record.isActive) && organizationId && typeof prisma.orgProviderKey?.findUnique === 'function') {
+        const orgKey = await prisma.orgProviderKey.findUnique({
+            where: { organizationId_provider: { organizationId, provider: normalized } }
+        });
+        if (orgKey && orgKey.isActive) {
+            record = orgKey;
+        }
+    }
 
     if (record && record.isActive) {
         // GEMINI is the one provider the platform runs itself (embeddings, utility calls),
@@ -75,7 +84,12 @@ export async function resolveProviderForUser(userId, settings = {}) {
     // userId is carried on the config even under MOCK_AI so quota attribution and RAG
     // scoping both have it — the two consumers that must never guess whose data this is.
     if (process.env.MOCK_AI === 'true') return { userId };
-    return { ...(await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName)), userId };
+    return {
+        ...(await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName, {
+            organizationId: settings?.organizationId || null
+        })),
+        userId
+    };
 }
 
 /**
@@ -171,6 +185,62 @@ export async function deleteProviderKey(userId, provider) {
         });
     } catch (error) {
         // P2025 = record not found — deleting an already-absent key is a no-op, not an error.
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025')) {
+            throw error;
+        }
+    }
+}
+
+export async function listOrgProviderKeys(organizationId) {
+    return prisma.orgProviderKey.findMany({
+        where: { organizationId },
+        orderBy: { provider: 'asc' },
+        select: {
+            id: true,
+            organizationId: true,
+            provider: true,
+            maskedKey: true,
+            label: true,
+            availableModels: true,
+            isActive: true,
+            createdAt: true,
+            updatedAt: true
+        }
+    });
+}
+
+export async function saveOrgProviderKey({ organizationId, provider, rawApiKey, label = null, availableModels = null }) {
+    const normalized = normalizeProvider(provider);
+    const trimmedKey = String(rawApiKey || '').trim();
+    const encryptedKey = encryptData(trimmedKey);
+    const maskedKey = maskSensitiveData(trimmedKey);
+    const models = availableModels ?? Prisma.DbNull;
+
+    return prisma.orgProviderKey.upsert({
+        where: { organizationId_provider: { organizationId, provider: normalized } },
+        create: { organizationId, provider: normalized, encryptedKey, maskedKey, label, availableModels: models, isActive: true },
+        update: { encryptedKey, maskedKey, label, availableModels: models, isActive: true },
+        select: {
+            id: true,
+            organizationId: true,
+            provider: true,
+            maskedKey: true,
+            label: true,
+            availableModels: true,
+            isActive: true,
+            createdAt: true,
+            updatedAt: true
+        }
+    });
+}
+
+export async function deleteOrgProviderKey(organizationId, provider) {
+    const normalized = normalizeProvider(provider);
+    try {
+        await prisma.orgProviderKey.delete({
+            where: { organizationId_provider: { organizationId, provider: normalized } }
+        });
+    } catch (error) {
         if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025')) {
             throw error;
         }
