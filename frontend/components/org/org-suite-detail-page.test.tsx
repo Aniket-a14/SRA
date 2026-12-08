@@ -221,11 +221,11 @@ describe("OrgSuiteDetailPage", () => {
 
         // Draft scaffold labels on documents and buttons
         expect(screen.getAllByText(/Draft scaffold \(v1\)/i).length).toBeGreaterThanOrEqual(2);
-        expect(screen.getAllByRole("button", { name: /Regenerate Draft scaffold/i }).length).toBe(2);
+        expect(screen.getAllByRole("button", { name: /Regenerate draft scaffold/i }).length).toBe(2);
         expect(screen.getByRole("button", { name: /^Draft scaffold$/i })).toBeInTheDocument();
 
         // Export suite .xlsx and verify buildSpecSheets + latest-by-createdAt selection
-        fireEvent.click(screen.getByRole("button", { name: /Export Suite \.xlsx/i }));
+        fireEvent.click(screen.getByRole("button", { name: /Export suite \(\.xlsx\)/i }));
         expect(mocks.capturedBytes).not.toBeNull();
 
         const parsed = await parseXlsxWorkbook(mocks.capturedBytes!);

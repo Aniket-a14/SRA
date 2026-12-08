@@ -1,5 +1,6 @@
 "use client";
 
+import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch, useRevalidateOnRestore } from "@/lib/hooks";
@@ -108,7 +109,7 @@ export default function ProjectDetailPage() {
     };
 
     if (!project && (isLoading || isAuthLoading)) return (
-        <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
+        <div className={PAGE_CONTAINER}>
             <Skeleton className="h-4 w-24 mb-8" />
             <Skeleton className="h-9 w-1/2" />
             <Skeleton className="mt-3 h-4 w-3/4" />
@@ -154,7 +155,7 @@ export default function ProjectDetailPage() {
     const writableTeams = teams.filter((t) => t.capabilities?.canAttachProjects);
 
     return (
-        <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
+        <div className={PAGE_CONTAINER}>
             <Link href="/projects" className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground mb-8 transition-colors">
                 <ArrowLeft size={14} className="mr-2" /> Back to projects
             </Link>
@@ -190,10 +191,10 @@ export default function ProjectDetailPage() {
                     </div>
                 </form>
             ) : (
-                <div className="flex justify-between items-start mb-10 border-b border-foreground/10 pb-6">
-                    <div>
+                <div className="mb-10 flex flex-col gap-4 border-b border-foreground/10 pb-6 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2.5 flex-wrap mb-2">
-                            <h1 className="text-3xl lg:text-4xl font-display tracking-tight">{project?.name}</h1>
+                            <h1 className={PAGE_TITLE}>{project?.name}</h1>
                             {project.team ? (
                                 <Link
                                     href={`/teams/${project.team.id}`}
@@ -214,7 +215,7 @@ export default function ProjectDetailPage() {
                             </span>
                         </div>
                     </div>
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
                         {canMoveProject && (project.team || writableTeams.length > 0) && (
                             <select
                                 aria-label="Workspace assignment"

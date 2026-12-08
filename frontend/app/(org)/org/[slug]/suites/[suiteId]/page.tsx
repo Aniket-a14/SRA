@@ -303,7 +303,7 @@ export default function OrgSuiteDetailPage() {
                         </Button>
                         {suite && (
                             <Button type="button" variant="outline" className={secondaryActionClass} onClick={handleDownloadSuiteWorkbook}>
-                                <Download className="h-4 w-4" /> Export Suite .xlsx
+                                <Download className="h-4 w-4" /> Export suite (.xlsx)
                             </Button>
                         )}
                     </>
@@ -411,9 +411,9 @@ export default function OrgSuiteDetailPage() {
                                                 >
                                                     {isGenerating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                                                     {isGenerating
-                                                        ? "Creating Draft scaffold..."
+                                                        ? "Creating draft scaffold..."
                                                         : isDone
-                                                            ? "Regenerate Draft scaffold"
+                                                            ? "Regenerate draft scaffold"
                                                             : "Draft scaffold"}
                                                 </Button>
                                             )}

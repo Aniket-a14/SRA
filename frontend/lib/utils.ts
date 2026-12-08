@@ -5,6 +5,12 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** `1 team`, `0 teams`; pass the plural when it is not just an added "s". */
+export function plural(count: number | undefined, noun: string, many = `${noun}s`): string {
+  const n = count ?? 0
+  return `${n} ${n === 1 ? noun : many}`
+}
+
 export const getAcronym = (title: string): string => {
   return title
     .replace(/[^a-zA-Z\s]/g, "")

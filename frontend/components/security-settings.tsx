@@ -130,8 +130,8 @@ export function SecuritySettings() {
                     <div className="text-muted-foreground text-sm">No active sessions found.</div>
                 )}
                 {sessions.map((session) => (
-                    <div key={session.id} className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between p-4 border border-foreground/10">
-                        <div className="flex items-center gap-4 w-full sm:w-auto">
+                    <div key={session.id} className="flex min-w-0 flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between p-4 border border-foreground/10">
+                        <div className="flex w-full min-w-0 items-center gap-4 sm:w-auto">
                             <div className="p-2 border border-foreground/10 shrink-0">
                                 {getIcon(session.userAgent)}
                             </div>
@@ -162,9 +162,9 @@ export function SecuritySettings() {
                         <AlertDialog>
                             <AlertDialogTrigger asChild>
                                 <Button
-                                    variant="destructive"
+                                    variant="outline"
                                     size="sm"
-                                    className="w-full sm:w-auto rounded-full"
+                                    className="shrink-0 self-end rounded-full text-destructive hover:text-destructive sm:self-center"
                                 >
                                     Revoke
                                 </Button>

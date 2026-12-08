@@ -64,7 +64,7 @@ export function ContinueWorkingCard({
                         <Sparkles className="h-3.5 w-3.5" />
                     </div>
                     <CardTitle className="text-base font-display">
-                        Continue Where You Left Off
+                        Continue where you left off
                     </CardTitle>
                 </div>
                 {onOpenActivityCenter && (
@@ -119,7 +119,7 @@ export function ContinueWorkingCard({
                             className="h-8 text-xs gap-1.5 rounded-full border-foreground/20"
                             onClick={() => router.push(`/analysis/${primaryActionItem.id}`)}
                         >
-                            {isResumable ? "Resume Run" : isFailed ? "View Details" : isRunning ? "Track Progress" : "Open Document"}
+                            {isResumable ? "Resume run" : isFailed ? "View details" : isRunning ? "Track progress" : "Open document"}
                             <ArrowRight className="h-3.5 w-3.5" />
                         </Button>
                     </div>

@@ -1,5 +1,6 @@
 "use client"
 
+import { PAGE_COLUMN, PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
@@ -53,7 +54,7 @@ export default function AnalysisPage() {
 
     if (authLoading || isLoading) {
         return (
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
+            <div className={PAGE_CONTAINER}>
                 <div className="flex flex-col gap-2 mb-8">
                     <Skeleton className="h-9 w-56" />
                     <Skeleton className="h-4 w-72" />
@@ -75,28 +76,30 @@ export default function AnalysisPage() {
     }
 
     return (
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
+        <div className={PAGE_CONTAINER}>
             <div className="flex flex-col gap-2 mb-8">
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-display tracking-tight">{activeTeam ? `${activeTeam.name} Analyses` : "My Analyses"}</h1>
+                <h1 className={PAGE_TITLE}>{activeTeam ? `${activeTeam.name} analyses` : "My analyses"}</h1>
                 <p className="text-muted-foreground">
                     {activeTeam ? "Requirements analyses in this team's projects." : "View and manage your previous requirements analyses."}
                 </p>
             </div>
 
-            {error ? (
-                <EmptyState
-                    variant="error"
-                    icon={AlertTriangle}
-                    heading="Couldn't load your analyses"
-                    description="Something went wrong while fetching your analysis history."
-                    cta={{ label: "Retry", onClick: () => mutate() }}
-                />
-            ) : (
-                <>
-                    <ContinueWorkingCard analyses={visible} />
-                    <AnalysisHistory items={visible} />
-                </>
-            )}
+            <div className={PAGE_COLUMN}>
+                {error ? (
+                    <EmptyState
+                        variant="error"
+                        icon={AlertTriangle}
+                        heading="Couldn't load your analyses"
+                        description="Something went wrong while fetching your analysis history."
+                        cta={{ label: "Retry", onClick: () => mutate() }}
+                    />
+                ) : (
+                    <>
+                        <ContinueWorkingCard analyses={visible} />
+                        <AnalysisHistory items={visible} />
+                    </>
+                )}
+            </div>
         </div>
     )
 }

@@ -1,5 +1,6 @@
 "use client"
 
+import { PAGE_COLUMN, PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { SecuritySettings } from "@/components/security-settings"
 import { ApiKeyManager } from "@/components/api-key-manager"
 import { ProviderKeyManager } from "@/components/provider-key-manager"
@@ -20,37 +21,37 @@ export default function SettingsPage() {
     if (isLoading) return null
 
     return (
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-display tracking-tight mb-8 sm:mb-10">Settings</h1>
+        <div className={PAGE_CONTAINER}>
+            <h1 className={`${PAGE_TITLE} mb-8 sm:mb-10`}>Settings</h1>
 
-            <div className="space-y-8 sm:space-y-10">
-                <div className="space-y-4">
+            <div className={`${PAGE_COLUMN} space-y-8 sm:space-y-10`}>
+                <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Account security</h2>
                     <SecuritySettings />
                 </div>
 
-                <div className="space-y-4">
+                <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Activity &amp; Audit Trail</h2>
                     <AuditLogViewer />
                 </div>
 
-                <div className="space-y-4">
+                <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">AI providers</h2>
                     <ProviderKeyManager />
                 </div>
 
-                <div className="space-y-4">
+                <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Usage &amp; limits</h2>
                     <ModelQuotaPanel />
                     <TokenUsageObservatory />
                 </div>
 
-                <div className="space-y-4">
+                <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">API access</h2>
                     <ApiKeyManager />
                 </div>
 
-                <div className="space-y-4">
+                <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Privacy</h2>
                     <PrivacySettings />
                 </div>

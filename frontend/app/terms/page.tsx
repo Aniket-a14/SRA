@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { LegalPage, LegalNotice } from "@/components/legal/legal-page";
 import { createPageMetadata } from "@/lib/seo";
 
@@ -163,7 +164,7 @@ export default function TermsPage() {
                     The governing law, jurisdiction and the operator&apos;s contact address must be
                     completed before publication.
                 </strong>{" "}
-                See also our <a href="/privacy">Privacy Policy</a>, which forms part of these
+                See also our <Link href="/privacy">Privacy Policy</Link>, which forms part of these
                 terms.
             </p>
         </LegalPage>

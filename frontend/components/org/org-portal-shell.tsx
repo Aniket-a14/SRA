@@ -5,6 +5,7 @@
  * wordmark, switcher, pill action, mono section labels, top bar) so organization mode reads as
  * the same product with different navigation.
  */
+import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style";
 import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -292,11 +293,11 @@ export function OrgPortalShell({
 
             <main className="flex min-h-0 flex-1 flex-col md:pl-64">
                 {bare ? children : (
-                    <div className={cn("mx-auto w-full px-4 py-8 sm:px-6 sm:py-10 lg:px-8", wide ? "max-w-[1440px]" : "max-w-6xl")}>
+                    <div className={cn(PAGE_CONTAINER, wide && "max-w-[1440px]")}>
                         {(title || actions) && (
                             <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
                                 <div className="min-w-0">
-                                    {title && <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>}
+                                    {title && <h1 className={PAGE_TITLE}>{title}</h1>}
                                     {subtitle && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{subtitle}</p>}
                                 </div>
                                 {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

@@ -76,7 +76,7 @@ describe("ImportSrsPanel", () => {
         const onImported = vi.fn();
         render(<ImportSrsPanel organizationId="org-1" onImported={onImported} />);
 
-        const select = (await screen.findByLabelText(/Target Schema \/ Company Template/i)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(/Target schema or company template/i)) as HTMLSelectElement;
         expect(select.value).toBe("");
         expect(screen.getByRole("option", { name: "Auto-detect from file" })).toBeInTheDocument();
 
@@ -101,7 +101,7 @@ describe("ImportSrsPanel", () => {
             }),
         });
 
-        fireEvent.click(screen.getByText(/Import & Open Document/i));
+        fireEvent.click(screen.getByText(/Import and open/i));
 
         await waitFor(() => expect(onImported).toHaveBeenCalledWith("ana-auto-1"));
 

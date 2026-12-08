@@ -1,5 +1,7 @@
 "use client";
 
+import { plural } from "@/lib/utils"
+import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -82,10 +84,10 @@ export default function TeamsPage() {
 
     return (
         <div className="min-h-screen">
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+            <div className={PAGE_CONTAINER}>
                 <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
                     <div>
-                        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Teams</h1>
+                        <h1 className={PAGE_TITLE}>Teams</h1>
                         <p className="mt-1 text-sm text-muted-foreground">
                             Shared workspaces for specs, collaborative editing, and team roles.
                         </p>
@@ -217,11 +219,11 @@ export default function TeamsPage() {
                                         <div className="mt-4 flex items-center gap-4 text-xs text-muted-foreground">
                                             <span className="flex items-center gap-1">
                                                 <Users className="h-3.5 w-3.5" />
-                                                {team._count?.members ?? 1} members
+                                                {plural(team._count?.members ?? 1, "member")}
                                             </span>
                                             <span className="flex items-center gap-1">
                                                 <Folder className="h-3.5 w-3.5" />
-                                                {team._count?.projects ?? 0} projects
+                                                {plural(team._count?.projects, "project")}
                                             </span>
                                         </div>
 

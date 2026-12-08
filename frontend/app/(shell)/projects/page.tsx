@@ -1,5 +1,7 @@
 "use client";
 
+import { plural } from "@/lib/utils"
+import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -115,12 +117,12 @@ export default function ProjectsPage() {
 
     return (
         <div className="min-h-screen">
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+            <div className={PAGE_CONTAINER}>
                 {/* Header */}
                 <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
                     <div>
                         <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
+                            <h1 className={PAGE_TITLE}>
                                 {activeTeam ? `${activeTeam.name} Projects` : "Projects"}
                             </h1>
                             {isTeamsMode && activeTeam && (
@@ -297,7 +299,7 @@ export default function ProjectsPage() {
                                                     </span>
                                                 )}
                                                 <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                                                    {project._count?.analyses || 0} analyses
+                                                    {plural(project._count?.analyses, "analysis", "analyses")}
                                                 </span>
                                             </div>
                                         </div>

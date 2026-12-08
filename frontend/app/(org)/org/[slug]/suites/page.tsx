@@ -1,5 +1,6 @@
 "use client";
 
+import { plural } from "@/lib/utils";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -134,7 +135,7 @@ export default function OrgSuitesListPage() {
                                     ))}
                                 </div>
                                 <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs">
-                                    <span className="text-muted-foreground">{suite._count?.traces ?? 0} trace links</span>
+                                    <span className="text-muted-foreground">{plural(suite._count?.traces, "trace link")}</span>
                                     <span className="flex items-center gap-1 font-medium">Open <ArrowUpRight className="h-3.5 w-3.5" /></span>
                                 </div>
                             </Link>

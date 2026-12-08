@@ -9,7 +9,7 @@ import React from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 
 export const panelClass = "rounded-2xl border border-border bg-card/40";
 export const primaryActionClass = "gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90";
@@ -157,11 +157,7 @@ export function Loading({ label }: { label: string }) {
     );
 }
 
-/** `1 team`, `0 teams`. Every noun used here takes a plain "s". */
-export function plural(count: number | undefined, noun: string): string {
-    const n = count ?? 0;
-    return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
+export { plural };
 
 /** `Demo Member` → `DM`; a bare email gives its first letter. */
 export function initials(name?: string | null): string {

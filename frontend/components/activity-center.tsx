@@ -204,7 +204,7 @@ export function ActivityCenter({ open, onOpenChange }: ActivityCenterProps) {
                                 router.push("/analysis/new")
                             }}
                         >
-                            New Analysis
+                            New analysis
                         </Button>
                     </div>
                 </SheetContent>

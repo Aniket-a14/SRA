@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FileText, Upload } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
-import { Loading, panelClass, primaryActionClass, StatusBadge } from "@/components/org/ui";
+import { Loading, panelClass, primaryActionClass, StatusBadge, describeAction } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuthFetch } from "@/lib/hooks";
@@ -108,6 +108,9 @@ export default function OrgDocumentsRegistryPage() {
                                         <Link href={`/org/${slug}/documents/${doc.id}`} className="hover:underline">
                                             {doc.title}
                                         </Link>
+                                        <span className="mt-1 block text-xs font-normal text-muted-foreground sm:hidden">
+                                            {describeAction(doc.baseline?.state || doc.status)} · v{doc.version}
+                                        </span>
                                     </TableCell>
                                     <TableCell>
                                         <StatusBadge className="font-mono">{doc.documentCategory || "SRS"}</StatusBadge>
@@ -115,7 +118,7 @@ export default function OrgDocumentsRegistryPage() {
                                     <TableCell className="font-mono text-xs">v{doc.version}</TableCell>
                                     <TableCell className="text-muted-foreground">{doc.project?.name || "Organization root"}</TableCell>
                                     <TableCell>
-                                        <StatusBadge>{doc.baseline?.state || doc.status}</StatusBadge>
+                                        <StatusBadge>{describeAction(doc.baseline?.state || doc.status)}</StatusBadge>
                                     </TableCell>
                                     <TableCell className="px-5 text-right text-xs text-muted-foreground">
                                         {new Date(doc.updatedAt).toLocaleDateString()}

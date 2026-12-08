@@ -131,7 +131,7 @@ export function ImportSrsPanel({
         <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <label className="block space-y-1">
-                    <span className="text-xs font-medium">Document Title (optional)</span>
+                    <span className="text-xs font-medium">Document title (optional)</span>
                     <input
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
@@ -141,9 +141,9 @@ export function ImportSrsPanel({
                 </label>
 
                 <div className="space-y-1">
-                    <span className="text-xs font-medium">Target Schema / Company Template</span>
+                    <span className="text-xs font-medium">Target schema or company template</span>
                     <select
-                        aria-label="Target Schema / Company Template"
+                        aria-label="Target schema or company template"
                         disabled={inferCustom}
                         value={selectedTemplate}
                         onChange={(e) => setSelectedTemplate(e.target.value)}
@@ -192,7 +192,7 @@ export function ImportSrsPanel({
             <div className="rounded-lg border border-dashed border-foreground/25 p-5 text-center space-y-2 bg-muted/10">
                 <FileSpreadsheet className="w-7 h-7 mx-auto text-muted-foreground" />
                 <div className="text-xs font-medium">
-                    Upload `.xlsx`, `.csv`, `.tsv`, `.docx`, `.pdf`, `.md`, `.tex`, `.typ`, `.reqif`, `.json`, or `.yaml`
+                    Upload .xlsx, .csv, .tsv, .docx, .pdf, .md, .tex, .typ, .reqif, .json or .yaml
                 </div>
                 <input
                     type="file"
@@ -232,7 +232,7 @@ export function ImportSrsPanel({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded text-xs font-medium border border-foreground/20 hover:bg-muted/40 disabled:opacity-50"
                 >
                     {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                    Preview Mapping &amp; ID Check
+                    Preview mapping and IDs
                 </button>
                 <button
                     type="button"
@@ -241,7 +241,7 @@ export function ImportSrsPanel({
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-foreground text-background hover:opacity-90 disabled:opacity-50"
                 >
                     <UploadCloud className="w-3.5 h-3.5" />
-                    Import &amp; Open Document
+                    Import and open
                 </button>
             </div>
 

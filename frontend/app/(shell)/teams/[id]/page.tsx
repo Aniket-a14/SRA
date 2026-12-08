@@ -1,5 +1,7 @@
 "use client";
 
+import { plural } from "@/lib/utils"
+import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -273,7 +275,7 @@ export default function TeamDetailPage() {
 
     if (isLoading || authLoading) {
         return (
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+            <div className={`${PAGE_CONTAINER} space-y-6`}>
                 <Skeleton className="h-4 w-28" />
                 <Skeleton className="h-9 w-1/3" />
                 <Skeleton className="h-40 w-full rounded-xl" />
@@ -302,7 +304,7 @@ export default function TeamDetailPage() {
     const isCurrentWorkspace = activeTeamId === team.id;
 
     return (
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+        <div className={`${PAGE_CONTAINER} space-y-8`}>
             <Link
                 href="/teams"
                 className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground transition-colors"
@@ -339,7 +341,7 @@ export default function TeamDetailPage() {
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between border-b border-border pb-6">
                     <div>
                         <div className="flex items-center gap-2.5 flex-wrap">
-                            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">{team.name}</h1>
+                            <h1 className={PAGE_TITLE}>{team.name}</h1>
                             <Badge variant="outline">{team.myRole}</Badge>
                             {isCurrentWorkspace && <Badge>Active workspace</Badge>}
                         </div>
@@ -369,60 +371,62 @@ export default function TeamDetailPage() {
                                 </Link>
                             </Button>
                         )}
-                        {caps.canUpdateTeam && (
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                    setEditName(team.name);
-                                    setEditDescription(team.description || "");
-                                    setIsEditingTeam(true);
-                                }}
-                            >
-                                Edit team
-                            </Button>
-                        )}
-                        {team.ownerId !== user?.id && (
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="text-destructive hover:text-destructive gap-1"
-                                onClick={handleLeaveTeam}
-                            >
-                                <LogOut className="h-3.5 w-3.5" /> Leave
-                            </Button>
-                        )}
-                        {caps.canDeleteTeam && (
-                            <AlertDialog>
-                                <AlertDialogTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="text-destructive hover:text-destructive"
-                                        aria-label="Delete team"
-                                    >
-                                        <Trash2 className="h-4 w-4" />
-                                    </Button>
-                                </AlertDialogTrigger>
-                                <AlertDialogContent>
-                                    <AlertDialogHeader>
-                                        <AlertDialogTitle>Delete {team.name}?</AlertDialogTitle>
-                                        <AlertDialogDescription>
-                                            Team projects and analyses will be preserved and returned to their owners&apos; personal workspaces. Team invites and memberships will be removed.
-                                        </AlertDialogDescription>
-                                    </AlertDialogHeader>
-                                    <AlertDialogFooter>
-                                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                        <AlertDialogAction onClick={handleDeleteTeam} className="bg-destructive hover:bg-destructive/90">
-                                            Delete team
-                                        </AlertDialogAction>
-                                    </AlertDialogFooter>
-                                </AlertDialogContent>
-                            </AlertDialog>
-                        )}
+                        <div className="flex items-center gap-1">
+                            {caps.canUpdateTeam && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                        setEditName(team.name);
+                                        setEditDescription(team.description || "");
+                                        setIsEditingTeam(true);
+                                    }}
+                                >
+                                    Edit team
+                                </Button>
+                            )}
+                            {team.ownerId !== user?.id && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-destructive hover:text-destructive gap-1"
+                                    onClick={handleLeaveTeam}
+                                >
+                                    <LogOut className="h-3.5 w-3.5" /> Leave
+                                </Button>
+                            )}
+                            {caps.canDeleteTeam && (
+                                <AlertDialog>
+                                    <AlertDialogTrigger asChild>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="text-destructive hover:text-destructive"
+                                            aria-label="Delete team"
+                                        >
+                                            <Trash2 className="h-4 w-4" />
+                                        </Button>
+                                    </AlertDialogTrigger>
+                                    <AlertDialogContent>
+                                        <AlertDialogHeader>
+                                            <AlertDialogTitle>Delete {team.name}?</AlertDialogTitle>
+                                            <AlertDialogDescription>
+                                                Team projects and analyses will be preserved and returned to their owners&apos; personal workspaces. Team invites and memberships will be removed.
+                                            </AlertDialogDescription>
+                                        </AlertDialogHeader>
+                                        <AlertDialogFooter>
+                                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                            <AlertDialogAction onClick={handleDeleteTeam} className="bg-destructive hover:bg-destructive/90">
+                                                Delete team
+                                            </AlertDialogAction>
+                                        </AlertDialogFooter>
+                                    </AlertDialogContent>
+                                </AlertDialog>
+                            )}
+                        </div>
                     </div>
                 </div>
             )}
@@ -436,13 +440,13 @@ export default function TeamDetailPage() {
                 </div>
 
                 {caps.canCreateProjects && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <form onSubmit={handleCreateTeamProject} className="flex items-center gap-2 rounded-xl border border-border p-2 pl-3">
+                    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                        <form onSubmit={handleCreateTeamProject} className="flex min-w-0 items-center gap-2 rounded-xl border border-border p-2 pl-3">
                             <Input
                                 value={newProjectName}
                                 onChange={(e) => setNewProjectName(e.target.value)}
                                 placeholder="Create new project in team..."
-                                className="h-8 border-0 shadow-none focus-visible:ring-0 text-sm"
+                                className="h-8 min-w-0 border-0 shadow-none focus-visible:ring-0 text-sm"
                                 required
                             />
                             <Button type="submit" size="sm" disabled={busyAction || !newProjectName.trim()}>
@@ -450,12 +454,12 @@ export default function TeamDetailPage() {
                             </Button>
                         </form>
                         {attachablePersonalProjects.length > 0 && (
-                            <form onSubmit={handleAttachProject} className="flex items-center gap-2 rounded-xl border border-border p-2 pl-3">
+                            <form onSubmit={handleAttachProject} className="flex min-w-0 items-center gap-2 rounded-xl border border-border p-2 pl-3">
                                 <select
                                     aria-label="Attach existing project"
                                     value={attachProjectId}
                                     onChange={(e) => setAttachProjectId(e.target.value)}
-                                    className="flex-1 h-8 bg-transparent text-sm outline-none"
+                                    className="h-8 w-0 min-w-0 flex-1 bg-transparent text-sm outline-none"
                                 >
                                     <option value="">Attach a Personal project...</option>
                                     {attachablePersonalProjects.map((proj) => (
@@ -487,7 +491,7 @@ export default function TeamDetailPage() {
                                             {proj.name}
                                         </Link>
                                         <p className="text-xs text-muted-foreground mt-1">
-                                            {proj._count?.analyses || 0} analyses · Updated {formatRelative(proj.updatedAt)}
+                                            {plural(proj._count?.analyses, "analysis", "analyses")} · Updated {formatRelative(proj.updatedAt)}
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-1.5 shrink-0">

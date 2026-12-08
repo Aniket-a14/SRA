@@ -194,7 +194,7 @@ export function AnalysisHistory({ items }: AnalysisHistoryProps) {
                     className="hidden sm:inline-flex text-xs h-8"
                     onClick={() => router.push("/analysis/new")}
                 >
-                    New Analysis
+                    New analysis
                 </Button>
             </div>
 
