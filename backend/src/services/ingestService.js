@@ -235,6 +235,9 @@ export function wrapUntrustedDocument({ filename, extractionStatus, text }) {
 
 async function extractPdfSegments(buffer) {
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    // Loading the worker here, by literal path, does two things: the deploy bundler includes
+    // the file, and pdfjs uses this copy instead of resolving one from a computed path.
+    await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
     const loadingTask = pdfjs.getDocument({
         data: new Uint8Array(buffer),
         useWorkerFetch: false,
