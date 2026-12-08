@@ -149,7 +149,7 @@ function resolveReleaseDate(latestRelease?: ReleaseMetaSummary | null): Date {
 
 export function buildSitemapEntries(latestRelease?: ReleaseMetaSummary | null): MetadataRoute.Sitemap {
   const latestReleaseDate = resolveReleaseDate(latestRelease);
-  const legalDate = new Date("2026-07-26T00:00:00.000Z");
+  const legalDate = new Date("2026-12-08T00:00:00.000Z");
 
   const docEntries: MetadataRoute.Sitemap = getAllDocCategories().map((cat) => ({
     url: canonicalUrl(`/docs/${cat.slug}`),

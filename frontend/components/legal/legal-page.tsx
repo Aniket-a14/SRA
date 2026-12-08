@@ -64,15 +64,3 @@ export function LegalPage({
         </main>
     );
 }
-
-/**
- * Callout for the notices a reader must not skim past — currently the fact that these
- * drafts have not been through a lawyer.
- */
-export function LegalNotice({ children }: { children: ReactNode }) {
-    return (
-        <div className="my-8 rounded-lg border border-foreground/15 bg-foreground/[0.03] px-5 py-4">
-            <p className="text-sm leading-relaxed !text-foreground !mb-0">{children}</p>
-        </div>
-    );
-}

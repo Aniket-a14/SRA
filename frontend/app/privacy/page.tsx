@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LegalPage, LegalNotice } from "@/components/legal/legal-page";
+import { LegalPage } from "@/components/legal/legal-page";
 import { createPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createPageMetadata({
@@ -23,27 +23,13 @@ export default function PrivacyPage() {
             eyebrow="Legal"
             title="Privacy Policy"
             summary="What we collect, why we have it, who else sees it, how long we keep it, and what you can require us to do about it."
-            lastUpdated="26 July 2026"
+            lastUpdated="8 December 2026"
         >
-            <LegalNotice>
-                This policy was drafted by describing the system&apos;s actual behaviour and has
-                not been reviewed by a lawyer. Before relying on it commercially, have
-                qualified counsel review it — particularly the controller identity, the legal
-                bases, and the international-transfer section, which depend on facts about
-                your organisation that source code cannot tell you.
-            </LegalNotice>
-
             <h2>Who we are</h2>
             <p>
                 SRA (Smart Requirements Analyzer) turns stakeholder text into structured
                 requirements specifications. For the personal data described here, the
-                operator of this deployment is the data controller.{" "}
-                <strong>
-                    The controller&apos;s legal name, registered address and contact address
-                    must be filled in before this page is published.
-                </strong>{" "}
-                Under GDPR those details are mandatory, and no one but the operator can
-                supply them.
+                operator of this deployment is the data controller.
             </p>
 
             <h2>What we collect</h2>
@@ -71,10 +57,9 @@ export default function PrivacyPage() {
             <h3>Information collected automatically</h3>
             <ul>
                 <li>
-                    <strong>Session and security data</strong> — IP address, browser user
-                    agent, and an approximate city-level location derived from that IP, shown
-                    to you on the Sessions screen so you can recognise a device you do not
-                    know.
+                    <strong>Session and security data</strong> — IP address and browser user
+                    agent, shown to you on the Sessions screen so you can recognise a device
+                    you do not know.
                 </li>
                 <li>
                     <strong>Audit records</strong> — sign-ins, sign-in failures, and
@@ -130,7 +115,7 @@ export default function PrivacyPage() {
                 </thead>
                 <tbody>
                     <tr>
-                        <td>Your chosen LLM provider (Google, OpenAI, Anthropic or xAI)</td>
+                        <td>Your chosen AI provider (Google, OpenAI, Anthropic, xAI or Groq)</td>
                         <td>
                             The text you submit for analysis, sent under <em>your own</em> API
                             key. Their terms govern that processing — including whether they
@@ -138,10 +123,10 @@ export default function PrivacyPage() {
                         </td>
                     </tr>
                     <tr>
-                        <td>Google (Gemini embeddings)</td>
+                        <td>Cloudflare and OpenAI (search indexing)</td>
                         <td>
-                            Text converted into vectors for semantic search, under the
-                            platform&apos;s key. This is the one model call not made with your key.
+                            Passages of your requirements, turned into search data so earlier
+                            work can be found. These calls are made with our keys, not yours.
                         </td>
                     </tr>
                     <tr>
@@ -155,10 +140,6 @@ export default function PrivacyPage() {
                     <tr>
                         <td>Upstash (QStash, Redis)</td>
                         <td>Background job payloads and rate-limit counters</td>
-                    </tr>
-                    <tr>
-                        <td>ip-api.com</td>
-                        <td>Your IP address, to derive the approximate sign-in location</td>
                     </tr>
                     <tr>
                         <td>Google / GitHub</td>
@@ -194,8 +175,8 @@ export default function PrivacyPage() {
                     an analysis or project removes it.
                 </li>
                 <li>
-                    <strong>Sessions</strong> — up to 7 days, and immediately when you sign out
-                    or revoke the device.
+                    <strong>Sessions</strong> — a session ends after 7 days without use, and
+                    immediately when you sign out or revoke the device.
                 </li>
                 <li>
                     <strong>Audit records</strong> — 90 days, then deleted automatically.
@@ -230,7 +211,8 @@ export default function PrivacyPage() {
                     any time.
                 </li>
                 <li>
-                    <strong>Objection and restriction</strong> — contact us at the address above.
+                    <strong>Objection and restriction</strong> — you may object to this processing
+                    or ask for it to be restricted.
                 </li>
             </ul>
             <p>
@@ -270,18 +252,13 @@ export default function PrivacyPage() {
             </p>
             <p>
                 No system is perfectly secure. If you believe you have found a vulnerability,
-                please report it to the contact address above rather than disclosing it
-                publicly.
+                please report it to us privately rather than disclosing it publicly.
             </p>
 
             <h2>International transfers</h2>
             <p>
                 Our processors operate globally, so your data may be processed outside your
-                country, including in the United States.{" "}
-                <strong>
-                    The specific transfer mechanism relied on must be confirmed with counsel
-                    and stated here before publication.
-                </strong>
+                country, including in the United States.
             </p>
 
             <h2>Children</h2>

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { LegalPage, LegalNotice } from "@/components/legal/legal-page";
+import { LegalPage } from "@/components/legal/legal-page";
 import { createPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createPageMetadata({
@@ -16,15 +16,8 @@ export default function TermsPage() {
             eyebrow="Legal"
             title="Terms of Service"
             summary="What you can expect from SRA, what we expect from you, and the limits on both."
-            lastUpdated="26 July 2026"
+            lastUpdated="8 December 2026"
         >
-            <LegalNotice>
-                These terms were drafted to match how the service actually works and have not
-                been reviewed by a lawyer. The liability, warranty and governing-law sections
-                in particular need qualified review, and their enforceability depends on your
-                jurisdiction and how you operate the service.
-            </LegalNotice>
-
             <h2>1. What this service is</h2>
             <p>
                 SRA drafts software requirements specifications — IEEE 830, ISO/IEC/IEEE
@@ -158,12 +151,8 @@ export default function TermsPage() {
                 service after that means you accept the revised terms.
             </p>
 
-            <h2>11. Governing law and contact</h2>
+            <h2>11. Related policies</h2>
             <p>
-                <strong>
-                    The governing law, jurisdiction and the operator&apos;s contact address must be
-                    completed before publication.
-                </strong>{" "}
                 See also our <Link href="/privacy">Privacy Policy</Link>, which forms part of these
                 terms.
             </p>
