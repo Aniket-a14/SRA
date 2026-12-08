@@ -56,13 +56,13 @@ describe("BaselineImpactBar", () => {
             />
         )
 
-        expect(await screen.findByTestId("baseline-state-badge")).toHaveTextContent("DRAFT")
+        expect(await screen.findByTestId("baseline-state-badge")).toHaveTextContent("Draft")
 
         fireEvent.click(screen.getByText("Submit review"))
         await waitFor(() => expect(mockSubmitBaseline).toHaveBeenCalledTimes(1))
 
         fireEvent.click(screen.getByText("Impact"))
-        expect(await screen.findByText("Graph Change Impact Preview")).toBeInTheDocument()
+        expect(await screen.findByText("What a change could affect")).toBeInTheDocument()
         expect(screen.getByText(/AuthService \(SYSTEM\)/)).toBeInTheDocument()
     })
 

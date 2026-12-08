@@ -89,7 +89,7 @@ export function CliTraceabilityPanel({ traceability }: { traceability?: CliTrace
 
             <CardContent className="space-y-4">
                 <div className="flex flex-wrap gap-2">
-                    <Badge variant="outline" className="text-[10px]">{summary.groups ?? groups.length} group(s)</Badge>
+                    <Badge variant="outline" className="text-[10px]">{summary.groups ?? groups.length} {(summary.groups ?? groups.length) === 1 ? "section" : "sections"}</Badge>
                     {(summary.verified ?? 0) > 0 && <Badge variant="outline" className="text-[10px] text-green-600 border-green-500/30">{summary.verified} verified</Badge>}
                     {(summary.proposed ?? 0) > 0 && <Badge variant="outline" className="text-[10px] text-blue-600 border-blue-500/30">{summary.proposed} proposed</Badge>}
                     {(summary.partial ?? 0) > 0 && <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/30">{summary.partial} stale</Badge>}

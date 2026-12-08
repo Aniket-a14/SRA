@@ -590,9 +590,9 @@ export default function TeamDetailPage() {
                                             }
                                             className="h-8 rounded-md border border-input bg-background px-2 text-xs"
                                         >
-                                            {caps.canManageAdmins && <option value="ADMIN">ADMIN</option>}
-                                            <option value="EDITOR">EDITOR</option>
-                                            <option value="VIEWER">VIEWER</option>
+                                            {caps.canManageAdmins && <option value="ADMIN">Admin</option>}
+                                            <option value="EDITOR">Editor</option>
+                                            <option value="VIEWER">Viewer</option>
                                         </select>
                                     ) : (
                                         <Badge variant="outline" className="text-[11px]">

@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { DocumentCanvas } from "@/components/analysis/document-canvas";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
-import { Loading, Notice, secondaryActionClass } from "@/components/org/ui";
+import { Loading, Notice, secondaryActionClass, describeAction } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
@@ -50,7 +50,7 @@ export default function OrgDocumentDetailPage() {
             organization={organization}
             organizations={organizations}
             title={analysis?.title || "Document"}
-            subtitle={analysis ? `Version ${analysis.version} · ${analysis.status}` : "Loading document"}
+            subtitle={analysis ? `Version ${analysis.version} · ${describeAction(analysis.status ?? "")}` : "Loading document"}
             wide
             actions={
                 <>

@@ -191,7 +191,7 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
         analysisId,
         projectId: analysis.projectId || null,
         maxDepth: depthLimit,
-        disclaimer: 'Graph edges and text references yield candidate impact paths; confirm against linked code before approving changes.',
+        disclaimer: 'These are likely effects, not proven ones. Check them before approving a change.',
         seedReqIds: seedRequirements.map((r) => r.reqId),
         ...(unmatchedReqIds.length > 0 ? { unmatchedReqIds } : {}),
         impactedEntities,

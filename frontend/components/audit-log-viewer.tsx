@@ -1,5 +1,6 @@
 "use client"
 
+import { roleLabel } from "@/lib/utils"
 import { useState, useEffect, useCallback } from "react"
 import { useAuth } from "@/lib/auth-context"
 import { useAuthFetch } from "@/lib/hooks"
@@ -73,6 +74,23 @@ const ACTION_ICONS: Record<string, React.ElementType> = {
     EXPORT_DATA: Download,
     SUSPICIOUS_ACTIVITY: AlertTriangle,
 }
+
+/** The words for an event, shared by the filter, the table and the details view. */
+const ACTION_LABELS: Record<string, string> = {
+    LOGIN_SUCCESS: "Signed in",
+    LOGIN_FAILURE: "Failed sign-in",
+    LOGOUT: "Signed out",
+    PASSWORD_CHANGE: "Password changed",
+    CREATE_PROJECT: "Project created",
+    DELETE_PROJECT: "Project deleted",
+    CREATE_ANALYSIS: "Analysis created",
+    DELETE_ANALYSIS: "Analysis deleted",
+    FINALIZE_ANALYSIS: "Analysis finalized",
+    EXPORT_DATA: "Data exported",
+    SUSPICIOUS_ACTIVITY: "Security alert",
+}
+
+export const actionLabel = (action: string) => ACTION_LABELS[action] ?? roleLabel(action)
 
 export function AuditLogViewer() {
     const { token, isLoading: authLoading } = useAuth()
@@ -235,16 +253,16 @@ export function AuditLogViewer() {
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="ALL">All Activities</SelectItem>
-                            <SelectItem value="LOGIN_SUCCESS">Login Success</SelectItem>
-                            <SelectItem value="LOGIN_FAILURE">Login Failure</SelectItem>
-                            <SelectItem value="LOGOUT">Logout</SelectItem>
-                            <SelectItem value="CREATE_PROJECT">Create Project</SelectItem>
-                            <SelectItem value="DELETE_PROJECT">Delete Project</SelectItem>
-                            <SelectItem value="CREATE_ANALYSIS">Create Analysis</SelectItem>
-                            <SelectItem value="DELETE_ANALYSIS">Delete Analysis</SelectItem>
-                            <SelectItem value="FINALIZE_ANALYSIS">Finalize Analysis</SelectItem>
-                            <SelectItem value="EXPORT_DATA">Export Data</SelectItem>
-                            <SelectItem value="SUSPICIOUS_ACTIVITY">Security Alerts</SelectItem>
+                            <SelectItem value="LOGIN_SUCCESS">{actionLabel("LOGIN_SUCCESS")}</SelectItem>
+                            <SelectItem value="LOGIN_FAILURE">{actionLabel("LOGIN_FAILURE")}</SelectItem>
+                            <SelectItem value="LOGOUT">{actionLabel("LOGOUT")}</SelectItem>
+                            <SelectItem value="CREATE_PROJECT">{actionLabel("CREATE_PROJECT")}</SelectItem>
+                            <SelectItem value="DELETE_PROJECT">{actionLabel("DELETE_PROJECT")}</SelectItem>
+                            <SelectItem value="CREATE_ANALYSIS">{actionLabel("CREATE_ANALYSIS")}</SelectItem>
+                            <SelectItem value="DELETE_ANALYSIS">{actionLabel("DELETE_ANALYSIS")}</SelectItem>
+                            <SelectItem value="FINALIZE_ANALYSIS">{actionLabel("FINALIZE_ANALYSIS")}</SelectItem>
+                            <SelectItem value="EXPORT_DATA">{actionLabel("EXPORT_DATA")}</SelectItem>
+                            <SelectItem value="SUSPICIOUS_ACTIVITY">{actionLabel("SUSPICIOUS_ACTIVITY")}</SelectItem>
                         </SelectContent>
                     </Select>
                 </div>
@@ -286,12 +304,12 @@ export function AuditLogViewer() {
                                     const Icon = ACTION_ICONS[log.action] || Activity
                                     return (
                                         <TableRow key={log.id} className="hover:bg-muted/40 transition-colors">
-                                            <TableCell className="font-mono text-xs">
+                                            <TableCell className="text-xs">
                                                 <div className="flex items-center gap-2">
                                                     <div className="p-1 rounded bg-muted">
                                                         <Icon className="h-3.5 w-3.5 text-muted-foreground" />
                                                     </div>
-                                                    <span className="font-medium text-foreground">{log.action}</span>
+                                                    <span className="font-medium text-foreground" title={log.action}>{actionLabel(log.action)}</span>
                                                 </div>
                                             </TableCell>
                                             <TableCell>{renderStatusBadge(log.status)}</TableCell>
@@ -363,7 +381,7 @@ export function AuditLogViewer() {
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 font-mono text-base">
                             <Shield className="h-4 w-4 text-primary" />
-                            Audit Event Inspector
+                            Event details
                         </DialogTitle>
                         <DialogDescription className="font-mono text-xs">
                             Event ID: {inspectEntry?.id}
@@ -375,11 +393,11 @@ export function AuditLogViewer() {
                             <div className="grid grid-cols-2 gap-2 p-3 bg-muted/30 rounded-md border font-mono">
                                 <div>
                                     <span className="text-muted-foreground block">Action:</span>
-                                    <span className="font-semibold">{inspectEntry.action}</span>
+                                    <span className="font-semibold">{actionLabel(inspectEntry.action)}</span>
                                 </div>
                                 <div>
                                     <span className="text-muted-foreground block">Status:</span>
-                                    <span>{inspectEntry.status}</span>
+                                    <span>{roleLabel(inspectEntry.status)}</span>
                                 </div>
                                 <div>
                                     <span className="text-muted-foreground block">Timestamp:</span>

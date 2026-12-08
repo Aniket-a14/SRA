@@ -1,5 +1,6 @@
 "use client"
 
+import { PROVIDER_LABELS, type AiProvider } from "@/components/provider-key-manager"
 import { useModelQuota, describeReset, type ModelQuota } from "@/lib/model-quota"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -111,11 +112,10 @@ export function ModelQuotaPanel() {
 
                                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                                     {q.source === "PROVIDER" ? (
-                                        <span>Reported by {q.provider.toLowerCase()} — reflects your key&apos;s tier.</span>
+                                        <span>Reported by {PROVIDER_LABELS[q.provider as AiProvider] ?? q.provider} for your key&apos;s plan.</span>
                                     ) : (
                                         <span>
-                                            Estimated: counts runs made here. {q.provider === "GEMINI" ? "Google" : q.provider}{" "}
-                                            publishes no usage API, so use elsewhere on the same key isn&apos;t counted.
+                                            Estimate: counts runs made here only, so other use of the same key is not included.
                                         </span>
                                     )}
                                     {q.isExhausted && q.resetsAt && (

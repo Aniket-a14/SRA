@@ -1,5 +1,6 @@
 "use client"
 
+import { roleLabel } from "@/lib/utils"
 import { useState, useEffect, useCallback, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -212,7 +213,7 @@ export function BaselineImpactBar({
                     className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono rounded-full border ${STATE_BADGE[state] || STATE_BADGE.DRAFT}`}
                 >
                     {state === "APPROVED" ? <ShieldCheck className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-                    {state}
+                    {roleLabel(state)}
                 </span>
 
                 {baselineError && (
@@ -250,15 +251,15 @@ export function BaselineImpactBar({
             <Dialog open={impactOpen} onOpenChange={setImpactOpen}>
                 <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[85vh] p-0 overflow-hidden flex flex-col gap-0">
                     <DialogHeader className="px-6 pt-5 pb-4 pr-12 border-b border-foreground/10 shrink-0 text-left">
-                        <DialogTitle>Graph Change Impact Preview</DialogTitle>
+                        <DialogTitle>What a change could affect</DialogTitle>
                         <DialogDescription className="leading-relaxed break-words">
-                            {impactReport?.disclaimer || "Candidate downstream impact derived from active Knowledge Graph edges and requirement links."}
+                            {impactReport?.disclaimer || "Likely effects, based on how your requirements link to each other."}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4 text-xs min-w-0">
                         {(impactReport?.seedReqIds?.length || 0) > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold">Seed Requirements:</span>
+                                <span className="font-semibold">Starting from:</span>
                                 {impactReport?.seedReqIds?.map((id) => (
                                     <span key={id} className="px-1.5 py-0.5 rounded bg-muted font-mono text-[11px]">{id}</span>
                                 ))}
@@ -274,7 +275,7 @@ export function BaselineImpactBar({
                                     </div>
                                 ))}
                                 {(impactReport?.impactedEntities?.length || 0) === 0 && (
-                                    <p className="text-muted-foreground">No graph entities traversed yet. Extract Knowledge Graph first for dependency paths.</p>
+                                    <p className="text-muted-foreground">Nothing linked yet. Build the Knowledge Graph to see what depends on what.</p>
                                 )}
                             </div>
                         </div>
@@ -284,7 +285,7 @@ export function BaselineImpactBar({
                                 {(impactReport?.impactedFiles || []).map((f, i) => (
                                     <div key={`${f.reqId}-${f.filePath}-${i}`} className="p-2.5 border border-foreground/10 rounded flex items-center justify-between gap-3 font-mono min-w-0">
                                         <span className="truncate min-w-0">{f.reqId}: {f.filePath}</span>
-                                        <span className="text-muted-foreground shrink-0">{f.status}</span>
+                                        <span className="text-muted-foreground shrink-0">{roleLabel(f.status)}</span>
                                     </div>
                                 ))}
                             </div>

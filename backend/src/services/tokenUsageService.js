@@ -206,7 +206,7 @@ export async function getTokenUsageSummary({ userId, projectId = null, days = 30
     return {
         days: clampedDays,
         rateVersion: RATE_VERSION,
-        costDisclaimer: 'Costs are conservative estimates using static checked-in rate snapshots; verify billing in your provider console.',
+        costDisclaimer: 'Costs are estimates. Your AI provider\'s bill is the accurate figure.',
         totals: {
             calls: totalCalls,
             inputTokens: totalInputTokens,

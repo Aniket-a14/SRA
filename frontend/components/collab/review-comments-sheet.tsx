@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/utils"
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -403,7 +404,7 @@ export function ReviewCommentsSheet({
                                                     variant="outline"
                                                     className={`text-[10px] ${STATUS_BADGE_CLASS[thread.status]}`}
                                                 >
-                                                    {thread.status}
+                                                    {roleLabel(thread.status)}
                                                 </Badge>
                                             </div>
                                             <p className="text-[11px] text-muted-foreground mt-0.5">
