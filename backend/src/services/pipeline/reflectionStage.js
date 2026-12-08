@@ -267,6 +267,23 @@ function buildAdjudication({ isApproved, isExceptional, isHighQuality, review, s
     };
 }
 
+const UNUSABLE = Symbol('unusable-refinement');
+
+/**
+ * Refinement only polishes a draft that already passed shape validation. A model that cannot
+ * return a usable replacement section costs that one polish, not the whole run. Every other
+ * failure (auth, quota, timeout, lost lease) still propagates.
+ */
+async function keepDraftOnUnusableOutput(targetId, refine) {
+    try {
+        return await refine();
+    } catch (error) {
+        if (error?.code !== 'AI_STRUCTURED_OUTPUT_INVALID') throw error;
+        logger.warn({ msg: '[Refine] Model returned an unusable section — keeping the current draft', targetId });
+        return UNUSABLE;
+    }
+}
+
 /**
  * Pillar 1 — Universal Location-Bound Reflection Loop.
  * Supports ALL formats (`ieee830`, `iso29148`, `volere`, `agile-prd`) uniformly, runs Reviewer
@@ -412,8 +429,6 @@ export async function runReflectionLoop({
         emitProgress('reflection_refine', `Refining ${repairTargets.map(t => t.targetId).join(', ')} (${reason})...`);
 
         for (const { targetId, feedbackItems } of repairTargets) {
-            repairedSections.add(targetId);
-
             if (isLegacy) {
                 let targetDraft = { ...srsShell };
                 if (targetId === 'Appendices') targetDraft = { ...srsAppendices };
@@ -437,7 +452,7 @@ export async function runReflectionLoop({
 
                 beforeStep?.('reflection_refine');
                 const cached = await lookupRefinement(cacheScope);
-                const refinedSection = cached ?? await devAgent.refineSRS(
+                const refinedSection = cached ?? await keepDraftOnUnusableOutput(targetId, () => devAgent.refineSRS(
                     text,
                     poOutput,
                     archOutput,
@@ -445,7 +460,9 @@ export async function runReflectionLoop({
                     targetId,
                     feedbackItems,
                     { projectName }
-                );
+                ));
+                if (refinedSection === UNUSABLE) continue;
+                repairedSections.add(targetId);
                 if (!cached && refinedSection) {
                     await storeRefinement({ ...cacheScope, output: refinedSection });
                 }
@@ -482,7 +499,7 @@ export async function runReflectionLoop({
 
                 beforeStep?.('reflection_refine');
                 const cached = await lookupRefinement(cacheScope);
-                const refinedSection = cached ?? await devAgent.refineFormatSection(text, {
+                const refinedSection = cached ?? await keepDraftOnUnusableOutput(targetId, () => devAgent.refineFormatSection(text, {
                     spec,
                     sectionId: targetId,
                     sectionDraft,
@@ -491,7 +508,9 @@ export async function runReflectionLoop({
                     priorSections: compactFormatPriorSections(srsDraft, spec),
                     feedback: feedbackItems,
                     settings: { projectName, version: promptVersion }
-                });
+                }));
+                if (refinedSection === UNUSABLE) continue;
+                repairedSections.add(targetId);
                 if (!cached && refinedSection) {
                     await storeRefinement({ ...cacheScope, output: refinedSection });
                 }

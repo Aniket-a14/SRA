@@ -112,3 +112,28 @@ describe('summarizeZodIssues', () => {
         expect(summary.split('\n').filter((l) => l.startsWith('- field')).length).toBe(5);
     });
 });
+
+describe('requirement lists returned as objects', () => {
+    const list = geminiSchemaToZod({ type: 'array', items: { type: 'string' } });
+
+    it('folds { id, description } items into one sentence without losing fields', () => {
+        const parsed = list.parse([
+            'PERF-1: already a string',
+            { id: 'PERF-2', description: 'The system shall alert within 5 seconds.', priority: 'High', note: '' },
+            { statement: 'The system shall use TLS.' }
+        ]);
+        expect(parsed).toEqual([
+            'PERF-1: already a string',
+            'PERF-2: The system shall alert within 5 seconds. (priority: High)',
+            'The system shall use TLS.'
+        ]);
+    });
+
+    it.each([
+        ['no sentence field', { id: 'X-1', priority: 'High' }],
+        ['nested data', { description: 'x', criteria: ['a'] }],
+        ['a number', 7]
+    ])('still rejects %s', (_label, item) => {
+        expect(list.safeParse([item]).success).toBe(false);
+    });
+});

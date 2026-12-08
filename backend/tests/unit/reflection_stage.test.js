@@ -1,6 +1,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 
 const { runReflectionLoop } = await import('../../src/services/pipeline/reflectionStage.js');
+const { getFormat } = await import('../../src/formats/index.js');
 
 const noopSleep = () => Promise.resolve();
 const noopProgress = () => {};
@@ -102,4 +103,33 @@ it('resumes the audit without running the saved Reviewer call again', async () =
     expect(result.finalIndustryAudit.overallScore).toBe(91);
     expect(qaAgent.reviewSRS).toHaveBeenCalledTimes(1);
     expect(criticAgent.auditSRS).toHaveBeenCalledTimes(1);
+});
+
+describe('a refinement the model cannot return in shape', () => {
+    const run = (refineError) => {
+        const spec = getFormat('iso29148');
+        const draft = { systemAttributes: { performance: ['PERF-1: The system shall respond quickly.'] } };
+        return runReflectionLoop({
+            text: 'Cold chain alerts.', poOutput: {}, archOutput: {}, projectName: 'Signal', userId: 'u1',
+            spec, maxPasses: 1, sections: { srsDraft: draft },
+            agents: {
+                devAgent: { refineFormatSection: jest.fn(async () => { throw refineError; }) },
+                qaAgent: { reviewSRS: jest.fn(async () => ({ status: 'REJECTED', feedback: [{ severity: 'MAJOR', targetSectionId: 'systemAttributes', issue: 'Vague' }] })) },
+                criticAgent: { auditSRS: jest.fn(async () => ({ overallScore: 60, scores: {}, criticalIssues: [], suggestions: [] })) }
+            },
+            sleep: noopSleep, emitProgress: noopProgress, reflectionCooldownMs: 0
+        });
+    };
+
+    it('keeps the current section and finishes the run', async () => {
+        const error = Object.assign(new Error('bad shape'), { code: 'AI_STRUCTURED_OUTPUT_INVALID' });
+        const result = await run(error);
+        expect(result.srsDraft.systemAttributes.performance).toEqual(['PERF-1: The system shall respond quickly.']);
+        expect(result.finalIndustryAudit.status).toBe('NEEDS_WORK');
+        expect(result.finalIndustryAudit.adjudication.repairedSections).toEqual([]);
+    });
+
+    it('still fails the run on a provider error', async () => {
+        await expect(run(Object.assign(new Error('quota'), { statusCode: 429 }))).rejects.toThrow('quota');
+    });
 });

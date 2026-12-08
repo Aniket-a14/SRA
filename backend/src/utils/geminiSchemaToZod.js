@@ -1,5 +1,27 @@
 import { z } from 'zod';
 
+const TEXT_KEYS = ['description', 'statement', 'requirement', 'text', 'rule'];
+const ID_KEYS = ['id', 'identifier', 'reqId'];
+
+/**
+ * Providers without schema enforcement often answer a list of requirement sentences with
+ * `[{ id, description }]`. The content is all there, so fold it back into one sentence, keeping
+ * the identifier and every other scalar. Anything without a recognisable sentence, or with
+ * nested data that a string would mangle, is left alone to fail validation.
+ */
+function flattenTextItem(item) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const entries = Object.entries(item).filter(([, v]) => v !== null && v !== '');
+    if (entries.some(([, v]) => typeof v === 'object')) return item;
+    const textKey = TEXT_KEYS.find((key) => typeof item[key] === 'string' && item[key].trim());
+    if (!textKey) return item;
+    const idKey = ID_KEYS.find((key) => item[key]);
+    const extras = entries
+        .filter(([key]) => key !== textKey && key !== idKey)
+        .map(([key, value]) => `${key}: ${value}`);
+    return `${idKey ? `${item[idKey]}: ` : ''}${item[textKey]}${extras.length ? ` (${extras.join('; ')})` : ''}`;
+}
+
 /**
  * Converts a Gemini-native `SchemaType`-shaped descriptor (see utils/aiSchemas.js and
  * formats/schemaBuilder.js) into an equivalent zod schema, so the exact same shape already
@@ -51,7 +73,10 @@ export function geminiSchemaToZod(schema) {
         case 'boolean':
             return z.boolean();
         case 'array': {
-            const itemSchema = schema.items ? geminiSchemaToZod(schema.items) : z.unknown();
+            let itemSchema = schema.items ? geminiSchemaToZod(schema.items) : z.unknown();
+            if (schema.items?.type === 'string' && !schema.items.enum?.length) {
+                itemSchema = z.preprocess(flattenTextItem, itemSchema);
+            }
             let arr = z.array(itemSchema);
             if (typeof schema.minItems === 'number') arr = arr.min(schema.minItems);
             if (typeof schema.maxItems === 'number') arr = arr.max(schema.maxItems);
