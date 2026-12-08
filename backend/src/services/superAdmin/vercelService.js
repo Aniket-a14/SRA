@@ -19,7 +19,6 @@ export const VERCEL_TARGETS = [
             'DATABASE_URL',
             'JWT_SECRET',
             'FRONTEND_URL',
-            'ALLOWED_ORIGINS',
             'QSTASH_TOKEN',
             'QSTASH_CURRENT_SIGNING_KEY'
         ]

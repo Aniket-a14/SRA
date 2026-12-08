@@ -95,7 +95,7 @@ function buildSignals({ vercel, github, dbOps }) {
     // 4. Auth / Webhook Security Bursts
     if ((dbOps?.inventory?.lockedAccounts || 0) > 0) {
         signals.push({
-            fingerprint: 'auth:locked-accounts',
+            fingerprint: 'security_locked_accounts',
             category: 'AUTH',
             severity: 'WARNING',
             title: `${dbOps.inventory.lockedAccounts} account(s) currently rate-locked`,
@@ -107,7 +107,7 @@ function buildSignals({ vercel, github, dbOps }) {
     const totalFailures1h = (dbOps?.securityAnomalies1h || []).reduce((acc, a) => acc + a.count, 0);
     if (totalFailures1h >= 10) {
         signals.push({
-            fingerprint: 'auth:failure-spike-1h',
+            fingerprint: 'security_failure_burst_1h',
             category: 'AUTH',
             severity: 'WARNING',
             title: `${totalFailures1h} auth/security failure events in the last hour`,
