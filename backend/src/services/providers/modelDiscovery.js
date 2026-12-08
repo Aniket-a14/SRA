@@ -171,7 +171,7 @@ const GEMINI_EXCLUDE = /(embedding|aqa|-tts|tts-|transcribe|image|nano-banana|ly
  * every *-pro model returns 429 "exceeded your current quota" and gemini-2.5-flash-lite
  * returns 404 "no longer available to new users", yet all of them appear in the list.
  *
- * @returns {Promise<boolean>} true when the model responds cleanly within timeoutMs
+ * @returns {Promise<boolean>} true when the model answers, or fails only server-side, within timeoutMs
  */
 async function isGeminiModelCallable(apiKey, id, timeoutMs = 4500) {
     const controller = new AbortController();
@@ -186,7 +186,9 @@ async function isGeminiModelCallable(apiKey, id, timeoutMs = 4500) {
             }),
             signal: controller.signal
         });
-        return res.ok;
+        // 5xx is the service being busy, not this key lacking the model: the list endpoint
+        // has already advertised it. 404 (retired) and 429 (no quota on this tier) still drop.
+        return res.ok || res.status >= 500;
     } catch {
         // Timeout/abort or network drop: do not falsely mark a slow/hanging model as callable.
         // If every probe fails, discoverGemini still fails open to `candidates` below.

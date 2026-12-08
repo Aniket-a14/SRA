@@ -247,6 +247,32 @@ describe('modelDiscovery', () => {
             expect(models.map(m => m.id)).toEqual(['gemini-3.5-flash']);
         });
 
+        // A 503 "high demand" says nothing about the key. Dropping on it removed working models
+        // from the saved list until someone happened to refresh again.
+        it('keeps a model whose probe hits a temporary server error', async () => {
+            global.fetch = jest.fn().mockImplementation((url) => {
+                const u = String(url);
+                if (u.includes(':generateContent')) {
+                    const status = u.includes('gemini-3.5-flash-lite') ? 503 : u.includes('gemini-3-pro') ? 429 : 200;
+                    return Promise.resolve({ ok: status === 200, status, json: async () => ({}) });
+                }
+                return Promise.resolve({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        models: ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3-pro'].map((id) => ({
+                            name: `models/${id}`,
+                            supportedGenerationMethods: ['generateContent']
+                        }))
+                    })
+                });
+            });
+
+            const { models } = await discoverModels('GEMINI', 'AIza-valid');
+
+            expect(models.map((m) => m.id).sort()).toEqual(['gemini-3.5-flash', 'gemini-3.5-flash-lite']);
+        });
+
         it('falls back to the capability-filtered list when every probe fails', async () => {
             // A wholly throttled key must not produce an empty picker.
             global.fetch = jest.fn().mockImplementation((url) =>
