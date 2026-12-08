@@ -1,5 +1,20 @@
 import { jest } from '@jest/globals';
+import { createRequire } from 'node:module';
 import { buildXlsxWorkbook } from '../../src/contracts/xlsx.js';
+
+// jszip ships with mammoth; use that copy to write a real .docx for the tests.
+const requireFromHere = createRequire(import.meta.url);
+const JSZip = createRequire(requireFromHere.resolve('mammoth/package.json'))('jszip');
+
+async function buildDocx(paragraphs) {
+    const body = paragraphs.map(([text, style]) =>
+        `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ''}<w:r><w:t>${text}</w:t></w:r></w:p>`).join('');
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>');
+    zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    zip.file('word/document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`);
+    return (await zip.generateAsync({ type: 'nodebuffer' })).toString('base64');
+}
 
 const mockCreatedTemplates = [];
 const mockPrisma = {
@@ -157,6 +172,49 @@ describe('Phase 5: Template Compiler & Multi-Document Suite Orchestration', () =
         expect(compiled.templateCandidate.category).toBe('URS');
         const sections = compiled.templateCandidate.formatSpecJson.sections;
         expect(sections.map((s) => s.kind)).toEqual(['prose', 'requirement-group', 'traceability-matrix']);
+    });
+
+    const titlesOf = async (input) => {
+        const compiled = await compileUploadedTemplate({ userId: 'user-1', category: 'URS', save: false, ...input });
+        return compiled.templateCandidate.formatSpecJson.sections.map((s) => s.title);
+    };
+
+    it('takes the sections of a .docx template from its heading styles, not from body sentences', async () => {
+        const base64Data = await buildDocx([
+            ['1. Purpose', 'Heading1'],
+            ['Why the system exists.'],
+            ['Cold Chain Controls &amp; Alarms', 'Heading2'],
+            ['The system shall record temperatures.'],
+            ['21 CFR Part 11 Records', 'Heading1'],
+            ['21 CFR Part 11 controls.']
+        ]);
+
+        expect(await titlesOf({ filename: 'corporate.docx', base64Data })).toEqual(
+            ['Purpose', 'Cold Chain Controls & Alarms', '21 CFR Part 11 Records', 'Detailed Requirements']
+        );
+    });
+
+    it('keeps every letter of numbered headings in plain text and skips numbered sentences', async () => {
+        const textData = [
+            '1. Purpose',
+            '2 Cold Chain Controls',
+            '2.1 Alarm Routing',
+            '3) Electronic Records',
+            '4. The pharmacist confirms the alarm.',
+            '21 CFR Part 11 controls.'
+        ].join('\n');
+
+        expect(await titlesOf({ filename: 'outline.txt', textData })).toEqual(
+            ['Purpose', 'Cold Chain Controls', 'Alarm Routing', 'Electronic Records', 'Detailed Requirements']
+        );
+    });
+
+    it('ignores numbered list items when the file marks its headings', async () => {
+        const textData = '## 1. Purpose\n1. Open the door\n2. Close the door\n## Alarm Routing\n';
+
+        expect(await titlesOf({ filename: 'outline.md', textData })).toEqual(
+            ['Purpose', 'Alarm Routing', 'Detailed Requirements']
+        );
     });
 
     it('creates a GAMP 5 validation suite, generates upstream URS then downstream FRS with CrossDocRequirementTrace, and resolves suspect links', async () => {

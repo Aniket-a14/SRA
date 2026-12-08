@@ -1,7 +1,11 @@
+import mammoth from 'mammoth';
 import { ingestBriefArtifact } from './ingestService.js';
 import { createTemplate } from './templateService.js';
 import { assertOrgCapability, assertTeamAccess } from '../utils/ownership.js';
 import { DOCUMENT_CATEGORIES, validateFormatSpecV2 } from '../formats/index.js';
+
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
 
 function slugify(value) {
     return String(value || '')
@@ -98,20 +102,44 @@ function sectionsFromSpreadsheetSheets(sheets) {
     return sections;
 }
 
-function sectionsFromOutlineText(text) {
-    const lines = String(text || '').split(/\r?\n/);
+// "2.", "2.1", "2)" and "2" are section numbers; in "21 CFR Part 11" the number belongs to the title.
+function stripSectionNumber(title) {
+    return title.replace(/^(\d{1,2}(?:\.\d{1,2})*)([.)]?)\s+/, (all, number, mark) =>
+        (mark || number.includes('.') || Number(number) <= 20 ? '' : all)).trim();
+}
+
+// Plain-text extraction drops Word's heading styles, so read them from the HTML view.
+// Only for archives ingestBriefArtifact has already accepted.
+async function headingsFromDocx(buffer) {
+    const { value } = await mammoth.convertToHtml(
+        { buffer },
+        { convertImage: mammoth.images.imgElement(async () => ({ src: '' })) }
+    );
+    return [...value.matchAll(/<h[1-3]>(.*?)<\/h[1-3]>/g)]
+        .map(([, inner]) => inner
+            .replace(/<[^>]*>/g, '')
+            .replace(/&(amp|lt|gt|quot|#39);/g, (_, entity) => ENTITIES[entity]));
+}
+
+function headingsFromText(text) {
+    const lines = String(text || '').split(/\r?\n/).map((line) => line.trim());
+    const marked = lines
+        .map((line) => /^(?:#{1,3}|={1,3})\s+(.+)$/.exec(line)?.[1] ?? /^\\section\{([^}]+)\}/.exec(line)?.[1])
+        .filter(Boolean);
+    if (marked.length) return marked;
+    // No markup: take numbered lines, but not ones that read as a sentence.
+    return lines.filter((line) => /^\d{1,2}(?:\.\d{1,2})*[.)]?\s+[A-Z]/.test(line)
+        && !/[.;,]$/.test(line)
+        && stripSectionNumber(line) !== line);
+}
+
+function sectionsFromHeadings(headings) {
     const sections = [];
     let num = 1;
     const seen = new Set();
 
-    for (const raw of lines) {
-        const line = raw.trim();
-        if (!line) continue;
-        const m = /^(?:#{1,3}\s+|(\d+(?:\.\d+)?)\s+[A-Z]|\\section\{([^}]+)\})(.+)?$/.exec(line);
-        let heading = null;
-        if (m) {
-            heading = (m[2] || m[3] || line.replace(/^#{1,3}\s+/, '')).replace(/^\d+(?:\.\d+)?\s*/, '').trim();
-        }
+    for (const raw of headings) {
+        const heading = stripSectionNumber(String(raw).trim());
         if (!heading || heading.length > 90) continue;
         const id = toCamelKey(heading, `sec_${num}`);
         if (seen.has(id)) continue;
@@ -194,7 +222,10 @@ export async function compileUploadedTemplate({
             { id: 'traceability', number: '3', title: 'Traceability Links', kind: 'traceability-matrix' }
         ];
     } else {
-        sections = sectionsFromOutlineText(ingested.extractedText);
+        const styled = ingested.mimeType === DOCX_MIME
+            ? await headingsFromDocx(Buffer.from(String(base64Data || ''), 'base64'))
+            : [];
+        sections = sectionsFromHeadings(styled.length ? styled : headingsFromText(ingested.extractedText));
     }
 
     // Ensure at least one requirement-carrying section if all detected sections were prose/group
