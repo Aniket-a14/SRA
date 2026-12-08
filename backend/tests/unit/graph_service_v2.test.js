@@ -153,7 +153,6 @@ describe('Knowledge Graph Service v2 & Extraction API', () => {
                 where: expect.objectContaining({
                     sourceId: { in: ['n1', 'n2', 'n3'] },
                     isActive: true,
-                    sourceAnalysisId: 'a1',
                 }),
             })
         );

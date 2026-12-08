@@ -260,7 +260,7 @@ sra auth login --with-token
 
 **CI/CD: set an environment variable, no login step**
 \`\`\`bash
-export SRA_API_KEY="<your key>"
+export SRA_API_KEY=paste_your_key_here
 sra doctor
 \`\`\``
                     }

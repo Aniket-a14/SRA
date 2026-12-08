@@ -151,16 +151,12 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
                 created.forEach(dbNode => recordNode(dbNode.name, dbNode.type, dbNode.id));
             }
 
-            const nodeIds = Array.from(new Set(nodeByKey.values()));
-            const existingEdges = nodeIds.length > 0
-                ? await tx.graphEdge.findMany({ where: { sourceId: { in: nodeIds } } })
-                : [];
-            const existingEdgeMap = new Map(existingEdges.map(e => [edgeKey(e.sourceId, e.targetId, e.relation), e]));
-
+            // First withdraw this analysis's earlier support, across the whole project: a re-run
+            // may no longer mention the nodes of an edge that other analyses still rely on.
             const sharedEdgeIds = [];
             if (sourceAnalysisId && typeof tx.graphEdge?.update === 'function') {
-                for (const edge of existingEdges) {
-                    if (edge.isActive === false) continue;
+                const activeEdges = await tx.graphEdge.findMany({ where: { projectId, isActive: true } });
+                for (const edge of activeEdges) {
                     const supporters = edgeSupportingAnalyses(edge);
                     if (!supporters.includes(sourceAnalysisId)) continue;
                     const remaining = supporters.filter((id) => id !== sourceAnalysisId);
@@ -173,6 +169,12 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
                                 ...(edge.sourceAnalysisId === sourceAnalysisId ? { sourceAnalysisId: remaining[0] } : {}),
                                 metadata: { ...(edge.metadata || {}), analysisIds: remaining }
                             }
+                        });
+                    } else if (edge.metadata?.analysisIds?.length) {
+                        // Forget old supporters, or they return when someone else revives the edge.
+                        await tx.graphEdge.update({
+                            where: { id: edge.id },
+                            data: { metadata: { ...edge.metadata, analysisIds: [] } }
                         });
                     }
                 }
@@ -189,6 +191,13 @@ export const storeGraph = async (graphData, projectId, prismaClient = prisma, so
                     data: { isActive: false }
                 });
             }
+
+            // Read after the withdrawal, so the loop below sees who supports each edge now.
+            const nodeIds = Array.from(new Set(nodeByKey.values()));
+            const existingEdges = nodeIds.length > 0
+                ? await tx.graphEdge.findMany({ where: { sourceId: { in: nodeIds } } })
+                : [];
+            const existingEdgeMap = new Map(existingEdges.map(e => [edgeKey(e.sourceId, e.targetId, e.relation), e]));
 
             const edgesToCreateByKey = new Map();
             const edgeIdsToReactivate = [];
@@ -426,12 +435,11 @@ export const getFullProjectGraph = async (projectId, userId, options = {}) => {
 
         const nodeIds = nodes.map(n => n.id);
 
-        const edges = nodeIds.length > 0
+        const activeEdges = nodeIds.length > 0
             ? await prisma.graphEdge.findMany({
                 where: {
                     sourceId: { in: nodeIds },
-                    isActive: true,
-                    ...(analysisId ? { sourceAnalysisId: analysisId } : {})
+                    isActive: true
                 },
                 include: {
                     source: { select: { name: true, type: true } },
@@ -439,6 +447,10 @@ export const getFullProjectGraph = async (projectId, userId, options = {}) => {
                 }
             })
             : [];
+        // An edge belongs to every analysis that found it, not only the one that created it.
+        const edges = analysisId
+            ? activeEdges.filter((edge) => edgeSupportingAnalyses(edge).includes(analysisId))
+            : activeEdges;
 
         let scopedNodes = nodes;
         if (analysisId) {

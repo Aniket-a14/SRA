@@ -67,4 +67,13 @@ describe("public copy", () => {
     it("has no chapter about how our own hosting is run", () => {
         expect(DOCS_CATEGORIES.map((category) => category.slug)).not.toContain("operations")
     })
+
+    it("has no docs example that the CI secret scan reads as a real credential", () => {
+        // The same patterns as .github/workflows/security-audit.yml, which failed on a
+        // quoted placeholder in the command line chapter.
+        const scan = /(?:password|api[_-]?key|secret|token)\s*=\s*['"][^'"]+['"]/i
+        expect(scan.test('export SRA_API_KEY="<your key>"')).toBe(true)
+        const hits = readFileSync(path.join(ROOT, "lib/docs-data.ts"), "utf8").split("\n").filter((line) => scan.test(line))
+        expect(hits).toEqual([])
+    })
 })
