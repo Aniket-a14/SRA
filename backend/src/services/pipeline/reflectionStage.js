@@ -275,7 +275,7 @@ function buildAdjudication({ isApproved, isExceptional, isHighQuality, review, s
  * conflict/adjudication ledger and truthful `status`.
  */
 export async function runReflectionLoop({
-    text, poOutput, archOutput, projectName, projectId = null,
+    text, poOutput, archOutput, projectName, projectId = null, organizationId = null,
     spec = null, evidence = null, lintFn = null, parallelAudit = false, maxPasses = MAX_LOOPS,
     sections = {}, agents, sleep, emitProgress, reflectionCooldownMs, userId,
     promptVersion = null,
@@ -423,6 +423,7 @@ export async function runReflectionLoop({
                 const cacheScope = {
                     userId,
                     projectId,
+                    organizationId,
                     sectionName: targetId,
                     targetDraft,
                     feedback: feedbackItems,
@@ -467,6 +468,7 @@ export async function runReflectionLoop({
                 const cacheScope = {
                     userId,
                     projectId,
+                    organizationId,
                     sectionName: `${spec.id}:${targetId}`,
                     targetDraft: sectionDraft,
                     feedback: feedbackItems,

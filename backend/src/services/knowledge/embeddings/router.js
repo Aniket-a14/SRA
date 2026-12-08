@@ -1,0 +1,405 @@
+import prisma from '../../../config/prisma.js';
+import { getRedisClient } from '../../../config/redis.js';
+import { decryptData } from '../../../utils/dataEncryption.js';
+import logger from '../../../config/logger.js';
+import { resolveProviderKey } from '../../providers/providerKeyService.js';
+import { callCloudflareDriver, callOpenAiCompatDriver } from './drivers.js';
+
+export const BGE_CANONICAL_MODEL = 'bge-base-en-v1.5';
+export const OPENAI_CANONICAL_MODEL = 'openai/text-embedding-3-small-768';
+export const VOYAGE_CANONICAL_MODEL = 'voyage/voyage-4-lite-768';
+
+const DEFAULT_CIRCUIT_COOLDOWN_SECONDS = 60;
+const DEFAULT_CF_DAILY_FREE_TOKENS = 1_400_000;
+
+const inMemoryCircuits = new Map();
+const inMemoryDailyQuota = new Map();
+
+export function resetRouterStateForTests() {
+    inMemoryCircuits.clear();
+    inMemoryDailyQuota.clear();
+}
+
+export function estimateEmbeddingTokens(texts = []) {
+    return (Array.isArray(texts) ? texts : [texts])
+        .reduce((sum, item) => sum + Math.max(1, Math.ceil(String(item || '').length / 4)), 0);
+}
+
+function utcDayKey() {
+    return new Date().toISOString().slice(0, 10);
+}
+
+export async function isDriverCircuitOpen(driverId) {
+    const until = inMemoryCircuits.get(driverId);
+    if (until && until > Date.now()) return true;
+    if (until && until <= Date.now()) inMemoryCircuits.delete(driverId);
+
+    const redis = getRedisClient();
+    if (!redis) return false;
+    try {
+        const val = await redis.get(`embed:cb:${driverId}`);
+        return Boolean(val);
+    } catch {
+        return false;
+    }
+}
+
+export async function tripDriverCircuit(driverId, reason = 'error', cooldownSeconds = DEFAULT_CIRCUIT_COOLDOWN_SECONDS) {
+    inMemoryCircuits.set(driverId, Date.now() + cooldownSeconds * 1000);
+    const redis = getRedisClient();
+    if (!redis) return;
+    try {
+        await redis.set(`embed:cb:${driverId}`, String(reason).slice(0, 120), 'EX', cooldownSeconds);
+    } catch {
+        // non-fatal
+    }
+}
+
+export async function checkCloudflareQuotaAvailable(tokensNeeded = 0) {
+    if (process.env.CLOUDFLARE_ALLOW_PAID_OVERAGE === 'true') return true;
+    const cap = Number.parseInt(process.env.CLOUDFLARE_DAILY_FREE_TOKENS || '', 10) || DEFAULT_CF_DAILY_FREE_TOKENS;
+    const dayKey = `embed:quota:cf:${utcDayKey()}`;
+
+    const memUsed = inMemoryDailyQuota.get(dayKey) || 0;
+    if (memUsed + tokensNeeded > cap) return false;
+
+    const redis = getRedisClient();
+    if (!redis) return true;
+    try {
+        const raw = await redis.get(dayKey);
+        const redisUsed = Number.parseInt(raw || '0', 10) || 0;
+        return (redisUsed + tokensNeeded) <= cap;
+    } catch {
+        return true;
+    }
+}
+
+export async function recordCloudflareTokens(tokens = 0) {
+    const dayKey = `embed:quota:cf:${utcDayKey()}`;
+    const prev = inMemoryDailyQuota.get(dayKey) || 0;
+    inMemoryDailyQuota.set(dayKey, prev + tokens);
+    // Keep only current day in local memory map
+    for (const k of inMemoryDailyQuota.keys()) {
+        if (k !== dayKey) inMemoryDailyQuota.delete(k);
+    }
+
+    const redis = getRedisClient();
+    if (!redis) return;
+    try {
+        if (typeof redis.incrby === 'function') {
+            await redis.incrby(dayKey, tokens);
+            await redis.expire(dayKey, 172800).catch(() => {});
+        }
+    } catch {
+        // non-fatal
+    }
+}
+
+export async function getEmbeddingRouterStatus() {
+    const hasCf = Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_API_TOKEN);
+    const hasTei = Boolean(process.env.TEI_EMBEDDING_URL);
+    const hasEnterpriseTei = Boolean(process.env.ENTERPRISE_PRIVATE_TEI_URL);
+    const hasVoyage = Boolean(process.env.VOYAGE_EMBEDDING_API_KEY);
+    const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY);
+
+    const activeChain = [];
+    if (process.env.EMBEDDINGS_DISABLED !== 'true') {
+        if (hasCf) activeChain.push('cloudflare');
+        if (hasTei) activeChain.push('tei');
+        if (hasVoyage) activeChain.push('voyage');
+        if (hasOpenAi) activeChain.push('openai');
+    }
+
+    const circuitOpen = {};
+    for (const d of ['cloudflare', 'tei', 'enterprise_tei', 'voyage', 'openai']) {
+        circuitOpen[d] = await isDriverCircuitOpen(d);
+    }
+
+    const cfWithinFreeQuota = await checkCloudflareQuotaAvailable(0);
+
+    return {
+        disabled: process.env.EMBEDDINGS_DISABLED === 'true',
+        configured: activeChain.length > 0 || hasEnterpriseTei,
+        activeChain,
+        hasEnterprisePrivateTei: hasEnterpriseTei,
+        cloudflareFreeQuotaRemaining: cfWithinFreeQuota,
+        circuitOpen,
+        primaryModel: activeChain.includes('cloudflare') || activeChain.includes('tei')
+            ? BGE_CANONICAL_MODEL
+            : (activeChain.includes('voyage') ? VOYAGE_CANONICAL_MODEL : (activeChain.includes('openai') ? OPENAI_CANONICAL_MODEL : null))
+    };
+}
+
+/**
+ * Resolve configured platform drivers in priority order (cost: free -> low-cost overflow).
+ */
+function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } = {}) {
+    const orderRaw = process.env.EMBEDDING_TIER_ORDER || 'cloudflare,tei,voyage,openai';
+    const order = orderRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const skipPaidOverflow =
+        purpose === 'backfill_free_only'
+        || (purpose === 'semantic_cache' && process.env.EMBEDDING_SKIP_SEMANTIC_CACHE_ON_OVERFLOW !== 'false');
+
+    const drivers = [];
+
+    for (const name of order) {
+        if (name === 'cloudflare' && process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_API_TOKEN) {
+            const canonicalModel = process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
+            if (preferredModel && preferredModel !== canonicalModel) continue;
+            drivers.push({
+                id: 'cloudflare',
+                embeddingModel: canonicalModel,
+                isPaid: false,
+                checkQuota: (tokens) => checkCloudflareQuotaAvailable(tokens),
+                recordUsage: (tokens) => recordCloudflareTokens(tokens),
+                invoke: (texts) => callCloudflareDriver({
+                    texts,
+                    accountId: process.env.CLOUDFLARE_ACCOUNT_ID.trim(),
+                    apiToken: process.env.CLOUDFLARE_AI_API_TOKEN.trim(),
+                    model: process.env.CLOUDFLARE_EMBEDDING_MODEL?.trim() || '@cf/baai/bge-base-en-v1.5'
+                })
+            });
+        } else if (name === 'tei' && process.env.TEI_EMBEDDING_URL) {
+            const canonicalModel = process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
+            if (preferredModel && preferredModel !== canonicalModel) continue;
+            drivers.push({
+                id: 'tei',
+                embeddingModel: canonicalModel,
+                isPaid: false,
+                invoke: (texts) => callOpenAiCompatDriver({
+                    texts,
+                    baseUrl: process.env.TEI_EMBEDDING_URL.trim(),
+                    apiKey: process.env.TEI_EMBEDDING_API_KEY?.trim() || null,
+                    model: process.env.TEI_EMBEDDING_MODEL?.trim() || 'BAAI/bge-base-en-v1.5',
+                    driverLabel: 'Self-Hosted TEI',
+                    allowInternal: process.env.ALLOW_INTERNAL_EMBEDDING_URLS === 'true'
+                })
+            });
+        } else if (name === 'voyage' && !skipPaidOverflow && process.env.VOYAGE_EMBEDDING_API_KEY) {
+            if (preferredModel && preferredModel !== VOYAGE_CANONICAL_MODEL) continue;
+            drivers.push({
+                id: 'voyage',
+                embeddingModel: VOYAGE_CANONICAL_MODEL,
+                isPaid: true,
+                invoke: (texts) => callOpenAiCompatDriver({
+                    texts,
+                    baseUrl: process.env.VOYAGE_EMBEDDING_BASE_URL?.trim() || 'https://api.voyageai.com/v1',
+                    apiKey: process.env.VOYAGE_EMBEDDING_API_KEY.trim(),
+                    model: process.env.VOYAGE_EMBEDDING_MODEL?.trim() || 'voyage-4-lite',
+                    extraBody: { output_dimension: 768 },
+                    driverLabel: 'Voyage AI Embeddings'
+                })
+            });
+        } else if (name === 'openai' && !skipPaidOverflow && process.env.OPENAI_EMBEDDING_API_KEY) {
+            if (preferredModel && preferredModel !== OPENAI_CANONICAL_MODEL) continue;
+            drivers.push({
+                id: 'openai',
+                embeddingModel: OPENAI_CANONICAL_MODEL,
+                isPaid: true,
+                invoke: (texts) => callOpenAiCompatDriver({
+                    texts,
+                    baseUrl: process.env.OPENAI_EMBEDDING_BASE_URL?.trim() || 'https://api.openai.com/v1',
+                    apiKey: process.env.OPENAI_EMBEDDING_API_KEY.trim(),
+                    model: process.env.OPENAI_EMBEDDING_MODEL?.trim() || 'text-embedding-3-small',
+                    extraBody: { dimensions: 768 },
+                    driverLabel: 'OpenAI Embeddings'
+                })
+            });
+        }
+    }
+
+    return drivers;
+}
+
+export async function resolveOrgDriverChain({ organizationId, userId, preferredModel, purpose }) {
+    if (!organizationId) {
+        return { isolated: false, drivers: buildPlatformDrivers({ preferredModel, purpose }) };
+    }
+    if (typeof prisma.organization?.findUnique !== 'function') {
+        return { isolated: true, drivers: [], skippedReason: 'ORG_POLICY_LOOKUP_UNAVAILABLE' };
+    }
+
+    let org;
+    try {
+        org = await prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { id: true, policies: true }
+        });
+    } catch (err) {
+        logger.warn({ msg: '[Embedding Router] Org policy lookup failed; failing closed to lexical_only', organizationId, error: err.message });
+        return { isolated: true, drivers: [], skippedReason: 'ORG_POLICY_LOOKUP_FAILED' };
+    }
+
+    // Fail closed for unconfigured / legacy orgs lacking an explicit opt-in to `platform_hybrid`
+    const embPolicy = org?.policies?.embeddings;
+    if (!embPolicy) {
+        return { isolated: true, drivers: [], skippedReason: 'ORG_LEXICAL_ONLY' };
+    }
+    if (embPolicy.mode === 'platform_hybrid') {
+        return { isolated: false, drivers: buildPlatformDrivers({ preferredModel, purpose }) };
+    }
+
+    // Strict zero-egress PG lexical + Graph mode
+    if (embPolicy.mode === 'lexical_only') {
+        return { isolated: true, drivers: [], skippedReason: 'ORG_LEXICAL_ONLY' };
+    }
+
+    if (embPolicy.mode === 'zero_third_party_tei') {
+        const isPendingWithoutUrl = embPolicy.provisioningStatus === 'PENDING_DEDICATED_TEI'
+            && !embPolicy.privateTeiUrl
+            && !embPolicy.opsManagedTeiUrl;
+        if (isPendingWithoutUrl) {
+            return { isolated: true, drivers: [], skippedReason: 'ORG_PENDING_DEDICATED_TEI' };
+        }
+
+        const usingCustomerUrl = Boolean(embPolicy.privateTeiUrl);
+        const isOpsProvisioned = !usingCustomerUrl
+            && (Boolean(embPolicy.opsManagedTeiUrl) || Boolean(process.env.ENTERPRISE_PRIVATE_TEI_URL));
+        const rawUrl = embPolicy.privateTeiUrl || embPolicy.opsManagedTeiUrl || process.env.ENTERPRISE_PRIVATE_TEI_URL?.trim();
+        if (!rawUrl) {
+            return { isolated: true, drivers: [], skippedReason: 'ORG_PRIVATE_TEI_UNCONFIGURED' };
+        }
+
+        let bearerToken = null;
+        if (embPolicy.encryptedTeiToken) {
+            try {
+                bearerToken = decryptData(embPolicy.encryptedTeiToken);
+            } catch (err) {
+                logger.warn({ msg: '[Embedding Router] Failed to decrypt Org private TEI token', organizationId, error: err.message });
+                return { isolated: true, drivers: [], skippedReason: 'ORG_TEI_TOKEN_DECRYPT_FAILED' };
+            }
+        } else if (!usingCustomerUrl && process.env.ENTERPRISE_PRIVATE_TEI_API_KEY) {
+            bearerToken = process.env.ENTERPRISE_PRIVATE_TEI_API_KEY.trim();
+        }
+
+        const canonicalModel = embPolicy.embeddingModel || process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
+        if (preferredModel && preferredModel !== canonicalModel) {
+            return { isolated: true, drivers: [], skippedReason: 'ORG_MODEL_MISMATCH' };
+        }
+
+        const allowInternal = usingCustomerUrl
+            ? process.env.ALLOW_PRIVATE_NETWORK_TEI_URLS === 'true'
+            : (isOpsProvisioned || process.env.ALLOW_PRIVATE_NETWORK_TEI_URLS === 'true');
+
+        return {
+            isolated: true,
+            drivers: [{
+                id: `enterprise_tei:${organizationId}`,
+                embeddingModel: canonicalModel,
+                isPaid: false,
+                invoke: (texts) => callOpenAiCompatDriver({
+                    texts,
+                    baseUrl: rawUrl,
+                    apiKey: bearerToken,
+                    model: embPolicy.teiModelName || process.env.TEI_EMBEDDING_MODEL?.trim() || 'BAAI/bge-base-en-v1.5',
+                    driverLabel: 'Enterprise Private TEI',
+                    allowInternal
+                })
+            }]
+        };
+    }
+
+    if (embPolicy.mode === 'org_byok_openai') {
+        if (!userId) return { isolated: true, drivers: [], skippedReason: 'ORG_BYOK_NO_USER' };
+        const openaiModel = embPolicy.openaiModel?.trim() || 'text-embedding-3-small';
+        const canonicalOpenAi = openaiModel === 'text-embedding-3-small'
+            ? OPENAI_CANONICAL_MODEL
+            : `openai/${openaiModel}-768`;
+        if (preferredModel && preferredModel !== canonicalOpenAi) {
+            return { isolated: true, drivers: [], skippedReason: 'ORG_MODEL_MISMATCH' };
+        }
+        try {
+            const keyCfg = await resolveProviderKey(userId, 'OPENAI', openaiModel, { organizationId });
+            return {
+                isolated: true,
+                drivers: [{
+                    id: `org_openai:${organizationId}`,
+                    embeddingModel: canonicalOpenAi,
+                    isPaid: false,
+                    invoke: (texts) => callOpenAiCompatDriver({
+                        texts,
+                        baseUrl: 'https://api.openai.com/v1',
+                        apiKey: keyCfg.apiKey,
+                        model: openaiModel,
+                        extraBody: { dimensions: 768 },
+                        driverLabel: 'Organization OpenAI BYOK'
+                    })
+                }]
+            };
+        } catch (err) {
+            logger.warn({ msg: '[Embedding Router] Org OpenAI key unavailable, degrading to lexical', organizationId, error: err.message });
+            return { isolated: true, drivers: [], skippedReason: 'ORG_OPENAI_KEY_UNAVAILABLE' };
+        }
+    }
+
+    return { isolated: true, drivers: [], skippedReason: 'ORG_UNKNOWN_EMBEDDING_MODE' };
+}
+
+/**
+ * Resolve & execute embedding generation across the configured hybrid driver chain.
+ * Never throws; returns `{ vectors: null, embeddingModel: null, skippedReason }` on
+ * outage/lexical-only mode so callers gracefully degrade to PG tsvector + Graph.
+ */
+export async function routeEmbeddingBatch({
+    texts,
+    organizationId = null,
+    userId = null,
+    purpose = 'rag_query',
+    preferredModel = null
+}) {
+    if (!Array.isArray(texts) || texts.length === 0) {
+        return { vectors: [], embeddingModel: null, driverId: null };
+    }
+    if (process.env.EMBEDDINGS_DISABLED === 'true') {
+        return { vectors: null, embeddingModel: null, driverId: null, skippedReason: 'EMBEDDINGS_DISABLED' };
+    }
+
+    const plan = await resolveOrgDriverChain({ organizationId, userId, preferredModel, purpose });
+    if (plan.drivers.length === 0) {
+        return {
+            vectors: null,
+            embeddingModel: null,
+            driverId: null,
+            skippedReason: plan.skippedReason || 'NO_DRIVERS_CONFIGURED'
+        };
+    }
+
+    const tokensNeeded = estimateEmbeddingTokens(texts);
+
+    for (const driver of plan.drivers) {
+        if (await isDriverCircuitOpen(driver.id)) {
+            continue;
+        }
+        if (typeof driver.checkQuota === 'function' && !(await driver.checkQuota(tokensNeeded))) {
+            logger.info({ msg: '[Embedding Router] Free daily quota threshold reached; cascading', driver: driver.id, tokensNeeded });
+            continue;
+        }
+
+        try {
+            const vectors = await driver.invoke(texts);
+            if (typeof driver.recordUsage === 'function') {
+                await driver.recordUsage(tokensNeeded);
+            }
+            return {
+                vectors,
+                embeddingModel: driver.embeddingModel,
+                driverId: driver.id
+            };
+        } catch (err) {
+            logger.warn({
+                msg: '[Embedding Router] Driver failed; tripping cooldown and failing over',
+                driver: driver.id,
+                purpose,
+                error: err.message
+            });
+            await tripDriverCircuit(driver.id, err.message);
+        }
+    }
+
+    return {
+        vectors: null,
+        embeddingModel: null,
+        driverId: null,
+        skippedReason: plan.isolated ? 'ISOLATED_DRIVER_UNAVAILABLE' : 'ALL_DRIVERS_EXHAUSTED'
+    };
+}

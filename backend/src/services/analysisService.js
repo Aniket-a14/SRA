@@ -428,13 +428,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 const featureRetrievalPromises = featureList.slice(0, 8).map(async (feature) => {
                     const query = feature.name || (typeof feature === 'string' ? feature : "");
                     if (!query) return [];
-                    return await retrieveContext(query, { userId, projectId, limit: 2, includeGraph: false });
+                    return await retrieveContext(query, { userId, projectId, organizationId: settings?.organizationId || null, limit: 2, includeGraph: false });
                 });
                 const featureResults = await Promise.all(featureRetrievalPromises);
                 allRecyclableChunks = featureResults.flat();
             } else {
                 // Fallback to general context
-                allRecyclableChunks = await retrieveContext(text.substring(0, 200), { userId, projectId, limit: 5, includeGraph: true });
+                allRecyclableChunks = await retrieveContext(text.substring(0, 200), { userId, projectId, organizationId: settings?.organizationId || null, limit: 5, includeGraph: true });
             }
 
             // De-duplicate by stable chunk ID or hash before falling back to content serialization
@@ -494,7 +494,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     const fetched = await Promise.all(queries
                         .filter(query => typeof query === 'string' && query.trim())
                         .slice(0, 3)
-                        .map(query => retrieveContext(query, { userId, projectId, limit: 5 })));
+                        .map(query => retrieveContext(query, { userId, projectId, organizationId: settings?.organizationId || null, limit: 5 })));
                     const archChunks = fetched.flat();
                     archRagSourceAnalysisIds = [...new Set(archChunks.map(c => c.sourceAnalysisId).filter(Boolean))];
                     ragContexts = {
@@ -570,7 +570,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
             // 4. Pillar 1: Unified Location-Bound Reflection Loop (Max 2 refinement passes)
             const reflection = await runReflectionLoop({
-                text, poOutput, archOutput, projectName, projectId, userId,
+                text, poOutput, archOutput, projectName, projectId, organizationId: settings?.organizationId || null, userId,
                 spec,
                 evidence: { rawInput: text, ragContext },
                 lintFn: lintDraft,
@@ -630,7 +630,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 loopCount = checkpoint.reflection.loopCount ?? 0;
             } else {
                 const reflection = await runReflectionLoop({
-                    text, poOutput, archOutput, projectName, projectId, userId,
+                    text, poOutput, archOutput, projectName, projectId, organizationId: settings?.organizationId || null, userId,
                     spec,
                     evidence: { rawInput: text, ragContext },
                     lintFn: lintDraft,

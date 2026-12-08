@@ -7,7 +7,7 @@ import { lintRequirements, checkAlignment } from '../services/qualityService.js'
 import { toLayer3Status } from '../utils/layer3Status.js';
 import { validateRequirements, autoFixRequirements } from '../services/validationService.js';
 import { repairDiagram as aiRepairDiagram } from '../services/aiService.js';
-import { embedText, embedBatch } from '../services/knowledge/embeddingService.js';
+import * as embeddingSvc from '../services/knowledge/embeddingService.js';
 import { findReuseCandidate } from '../services/knowledge/reuseService.js';
 import { assertWithinQuota } from '../services/quotaService.js';
 import { expandFeatureContent } from '../services/featureService.js';
@@ -317,14 +317,14 @@ export const analyze = async (req, res, next) => {
         // For actual analysis (Layer 2+), we usually queue it because Layer 3/4 AI is slow.
         // But if optimization found, we skip queue.
 
-        // Quota gate BEFORE platform embedding calls so throttled callers cannot burn
-        // shared GEMINI_API_KEY embedding credits on findReuseCandidate.
+        // Quota gate BEFORE hybrid embedding calls so throttled callers cannot burn
+        // shared embedding quota on findReuseCandidate.
         await assertWithinQuota(req.user.userId);
 
         // LAYER 5: Reuse Strategy (Vector Search) — Non-blocking
         let reuseMetadata = { found: false };
         try {
-            reuseMetadata = await findReuseCandidate(sanitizedText, req.user.userId);
+            reuseMetadata = await findReuseCandidate(sanitizedText, req.user.userId, { organizationId: effectiveOrgId });
         } catch (reuseErr) {
             logger.warn({ msg: "[Reuse] Search failed (non-fatal), proceeding without reuse", error: reuseErr.message });
         }
@@ -991,12 +991,24 @@ export const finalizeAnalysis = async (req, res, next) => {
             }
         }
 
+        const analysisOrgId = analysis.project?.organizationId || analysis.project?.team?.organizationId || null;
+
         let embeddingVector = [];
+        let signatureEmbeddingModel = null;
         try {
             if (process.env.MOCK_AI === 'true') {
                 embeddingVector = Array(768).fill(0.1);
-            } else {
-                embeddingVector = await embedText(analysis.inputText.trim());
+                signatureEmbeddingModel = 'bge-base-en-v1.5';
+            } else if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+                const res = await embeddingSvc.embedTextWithMeta(analysis.inputText.trim(), {
+                    userId: req.user.userId,
+                    organizationId: analysisOrgId,
+                    purpose: 'chunk_index'
+                });
+                embeddingVector = res?.vector || [];
+                signatureEmbeddingModel = res?.embeddingModel || null;
+            } else if (typeof embeddingSvc.embedText === 'function') {
+                embeddingVector = await embeddingSvc.embedText(analysis.inputText.trim());
             }
         } catch (e) {
             logger.error({ err: e }, "Embedding generation failed, proceeding with finalization without vector");
@@ -1185,14 +1197,21 @@ export const finalizeAnalysis = async (req, res, next) => {
         if (chunkDefs.length > 0) {
             if (process.env.MOCK_AI === 'true') {
                 batchEmbeddings = chunkDefs.map(() => Array(768).fill(0.01));
+                activeEmbeddingModel = 'bge-base-en-v1.5';
             } else {
                 try {
-                    activeEmbeddingModel = getEmbeddingModel();
-                } catch {
-                    activeEmbeddingModel = null;
-                }
-                try {
-                    batchEmbeddings = await embedBatch(chunkDefs.map((c) => c.chunkText));
+                    if (typeof embeddingSvc.embedBatchWithMeta === 'function') {
+                        const res = await embeddingSvc.embedBatchWithMeta(chunkDefs.map((c) => c.chunkText), {
+                            userId: req.user.userId,
+                            organizationId: analysisOrgId,
+                            purpose: 'chunk_index'
+                        });
+                        batchEmbeddings = res?.vectors || [];
+                        activeEmbeddingModel = res?.embeddingModel || null;
+                    } else if (typeof embeddingSvc.embedBatch === 'function') {
+                        activeEmbeddingModel = getEmbeddingModel();
+                        batchEmbeddings = await embeddingSvc.embedBatch(chunkDefs.map((c) => c.chunkText));
+                    }
                 } catch (err) {
                     logger.warn({ err }, '[Finalize] Batch chunk embedding failed, continuing without chunk vectors');
                 }
@@ -1281,7 +1300,7 @@ export const finalizeAnalysis = async (req, res, next) => {
 
             if (embeddingVector && embeddingVector.length > 0) {
                 const vectorString = `[${embeddingVector.join(',')}]`;
-                await tx.$executeRaw`UPDATE "Analysis" SET "vectorSignature" = ${vectorString}::vector WHERE "id" = ${id}`;
+                await tx.$executeRaw`UPDATE "Analysis" SET "vectorSignature" = ${vectorString}::vector, "embeddingModel" = COALESCE(${signatureEmbeddingModel}::text, "embeddingModel") WHERE "id" = ${id}`;
             }
 
             if (chunks.length > 0) {

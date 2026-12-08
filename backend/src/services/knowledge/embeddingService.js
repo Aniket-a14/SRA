@@ -1,121 +1,97 @@
-import { withProviderDeadline, waitForProviderRetry, PROVIDER_TIMEOUT } from '../../utils/providerDeadline.js';
-import { genAI } from "../../config/gemini.js";
-import { getEmbeddingModel, getEmbeddingDimensions } from "../../config/models.js";
-import { getRedisClient } from "../../config/redis.js";
-import { createHash } from "crypto";
-import logger from "../../config/logger.js";
+import { createHash } from 'node:crypto';
+import { getEmbeddingDimensions } from '../../config/models.js';
+import { getRedisClient } from '../../config/redis.js';
+import logger from '../../config/logger.js';
+import {
+    BGE_CANONICAL_MODEL,
+    resolveOrgDriverChain,
+    routeEmbeddingBatch
+} from './embeddings/router.js';
 
-/**
- * Serializes float array to compact binary base64 string
- */
+const MAX_EMBED_CHARS = 24000;
+const MAX_BATCH_SIZE = 100;
+const CACHE_TTL_SECONDS = 604800; // 7 days
+
 function floatsToBase64(floats) {
-    const buffer = Buffer.from(new Float32Array(floats).buffer);
-    return buffer.toString('base64');
+    return Buffer.from(new Float32Array(floats).buffer).toString('base64');
 }
 
-/**
- * Deserializes compact binary base64 string back to array of numbers
- */
 function base64ToFloats(base64Str) {
     const buffer = Buffer.from(base64Str, 'base64');
     const floatArray = new Float32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / Float32Array.BYTES_PER_ELEMENT);
     return Array.from(floatArray);
 }
 
-const MAX_EMBED_CHARS = 24000;
-const MAX_GEMINI_BATCH_SIZE = 100;
-
 function normalizeEmbeddingInput(text) {
     const raw = typeof text === 'string' ? text : String(text ?? '');
     return raw.length > MAX_EMBED_CHARS ? raw.slice(0, MAX_EMBED_CHARS) : raw;
 }
 
-function buildEmbedCacheKey(text) {
-    const hash = createHash("sha256").update(text).digest("hex");
-    return `cache:embed:bin:${getEmbeddingModel()}:${getEmbeddingDimensions()}:${hash}`;
+function buildEmbedCacheKey(text, modelId = BGE_CANONICAL_MODEL) {
+    const hash = createHash('sha256').update(text).digest('hex');
+    const dims = getEmbeddingDimensions();
+    return `cache:embed:bin:${modelId}:${dims}:${hash}`;
 }
 
-export async function embedText(text, retries = 3, initialDelay = 2000) {
-    const normalizedText = normalizeEmbeddingInput(text);
-    const redis = getRedisClient();
-    let cacheKey = null;
-
-    // 1. Try to fetch from Semantic Cache (namespaced by embedding model & dimensionality)
-    if (redis) {
-        try {
-            cacheKey = buildEmbedCacheKey(normalizedText);
-            const cachedValue = await redis.get(cacheKey);
-            if (cachedValue) {
-                return base64ToFloats(cachedValue);
-            }
-        } catch (cacheError) {
-            logger.warn({ msg: "[Embedding Service] Cache read error", error: cacheError.message });
-        }
+function defaultCacheModelForContext(preferredModel) {
+    if (preferredModel) return preferredModel;
+    if (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.TEI_EMBEDDING_URL || process.env.ENTERPRISE_PRIVATE_TEI_URL) {
+        return process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
     }
-
-    let attempt = 0;
-    let delay = initialDelay;
-
-    while (attempt < retries) {
-        try {
-            const model = genAI.getGenerativeModel({ model: getEmbeddingModel() });
-            const result = await withProviderDeadline(signal => model.embedContent({
-                content: { parts: [{ text: normalizedText }] },
-                outputDimensionality: getEmbeddingDimensions()
-            }, { signal }), 15000);
-
-            const embedding = result.embedding.values;
-
-            // 2. Store compact binary representation in Cache (7 Day TTL)
-            if (redis && cacheKey) {
-                try {
-                    await redis.set(cacheKey, floatsToBase64(embedding), "EX", 604800);
-                } catch (cacheSetError) {
-                    logger.warn({ msg: "[Embedding Service] Cache write error", error: cacheSetError.message });
-                }
-            }
-
-            return embedding;
-        } catch (error) {
-            if (error.invocationDeadline) throw error;
-            attempt++;
-            const isRetryable = error.code === PROVIDER_TIMEOUT || error.message?.includes("fetch failed") || error.message?.includes("ECONNREFUSED") || error.message?.includes("ETIMEDOUT") || error.message?.includes("UND_ERR_CONNECT_TIMEOUT") || error.message?.includes("429") || error.message?.includes("503");
-
-            if (isRetryable && attempt < retries) {
-                logger.warn({ msg: `[Embedding Service] Retryable error. Retrying in ${delay}ms...`, error: error.message, attempt, retries });
-                await waitForProviderRetry(delay);
-                delay *= 2;
-                continue;
-            }
-
-            logger.error({ msg: "[Embedding Service] FATAL: All retries exhausted for Gemini Embedding endpoint.", error: error.message });
-            throw error;
-        }
-    }
-
-    throw new Error("[Embedding Service] All retry attempts exhausted without a successful response.");
+    if (process.env.OPENAI_EMBEDDING_API_KEY) return 'openai/text-embedding-3-small-768';
+    if (process.env.VOYAGE_EMBEDDING_API_KEY) return 'voyage/voyage-4-lite-768';
+    return BGE_CANONICAL_MODEL;
 }
 
 /**
- * Batch embed multiple texts cleanly using bounded `batchEmbedContents` slices (<= 100 per call).
+ * Batch embed texts through the hybrid cost-first router (`Cloudflare -> TEI -> Voyage/OpenAI -> PG Lexical`)
+ * and stamp the resolved `embeddingModel` so coordinate spaces remain strictly isolated.
+ *
+ * @returns {Promise<{ vectors: Array<number[]|null>|null, embeddingModel: string|null, driverId: string|null, skippedReason?: string }>}
  */
-export async function embedBatch(texts, retries = 3) {
-    if (!Array.isArray(texts) || texts.length === 0) return [];
-    const normalizedTexts = texts.map(normalizeEmbeddingInput);
-    if (normalizedTexts.length === 1) return [await embedText(normalizedTexts[0], retries)];
+export async function embedBatchWithMeta(texts, {
+    organizationId = null,
+    userId = null,
+    purpose = 'rag_query',
+    preferredModel = null
+} = {}) {
+    if (!Array.isArray(texts) || texts.length === 0) {
+        return { vectors: [], embeddingModel: null, driverId: null };
+    }
+    if (process.env.EMBEDDINGS_DISABLED === 'true') {
+        return { vectors: null, embeddingModel: null, driverId: null, skippedReason: 'EMBEDDINGS_DISABLED' };
+    }
 
-    const results = new Array(normalizedTexts.length);
+    // Resolve the org's isolation & primary driver policy BEFORE probing Redis so lexical-only
+    // or org-BYOK workspaces never bypass isolation or inherit vectors from another model space.
+    let plan = null;
+    if (typeof resolveOrgDriverChain === 'function') {
+        plan = await resolveOrgDriverChain({ organizationId, userId, preferredModel, purpose });
+        if (plan.drivers.length === 0) {
+            return {
+                vectors: null,
+                embeddingModel: null,
+                driverId: null,
+                skippedReason: plan.skippedReason || 'NO_DRIVERS_CONFIGURED'
+            };
+        }
+    }
+
+    const normalizedTexts = texts.map(normalizeEmbeddingInput);
+    const redis = getRedisClient();
+    const probeModel = preferredModel || plan?.drivers?.[0]?.embeddingModel || defaultCacheModelForContext(preferredModel);
+    const cacheKeys = normalizedTexts.map((t) => buildEmbedCacheKey(t, probeModel));
+
+    const results = new Array(normalizedTexts.length).fill(null);
     const missingIndices = [];
     const missingTexts = [];
-    const redis = getRedisClient();
-    const keys = normalizedTexts.map(buildEmbedCacheKey);
 
-    // Check cache cleanly using MGET when supported, falling back to sequential get
+    // Try cached vectors for the expected primary model before consuming any external driver quota
     if (redis) {
         try {
             const cachedValues = typeof redis.mget === 'function'
-                ? await redis.mget(...keys)
-                : await Promise.all(keys.map(k => redis.get(k).catch(() => null)));
+                ? await redis.mget(...cacheKeys)
+                : await Promise.all(cacheKeys.map((k) => redis.get(k).catch(() => null)));
 
             for (let i = 0; i < normalizedTexts.length; i++) {
                 const cached = Array.isArray(cachedValues) ? cachedValues[i] : null;
@@ -126,7 +102,8 @@ export async function embedBatch(texts, retries = 3) {
                     missingTexts.push(normalizedTexts[i]);
                 }
             }
-        } catch {
+        } catch (cacheErr) {
+            logger.warn({ msg: '[Embedding Service] Cache read error', error: cacheErr.message });
             for (let i = 0; i < normalizedTexts.length; i++) {
                 missingIndices.push(i);
                 missingTexts.push(normalizedTexts[i]);
@@ -140,52 +117,119 @@ export async function embedBatch(texts, retries = 3) {
     }
 
     if (missingTexts.length === 0) {
-        return results;
+        return { vectors: results, embeddingModel: probeModel, driverId: 'redis_cache' };
     }
 
-    const model = genAI.getGenerativeModel({ model: getEmbeddingModel() });
-    const dims = getEmbeddingDimensions();
+    let resolvedModel = null;
+    let resolvedDriver = null;
+    let skippedReason = null;
 
-    for (let offset = 0; offset < missingTexts.length; offset += MAX_GEMINI_BATCH_SIZE) {
-        const sliceTexts = missingTexts.slice(offset, offset + MAX_GEMINI_BATCH_SIZE);
-        const sliceIndices = missingIndices.slice(offset, offset + MAX_GEMINI_BATCH_SIZE);
-        try {
-            const batchResponse = await withProviderDeadline(signal => model.batchEmbedContents({
-                requests: sliceTexts.map(text => ({
-                    content: { parts: [{ text }] },
-                    outputDimensionality: dims
-                }))
-            }, { signal }), 30000);
+    for (let offset = 0; offset < missingTexts.length; offset += MAX_BATCH_SIZE) {
+        const sliceTexts = missingTexts.slice(offset, offset + MAX_BATCH_SIZE);
+        const sliceIndices = missingIndices.slice(offset, offset + MAX_BATCH_SIZE);
 
-            const embeddings = batchResponse.embeddings || [];
-            for (let j = 0; j < sliceTexts.length; j++) {
-                const originalIndex = sliceIndices[j];
-                const emb = embeddings[j]?.values || [];
-                results[originalIndex] = emb;
+        const routeRes = await routeEmbeddingBatch({
+            texts: sliceTexts,
+            organizationId,
+            userId,
+            purpose,
+            preferredModel: resolvedModel || preferredModel
+        });
 
-                if (redis && emb.length > 0) {
-                    redis.set(keys[originalIndex], floatsToBase64(emb), "EX", 604800).catch(() => {});
-                }
+        if (!routeRes.vectors) {
+            skippedReason = routeRes.skippedReason;
+            if (offset === 0) {
+                return { vectors: null, embeddingModel: null, driverId: null, skippedReason };
             }
-        } catch (batchErr) {
-            logger.warn({ msg: "[Embedding Service] Batch embed slice failed, falling back to embedText", offset, count: sliceTexts.length, error: batchErr.message });
-            for (let k = 0; k < sliceTexts.length; k++) {
-                const originalIndex = sliceIndices[k];
-                results[originalIndex] = await embedText(sliceTexts[k], retries);
+            break;
+        }
+
+        resolvedModel = routeRes.embeddingModel;
+        resolvedDriver = routeRes.driverId;
+
+        for (let j = 0; j < sliceTexts.length; j++) {
+            const originalIndex = sliceIndices[j];
+            const vec = routeRes.vectors[j];
+            results[originalIndex] = vec;
+            if (redis && Array.isArray(vec) && vec.length > 0) {
+                const storeKey = buildEmbedCacheKey(normalizedTexts[originalIndex], resolvedModel);
+                redis.set(storeKey, floatsToBase64(vec), 'EX', CACHE_TTL_SECONDS).catch(() => {});
             }
         }
     }
 
-    return results;
+    // If a mid-batch slice failed onto an overflow model or had partial misses cached under probeModel,
+    // clear or chunked-re-fetch mismatched indices so a batch NEVER mixes coordinate spaces.
+    if (resolvedModel && resolvedModel !== probeModel) {
+        const mismatched = [];
+        for (let i = 0; i < results.length; i++) {
+            if (!missingIndices.includes(i)) mismatched.push(i);
+        }
+        if (mismatched.length > 0) {
+            for (let mOffset = 0; mOffset < mismatched.length; mOffset += MAX_BATCH_SIZE) {
+                const chunkIndices = mismatched.slice(mOffset, mOffset + MAX_BATCH_SIZE);
+                const reFetched = await routeEmbeddingBatch({
+                    texts: chunkIndices.map((idx) => normalizedTexts[idx]),
+                    organizationId,
+                    userId,
+                    purpose,
+                    preferredModel: resolvedModel
+                });
+                chunkIndices.forEach((idx, k) => {
+                    results[idx] = Array.isArray(reFetched?.vectors?.[k]) ? reFetched.vectors[k] : null;
+                });
+            }
+        }
+    }
+
+    return {
+        vectors: results,
+        embeddingModel: resolvedModel || probeModel,
+        driverId: resolvedDriver,
+        ...(skippedReason ? { skippedReason } : {})
+    };
+}
+
+export async function embedTextWithMeta(text, context = {}) {
+    const res = await embedBatchWithMeta([text], context);
+    if (!res.vectors || !Array.isArray(res.vectors[0])) {
+        return { vector: null, embeddingModel: null, driverId: null, skippedReason: res.skippedReason };
+    }
+    return {
+        vector: res.vectors[0],
+        embeddingModel: res.embeddingModel,
+        driverId: res.driverId
+    };
 }
 
 /**
- * Backfills missing dense vector embeddings on active, finalized KnowledgeChunk rows
- * so chunks persisted during transient provider outages are automatically promoted into
- * hybrid dense+sparse retrieval.
+ * Convenience single-text wrapper returning `number[] | null`.
  */
-export async function backfillMissingChunkVectors({ analysisId = null, limit = 25 } = {}) {
-    if (process.env.MOCK_AI === 'true') {
+export async function embedText(text, options = {}) {
+    const context = (options && typeof options === 'object') ? options : {};
+    const { vector } = await embedTextWithMeta(text, context);
+    return vector;
+}
+
+/**
+ * Convenience batch wrapper returning `Array<number[]|null>`.
+ */
+export async function embedBatch(texts, options = {}) {
+    const context = (options && typeof options === 'object') ? options : {};
+    const { vectors } = await embedBatchWithMeta(texts, context);
+    return Array.isArray(vectors) ? vectors : texts.map(() => null);
+}
+
+/**
+ * Backfills missing dense vector embeddings (or trickles legacy Gemini rows onto `bge-base-en-v1.5`)
+ * inside free-only quota (`purpose: 'backfill_free_only'`) so migrations cost $0.
+ */
+export async function backfillMissingChunkVectors({
+    analysisId = null,
+    limit = 25,
+    includeLegacyModels = true
+} = {}) {
+    if (process.env.MOCK_AI === 'true' || process.env.EMBEDDINGS_DISABLED === 'true') {
         return { scanned: 0, updated: 0 };
     }
 
@@ -200,24 +244,32 @@ export async function backfillMissingChunkVectors({ analysisId = null, limit = 2
 
     const parsedLimit = Number(limit);
     const safeLimit = Number.isFinite(parsedLimit)
-        ? Math.min(MAX_GEMINI_BATCH_SIZE, Math.max(1, Math.floor(parsedLimit)))
+        ? Math.min(MAX_BATCH_SIZE, Math.max(1, Math.floor(parsedLimit)))
         : 25;
 
     const analysisFilter = analysisId
         ? Prisma.sql`AND kc."sourceAnalysisId" = ${analysisId}`
         : Prisma.sql``;
 
+    const targetModel = process.env.TEI_CANONICAL_MODEL_ID || BGE_CANONICAL_MODEL;
+    const eligibilityFilter = includeLegacyModels
+        ? Prisma.sql`(kc.embedding IS NULL OR kc."embeddingModel" IS NULL OR kc."embeddingModel" LIKE 'gemini-%' OR kc."embeddingModel" LIKE 'text-embedding-0%')`
+        : Prisma.sql`kc.embedding IS NULL`;
+
     const rows = await prisma.$queryRaw`
         SELECT
             kc.id,
+            COALESCE(p."organizationId", t."organizationId") AS "organizationId",
             COALESCE(NULLIF(BTRIM(kc."chunkText"), ''), kc.content::text) AS "textToEmbed"
         FROM "KnowledgeChunk" kc
         JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
-        WHERE kc.embedding IS NULL
+        LEFT JOIN "Project" p ON a."projectId" = p.id
+        LEFT JOIN "teams" t ON p."teamId" = t.id
+        WHERE ${eligibilityFilter}
           AND kc."isActive" = true
           AND a."isFinalized" = true
           ${analysisFilter}
-        ORDER BY kc."createdAt" ASC
+        ORDER BY (kc.embedding IS NULL) DESC, kc."createdAt" ASC
         LIMIT ${safeLimit};
     `;
 
@@ -225,12 +277,32 @@ export async function backfillMissingChunkVectors({ analysisId = null, limit = 2
         return { scanned: 0, updated: 0 };
     }
 
-    const vectors = await embedBatch(rows.map((r) => r.textToEmbed || ''));
+    // Group rows by organizationId so Zero-3rd-Party enterprise orgs are never routed through shared Cloudflare
+    const byOrg = new Map();
+    for (const row of rows) {
+        const key = row.organizationId || '__platform__';
+        if (!byOrg.has(key)) byOrg.set(key, []);
+        byOrg.get(key).push(row);
+    }
+
     const payload = [];
-    for (let i = 0; i < rows.length; i++) {
-        const vec = vectors[i];
-        if (Array.isArray(vec) && vec.length > 0) {
-            payload.push({ id: rows[i].id, em: `[${vec.join(',')}]` });
+    for (const [orgKey, orgRows] of byOrg.entries()) {
+        const orgId = orgKey === '__platform__' ? null : orgKey;
+        const { vectors, embeddingModel } = await embedBatchWithMeta(
+            orgRows.map((r) => r.textToEmbed || ''),
+            {
+                organizationId: orgId,
+                purpose: 'backfill_free_only',
+                preferredModel: orgId ? null : targetModel
+            }
+        );
+        if (!Array.isArray(vectors)) continue;
+
+        for (let i = 0; i < orgRows.length; i++) {
+            const vec = vectors[i];
+            if (Array.isArray(vec) && vec.length > 0 && embeddingModel) {
+                payload.push({ id: orgRows[i].id, em: `[${vec.join(',')}]`, model: embeddingModel });
+            }
         }
     }
 
@@ -238,31 +310,20 @@ export async function backfillMissingChunkVectors({ analysisId = null, limit = 2
         return { scanned: rows.length, updated: 0 };
     }
 
-    let modelId;
-    try {
-        modelId = getEmbeddingModel();
-    } catch {
-        modelId = null;
-    }
-
     await prisma.$executeRaw`
         UPDATE "KnowledgeChunk" AS k
         SET embedding = v.new_embedding::vector,
-            "embeddingModel" = COALESCE(${modelId}::text, k."embeddingModel")
+            "embeddingModel" = v.new_model
         FROM (
-            SELECT (val->>'id') AS v_id, (val->>'em') AS new_embedding
+            SELECT
+                (val->>'id') AS v_id,
+                (val->>'em') AS new_embedding,
+                (val->>'model') AS new_model
             FROM jsonb_array_elements(${JSON.stringify(payload)}::jsonb) AS val
         ) AS v
-        WHERE k.id::text = v.v_id::text
-          AND k."isActive" = true;
+        WHERE k.id = v.v_id;
     `;
 
-    logger.info({
-        msg: '[Embedding Service] Backfilled missing KnowledgeChunk vectors',
-        analysisId,
-        scanned: rows.length,
-        updated: payload.length
-    });
-
+    logger.info({ msg: '[Embedding Backfill] Backfilled chunks on free-first hybrid drivers', scanned: rows.length, updated: payload.length });
     return { scanned: rows.length, updated: payload.length };
 }

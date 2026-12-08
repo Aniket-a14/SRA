@@ -3,7 +3,7 @@ import { successResponse } from '../utils/response.js';
 
 export const suggestReuse = async (req, res, next) => {
     try {
-        const { query, type } = req.body;
+        const { query, type, projectId = null, organizationId = null } = req.body;
 
         if (!query) {
             const error = new Error('Search query is required');
@@ -11,7 +11,12 @@ export const suggestReuse = async (req, res, next) => {
             throw error;
         }
 
-        const suggestions = await searchGoldStandardFragments(query, type, req.user.userId);
+        const suggestions = await searchGoldStandardFragments(
+            query,
+            type,
+            req.user.userId,
+            ...(projectId || organizationId ? [{ projectId, organizationId }] : [])
+        );
 
         return successResponse(res, {
             suggestions,

@@ -1,5 +1,5 @@
 import prisma from '../../config/prisma.js';
-import { embedText } from './embeddingService.js';
+import * as embeddingSvc from './embeddingService.js';
 import logger from '../../config/logger.js';
 import { analysisVisibilitySql } from '../../utils/ownership.js';
 
@@ -14,7 +14,7 @@ import { analysisVisibilitySql } from '../../utils/ownership.js';
  * @param {string} text
  * @param {string} userId - required; a reuse candidate is only ever your own prior work
  */
-export const findReuseCandidate = async (text, userId) => {
+export const findReuseCandidate = async (text, userId, options = {}) => {
     let reuseMetadata = { found: false };
 
     if (!userId) {
@@ -23,8 +23,19 @@ export const findReuseCandidate = async (text, userId) => {
 
     try {
         if (process.env.MOCK_AI !== 'true') {
-            // Generate embedding
-            const embeddingVector = await embedText(text);
+            let embeddingVector = null;
+            let embeddingModel = null;
+            if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+                const res = await embeddingSvc.embedTextWithMeta(text, {
+                    userId,
+                    organizationId: options?.organizationId || null,
+                    purpose: 'reuse_check'
+                });
+                embeddingVector = res?.vector || null;
+                embeddingModel = res?.embeddingModel || null;
+            } else if (typeof embeddingSvc.embedText === 'function') {
+                embeddingVector = await embeddingSvc.embedText(text);
+            }
 
             // Search for similar analyses (cosine distance) with iterative HNSW scan + exact fallback
             if (embeddingVector && embeddingVector.length > 0) {
@@ -47,6 +58,7 @@ export const findReuseCandidate = async (text, userId) => {
                         FROM "Analysis" a
                         WHERE a."isFinalized" = true
                         AND a."vectorSignature" IS NOT NULL
+                        AND (${embeddingModel}::text IS NULL OR a."embeddingModel" = ${embeddingModel})
                         AND ${visibilityClause}
                         ORDER BY a."vectorSignature" <=> ${vectorString}::vector ASC
                         LIMIT 1;

@@ -54,12 +54,11 @@ Input Text:
 `;
 
 /**
- * Extract a knowledge graph for a project. Runs on the caller's own key like every other
- * generation-side call — it used to run on the platform GEMINI_API_KEY.
+ * Extract a knowledge graph for a project. Runs strictly on the caller's own BYOK key.
  *
  * @param {{ provider?: string, apiKey?: string, modelName?: string }} [providerConfig] -
  *   resolved user key; when absent (scripts, backfills) extraction is skipped rather than
- *   quietly charged to the platform.
+ *   falling back to any platform key.
  */
 export const extractGraph = async (text, projectId, prismaClient = prisma, providerConfig = null, sourceAnalysisId = null) => {
     try {

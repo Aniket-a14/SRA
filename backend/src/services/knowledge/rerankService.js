@@ -94,29 +94,26 @@ export function reciprocalRankFusion(denseList = [], sparseList = [], weights = 
 
 /**
  * Optional two-stage listwise reranker over top hybrid RRF candidates.
- * Strictly feature-flagged (`ENABLE_LLM_RERANKER=true`) and falls back deterministically
- * to the calibrated RRF ordering whenever disabled, mocked, timed out, or unconfigured.
+ * Strictly feature-flagged (`ENABLE_LLM_RERANKER=true`) and runs ONLY on a caller-supplied
+ * BYOK `providerConfig` — never consumes a platform key, falling back deterministically to
+ * calibrated RRF ordering whenever disabled, mocked, timed out, or unconfigured.
  */
 export async function rerankWithModelOrFallback(queryText, candidates = [], options = {}) {
     const {
         limit = 5,
         timeoutMs = 2500,
-        enabled = process.env.ENABLE_LLM_RERANKER === 'true'
+        enabled = process.env.ENABLE_LLM_RERANKER === 'true',
+        providerConfig = null
     } = options;
 
     if (!Array.isArray(candidates) || candidates.length === 0) return [];
     const safeLimit = Math.max(1, Number(limit) || 5);
-    if (!enabled || process.env.MOCK_AI === 'true' || candidates.length <= 2) {
+    if (!enabled || process.env.MOCK_AI === 'true' || candidates.length <= 2 || !providerConfig?.apiKey) {
         return candidates.slice(0, safeLimit);
     }
 
     try {
-        const [{ BaseAgent }, { getUtilityModel }] = await Promise.all([
-            import('../../agents/BaseAgent.js'),
-            import('../../config/models.js')
-        ]);
-        const apiKey = process.env.GEMINI_API_KEY?.trim();
-        if (!apiKey) return candidates.slice(0, safeLimit);
+        const { BaseAgent } = await import('../../agents/BaseAgent.js');
 
         const pool = candidates.slice(0, 15);
         const prompt = [
@@ -133,9 +130,9 @@ export async function rerankWithModelOrFallback(queryText, candidates = [], opti
         ].join('\n');
 
         const agent = new BaseAgent('RAG Reranker', {
-            provider: 'GEMINI',
-            apiKey,
-            modelName: getUtilityModel()
+            provider: providerConfig.provider || 'GEMINI',
+            apiKey: providerConfig.apiKey,
+            modelName: providerConfig.modelName
         });
 
         const rerankResult = await Promise.race([

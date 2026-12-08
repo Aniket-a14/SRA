@@ -1,6 +1,6 @@
 import { Prisma } from '../../generated/prisma/index.js';
 import prisma from '../../config/prisma.js';
-import { embedText } from './embeddingService.js';
+import * as embeddingSvc from './embeddingService.js';
 import { normalizeQualityScore, reciprocalRankFusion, rerankWithModelOrFallback } from './rerankService.js';
 import { getEmbeddingModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
@@ -110,11 +110,13 @@ export const retrieveContext = async (queryText, options = {}) => {
             : DEFAULT_RETRIEVAL_LIMIT;
 
         // Fail closed when an explicit projectId is passed and caller lacks project access.
+        let resolvedOrgId = options.organizationId || null;
         if (projectId && (typeof prisma.project?.findUnique === 'function' || typeof prisma.project?.findFirst === 'function')) {
             const access = await resolveProjectAccess(projectId, userId).catch(() => null);
             if (!access) {
                 return [];
             }
+            resolvedOrgId = resolvedOrgId || access?.project?.organizationId || access?.project?.team?.organizationId || null;
         }
 
         const startedAt = Date.now();
@@ -122,24 +124,38 @@ export const retrieveContext = async (queryText, options = {}) => {
         const cleanedQuery = sanitizeLexicalQuery(queryText);
         const sparseQueryInput = buildSparseOrQuery(cleanedQuery);
         const trgmQuery = cleanedQuery.slice(0, 120);
-        const activeEmbeddingModel = safeGetEmbeddingModel();
         const visibilitySql = analysisVisibilitySql(userId, projectId);
-        const activeChunkSql = Prisma.sql`
-            kc."isActive" = true
-            AND (${activeEmbeddingModel}::text IS NULL OR kc."embeddingModel" IS NULL OR kc."embeddingModel" = ${activeEmbeddingModel})
-        `;
 
         const embedStart = Date.now();
         let vectorStr = null;
+        let queryEmbeddingModel = safeGetEmbeddingModel();
         try {
-            const embedding = await embedText(queryText);
-            if (Array.isArray(embedding) && embedding.length > 0) {
-                vectorStr = `[${embedding.join(',')}]`;
+            if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+                const res = await embeddingSvc.embedTextWithMeta(queryText, {
+                    organizationId: resolvedOrgId,
+                    userId,
+                    purpose: 'rag_query'
+                });
+                if (Array.isArray(res?.vector) && res.vector.length > 0) {
+                    vectorStr = `[${res.vector.join(',')}]`;
+                    queryEmbeddingModel = res.embeddingModel || queryEmbeddingModel;
+                }
+            } else if (typeof embeddingSvc.embedText === 'function') {
+                const embedding = await embeddingSvc.embedText(queryText);
+                if (Array.isArray(embedding) && embedding.length > 0) {
+                    vectorStr = `[${embedding.join(',')}]`;
+                }
             }
         } catch (embedErr) {
             logger.warn({ msg: '[RAG Service] Dense embedding failed, continuing with lexical/graph fallback', error: embedErr.message });
         }
         const embedMs = Date.now() - embedStart;
+
+        const sparseActiveChunkSql = Prisma.sql`kc."isActive" = true`;
+        const denseActiveChunkSql = Prisma.sql`
+            kc."isActive" = true
+            AND (${queryEmbeddingModel}::text IS NULL OR kc."embeddingModel" = ${queryEmbeddingModel})
+        `;
 
         const runDenseSearch = async (db, exactScan = false) => {
             if (!vectorStr) return [];
@@ -171,7 +187,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc.embedding IS NOT NULL
-                AND ${activeChunkSql}
+                AND ${denseActiveChunkSql}
                 AND ${visibilitySql}
                 ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
                 LIMIT ${overfetchLimit};
@@ -219,7 +235,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                         kc."contentSearch" @@ websearch_to_tsquery('english', ${sparseQueryInput})
                         OR (length(${trgmQuery}) >= 3 AND COALESCE(kc."chunkText", '') % ${trgmQuery})
                     )
-                    AND ${activeChunkSql}
+                    AND ${sparseActiveChunkSql}
                     AND ${visibilitySql}
                     ORDER BY "lexicalRank" DESC
                     LIMIT ${overfetchLimit};
@@ -266,7 +282,10 @@ export const retrieveContext = async (queryText, options = {}) => {
 
         const finalRanked = options.rerank === false
             ? thresholdFiltered.slice(0, safeLimit)
-            : await rerankWithModelOrFallback(queryText, thresholdFiltered, { limit: safeLimit });
+            : await rerankWithModelOrFallback(queryText, thresholdFiltered, {
+                limit: safeLimit,
+                providerConfig: options.providerConfig || null
+            });
 
         const vectorResults = finalRanked
             .slice(0, safeLimit)
@@ -420,16 +439,35 @@ export const formatRagContext = async (chunks) => {
  * @param {string|null} type
  * @param {string} userId - required; suggestions come from the caller's own library
  */
-export const searchGoldStandardFragments = async (query, type = null, userId) => {
+export const searchGoldStandardFragments = async (query, type = null, userId, options = {}) => {
     if (!userId) {
         throw new Error('searchGoldStandardFragments requires a userId — suggestions are scoped to the requesting user');
     }
 
     try {
-        const embedding = await embedText(query);
+        let resolvedOrgId = options?.organizationId || null;
+        if (!resolvedOrgId && options?.projectId && (typeof prisma.project?.findUnique === 'function' || typeof prisma.project?.findFirst === 'function')) {
+            const access = await resolveProjectAccess(options.projectId, userId).catch(() => null);
+            if (!access) return [];
+            resolvedOrgId = access?.project?.organizationId || access?.project?.team?.organizationId || null;
+        }
+
+        let embedding = null;
+        let activeEmbeddingModel = safeGetEmbeddingModel();
+        if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+            const res = await embeddingSvc.embedTextWithMeta(query, {
+                userId,
+                organizationId: resolvedOrgId,
+                purpose: 'rag_query'
+            });
+            embedding = res?.vector || null;
+            activeEmbeddingModel = res?.embeddingModel || activeEmbeddingModel;
+        } else if (typeof embeddingSvc.embedText === 'function') {
+            embedding = await embeddingSvc.embedText(query);
+        }
+        if (!Array.isArray(embedding) || embedding.length === 0) return [];
         const vectorStr = `[${embedding.join(',')}]`;
         const visibilitySql = analysisVisibilitySql(userId, null);
-        const activeEmbeddingModel = safeGetEmbeddingModel();
 
         const matches = await prisma.$queryRaw`
             SELECT
@@ -440,7 +478,7 @@ export const searchGoldStandardFragments = async (query, type = null, userId) =>
             LEFT JOIN "Project" p ON a."projectId" = p.id
             WHERE kc.embedding IS NOT NULL
             AND kc."isActive" = true
-            AND (${activeEmbeddingModel}::text IS NULL OR kc."embeddingModel" IS NULL OR kc."embeddingModel" = ${activeEmbeddingModel})
+            AND (${activeEmbeddingModel}::text IS NULL OR kc."embeddingModel" = ${activeEmbeddingModel})
             AND a."isFinalized" = true
             AND ${visibilitySql}
             ${type ? Prisma.sql`AND kc.type = ${type}` : Prisma.sql``}

@@ -1,5 +1,5 @@
 import prisma from '../../config/prisma.js';
-import { embedText } from './embeddingService.js';
+import * as embeddingSvc from './embeddingService.js';
 import { createHash } from 'crypto';
 import logger from '../../config/logger.js';
 import { recordTokenUsage } from '../tokenUsageService.js';
@@ -47,6 +47,7 @@ export async function lookupRefinement({
     targetDraft,
     feedback,
     projectId = null,
+    organizationId = null,
     rawInput = null,
     requirements = null,
     architecture = null,
@@ -60,10 +61,28 @@ export async function lookupRefinement({
     if (process.env.MOCK_AI === 'true') return null;
 
     try {
+        let resolvedOrgId = organizationId;
+        if (!resolvedOrgId && projectId && typeof prisma.project?.findUnique === 'function') {
+            const p = await prisma.project.findUnique({ where: { id: projectId }, select: { organizationId: true, team: { select: { organizationId: true } } } });
+            resolvedOrgId = p?.organizationId || p?.team?.organizationId || null;
+        }
         const draftHash = computeDraftHash({
             targetDraft, projectId, sectionName, feedback, rawInput, requirements, architecture
         });
-        const embedding = await embedText(cacheKeyText(sectionName, targetDraft, feedback));
+        let embedding = null;
+        let embeddingModel = null;
+        if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+            const res = await embeddingSvc.embedTextWithMeta(cacheKeyText(sectionName, targetDraft, feedback), {
+                userId,
+                organizationId: resolvedOrgId,
+                purpose: 'semantic_cache'
+            });
+            embedding = res?.vector || null;
+            embeddingModel = res?.embeddingModel || null;
+        } else if (typeof embeddingSvc.embedText === 'function') {
+            embedding = await embeddingSvc.embedText(cacheKeyText(sectionName, targetDraft, feedback));
+        }
+        if (!Array.isArray(embedding) || embedding.length === 0) return null;
         const vectorStr = `[${embedding.join(',')}]`;
 
         const runLookup = async (db) => {
@@ -83,6 +102,7 @@ export async function lookupRefinement({
                   AND ((${modelProvider}::text IS NULL AND "modelProvider" IS NULL) OR "modelProvider" = ${modelProvider}::text)
                   AND ((${modelName}::text IS NULL AND "modelName" IS NULL) OR "modelName" = ${modelName}::text)
                   AND ((${promptVersion}::text IS NULL AND "promptVersion" IS NULL) OR "promptVersion" = ${promptVersion}::text)
+                  AND (${embeddingModel}::text IS NULL OR "embeddingModel" = ${embeddingModel}::text)
                   AND embedding IS NOT NULL
                 ORDER BY embedding <=> ${vectorStr}::vector ASC
                 LIMIT 1;
@@ -129,6 +149,7 @@ export async function storeRefinement({
     feedback,
     output,
     projectId = null,
+    organizationId = null,
     rawInput = null,
     requirements = null,
     architecture = null,
@@ -142,10 +163,28 @@ export async function storeRefinement({
     if (process.env.MOCK_AI === 'true') return;
 
     try {
+        let resolvedOrgId = organizationId;
+        if (!resolvedOrgId && projectId && typeof prisma.project?.findUnique === 'function') {
+            const p = await prisma.project.findUnique({ where: { id: projectId }, select: { organizationId: true, team: { select: { organizationId: true } } } });
+            resolvedOrgId = p?.organizationId || p?.team?.organizationId || null;
+        }
         const draftHash = computeDraftHash({
             targetDraft, projectId, sectionName, feedback, rawInput, requirements, architecture
         });
-        const embedding = await embedText(cacheKeyText(sectionName, targetDraft, feedback));
+        let embedding = null;
+        let embeddingModel = null;
+        if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+            const res = await embeddingSvc.embedTextWithMeta(cacheKeyText(sectionName, targetDraft, feedback), {
+                userId,
+                organizationId: resolvedOrgId,
+                purpose: 'semantic_cache'
+            });
+            embedding = res?.vector || null;
+            embeddingModel = res?.embeddingModel || null;
+        } else if (typeof embeddingSvc.embedText === 'function') {
+            embedding = await embeddingSvc.embedText(cacheKeyText(sectionName, targetDraft, feedback));
+        }
+        if (!Array.isArray(embedding) || embedding.length === 0) return;
         const vectorStr = `[${embedding.join(',')}]`;
 
         const runWrite = async (db) => {
@@ -158,6 +197,7 @@ export async function storeRefinement({
                     ...(modelProvider ? { modelProvider } : {}),
                     ...(modelName ? { modelName } : {}),
                     ...(promptVersion ? { promptVersion } : {}),
+                    ...(embeddingModel ? { embeddingModel } : {}),
                     draftHash
                 }
             });
