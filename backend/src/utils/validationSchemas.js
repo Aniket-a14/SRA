@@ -702,14 +702,30 @@ export const orgParamSchema = z.object({
     params: z.object({ id: z.string().trim().min(1) })
 });
 
-// The two policies the server enforces are type-checked on the way in; "false" as a string
-// would otherwise read as on, and a misspelt format would silently never apply.
+const orgEmbeddingPolicySchema = z.object({
+    mode: z.enum([
+        'lexical_only',
+        'zero_third_party_tei',
+        'org_byok_openai',
+        'platform_hybrid'
+    ]).optional(),
+    provisioningStatus: z.enum(['PENDING_DEDICATED_TEI', 'ACTIVE', 'SUSPENDED']).optional(),
+    privateTeiUrl: z.string().trim().max(512).nullable().optional(),
+    privateTeiToken: z.string().trim().max(512).nullable().optional(),
+    clearPrivateTeiToken: z.boolean().optional(),
+    allowThirdPartyEmbeddings: z.boolean().optional(),
+    openaiModel: z.string().trim().max(120).optional()
+}).passthrough();
+
+// Policies enforced server-side are type-checked on the way in; "false" as a string
+// would otherwise read as on, and a misspelt format or embedding mode would silently fail.
 const orgPoliciesSchema = z.object({
     defaultFormatId: z.string().refine(
         (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
         { message: 'Unsupported format identifier' }
     ).optional(),
-    requireOrgProviderKeys: z.boolean().optional()
+    requireOrgProviderKeys: z.boolean().optional(),
+    embeddings: orgEmbeddingPolicySchema.optional()
 }).passthrough();
 
 export const createOrgSchema = z.object({

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import { publishProjectRoomSignal } from './projectMemberService.js';
+import { encryptData, maskSensitiveData } from '../utils/dataEncryption.js';
+import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -20,6 +22,144 @@ const hashToken = (token) => crypto.createHash('sha256').update(String(token)).d
 
 const httpError = (statusCode, message, code = null) =>
     Object.assign(new Error(message), { statusCode, ...(code ? { code } : {}) });
+
+const DEFAULT_ORG_EMBEDDINGS_POLICY = {
+    mode: 'lexical_only',
+    provisioningStatus: 'PENDING_DEDICATED_TEI',
+    privateTeiUrl: null,
+    opsManagedTeiUrl: null,
+    hasPrivateTeiToken: false,
+    maskedTeiToken: null
+};
+
+/**
+ * Strip encrypted secrets (`encryptedTeiToken`) and raw token fields from organization policies
+ * before sending any Organization payload to API clients or UI components.
+ */
+export function sanitizeOrgPolicies(policies) {
+    if (!policies || typeof policies !== 'object') return policies ?? null;
+    const { embeddings, ...rest } = policies;
+    if (!embeddings || typeof embeddings !== 'object') {
+        return {
+            ...rest,
+            embeddings: { ...DEFAULT_ORG_EMBEDDINGS_POLICY }
+        };
+    }
+    const {
+        encryptedTeiToken,
+        privateTeiToken: _rawToken,
+        ...safeEmbeddings
+    } = embeddings;
+    return {
+        ...rest,
+        embeddings: {
+            mode: safeEmbeddings.mode || 'lexical_only',
+            provisioningStatus: safeEmbeddings.provisioningStatus || 'PENDING_DEDICATED_TEI',
+            privateTeiUrl: safeEmbeddings.privateTeiUrl || null,
+            opsManagedTeiUrl: safeEmbeddings.opsManagedTeiUrl || null,
+            allowThirdPartyEmbeddings: Boolean(safeEmbeddings.allowThirdPartyEmbeddings),
+            openaiModel: safeEmbeddings.openaiModel || null,
+            hasPrivateTeiToken: Boolean(encryptedTeiToken || safeEmbeddings.hasPrivateTeiToken),
+            maskedTeiToken: safeEmbeddings.maskedTeiToken || null,
+            ...(safeEmbeddings.provisionedAt ? { provisionedAt: safeEmbeddings.provisionedAt } : {})
+        }
+    };
+}
+
+/**
+ * Validate, SSRF-guard, and encrypt incoming `policies.embeddings` updates while preserving
+ * existing encrypted TEI credentials and platform-managed TEI URLs unless explicitly cleared.
+ */
+async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingPolicies = {}) {
+    const base = (existingPolicies && typeof existingPolicies === 'object') ? existingPolicies : {};
+    const prevEmb = (base.embeddings && typeof base.embeddings === 'object') ? base.embeddings : {};
+    const nextRaw = (incomingPolicies && typeof incomingPolicies === 'object') ? incomingPolicies : {};
+
+    if (!nextRaw.embeddings) {
+        return {
+            mergedPolicies: {
+                ...base,
+                ...nextRaw,
+                embeddings: {
+                    ...DEFAULT_ORG_EMBEDDINGS_POLICY,
+                    ...prevEmb
+                }
+            },
+            embeddingPolicyChanged: false
+        };
+    }
+
+    const incEmb = nextRaw.embeddings;
+    // Customer-entered URLs are governed solely by ALLOW_PRIVATE_NETWORK_TEI_URLS so enabling
+    // ALLOW_INTERNAL_EMBEDDING_URLS for local Docker TEI never opens SSRF in org settings.
+    const allowPrivateNetworkTei = process.env.ALLOW_PRIVATE_NETWORK_TEI_URLS === 'true';
+
+    let nextPrivateTeiUrl = prevEmb.privateTeiUrl || null;
+    if (incEmb.privateTeiUrl !== undefined) {
+        const trimmedUrl = incEmb.privateTeiUrl ? String(incEmb.privateTeiUrl).trim() : '';
+        if (!trimmedUrl) {
+            nextPrivateTeiUrl = null;
+        } else if (trimmedUrl !== prevEmb.privateTeiUrl) {
+            try {
+                nextPrivateTeiUrl = await validateTeiUrl(trimmedUrl, { allowInternal: allowPrivateNetworkTei });
+            } catch (err) {
+                throw httpError(400, err.message, 'INVALID_TEI_URL');
+            }
+        }
+    }
+
+    let encryptedTeiToken = prevEmb.encryptedTeiToken || null;
+    let maskedTeiToken = prevEmb.maskedTeiToken || null;
+    let hasPrivateTeiToken = Boolean(prevEmb.encryptedTeiToken || prevEmb.hasPrivateTeiToken);
+
+    if (incEmb.clearPrivateTeiToken === true) {
+        encryptedTeiToken = null;
+        maskedTeiToken = null;
+        hasPrivateTeiToken = false;
+    } else if (typeof incEmb.privateTeiToken === 'string' && incEmb.privateTeiToken.trim().length > 0) {
+        const rawSecret = incEmb.privateTeiToken.trim();
+        encryptedTeiToken = encryptData(rawSecret);
+        maskedTeiToken = maskSensitiveData(rawSecret);
+        hasPrivateTeiToken = true;
+    }
+
+    const nextMode = incEmb.mode || prevEmb.mode || 'lexical_only';
+    const opsManagedTeiUrl = prevEmb.opsManagedTeiUrl || null;
+    const nextProvisioningStatus = prevEmb.provisioningStatus === 'SUSPENDED' && !nextPrivateTeiUrl
+        ? 'SUSPENDED'
+        : (nextPrivateTeiUrl || opsManagedTeiUrl || nextMode === 'org_byok_openai' || nextMode === 'platform_hybrid')
+            ? 'ACTIVE'
+            : 'PENDING_DEDICATED_TEI';
+
+    const mergedEmb = {
+        mode: nextMode,
+        provisioningStatus: nextProvisioningStatus,
+        privateTeiUrl: nextPrivateTeiUrl,
+        opsManagedTeiUrl,
+        allowThirdPartyEmbeddings: incEmb.allowThirdPartyEmbeddings !== undefined
+            ? Boolean(incEmb.allowThirdPartyEmbeddings)
+            : Boolean(prevEmb.allowThirdPartyEmbeddings),
+        openaiModel: incEmb.openaiModel !== undefined
+            ? (incEmb.openaiModel ? String(incEmb.openaiModel).trim() : null)
+            : (prevEmb.openaiModel || null),
+        hasPrivateTeiToken,
+        maskedTeiToken,
+        ...(prevEmb.embeddingModel ? { embeddingModel: prevEmb.embeddingModel } : {}),
+        ...(prevEmb.teiModelName ? { teiModelName: prevEmb.teiModelName } : {}),
+        ...(encryptedTeiToken ? { encryptedTeiToken } : {}),
+        ...(prevEmb.provisionedAt ? { provisionedAt: prevEmb.provisionedAt } : {})
+    };
+
+    const { embeddings: _discarded, ...restIncoming } = nextRaw;
+    return {
+        mergedPolicies: {
+            ...base,
+            ...restIncoming,
+            embeddings: mergedEmb
+        },
+        embeddingPolicyChanged: true
+    };
+}
 
 /** Every project the organization governs, whether linked directly or through its team. */
 const orgProjectsWhere = (organizationId) => ({
@@ -94,10 +234,11 @@ export async function listOrganizations(userId) {
         }
     });
 
-    return Promise.all(orgs.map(async ({ members, brandingJson, ...org }) => {
+    return Promise.all(orgs.map(async ({ members, brandingJson, policies, ...org }) => {
         const myRole = org.ownerId === userId ? 'OWNER' : (members?.[0]?.role || 'AUDITOR');
         return {
             ...org,
+            policies: sanitizeOrgPolicies(policies),
             _count: { ...(org._count || {}), analyses: await countOrgDocuments(org.id, userId) },
             branding: brandingJson ?? null,
             myRole,
@@ -109,6 +250,21 @@ export async function listOrganizations(userId) {
 export async function createOrganization(userId, { name, slug = null, domain = null, branding = null, policies = null }) {
     const trimmedName = String(name || '').trim();
     const candidateBase = slug ? baseSlugFromName(slug) : baseSlugFromName(trimmedName);
+
+    const { mergedPolicies: initialPolicies } = await resolveUpdatedOrgPolicies(
+        {
+            defaultFormatId: 'ieee830',
+            requireOrgProviderKeys: false,
+            baselineRulesByCategory: {},
+            embeddings: { ...DEFAULT_ORG_EMBEDDINGS_POLICY }
+        },
+        policies || {
+            defaultFormatId: 'ieee830',
+            requireOrgProviderKeys: false,
+            baselineRulesByCategory: {},
+            embeddings: { ...DEFAULT_ORG_EMBEDDINGS_POLICY }
+        }
+    );
 
     let createdOrg = null;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -123,11 +279,7 @@ export async function createOrganization(userId, { name, slug = null, domain = n
                         slug: candidateSlug,
                         domain: domain ? String(domain).trim().toLowerCase() : null,
                         brandingJson: branding || null,
-                        policies: policies || {
-                            defaultFormatId: 'ieee830',
-                            requireOrgProviderKeys: false,
-                            baselineRulesByCategory: {}
-                        },
+                        policies: initialPolicies,
                         ownerId: userId,
                         members: {
                             create: {
@@ -167,9 +319,10 @@ export async function createOrganization(userId, { name, slug = null, domain = n
 
     await auditOrgAction(userId, createdOrg.id, 'ORG_CREATED', { name: createdOrg.name, slug: createdOrg.slug });
 
-    const { brandingJson: createdBranding, ...createdRest } = createdOrg;
+    const { brandingJson: createdBranding, policies: createdPolicies, ...createdRest } = createdOrg;
     return {
         ...createdRest,
+        policies: sanitizeOrgPolicies(createdPolicies),
         branding: createdBranding ?? null,
         myRole: 'OWNER',
         capabilities: computeOrgCapabilities('OWNER')
@@ -224,9 +377,10 @@ export async function getOrganization(userId, orgIdOrSlug) {
 
     const analysesCount = await countOrgDocuments(organization.id, userId);
 
-    const { brandingJson, ...fullRest } = full;
+    const { brandingJson, policies: fullPolicies, ...fullRest } = full;
     return {
         ...fullRest,
+        policies: sanitizeOrgPolicies(fullPolicies),
         branding: brandingJson ?? null,
         _count: {
             ...(fullRest._count || {}),
@@ -240,20 +394,37 @@ export async function getOrganization(userId, orgIdOrSlug) {
 export async function updateOrganization(userId, orgIdOrSlug, patch = {}) {
     const { organization, role } = await assertOrgCapability(orgIdOrSlug, userId, 'canManagePolicies');
 
+    let nextPolicies = patch.policies;
+    let embeddingPolicyChanged = false;
+    if (patch.policies !== undefined) {
+        const resolved = await resolveUpdatedOrgPolicies(organization.policies || {}, patch.policies || {});
+        nextPolicies = resolved.mergedPolicies;
+        embeddingPolicyChanged = resolved.embeddingPolicyChanged;
+    }
+
     const updated = await prisma.organization.update({
         where: { id: organization.id },
         data: {
             ...(patch.name !== undefined ? { name: String(patch.name).trim() } : {}),
             ...(patch.domain !== undefined ? { domain: patch.domain ? String(patch.domain).trim().toLowerCase() : null } : {}),
             ...(patch.branding !== undefined ? { brandingJson: patch.branding } : {}),
-            ...(patch.policies !== undefined ? { policies: patch.policies } : {})
+            ...(patch.policies !== undefined ? { policies: nextPolicies } : {})
         }
     });
 
     await auditOrgAction(userId, organization.id, 'ORG_UPDATED', { fields: Object.keys(patch) });
-    const { brandingJson, ...updatedRest } = updated;
+    if (embeddingPolicyChanged) {
+        await auditOrgAction(userId, organization.id, 'ORG_EMBEDDING_POLICY_UPDATED', {
+            mode: nextPolicies?.embeddings?.mode,
+            provisioningStatus: nextPolicies?.embeddings?.provisioningStatus,
+            hasPrivateTeiUrl: Boolean(nextPolicies?.embeddings?.privateTeiUrl),
+            hasPrivateTeiToken: Boolean(nextPolicies?.embeddings?.hasPrivateTeiToken)
+        });
+    }
+    const { brandingJson, policies: updatedPolicies, ...updatedRest } = updated;
     return {
         ...updatedRest,
+        policies: sanitizeOrgPolicies(updatedPolicies),
         branding: brandingJson ?? null,
         myRole: role,
         capabilities: computeOrgCapabilities(role)

@@ -12,16 +12,68 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
-import type { OrgAuditLogEntry, OrgProviderKeySummary, OrgRole } from "@/types/organization";
+import type {
+    OrgAuditLogEntry,
+    OrgEmbeddingMode,
+    OrganizationRecord,
+    OrgProviderKeySummary,
+    OrgRole,
+} from "@/types/organization";
 
 const POLICY_CATEGORIES = ["URS", "FRS", "DS", "IQ", "OQ", "PQ", "SRS"] as const;
 const PROVIDERS = ["GEMINI", "OPENAI", "CLAUDE", "GROK", "GROQ"] as const;
+const EMBEDDING_MODES: Array<{ value: OrgEmbeddingMode; label: string; description: string }> = [
+    {
+        value: "lexical_only",
+        label: "Zero 3rd-Party Lexical + Graph (Default)",
+        description: "Runs PostgreSQL tsvector, trigram similarity, and knowledge-graph traversal at $0 external egress."
+    },
+    {
+        value: "zero_third_party_tei",
+        label: "Zero 3rd-Party Dedicated TEI (BGE-Base)",
+        description: "Uses your private HTTPS Hugging Face TEI endpoint or a platform-provisioned dedicated instance."
+    },
+    {
+        value: "org_byok_openai",
+        label: "Organization BYOK OpenAI Embeddings",
+        description: "Uses the shared OpenAI key configured above with text-embedding-3-small (768d)."
+    },
+    {
+        value: "platform_hybrid",
+        label: "Platform Hybrid Cascade (Free-First)",
+        description: "Uses SRA free-first Cloudflare Workers AI -> TEI -> Voyage/OpenAI cascade. External egress permitted."
+    }
+];
 
 export default function OrgPoliciesKeysAuditPage() {
     const params = useParams<{ slug: string }>();
     const slug = params?.slug;
-    const authFetch = useAuthFetch();
     const { organization, organizations, loading, refresh } = useOrganizationDetail(slug);
+
+    return (
+        <OrgPortalShell
+            organization={organization}
+            organizations={organizations}
+            title="Policies & audit"
+            subtitle="Who can approve each document type, the shared AI keys, and the audit trail."
+        >
+            {loading || !organization ? (
+                <Loading label="Loading policies" />
+            ) : (
+                <OrgPoliciesForms key={organization.id} organization={organization} refresh={refresh} />
+            )}
+        </OrgPortalShell>
+    );
+}
+
+function OrgPoliciesForms({
+    organization,
+    refresh,
+}: {
+    organization: OrganizationRecord;
+    refresh: () => Promise<void>;
+}) {
+    const authFetch = useAuthFetch();
 
     const [draftFormatId, setDefaultFormatId] = useState<string | null>(null);
     const [draftRequireOrgKeys, setRequireOrgKeys] = useState<boolean | null>(null);
@@ -44,7 +96,16 @@ export default function OrgPoliciesKeysAuditPage() {
     const [newKeyProvider, setNewKeyProvider] = useState<string>("GEMINI");
     const [newKeyValue, setNewKeyValue] = useState("");
     const [newKeyLabel, setNewKeyLabel] = useState("");
+    const [draftEmbeddingMode, setDraftEmbeddingMode] = useState<OrgEmbeddingMode | null>(null);
+    const [draftPrivateTeiUrl, setDraftPrivateTeiUrl] = useState<string | null>(null);
+    const [newPrivateTeiToken, setNewPrivateTeiToken] = useState("");
+    const [clearPrivateTeiToken, setClearPrivateTeiToken] = useState(false);
     const [saving, setSaving] = useState(false);
+
+    const embPolicy = organization?.policies?.embeddings;
+    const embeddingMode: OrgEmbeddingMode = draftEmbeddingMode ?? embPolicy?.mode ?? "lexical_only";
+    const privateTeiUrl = draftPrivateTeiUrl ?? embPolicy?.privateTeiUrl ?? "";
+    const provisioningStatus = embPolicy?.provisioningStatus ?? "PENDING_DEDICATED_TEI";
 
     const loadGovernanceData = useCallback(async () => {
         if (!organization?.slug) return;
@@ -86,7 +147,6 @@ export default function OrgPoliciesKeysAuditPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     policies: {
-                        ...(organization.policies || {}),
                         defaultFormatId,
                         requireOrgProviderKeys: requireOrgKeys,
                         baselineRulesByCategory,
@@ -95,10 +155,48 @@ export default function OrgPoliciesKeysAuditPage() {
             });
             await readApiJson(res);
             toast.success("Organization governance policies saved");
+            setDefaultFormatId(null);
+            setRequireOrgKeys(null);
+            setCategoryApprovers({});
             await refresh();
             await loadGovernanceData();
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to save policies");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleSaveEmbeddings = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!organization) return;
+        setSaving(true);
+        try {
+            const res = await authFetch(ORG_ENDPOINTS.detail(organization.slug), {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    policies: {
+                        embeddings: {
+                            mode: embeddingMode,
+                            privateTeiUrl: privateTeiUrl.trim() ? privateTeiUrl.trim() : null,
+                            ...(newPrivateTeiToken.trim() ? { privateTeiToken: newPrivateTeiToken.trim() } : {}),
+                            ...(clearPrivateTeiToken ? { clearPrivateTeiToken: true } : {}),
+                            allowThirdPartyEmbeddings: embeddingMode === "platform_hybrid" || embeddingMode === "org_byok_openai",
+                        },
+                    },
+                }),
+            });
+            await readApiJson(res);
+            toast.success("Data residency and embedding policy updated");
+            setNewPrivateTeiToken("");
+            setClearPrivateTeiToken(false);
+            setDraftEmbeddingMode(null);
+            setDraftPrivateTeiUrl(null);
+            await refresh();
+            await loadGovernanceData();
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to save embedding policy");
         } finally {
             setSaving(false);
         }
@@ -146,17 +244,8 @@ export default function OrgPoliciesKeysAuditPage() {
     };
 
     return (
-        <OrgPortalShell
-            organization={organization}
-            organizations={organizations}
-            title="Policies & audit"
-            subtitle="Who can approve each document type, the shared AI keys, and the audit trail."
-        >
-            {loading || !organization ? (
-                <Loading label="Loading policies" />
-            ) : (
-                <div className="space-y-8">
-                    <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <div className="space-y-8">
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
                         <form onSubmit={handleSavePolicies}>
                             <Section label="Standards and approval" bodyClassName="space-y-5 p-5">
                                 <Field label="Default format">
@@ -281,6 +370,111 @@ export default function OrgPoliciesKeysAuditPage() {
                         </Section>
                     </div>
 
+                    <form onSubmit={handleSaveEmbeddings}>
+                        <Section label="Data residency & embeddings" bodyClassName="space-y-5 p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3">
+                                <div className="space-y-0.5">
+                                    <p className="text-sm font-medium">Zero 3rd-party provisioning status</p>
+                                    <p className="text-xs text-muted-foreground">
+                                        {provisioningStatus === "PENDING_DEDICATED_TEI"
+                                            ? "Pending dedicated TEI endpoint. Queries stay on PostgreSQL Lexical + Knowledge Graph at $0 idle cost."
+                                            : provisioningStatus === "SUSPENDED"
+                                                ? "Dedicated TEI provisioning is suspended for this organization."
+                                                : embPolicy?.opsManagedTeiUrl && !embPolicy?.privateTeiUrl
+                                                    ? "Platform-managed dedicated TEI endpoint is active for this organization."
+                                                    : "Custom or configured embedding mode is active."}
+                                    </p>
+                                </div>
+                                <StatusBadge className="font-mono">
+                                    {provisioningStatus === "ACTIVE"
+                                        ? "ACTIVE"
+                                        : provisioningStatus === "SUSPENDED"
+                                            ? "SUSPENDED"
+                                            : "PENDING_DEDICATED_TEI"}
+                                </StatusBadge>
+                            </div>
+
+                            <fieldset className="space-y-2.5">
+                                <legend className="text-sm font-medium">Embedding routing mode</legend>
+                                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                                    {EMBEDDING_MODES.map((option) => (
+                                        <label
+                                            key={option.value}
+                                            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-sm transition-colors ${
+                                                embeddingMode === option.value
+                                                    ? "border-foreground bg-muted/40"
+                                                    : "border-border hover:bg-muted/20"
+                                            }`}
+                                        >
+                                            <input
+                                                type="radio"
+                                                name="embeddingMode"
+                                                value={option.value}
+                                                disabled={!organization.capabilities?.canManagePolicies}
+                                                checked={embeddingMode === option.value}
+                                                onChange={() => setDraftEmbeddingMode(option.value)}
+                                                className="mt-1 h-4 w-4 accent-foreground"
+                                            />
+                                            <span className="space-y-1">
+                                                <span className="block font-medium">{option.label}</span>
+                                                <span className="block text-xs text-muted-foreground">{option.description}</span>
+                                            </span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </fieldset>
+
+                            {embeddingMode === "zero_third_party_tei" && (
+                                <div className="grid grid-cols-1 gap-4 rounded-xl border border-border p-4 md:grid-cols-2">
+                                    <Field label="Private TEI Endpoint URL (HTTPS)">
+                                        <Input
+                                            type="url"
+                                            aria-label="Private TEI Endpoint URL"
+                                            disabled={!organization.capabilities?.canManagePolicies}
+                                            value={privateTeiUrl}
+                                            onChange={(e) => setDraftPrivateTeiUrl(e.target.value)}
+                                            placeholder={embPolicy?.opsManagedTeiUrl || "https://tei.vpc.example.com"}
+                                            className="font-mono text-xs"
+                                        />
+                                    </Field>
+                                    <Field label="TEI Bearer Token (optional, AES-GCM encrypted)">
+                                        <div className="space-y-2">
+                                            <Input
+                                                type="password"
+                                                aria-label="TEI Bearer Token"
+                                                disabled={!organization.capabilities?.canManagePolicies}
+                                                value={newPrivateTeiToken}
+                                                onChange={(e) => {
+                                                    setNewPrivateTeiToken(e.target.value);
+                                                    if (e.target.value) setClearPrivateTeiToken(false);
+                                                }}
+                                                placeholder={embPolicy?.hasPrivateTeiToken ? `Stored (${embPolicy.maskedTeiToken || "••••••••"})` : "Paste bearer token"}
+                                                className="font-mono text-xs"
+                                            />
+                                            {embPolicy?.hasPrivateTeiToken && organization.capabilities?.canManagePolicies && (
+                                                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="h-3.5 w-3.5 accent-foreground"
+                                                        checked={clearPrivateTeiToken}
+                                                        onChange={(e) => setClearPrivateTeiToken(e.target.checked)}
+                                                    />
+                                                    Clear stored TEI bearer token
+                                                </label>
+                                            )}
+                                        </div>
+                                    </Field>
+                                </div>
+                            )}
+
+                            {organization.capabilities?.canManagePolicies && (
+                                <div className="flex justify-end">
+                                    <Button type="submit" disabled={saving}>Save embedding policy</Button>
+                                </div>
+                            )}
+                        </Section>
+                    </form>
+
                     <Section label={`Audit trail (${auditLogs.length})`} bodyClassName="">
                         {auditLogs.length === 0 ? (
                             <p className="p-5 text-sm text-muted-foreground">No audit events yet.</p>
@@ -311,8 +505,6 @@ export default function OrgPoliciesKeysAuditPage() {
                             </Table>
                         )}
                     </Section>
-                </div>
-            )}
-        </OrgPortalShell>
+        </div>
     );
 }

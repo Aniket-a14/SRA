@@ -67,10 +67,34 @@ export interface AttachedTeamSummary {
     _count?: { members: number; projects: number };
 }
 
+export type OrgEmbeddingMode =
+    | 'lexical_only'
+    | 'zero_third_party_tei'
+    | 'org_byok_openai'
+    | 'platform_hybrid';
+
+export type OrgEmbeddingProvisioningStatus =
+    | 'PENDING_DEDICATED_TEI'
+    | 'ACTIVE'
+    | 'SUSPENDED';
+
+export interface OrganizationEmbeddingPolicy {
+    mode?: OrgEmbeddingMode;
+    provisioningStatus?: OrgEmbeddingProvisioningStatus;
+    privateTeiUrl?: string | null;
+    opsManagedTeiUrl?: string | null;
+    allowThirdPartyEmbeddings?: boolean;
+    openaiModel?: string | null;
+    hasPrivateTeiToken?: boolean;
+    maskedTeiToken?: string | null;
+    provisionedAt?: string | null;
+}
+
 export interface OrganizationPolicies {
     defaultFormatId?: string;
     requireOrgProviderKeys?: boolean;
     baselineRulesByCategory?: Record<string, { requiredApproverRole?: OrgRole }>;
+    embeddings?: OrganizationEmbeddingPolicy;
     [key: string]: unknown;
 }
 
