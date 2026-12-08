@@ -2,6 +2,7 @@
 
 import { memo, Fragment, useEffect, useState } from "react"
 import dynamic from "next/dynamic"
+import { userStoryParts } from "@/lib/contracts/requirements"
 import * as Y from "yjs"
 import { Plus, Trash2, Pencil, Check } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
@@ -1036,7 +1037,7 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                 <div className="space-y-3">
                     {list.map((s, i) => (
                         <div key={i} className="rounded-md border border-foreground/10 p-3 space-y-1.5">
-                            <p className="text-sm"><span className="font-mono text-xs text-primary mr-2">US-{i + 1}</span>As a <strong>{String(s.role || "")}</strong>, I want {String(s.action || "")}, so that {String(s.benefit || "")}.</p>
+                            <p className="text-sm"><span className="font-mono text-xs text-primary mr-2">US-{i + 1}</span>As a <strong>{userStoryParts(s).role}</strong>, I want {userStoryParts(s).action}{userStoryParts(s).benefit ? `, so that ${userStoryParts(s).benefit}` : ""}.</p>
                             {Array.isArray(s.acceptanceCriteria) && s.acceptanceCriteria.length > 0 && (
                                 <div className="pl-4">
                                     <p className="text-xs font-medium text-muted-foreground mb-1">Acceptance criteria</p>

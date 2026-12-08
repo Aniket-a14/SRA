@@ -39,7 +39,7 @@ Wants visibility into team morale.
 - Recipient gets a notification.
 
 #### US-2: manager
-**As a** manager, **I want** export a monthly recognition report, **so that** .
+**As a** manager, **I want** export a monthly recognition report.
 
 ## 5. Non-Functional Requirements
 

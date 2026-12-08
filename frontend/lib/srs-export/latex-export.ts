@@ -1,4 +1,5 @@
 import type { AnalysisResult } from "@/types/analysis";
+import { userStoryParts } from "@/lib/contracts/requirements";
 import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
 import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
@@ -388,9 +389,10 @@ class LatexRenderer implements SectionRenderer {
     }
 
     userStoryBlock(story: AnyData, index: number): string[] {
-        const role = escapeLatex(safeField(story.role) || "User");
-        const action = formatLatexText(safeField(story.action || story.feature));
-        const benefit = formatLatexText(safeField(story.benefit)).trim();
+        const parts = userStoryParts(story);
+        const role = escapeLatex(safeField(parts.role) || "User");
+        const action = formatLatexText(safeField(parts.action));
+        const benefit = formatLatexText(safeField(parts.benefit)).trim();
         const statement = benefit
             ? `\\textbf{As a} ${role}, \\textbf{I want} ${action}, \\textbf{so that} ${benefit}.`
             : `\\textbf{As a} ${role}, \\textbf{I want} ${action}.`;

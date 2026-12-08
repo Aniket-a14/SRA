@@ -1,4 +1,5 @@
 import type { AnalysisResult } from "@/types/analysis";
+import { userStoryParts } from "@/lib/contracts/requirements";
 import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
 import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
@@ -114,9 +115,10 @@ class MarkdownRenderer implements SectionRenderer {
     }
 
     userStoryBlock(story: AnyData, index: number): string[] {
+        const { role, action, benefit } = userStoryParts(story);
         const lines: string[] = [
-            `#### US-${index + 1}: ${story.role || "User"}`,
-            `**As a** ${story.role || ""}, **I want** ${story.action || story.feature || ""}, **so that** ${story.benefit || ""}.`,
+            `#### US-${index + 1}: ${role || "User"}`,
+            `**As a** ${role}, **I want** ${action}${benefit ? `, **so that** ${benefit}` : ""}.`,
         ];
         if (Array.isArray(story.acceptanceCriteria) && story.acceptanceCriteria.length > 0) {
             lines.push("");

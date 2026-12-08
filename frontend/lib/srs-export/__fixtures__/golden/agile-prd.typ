@@ -105,7 +105,7 @@ Wants visibility into team morale.
 - Recipient gets a notification.
 
 === US-2: manager
-*As a* manager, *I want* export a monthly recognition report, *so that* .
+*As a* manager, *I want* export a monthly recognition report.
 
 = Non-Functional Requirements
 - The feed shall load in under 1 second on 4G.

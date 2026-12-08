@@ -1,4 +1,5 @@
 import type { AnalysisResult } from "@/types/analysis";
+import { userStoryParts } from "@/lib/contracts/requirements";
 import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
 import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
@@ -154,9 +155,10 @@ class TypstRenderer implements SectionRenderer {
     }
 
     userStoryBlock(story: AnyData, index: number): string[] {
+        const { role, action, benefit } = userStoryParts(story);
         const lines: string[] = [
-            `=== US-${index + 1}: ${escapeTypst(String(story.role || "User"))}`,
-            `*As a* ${escapeTypst(String(story.role || ""))}, *I want* ${escapeTypst(String(story.action || story.feature || ""))}, *so that* ${escapeTypst(String(story.benefit || ""))}.`,
+            `=== US-${index + 1}: ${escapeTypst(role || "User")}`,
+            `*As a* ${escapeTypst(role)}, *I want* ${escapeTypst(action)}${benefit ? `, *so that* ${escapeTypst(benefit)}` : ""}.`,
         ];
         if (Array.isArray(story.acceptanceCriteria) && story.acceptanceCriteria.length > 0) {
             lines.push("*Acceptance Criteria:*");

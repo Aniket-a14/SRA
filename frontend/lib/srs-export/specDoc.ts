@@ -2,6 +2,7 @@ import { Paragraph, TextRun } from "docx";
 import type { FormatSpec, FormatSection } from "@/lib/formats";
 import type { RequirementShell } from "@/lib/formats/types";
 import type { BuildContext, DocBlock } from "./types";
+import { requirementToText } from "@/lib/contracts/requirements";
 import {
     heading,
     prose,
@@ -118,7 +119,7 @@ function sectionBlocks(section: FormatSection, ctx: BuildContext): DocBlock[] {
             asArray(value).forEach((s, i) => {
                 body.push(new Paragraph({
                     spacing: { after: 40 }, indent: { left: 360 },
-                    children: [new TextRun({ text: `US-${i + 1}: `, bold: true }), new TextRun({ text: `As a ${safeStr(s.role)}, I want ${safeStr(s.action || s.feature)}, so that ${safeStr(s.benefit)}.` })],
+                    children: [new TextRun({ text: `US-${i + 1}: `, bold: true }), new TextRun({ text: requirementToText({ role: safeStr(s.role), action: safeStr(s.action || s.feature), benefit: safeStr(s.benefit) }) })],
                 }));
                 if (Array.isArray(s.acceptanceCriteria)) body.push(...bulletList(s.acceptanceCriteria));
             });

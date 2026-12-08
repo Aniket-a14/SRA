@@ -52,18 +52,42 @@ export function deterministicReqId(prefix, text, scopeKey = '') {
 }
 
 /**
+ * A user story's three fields without their lead-in words. Models often write them into the
+ * values ("As a clinician", "I want to ..."), and every renderer adds them again.
+ *
+ * @param {{ role?: unknown, action?: unknown, feature?: unknown, benefit?: unknown }|null} [story]
+ * @returns {{ role: string, action: string, benefit: string }}
+ */
+export function userStoryParts(story) {
+    const clean = (value, leadIn) => {
+        const text = String(value ?? '').trim().replace(leadIn, '');
+        let end = text.length;
+        while (end > 0 && ' ,;.'.includes(text[end - 1])) end -= 1;
+        return text.slice(0, end);
+    };
+    return {
+        role: clean(story?.role, /^as an? /i),
+        action: clean(story?.action || story?.feature, /^i want /i),
+        benefit: clean(story?.benefit, /^so that /i)
+    };
+}
+
+/**
  * Coerce any requirement entry (IEEE string, Volere shell, ISO 29148 object, or Agile story)
  * to a normalized human-readable string.
  *
  * @param {unknown} item
+ * @param {{ asStored?: boolean }} [options] - `asStored` keeps a story's own lead-in words;
+ *   only derived IDs want that, so that they do not change under an existing document.
  * @returns {string}
  */
-export function requirementToText(item) {
+export function requirementToText(item, { asStored = false } = {}) {
     if (typeof item === 'string') return item.trim();
     if (item && typeof item === 'object') {
         if (item.description) return String(item.description).trim();
         if (item.action || item.role) {
-            return `As a ${item.role || 'user'}, I want ${item.action || ''}${item.benefit ? `, so that ${item.benefit}` : ''}.`.trim();
+            const { role, action, benefit } = asStored ? item : userStoryParts(item);
+            return `As a ${role || 'user'}, I want ${action || ''}${benefit ? `, so that ${benefit}` : ''}.`.trim();
         }
         if (item.requirement) return String(item.requirement).trim();
         if (item.text) return String(item.text).trim();
@@ -144,7 +168,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null, { withRefs 
         const text = requirementToText(item);
         if (!text) return;
         const obj = (item && typeof item === 'object') ? item : {};
-        const reqId = resolveReqId(item, meta.prefix, text, `${meta.sectionId}:${meta.groupName}`);
+        const reqId = resolveReqId(item, meta.prefix, requirementToText(item, { asStored: true }), `${meta.sectionId}:${meta.groupName}`);
         results.push({
             reqId,
             sectionId: meta.sectionId,
