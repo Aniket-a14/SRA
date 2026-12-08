@@ -32,6 +32,7 @@ import {
     ChevronsUpDown,
     User as UserIcon,
     Check,
+    Building2,
 } from "lucide-react"
 import { useLayer } from "@/lib/layer-context"
 import { useWorkspace } from "@/lib/workspace-context"
@@ -209,6 +210,11 @@ export function AppSidebar({
                         <DropdownMenuItem onClick={() => router.push("/teams")}>
                             <Users className="mr-2 h-3.5 w-3.5" />
                             Manage teams
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => router.push("/org")}>
+                            <Building2 className="mr-2 h-3.5 w-3.5" />
+                            <span className="flex-1">Organization Portal</span>
+                            <span className="text-[10px] font-mono text-muted-foreground">↗</span>
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>

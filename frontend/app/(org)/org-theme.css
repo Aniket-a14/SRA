@@ -1,0 +1,54 @@
+/* Isolated Swiss Regulatory Enterprise Theme for /(org) routes ONLY. */
+
+[data-org-portal] {
+  --org-bg: #f1f4f9;
+  --org-surface: #ffffff;
+  --org-surface-muted: #f8fafc;
+  --org-border: #dce3ed;
+  --org-border-strong: #c2cede;
+  --org-ink: #0f172a;
+  --org-ink-muted: #475569;
+  --org-accent: #1d4ed8;
+  --org-accent-soft: #eff6ff;
+  --org-accent-ink: #ffffff;
+  --org-teal: #0f766e;
+  --org-teal-soft: #f0fdfa;
+  --org-warn: #b45309;
+  --org-warn-soft: #fffbeb;
+  --org-danger: #be123c;
+  --org-danger-soft: #fff1f2;
+  --org-rail-bg: #0b1220;
+  --org-rail-ink: #e2e8f0;
+  --org-rail-muted: #94a3b8;
+  --org-rail-border: rgba(148, 163, 184, 0.16);
+  background-color: var(--org-bg);
+  color: var(--org-ink);
+  font-family: var(--font-sans), 'IBM Plex Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+}
+
+[data-org-portal] .org-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-org-portal] .org-card {
+  background: var(--org-surface);
+  border: 1px solid var(--org-border);
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+[data-org-portal] .org-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--org-border);
+  background: var(--org-surface-muted);
+  color: var(--org-ink);
+}
