@@ -109,6 +109,9 @@ export const validateSession = async (refreshToken) => {
                 where: { id: session.id },
                 data: { successorConfirmed: true }
             });
+            // rotateSession reads this object, not the row. Left stale, it carries the old
+            // predecessor forward and the first token of a session never stops working.
+            session.successorConfirmed = true;
         }
     } else {
         // The superseded token. Rotation used to make this fatal, but a rotation response the
