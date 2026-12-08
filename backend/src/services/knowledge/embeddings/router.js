@@ -104,14 +104,18 @@ export async function getEmbeddingRouterStatus() {
     const hasJina = Boolean(process.env.JINA_EMBEDDING_API_KEY);
     const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY);
 
-    // Track B (Personal & Teams): zero self-hosted TEI; pure managed free-first cascade.
+    // Track B (Personal & Teams): zero self-hosted TEI; pure managed cascade (Cloudflare -> OpenAI -> rest).
     const activeChain = [];
     if (process.env.EMBEDDINGS_DISABLED !== 'true') {
-        if (hasCf) activeChain.push('cloudflare');
-        if (hasHf) activeChain.push('huggingface');
-        if (hasVoyage) activeChain.push('voyage');
-        if (hasJina) activeChain.push('jina');
-        if (hasOpenAi) activeChain.push('openai');
+        const order = (process.env.EMBEDDING_TIER_ORDER || 'cloudflare,openai,huggingface,voyage,jina')
+            .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+        for (const name of order) {
+            if (name === 'cloudflare' && hasCf) activeChain.push('cloudflare');
+            else if (name === 'openai' && hasOpenAi) activeChain.push('openai');
+            else if (name === 'huggingface' && hasHf) activeChain.push('huggingface');
+            else if (name === 'voyage' && hasVoyage) activeChain.push('voyage');
+            else if (name === 'jina' && hasJina) activeChain.push('jina');
+        }
     }
 
     const circuitOpen = {};
@@ -142,7 +146,7 @@ export async function getEmbeddingRouterStatus() {
  * Self-hosted TEI is strictly reserved for Enterprise Organizations (`resolveOrgDriverChain`).
  */
 function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } = {}) {
-    const orderRaw = process.env.EMBEDDING_TIER_ORDER || 'cloudflare,huggingface,voyage,jina,openai';
+    const orderRaw = process.env.EMBEDDING_TIER_ORDER || 'cloudflare,openai,huggingface,voyage,jina';
     const order = orderRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
     const skipPaidOverflow =
         purpose === 'backfill_free_only'

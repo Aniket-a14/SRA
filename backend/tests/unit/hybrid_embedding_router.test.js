@@ -140,24 +140,24 @@ describe('Hybrid Embedding Drivers & Router', () => {
             expect(mockRedisIncrby).toHaveBeenCalledTimes(1);
         });
 
-        it('skips Cloudflare when daily free token budget is exhausted and fails over to Hugging Face Serverless in the same BGE space (never TEI)', async () => {
+        it('skips Cloudflare when daily free token budget is exhausted and cascades to OpenAI next (then HuggingFace/Voyage/Jina)', async () => {
             mockRedisGet.mockImplementation(async (key) => (
                 key.startsWith('embed:quota:cf:') ? '1400000' : null
             ));
-            mockCallHuggingFaceFeatureDriver.mockResolvedValueOnce([vec768(0.6)]);
+            mockCallOpenAiCompatDriver.mockResolvedValueOnce([vec768(0.6)]);
 
             const res = await routeEmbeddingBatch({ texts: ['Overflow query'] });
 
             expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
-            expect(res.driverId).toBe('huggingface');
-            expect(res.embeddingModel).toBe(BGE_CANONICAL_MODEL);
-            expect(mockCallHuggingFaceFeatureDriver).toHaveBeenCalledWith(expect.objectContaining({
-                model: 'BAAI/bge-base-en-v1.5'
+            expect(res.driverId).toBe('openai');
+            expect(res.embeddingModel).toBe(OPENAI_CANONICAL_MODEL);
+            expect(mockCallOpenAiCompatDriver).toHaveBeenCalledWith(expect.objectContaining({
+                model: 'text-embedding-3-small',
+                extraBody: { dimensions: 768 }
             }));
-            expect(mockCallOpenAiCompatDriver).not.toHaveBeenCalled();
         });
 
-        it('trips a 60s circuit breaker on Cloudflare/HF failure and skips paid overflow for semantic_cache', async () => {
+        it('trips a 60s circuit breaker on Cloudflare/HF failure and skips paid OpenAI/Voyage/Jina overflow for semantic_cache', async () => {
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF 429 rate limited'));
             mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF 503 cold loading'));
 
@@ -168,60 +168,52 @@ describe('Hybrid Embedding Drivers & Router', () => {
 
             expect(mockRedisSet).toHaveBeenCalledWith('embed:cb:cloudflare', expect.any(String), 'EX', 60);
             expect(mockRedisSet).toHaveBeenCalledWith('embed:cb:huggingface', expect.any(String), 'EX', 60);
-            // Must NOT invoke paid Voyage/Jina/OpenAI or Enterprise TEI for semantic_cache!
+            // Must NOT invoke paid OpenAI/Voyage/Jina for semantic_cache!
             expect(mockCallOpenAiCompatDriver).not.toHaveBeenCalled();
             expect(res.vectors).toBeNull();
             expect(res.skippedReason).toBe('ALL_DRIVERS_EXHAUSTED');
         });
 
-        it('cascades to Voyage -> Jina -> OpenAI for high-value rag_query when free tiers are down (never self-hosted TEI)', async () => {
+        it('falls through Cloudflare -> OpenAI -> HuggingFace -> Voyage -> Jina when upstream tiers fail', async () => {
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
-            mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
-            mockCallOpenAiCompatDriver
-                .mockResolvedValueOnce([vec768(0.9)]); // Voyage succeeds
+            mockCallOpenAiCompatDriver.mockRejectedValueOnce(new Error('OpenAI down'));
+            mockCallHuggingFaceFeatureDriver.mockResolvedValueOnce([vec768(0.8)]);
 
-            const res = await routeEmbeddingBatch({
+            const hfRes = await routeEmbeddingBatch({
                 texts: ['Important customer SRS search'],
                 purpose: 'rag_query'
             });
+            expect(hfRes.driverId).toBe('huggingface');
+            expect(hfRes.embeddingModel).toBe(BGE_CANONICAL_MODEL);
 
-            expect(res.driverId).toBe('voyage');
-            expect(res.embeddingModel).toBe(VOYAGE_CANONICAL_MODEL);
-            expect(mockCallOpenAiCompatDriver).toHaveBeenCalledWith(expect.objectContaining({
-                baseUrl: 'https://api.voyageai.com/v1'
-            }));
-        });
-
-        it('cascades through Jina v3 (768d) to OpenAI 768d if Voyage fails', async () => {
+            resetRouterStateForTests();
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
-            mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
             mockCallOpenAiCompatDriver
+                .mockRejectedValueOnce(new Error('OpenAI down'))
+                .mockResolvedValueOnce([vec768(0.9)]); // Voyage succeeds
+            mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
+
+            const voyRes = await routeEmbeddingBatch({
+                texts: ['SRS query'],
+                purpose: 'rag_query'
+            });
+            expect(voyRes.driverId).toBe('voyage');
+            expect(voyRes.embeddingModel).toBe(VOYAGE_CANONICAL_MODEL);
+
+            resetRouterStateForTests();
+            mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
+            mockCallOpenAiCompatDriver
+                .mockRejectedValueOnce(new Error('OpenAI down'))
                 .mockRejectedValueOnce(new Error('Voyage down'))
-                .mockResolvedValueOnce([vec768(0.5)]); // Jina succeeds
+                .mockResolvedValueOnce([vec768(0.4)]); // Jina succeeds
+            mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
 
             const jinaRes = await routeEmbeddingBatch({
                 texts: ['SRS query'],
                 purpose: 'rag_query'
             });
-
             expect(jinaRes.driverId).toBe('jina');
             expect(jinaRes.embeddingModel).toBe(JINA_CANONICAL_MODEL);
-
-            resetRouterStateForTests();
-            mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
-            mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
-            mockCallOpenAiCompatDriver
-                .mockRejectedValueOnce(new Error('Voyage down'))
-                .mockRejectedValueOnce(new Error('Jina down'))
-                .mockResolvedValueOnce([vec768(0.4)]);
-
-            const res = await routeEmbeddingBatch({
-                texts: ['SRS query'],
-                purpose: 'rag_query'
-            });
-
-            expect(res.driverId).toBe('openai');
-            expect(res.embeddingModel).toBe(OPENAI_CANONICAL_MODEL);
         });
     });
 
