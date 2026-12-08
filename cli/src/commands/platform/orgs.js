@@ -76,7 +76,7 @@ function registerMembership(orgs) {
         showInvite(options, await post(route`/api/organizations/${org}/invites`, {
             role: orgRole(options.role), email: options.email, expiresInDays: days(options.expiresIn)
         }));
-    }, [['--role <role>', 'ADMIN, STANDARDS_ARCHITECT, APPROVER, MEMBER or AUDITOR', 'MEMBER'], ['--email <email>', 'only this address may use it'], ['--expires-in <days>', '1 to 30 (default 7)']]);
+    }, [['--role <role>', 'ADMIN, STANDARDS_ARCHITECT, APPROVER, MEMBER or AUDITOR', 'MEMBER'], ['--email <email>', 'only this address may use it; required for every role but MEMBER'], ['--expires-in <days>', '1 to 30 (default 7)']]);
     sub(orgs, 'revoke-invite <org> <inviteId>', 'Cancel an invite (needs --admin login)', 'Could not cancel the invite', async (options, org, inviteId) => {
         done(options, await del(route`/api/organizations/${org}/invites/${inviteId}`), 'Invite cancelled.');
     });

@@ -638,7 +638,7 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
     // An open link is a bearer credential. Only MEMBER may be handed out that way: every other
     // role, read-only AUDITOR included, can read team-restricted projects and the audit log.
     if (role !== 'MEMBER' && !normalizedEmail) {
-        throw httpError(400, `An email address is required to invite a ${role}`, 'INVITE_EMAIL_REQUIRED');
+        throw httpError(400, `An email address is required to invite someone as ${role}`, 'INVITE_EMAIL_REQUIRED');
     }
 
     const rawToken = crypto.randomBytes(24).toString('base64url');

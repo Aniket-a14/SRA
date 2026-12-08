@@ -157,7 +157,7 @@ The id may be left out wherever the folder is linked with `sra init`.
 |---|---|
 | `sra orgs list` / `sra orgs create <name>` / `sra orgs show <org>` | Organizations. |
 | `sra orgs policy <org>` | Require organization keys, set the default format and embedding mode. |
-| `sra orgs invite <org>` / `sra orgs revoke-invite <org> <inviteId>` / `sra orgs accept <link>` | Invites. |
+| `sra orgs invite <org>` / `sra orgs revoke-invite <org> <inviteId>` / `sra orgs accept <link>` | Invites. Every role except MEMBER needs `--email`. |
 | `sra orgs role <org> <userId> <role>` / `sra orgs remove-member <org> <userId>` | Members. |
 | `sra orgs transfer <org> <userId>` / `sra orgs leave <org>` / `sra orgs delete <org>` | Ownership. |
 | `sra orgs projects <org>` / `sra orgs create-project <org> <name>` / `sra orgs documents <org>` | Content. |
