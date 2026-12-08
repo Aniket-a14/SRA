@@ -23,7 +23,7 @@ export function HeroSection() {
   }, []);
 
   return (
-    <section className="relative min-h-screen flex flex-col justify-center overflow-hidden">
+    <section className="relative min-h-[108svh] sm:min-h-[110svh] flex flex-col justify-between overflow-hidden">
       {/* Animated sphere background */}
       <div className="absolute right-0 top-1/2 -translate-y-1/2 w-[600px] h-[600px] lg:w-[800px] lg:h-[800px] opacity-40 pointer-events-none">
         <AnimatedSphere />
@@ -55,7 +55,7 @@ export function HeroSection() {
         ))}
       </div>
 
-      <div className="relative z-10 max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-12 py-24 sm:py-28 lg:py-40">
+      <div className="relative z-10 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-12 pt-28 pb-10 sm:pt-32 sm:pb-12 lg:pt-40 lg:pb-14 my-auto">
         {/* Eyebrow */}
         <div
           className={`mb-8 transition-all duration-700 ${
@@ -144,11 +144,11 @@ export function HeroSection() {
 
       {/* Stats marquee - full width outside container */}
       <div
-        className={`absolute bottom-6 left-0 right-0 transition-all duration-700 delay-500 ${
+        className={`relative z-10 w-full pt-6 pb-10 sm:pb-12 transition-all duration-700 delay-500 ${
           isVisible ? "opacity-100" : "opacity-0"
         }`}
       >
-        <div className="flex gap-16 marquee whitespace-nowrap">
+        <div className="flex gap-16 marquee whitespace-nowrap w-max py-1">
           {[...Array(2)].map((_, i) => (
             <div key={i} className="flex gap-16">
               {[
