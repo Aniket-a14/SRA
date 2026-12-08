@@ -129,6 +129,15 @@ const TYPE_LABELS: Record<string, string> = {
     "timeline": "Timeline",
     "quadrantChart": "Quadrant Chart",
     "requirementDiagram": "Requirement Diagram",
+    "C4Context": "C4 Context Diagram",
+    "C4Container": "C4 Container Diagram",
+    "C4Component": "C4 Component Diagram",
+    "C4Dynamic": "C4 Dynamic Diagram",
+    "C4Deployment": "C4 Deployment Diagram",
+    "gitGraph": "Git Branching Graph",
+    "pie": "Pie Chart",
+    "architecture-beta": "Architecture Diagram",
+    "block-beta": "Block Diagram",
 };
 
 const prettyType = (type: string): string => TYPE_LABELS[type] || type;

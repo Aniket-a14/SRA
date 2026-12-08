@@ -208,8 +208,8 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             });
 
             try {
-                const captureWidth = isFlexible ? Math.max(280, Math.min(2200, Math.ceil(contentWidth))) + 32 : width;
-                const captureHeight = isFlexible ? Math.max(160, Math.min(1800, Math.ceil(contentHeight))) + 32 : height;
+                const captureWidth = isFlexible ? Math.max(280, Math.min(2600, Math.ceil(contentWidth))) + 32 : width;
+                const captureHeight = isFlexible ? Math.max(160, Math.min(3600, Math.ceil(contentHeight))) + 32 : height;
 
                 if (isFlexible) {
                     wrapper.style.width = `${captureWidth}px`;
@@ -319,7 +319,7 @@ export const downloadBundle = async (
         const { generateSrsDocx } = await import('@/lib/srs-export/generator');
         const { exportSrsToMarkdown } = await import('@/lib/srs-export/markdown-export');
         const { exportSrsToLatex } = await import('@/lib/srs-export/latex-export');
-        const { exportSrsToPdf } = await import('@/lib/srs-export/pdf-export');
+        const { exportSrsToPdf, pngDimensionsFromDataUrl, computePdfImageBounds } = await import('@/lib/srs-export/pdf-export');
         const { exportSrsToTypst } = await import('@/lib/srs-export/typst-export');
 
         const { resolveFormatId } = await import('@/lib/formats');
@@ -330,12 +330,39 @@ export const downloadBundle = async (
         const docBlob = await generateSrsDocx(data, title, resolvedFormat, images);
         zip.file("SRS_Report.docx", docBlob);
 
+        // Build LaTeX figure paths + balanced dimensions matching the PNG files added below
+        const modelsForTex = resolveAnalysisModels(data) as NonNullable<AnalysisResult['appendices']>['analysisModels'] | undefined;
+        const bundleAdditional = Array.isArray((modelsForTex as { additionalDiagrams?: Array<{ title?: string; type?: string }> } | undefined)?.additionalDiagrams)
+            ? ((modelsForTex as { additionalDiagrams: Array<{ title?: string; type?: string }> }).additionalDiagrams)
+            : [];
+        const diagramFiles: Record<string, string> = {};
+        const diagramDimensions: Record<string, { widthIn: number; heightIn: number }> = {};
+        for (const [key, dataUrl] of Object.entries(images)) {
+            let relPath = `diagrams/${key}.png`;
+            if (key === "entityRelationship") relPath = "diagrams/entity_relationship.png";
+            else if (key.startsWith("dataFlowLevel")) {
+                const lvlNum = key.replace("dataFlowLevel", "");
+                relPath = `diagrams/dfd_level_${lvlNum}.png`;
+            } else if (key.startsWith("additional-")) {
+                const idx = Number(key.replace("additional-", ""));
+                const entry = bundleAdditional[idx];
+                const slug = (entry?.title || entry?.type || `diagram-${idx}`).replace(/[^a-zA-Z0-9_-]+/g, "_").toLowerCase();
+                relPath = `diagrams/additional/${idx}_${slug}.png`;
+            }
+            diagramFiles[key] = relPath;
+            const dims = pngDimensionsFromDataUrl(dataUrl);
+            if (dims) diagramDimensions[key] = computePdfImageBounds(dims.width, dims.height);
+        }
+
         // Markdown (.md)
         const { text: mdText } = exportSrsToMarkdown(data, title, resolvedFormat);
         zip.file("SRS_Specification.md", mdText);
 
-        // LaTeX (.tex)
-        const { tex: texSource } = exportSrsToLatex(data, title, resolvedFormat);
+        // LaTeX (.tex) with bundled PNG figure includes
+        const { tex: texSource } = exportSrsToLatex(data, title, resolvedFormat, new Date(), {
+            diagramFiles,
+            diagramDimensions,
+        });
         zip.file("SRS_Specification.tex", texSource);
 
         // Compiled LaTeX PDF (when authenticated)

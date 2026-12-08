@@ -26,7 +26,7 @@ export const MERMAID_BASE_CONFIG = {
  * headers, removes unsafe sequence activations, and cleans invalid `NN`/`NOT NULL` ERD tokens.
  */
 export function sanitizeMermaidCode(rawCode: string): string {
-    let code = String(rawCode || "").trim()
+    let code = String(rawCode || "").replace(/\r\n?/g, "\n").trim()
     if (!code) return ""
 
     const fenceMatch = code.match(/^```(?:mermaid)?\s*\r?\n([\s\S]*?)\r?\n?```$/i)
@@ -44,14 +44,33 @@ export function sanitizeMermaidCode(rawCode: string): string {
     code = code.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").trim()
     if (!code) return ""
 
-    if (/^\s*graph(?:\s|;|$)/i.test(code)) {
-        code = code.replace(/^(\s*)graph\b/i, "$1flowchart")
+    // Normalize the first logical header line even after multi-line %%{init:...}%% directives
+    const rawLines = code.split(/\r?\n/)
+    let inDirective = false
+    let headerIdx = -1
+    for (let i = 0; i < rawLines.length; i++) {
+        const t = rawLines[i].trim()
+        if (!t) continue
+        if (inDirective) {
+            if (t.includes("}%%")) inDirective = false
+            continue
+        }
+        if (t.startsWith("%%{") && !t.includes("}%%")) {
+            inDirective = true
+            continue
+        }
+        if (t.startsWith("%%")) continue
+        headerIdx = i
+        if (/^\s*graph(?:\s|;|$)/i.test(rawLines[i])) {
+            rawLines[i] = rawLines[i].replace(/^(\s*)graph\b/i, "$1flowchart")
+        } else if (/^\s*stateDiagram\s*(?:;|$)/i.test(rawLines[i]) && !/^\s*stateDiagram-v2\b/i.test(rawLines[i])) {
+            rawLines[i] = rawLines[i].replace(/^(\s*)stateDiagram\b(?!-v2)/i, "$1stateDiagram-v2")
+        }
+        break
     }
-    if (/^\s*stateDiagram\s*$/im.test(code) && !/^\s*stateDiagram-v2\b/im.test(code)) {
-        code = code.replace(/^(\s*)stateDiagram\b(?!-v2)/im, "$1stateDiagram-v2")
-    }
+    code = rawLines.join("\n")
 
-    const firstLine = code.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith("%%")) || ""
+    const firstLine = headerIdx >= 0 ? rawLines[headerIdx].trim() : ""
     if (/^sequenceDiagram\b/i.test(firstLine)) {
         code = code
             .split(/\r?\n/)
@@ -59,7 +78,7 @@ export function sanitizeMermaidCode(rawCode: string): string {
             .map((line) =>
                 line
                     .replace(/(->>|-->>|->|-->)[+-]/g, "$1")
-                    .replace(/^(\s*participant\s+[A-Za-z0-9_]+\s+as\s+)"([^"]+)"\s*$/i, "$1$2")
+                    .replace(/^(\s*(?:participant|actor)\s+[A-Za-z0-9_]+\s+as\s+)"([^"]+)"(\s*(?:%%.*)?)$/i, "$1$2$3")
             )
             .join("\n")
             .trim()
@@ -68,10 +87,21 @@ export function sanitizeMermaidCode(rawCode: string): string {
             .split(/\r?\n/)
             .map((line) => {
                 if (!line.includes("--") && !line.includes("..")) {
-                    return line.replace(/\b(?:NOT\s+NULL|NN)\b/g, "").replace(/\s{2,}/g, " ").trimEnd()
+                    return line
+                        .replace(/"[^"]*"|\b(?:NOT\s+NULL|NN)\b/gi, (m) => (m.startsWith("\"") ? m : ""))
+                        .replace(/\s*,\s*(?=,|$)/g, "")
+                        .replace(/,\s*(".*")$/, " $1")
+                        .replace(/\s{2,}/g, " ")
+                        .trimEnd()
                 }
                 return line
             })
+            .join("\n")
+            .trim()
+    } else if (/^requirementDiagram\b/i.test(firstLine)) {
+        code = code
+            .split(/\r?\n/)
+            .map((line) => line.replace(/^(\s*id\s*:\s*)([A-Za-z0-9_.-]*-[A-Za-z0-9_.-]+)(\s*(?:%%.*)?)$/i, "$1\"$2\"$3"))
             .join("\n")
             .trim()
     }
@@ -105,6 +135,17 @@ export function resolveAnalysisModels(data: unknown): Record<string, unknown> | 
     const diagrams = record.diagrams as Record<string, unknown> | undefined
     if (diagrams?.analysisModels && typeof diagrams.analysisModels === "object") {
         return diagrams.analysisModels as Record<string, unknown>
+    }
+    if (record.analysisModels && typeof record.analysisModels === "object") {
+        return record.analysisModels as Record<string, unknown>
+    }
+    for (const val of Object.values(record)) {
+        if (val && typeof val === "object" && !Array.isArray(val)) {
+            const nested = (val as Record<string, unknown>).analysisModels
+            if (nested && typeof nested === "object") {
+                return nested as Record<string, unknown>
+            }
+        }
     }
     return undefined
 }

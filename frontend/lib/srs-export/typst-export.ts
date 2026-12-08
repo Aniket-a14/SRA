@@ -4,11 +4,15 @@ import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
 import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
     walkSection,
+    collectDfdExportEntries,
+    getDiagramCode,
+    toStr,
     sanitizeCommentLine,
     type AnyData,
     type NormalizedRequirement,
     type SectionRenderer,
 } from "./section-walker";
+import { formatDiagramTypeLabel } from "../mermaid-theme";
 
 const escapeTypst = (text: string): string => {
     if (!text) return "";
@@ -190,10 +194,46 @@ class TypstRenderer implements SectionRenderer {
         ];
     }
 
-    diagramsBlock(): string[] {
-        // Diagrams are embedded separately in the export bundle for typst, not inline —
-        // matches the pre-refactor placeholder comment exactly.
-        return ["// Architecture diagrams embedded in export bundle", ""];
+    diagramsBlock(models: AnyData | undefined): string[] {
+        if (!models) return ["// Architecture diagrams embedded in export bundle", ""];
+        const lines: string[] = [];
+        const pushDiagram = (title: string, code: string, meta?: string) => {
+            if (!code.trim()) return;
+            lines.push(`== ${escapeTypst(title)}`);
+            if (meta) lines.push(`_${escapeTypst(meta)}_ \\`);
+            lines.push(`#raw(${JSON.stringify(code.trim())}, lang: "mermaid", block: true)`, "");
+        };
+
+        pushDiagram("System Architecture Flowchart", getDiagramCode(models.flowchartDiagram));
+        pushDiagram("Sequence Model", getDiagramCode(models.sequenceDiagram));
+        if (models.dataFlowDiagram) {
+            for (const entry of collectDfdExportEntries(models.dataFlowDiagram)) {
+                const headingTitle =
+                    entry.level === 0
+                        ? "Data Flow Diagram --- Level 0 (Context)"
+                        : `Data Flow Diagram --- Level ${entry.level}`;
+                pushDiagram(headingTitle, entry.mermaidCode, entry.caption);
+            }
+        }
+        pushDiagram("Entity Relationship Model", getDiagramCode(models.entityRelationshipDiagram));
+
+        const additional = (Array.isArray(models.additionalDiagrams) ? (models.additionalDiagrams as AnyData[]) : [])
+            .filter((d) => d && typeof d === "object" && getDiagramCode(d).trim().length > 0);
+        additional.forEach((d, idx) => {
+            const title = toStr(d.title).trim() || `Additional Diagram ${idx + 1}`;
+            const scopeVal = toStr(d.appliesTo).trim();
+            const scope = scopeVal ? ` (${scopeVal})` : "";
+            const typeVal = toStr(d.type).trim();
+            const typeLabel = typeVal ? formatDiagramTypeLabel(typeVal) : "";
+            const caption = toStr(d.caption).trim();
+            const meta = [typeLabel, caption].filter(Boolean).join(" — ");
+            pushDiagram(`${title}${scope}`, getDiagramCode(d), meta || undefined);
+        });
+
+        if (lines.length === 0) {
+            return ["// Architecture diagrams embedded in export bundle", ""];
+        }
+        return lines;
     }
 
     tableBlock(section: FormatSection, rows: AnyData[]): string[] {

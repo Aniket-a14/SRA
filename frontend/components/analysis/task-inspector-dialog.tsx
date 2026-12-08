@@ -103,12 +103,12 @@ export function TaskInspectorDialog({
                             </div>
 
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                                <div className="p-2.5 rounded bg-muted/20 border border-foreground/5 space-y-1">
-                                    <span className="text-muted-foreground flex items-center gap-1 font-mono text-[10px] uppercase">
-                                        <Cpu className="h-3.5 w-3.5 text-primary" />
+                                <div className="min-w-0 p-2.5 rounded bg-muted/20 border border-foreground/5 space-y-1">
+                                    <span className="text-muted-foreground flex items-center gap-1 font-mono text-[10px] uppercase whitespace-nowrap">
+                                        <Cpu className="h-3.5 w-3.5 text-primary shrink-0" />
                                         AI Model
                                     </span>
-                                    <p className="font-medium truncate">{provider}: {model}</p>
+                                    <p className="font-medium break-words" title={`${provider}: ${model}`}>{provider}: {model}</p>
                                 </div>
 
                                 <div className="p-2.5 rounded bg-muted/20 border border-foreground/5 space-y-1">

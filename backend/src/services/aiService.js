@@ -11,6 +11,7 @@ import { parseQuotaFailure, isPerDayQuota } from "../utils/rateLimitHeaders.js";
 import { recordUsage, recordExhausted } from "./providers/modelQuotaService.js";
 import logger from "../config/logger.js";
 import { TEMPERATURES, resolveOutputTokenLimits, clampOutputTokens, inferModelOutputCeiling } from "../utils/llmGenerationConfig.js";
+import { sanitizeMermaidCode } from "../utils/mermaidUtils.js";
 
 const resolveEffectiveOutputLimit = (requestedTokens, provider, modelName, providedCeiling, fallbackKey = 'mediumJson') => {
   const ceiling = providedCeiling ?? inferModelOutputCeiling(provider, modelName);
@@ -341,6 +342,10 @@ ${text}
 }
 
 export async function repairDiagram(code, error, settings = {}, customInstruction = "") {
+  if (process.env.MOCK_AI === 'true') {
+    return sanitizeMermaidCode(code) || String(code || '').trim();
+  }
+
   const { modelProvider, modelName: requestedModelName, apiKey } = settings;
 
   const finalPrompt = `
@@ -369,9 +374,7 @@ Return ONLY the corrected code.
   const modelName = requestedModelName || DEFAULT_MODELS[normalizedProvider];
   const adapter = getAdapter(normalizedProvider, apiKey);
 
-  // Optimize for speed: Frontend handles high-level retries.
-  // Backend should fail fast so UI can show "Retrying..." state.
-  const MAX_RETRIES = 1;
+  const MAX_RETRIES = 2;
   let attempt = 0;
   let output = "";
 
@@ -396,7 +399,6 @@ Return ONLY the corrected code.
       if (error.message.includes("429") || error.status === 429) {
         attempt++;
         if (attempt >= MAX_RETRIES) throw error;
-        // Short delay only if we have retries left (which we don't for n=1)
         await new Promise(resolve => setTimeout(resolve, 1000));
       } else {
         throw error;
@@ -404,7 +406,6 @@ Return ONLY the corrected code.
     }
   }
 
-  // Sanitization: Extract code block if present, otherwise clean markdown
   const codeBlockMatch = output.match(/```(?:mermaid)?\n([\s\S]*?)\n```/);
   if (codeBlockMatch) {
     output = codeBlockMatch[1];
@@ -412,5 +413,5 @@ Return ONLY the corrected code.
     output = output.replace(/```mermaid/g, "").replace(/```/g, "").trim();
   }
 
-  return output;
+  return sanitizeMermaidCode(output) || output;
 }

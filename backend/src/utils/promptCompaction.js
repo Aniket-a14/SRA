@@ -1,4 +1,38 @@
 import { resolveFormatSpec } from '../formats/index.js';
+import { normalizeDfdLevels } from './dfdMermaid.js';
+
+const compactDiagramMetadata = (analysisModels = {}) => {
+    if (!analysisModels || typeof analysisModels !== 'object') return {};
+    const summary = {};
+    for (const [k, v] of Object.entries(analysisModels)) {
+        if (!v) continue;
+        if (k === 'dataFlowDiagram') {
+            const levels = normalizeDfdLevels(v);
+            summary[k] = {
+                caption: v?.caption,
+                hasCode: typeof v === 'string' ? Boolean(v.trim()) : levels.length > 0,
+                levelCount: levels.length,
+                levelTitles: levels.map((lvl) => lvl.title).filter(Boolean),
+            };
+        } else if (k === 'additionalDiagrams' && Array.isArray(v)) {
+            summary[k] = v.slice(0, 12).map((d) => ({
+                type: d?.type,
+                title: d?.title,
+                appliesTo: d?.appliesTo,
+                rationale: d?.rationale ? cleanTruncate(d.rationale, 160) : undefined,
+                caption: d?.caption,
+                hasCode: Boolean(typeof d?.code === 'string' && d.code.trim()),
+            }));
+        } else {
+            const code = typeof v === 'string' ? v : v?.code;
+            summary[k] = {
+                caption: v?.caption,
+                hasCode: Boolean(typeof code === 'string' && code.trim()),
+            };
+        }
+    }
+    return summary;
+};
 
 const cleanTruncate = (value, maxChars = 1200) => {
     if (value === null || value === undefined) return value;
@@ -120,12 +154,7 @@ const compactDynamicSection = (section, value, limitMultiplier = 1) => {
                 tbdList: Array.isArray(value?.tbdList)
                     ? value.tbdList.map(item => cleanTruncate(item, scale(320)))
                     : [],
-                diagramCaptions: Object.fromEntries(
-                    Object.entries(value?.analysisModels || {}).map(([k, v]) => [
-                        k,
-                        { caption: v?.caption, hasCode: Boolean(v?.code) },
-                    ])
-                ),
+                diagramCaptions: compactDiagramMetadata(value?.analysisModels),
             };
         default:
             return cleanTruncate(value, scale(360));
@@ -222,15 +251,7 @@ export const createReviewSnapshot = (originalRequirements, srsContent, evidence 
                 tbdList: Array.isArray(srsContent?.appendices?.tbdList)
                     ? srsContent.appendices.tbdList.map(item => cleanTruncate(item, 400))
                     : [],
-                diagramCaptions: Object.fromEntries(
-                    Object.entries(srsContent?.appendices?.analysisModels || {}).map(([key, value]) => [
-                        key,
-                        {
-                            caption: value?.caption,
-                            hasCode: Boolean(value?.code),
-                        }
-                    ])
-                ),
+                diagramCaptions: compactDiagramMetadata(srsContent?.appendices?.analysisModels),
             },
         },
     };
@@ -280,11 +301,7 @@ export const createChatSnapshot = (srsContent) => {
             : [],
         nonFunctionalRequirements: compactRequirementGroup(srsContent?.nonFunctionalRequirements),
         appendices: {
-            diagramCaptions: Object.fromEntries(
-                Object.entries(srsContent?.appendices?.analysisModels || {}).map(([key, value]) => [
-                    key, { caption: value?.caption, hasCode: Boolean(value?.code) }
-                ])
-            ),
+            diagramCaptions: compactDiagramMetadata(srsContent?.appendices?.analysisModels),
         },
     };
 };

@@ -35,7 +35,7 @@ const KIND_SHAPE = {
     'user-stories': 'an array of { role, action, benefit, acceptanceCriteria[] }',
     'issues': 'an array of { issue, type, impact }',
     'glossary': 'an array of { term, definition }',
-    'diagrams': 'an object { analysisModels: { flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, dataFlowDiagram: { levels: [{ level, title, parentProcessId?, direction?, nodes: [{ id, type, label }], flows: [{ from, to, label }] }], caption, syntaxExplanation }, additionalDiagrams[] }, tbdList[] }',
+    'diagrams': 'an object { analysisModels: { flowchartDiagram?, sequenceDiagram?, entityRelationshipDiagram?, dataFlowDiagram?: { levels: [{ level, title, parentProcessId?, direction?, nodes: [{ id, type, label }], flows: [{ from, to, label }] }], caption, syntaxExplanation }, additionalDiagrams?: [{ type, title, appliesTo?, rationale?, syntaxExplanation?, code, caption? }] }, tbdList[] } — include only the diagram types that best explain this specification (you may omit unused canonical fields and put any fitting Mermaid types in additionalDiagrams)',
     'table': 'an array of structured row objects matching the specified columns',
     'traceability-matrix': 'an array of { sourceReqId, targetReqId, verificationId?, coverageStatus, notes? }',
 };

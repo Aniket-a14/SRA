@@ -249,9 +249,9 @@ export function compileDfdLevelToMermaid(
         `flowchart ${direction}`,
         ...nodeLines,
         ...edgeLines,
-        "    classDef externalEntity fill:#f1f5f9,stroke:#0f172a,stroke-width:2px,color:#0f172a;",
-        "    classDef processNode fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#0f172a;",
-        "    classDef dataStore fill:#ecfdf5,stroke:#059669,stroke-width:2px,color:#0f172a;",
+        "    classDef externalEntity fill:#f2f0ec,stroke:#1f1e1b,stroke-width:1.5px,color:#1f1e1b;",
+        "    classDef processNode fill:#edf2f7,stroke:#26466d,stroke-width:1.5px,color:#1f1e1b;",
+        "    classDef dataStore fill:#eff5f1,stroke:#2f5e48,stroke-width:1.5px,color:#1f1e1b;",
     ].join("\n");
 }
 
@@ -263,7 +263,6 @@ function buildNormalizedEntry(
     const levelInt = Math.max(0, Number(levelNumber) || 0);
     const key = `dfd_level_${levelInt}`;
     const exportKey = `dataFlowLevel${levelInt}`;
-    const fallbackDirection: DFDDirection = levelInt === 0 ? "LR" : "TB";
 
     if (typeof rawValue === "string") {
         const mermaidCode = sanitizeMermaidCode(rawValue);
@@ -274,7 +273,7 @@ function buildNormalizedEntry(
             exportKey,
             title: defaultTitleForLevel(levelInt),
             parentProcessId: null,
-            direction: normalizeDirection(overrideDirection, fallbackDirection),
+            direction: normalizeDirection(overrideDirection, "LR"),
             nodes: [],
             flows: [],
             mermaidCode,
@@ -285,10 +284,11 @@ function buildNormalizedEntry(
     const obj = rawValue as DFDLevel;
 
     const nodes = Array.isArray(obj.nodes) ? obj.nodes : [];
+    const fallbackDirection: DFDDirection = (levelInt === 0 || nodes.length <= 8) ? "LR" : "TB";
     const rawFlows = Array.isArray(obj.flows)
         ? obj.flows
         : (Array.isArray(obj.edges) ? obj.edges : []);
-    const nodeIds = new Set(nodes.map((n) => n?.id).filter(Boolean));
+    const nodeIds = new Set(nodes.map((n) => String(n?.id ?? "").trim()).filter(Boolean));
     const normalizedFlows = rawFlows
         .filter((f): f is DFDFlow => Boolean(f && typeof f === "object"))
         .map((f) => {
@@ -309,11 +309,13 @@ function buildNormalizedEntry(
     const parentProcessId = obj.parentProcessId ? String(obj.parentProcessId).trim() : null;
     const title = defaultTitleForLevel(levelInt, parentProcessId, obj.title);
 
-    // If caller passes an explicit override direction and structured nodes exist, recompile cleanly in that direction;
-    // otherwise preserve precompiled mermaidCode when present or compile deterministically from nodes/flows.
-    const mermaidCode = nodes.length > 0
+    const existingMermaid = sanitizeMermaidCode(obj.mermaidCode || obj.code || "");
+    const shouldRecompile = Boolean(overrideDirection) || !existingMermaid;
+    const mermaidCode = shouldRecompile && nodes.length > 0
         ? compileDfdLevelToMermaid({ ...obj, level: levelInt, nodes, flows }, { direction, levelNumber: levelInt })
-        : sanitizeMermaidCode(obj.mermaidCode || obj.code || "");
+        : (existingMermaid || (nodes.length > 0
+            ? compileDfdLevelToMermaid({ ...obj, level: levelInt, nodes, flows }, { direction, levelNumber: levelInt })
+            : ""));
 
     if (!mermaidCode && nodes.length === 0) return null;
 
@@ -371,10 +373,15 @@ export function normalizeDfdLevels(
         }
     }
 
-    if (collected.size === 0 && typeof input.code === "string" && input.code.trim()) {
-        const entry = buildNormalizedEntry(0, input.code, overrideDirection);
-        if (entry) {
-            collected.set(0, entry);
+    if (collected.size === 0) {
+        const rootCode = typeof input.mermaidCode === "string" && input.mermaidCode.trim()
+            ? input.mermaidCode
+            : (typeof input.code === "string" && input.code.trim() ? input.code : "");
+        if (rootCode) {
+            const entry = buildNormalizedEntry(0, rootCode, overrideDirection);
+            if (entry) {
+                collected.set(0, entry);
+            }
         }
     }
 

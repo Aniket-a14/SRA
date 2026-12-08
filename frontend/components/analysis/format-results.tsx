@@ -4,15 +4,25 @@ import { memo, Fragment, useEffect, useState } from "react"
 import dynamic from "next/dynamic"
 import { userStoryParts } from "@/lib/contracts/requirements"
 import * as Y from "yjs"
-import { Plus, Trash2, Pencil, Check } from "lucide-react"
+import { Plus, Trash2, Pencil, Check, Sparkles, Loader2 } from "lucide-react"
+import { toast } from "sonner"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { CollabInput, CollabTextarea } from "@/components/collab/collab-text-field"
 import { COLLAB_LOCAL_ORIGIN, type CollabCursorSelection } from "@/lib/collab/use-collab-document"
+import { useAuthFetch } from "@/lib/hooks"
+import { resolveDefaultProviderSettings } from "@/lib/default-provider"
+import { extractErrorMessage } from "@/lib/api-response"
+import {
+    MERMAID_DIAGRAM_CATALOG,
+    detectMermaidType,
+    getDiagramStarterTemplate,
+} from "@/lib/mermaid-theme"
 import type { CollabPeer } from "@/lib/collab/collab-api"
 import {
     addCollectionRecord,
+    applyTextDiffToYText,
     deleteCollectionRecord,
     sortCollectionEntries,
 } from "@/lib/contracts/collab"
@@ -125,7 +135,7 @@ function useYMapVersion(yMap?: Y.Map<unknown> | null) {
 function getOrCreateYText(doc: Y.Doc, map: Y.Map<unknown>, key: string): Y.Text {
     const existing = map.get(key)
     if (existing instanceof Y.Text) return existing
-    let created = new Y.Text()
+    let created = new Y.Text(typeof existing === "string" ? existing : "")
     doc.transact(() => {
         const again = map.get(key)
         if (again instanceof Y.Text) {
@@ -571,6 +581,69 @@ function useYTextValue(yText?: Y.Text | null): string {
     return val
 }
 
+function LiveDiagramRepairButton({
+    code,
+    error,
+    syntaxExplanation,
+    onRepaired,
+}: {
+    code: string
+    error: string
+    syntaxExplanation?: string
+    onRepaired: (fixedCode: string) => void
+}) {
+    const authFetch = useAuthFetch()
+    const [repairing, setRepairing] = useState(false)
+
+    const handleRepair = async () => {
+        if (repairing) return
+        setRepairing(true)
+        try {
+            const settings = await resolveDefaultProviderSettings(authFetch)
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze/repair-diagram`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    code,
+                    error,
+                    syntaxExplanation,
+                    ...(settings ? { settings } : {}),
+                }),
+            })
+            if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}))
+                throw new Error(extractErrorMessage(errBody, "Repair failed"))
+            }
+            const json = await res.json()
+            const data = json?.data ?? json
+            if (typeof data?.code === "string" && data.code.trim()) {
+                onRepaired(data.code)
+                toast.success("Diagram repaired with AI")
+            } else {
+                toast.error("AI could not repair this diagram automatically")
+            }
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to repair diagram")
+        } finally {
+            setRepairing(false)
+        }
+    }
+
+    return (
+        <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleRepair}
+            disabled={repairing}
+            className="h-6 px-2 text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+        >
+            {repairing ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Sparkles className="h-3 w-3 mr-1" />}
+            Auto-Fix with AI
+        </Button>
+    )
+}
+
 function LiveCanonicalDiagramCard({
     doc,
     slotVal,
@@ -587,9 +660,23 @@ function LiveCanonicalDiagramCard({
     const codeText = getOrCreateYText(doc, slotVal, "code")
     const captionText = slotVal.get("shape") === "object" ? getOrCreateYText(doc, slotVal, "caption") : null
     const liveCode = useYTextValue(codeText)
+    const liveCaption = useYTextValue(captionText)
+    const [renderError, setRenderError] = useState<string | null>(null)
     return (
         <div className="rounded-md border border-foreground/15 p-3 space-y-2.5 bg-muted/10">
-            <h4 className="text-sm font-semibold">{title}</h4>
+            <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-semibold">{title}</h4>
+                {renderError && (
+                    <LiveDiagramRepairButton
+                        code={liveCode}
+                        error={renderError}
+                        onRepaired={(fixed) => {
+                            setRenderError(null)
+                            applyTextDiffToYText(doc, codeText, fixed, COLLAB_LOCAL_ORIGIN)
+                        }}
+                    />
+                )}
+            </div>
             <CollabTextarea
                 yText={codeText}
                 rows={4}
@@ -609,7 +696,14 @@ function LiveCanonicalDiagramCard({
             )}
             {liveCode.trim() && (
                 <ErrorBoundary name={title}>
-                    <MermaidRenderer chart={liveCode} title={title} />
+                    <MermaidRenderer
+                        key={liveCode}
+                        chart={liveCode}
+                        title={title}
+                        caption={liveCaption || undefined}
+                        variant="card"
+                        onError={(err) => setRenderError(err)}
+                    />
                 </ErrorBoundary>
             )}
         </div>
@@ -633,30 +727,67 @@ function LiveAdditionalDiagramCard({
     sectionId: string
     onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
 }) {
+    const typeText = getOrCreateYText(doc, record, "type")
     const titleText = getOrCreateYText(doc, record, "title")
     const appliesToText = getOrCreateYText(doc, record, "appliesTo")
+    const rationaleText = getOrCreateYText(doc, record, "rationale")
     const codeText = getOrCreateYText(doc, record, "code")
     const captionText = getOrCreateYText(doc, record, "caption")
     const liveCode = useYTextValue(codeText)
+    const rawType = useYTextValue(typeText)
+    const liveType = rawType || detectMermaidType(liveCode)
     const liveTitle = useYTextValue(titleText) || `Additional Diagram ${index + 1}`
+    const liveAppliesTo = useYTextValue(appliesToText)
+    const liveRationale = useYTextValue(rationaleText)
+    const liveCaption = useYTextValue(captionText)
+    const [renderError, setRenderError] = useState<string | null>(null)
 
     return (
         <div className="rounded-md border border-foreground/15 p-3 space-y-2.5 bg-muted/10">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+                <select
+                    value={liveType}
+                    aria-label={`Additional diagram ${index + 1} type`}
+                    onChange={(e) => {
+                        const nextType = e.target.value
+                        applyTextDiffToYText(doc, typeText, nextType, COLLAB_LOCAL_ORIGIN)
+                        if (!liveCode.trim()) {
+                            applyTextDiffToYText(doc, codeText, getDiagramStarterTemplate(nextType), COLLAB_LOCAL_ORIGIN)
+                        }
+                    }}
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs font-mono"
+                >
+                    {MERMAID_DIAGRAM_CATALOG.map((item) => (
+                        <option key={item.type} value={item.type}>
+                            {item.label}
+                        </option>
+                    ))}
+                </select>
                 <CollabInput
                     yText={titleText}
-                    className="font-semibold text-sm flex-1"
+                    className="font-semibold text-sm flex-1 min-w-[140px]"
                     placeholder="Diagram title"
                     aria-label={`Additional diagram ${index + 1} title`}
                     onFocus={() => onFocusSection?.(sectionId, liveTitle)}
                 />
                 <CollabInput
                     yText={appliesToText}
-                    className="text-xs w-44"
+                    className="text-xs w-40"
                     placeholder="Applies to (optional)"
                     aria-label={`Additional diagram ${index + 1} scope`}
                     onFocus={() => onFocusSection?.(sectionId, liveTitle)}
                 />
+                {renderError && (
+                    <LiveDiagramRepairButton
+                        code={liveCode}
+                        error={renderError}
+                        syntaxExplanation={liveRationale || liveCaption}
+                        onRepaired={(fixed) => {
+                            setRenderError(null)
+                            applyTextDiffToYText(doc, codeText, fixed, COLLAB_LOCAL_ORIGIN)
+                        }}
+                    />
+                )}
                 <Button
                     type="button"
                     variant="ghost"
@@ -676,16 +807,35 @@ function LiveAdditionalDiagramCard({
                 aria-label={`Additional diagram ${index + 1} code`}
                 onFocus={() => onFocusSection?.(sectionId, liveTitle)}
             />
-            <CollabInput
-                yText={captionText}
-                className="text-xs"
-                placeholder="Diagram caption..."
-                aria-label={`Additional diagram ${index + 1} caption`}
-                onFocus={() => onFocusSection?.(sectionId, liveTitle)}
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <CollabInput
+                    yText={rationaleText}
+                    className="text-xs"
+                    placeholder="Why this diagram type fits (rationale)..."
+                    aria-label={`Additional diagram ${index + 1} rationale`}
+                    onFocus={() => onFocusSection?.(sectionId, liveTitle)}
+                />
+                <CollabInput
+                    yText={captionText}
+                    className="text-xs"
+                    placeholder="Diagram caption..."
+                    aria-label={`Additional diagram ${index + 1} caption`}
+                    onFocus={() => onFocusSection?.(sectionId, liveTitle)}
+                />
+            </div>
             {liveCode.trim() && (
                 <ErrorBoundary name={liveTitle}>
-                    <MermaidRenderer chart={liveCode} title={liveTitle} />
+                    <MermaidRenderer
+                        key={liveCode}
+                        chart={liveCode}
+                        title={liveTitle}
+                        diagramType={liveType}
+                        appliesTo={liveAppliesTo || undefined}
+                        rationale={liveRationale || undefined}
+                        caption={liveCaption || undefined}
+                        variant="card"
+                        onError={(err) => setRenderError(err)}
+                    />
                 </ErrorBoundary>
             )}
         </div>
@@ -708,7 +858,19 @@ function LiveDiagramsEditor({
     useYMapVersion(diagMap)
     useYMapVersion(modelsMap)
     useYMapVersion(additionalMap)
+    const [newType, setNewType] = useState<string>("stateDiagram-v2")
     const additionalEntries = sortCollectionEntries(additionalMap)
+
+    const rawDfd = modelsMap.get("dataFlowDiagramJson")
+    const dfdString = rawDfd instanceof Y.Text ? rawDfd.toString() : (typeof rawDfd === "string" ? rawDfd : "")
+    let parsedDfd: DFDInput | string | null = null
+    if (dfdString.trim()) {
+        try {
+            parsedDfd = JSON.parse(dfdString) as DFDInput | string
+        } catch {
+            parsedDfd = dfdString
+        }
+    }
 
     const ensureCanonicalSlot = (key: string) => {
         const existing = modelsMap.get(key)
@@ -760,6 +922,12 @@ function LiveDiagramsEditor({
                 )
             })}
 
+            {parsedDfd && (
+                <ErrorBoundary name="Data Flow Diagram">
+                    <DFDViewer data={parsedDfd} />
+                </ErrorBoundary>
+            )}
+
             <div className="space-y-3">
                 {additionalEntries.map((entry, idx) => (
                     <LiveAdditionalDiagramCard
@@ -773,23 +941,43 @@ function LiveDiagramsEditor({
                         onFocusSection={onFocusSection}
                     />
                 ))}
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="w-full border-dashed text-xs"
-                    onClick={() =>
-                        addCollectionRecord(
-                            doc,
-                            additionalMap,
-                            "additionalDiagrams",
-                            { type: "flowchart", title: "New Model", code: "flowchart TD\n  Start([Start]) --> End([Finish])" },
-                            COLLAB_LOCAL_ORIGIN,
-                        )
-                    }
-                >
-                    <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Analysis Model Diagram
-                </Button>
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-foreground/15 p-2.5 bg-muted/10">
+                    <select
+                        value={newType}
+                        aria-label="New analysis model diagram type"
+                        onChange={(e) => setNewType(e.target.value)}
+                        className="h-8 rounded-md border border-input bg-background px-2 text-xs font-mono"
+                    >
+                        {MERMAID_DIAGRAM_CATALOG.map((item) => (
+                            <option key={item.type} value={item.type}>
+                                {item.label} ({item.type})
+                            </option>
+                        ))}
+                    </select>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="flex-1 border-dashed text-xs h-8"
+                        onClick={() => {
+                            const entry = MERMAID_DIAGRAM_CATALOG.find((item) => item.type === newType)
+                            addCollectionRecord(
+                                doc,
+                                additionalMap,
+                                "additionalDiagrams",
+                                {
+                                    type: newType,
+                                    title: entry?.label || "New Model",
+                                    code: getDiagramStarterTemplate(newType),
+                                    caption: `${entry?.label || newType} model`,
+                                },
+                                COLLAB_LOCAL_ORIGIN,
+                            )
+                        }}
+                    >
+                        <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Analysis Model Diagram
+                    </Button>
+                </div>
             </div>
         </div>
     )
@@ -1144,23 +1332,28 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
         case "diagrams": {
             const models = (value as AnyData)?.analysisModels as AnyData | undefined
             if (!models) return <p className="text-sm italic text-muted-foreground">No analysis models.</p>
-            const canonical: { key: string; title: string }[] = [
-                { key: "flowchartDiagram", title: "Flowchart" },
-                { key: "sequenceDiagram", title: "Sequence Diagram" },
-                { key: "entityRelationshipDiagram", title: "Entity Relationship Diagram" },
+            const canonical: { key: string; title: string; defaultType: string }[] = [
+                { key: "flowchartDiagram", title: "Flowchart", defaultType: "flowchart" },
+                { key: "sequenceDiagram", title: "Sequence Diagram", defaultType: "sequenceDiagram" },
+                { key: "entityRelationshipDiagram", title: "Entity Relationship Diagram", defaultType: "erDiagram" },
             ]
             const additional = Array.isArray(models.additionalDiagrams) ? models.additionalDiagrams as AnyData[] : []
             return (
                 <div className="space-y-6">
-                    {canonical.map(({ key, title }) => {
-                        const code = diagramCode(models[key])
-                        if (!code) return null
+                    {canonical.map(({ key, title, defaultType }) => {
+                        const raw = models[key]
+                        const code = diagramCode(raw)
+                        if (!code.trim()) return null
+                        const obj = typeof raw === "object" && raw !== null ? (raw as AnyData) : undefined
                         return (
-                            <ErrorBoundary key={key} name={`${title}`}>
-                                <div className="space-y-2">
-                                    <h4 className="text-sm font-semibold">{title}</h4>
-                                    <MermaidRenderer chart={code} title={title} />
-                                </div>
+                            <ErrorBoundary key={key} name={title}>
+                                <MermaidRenderer
+                                    chart={code}
+                                    title={title}
+                                    diagramType={detectMermaidType(code) || defaultType}
+                                    caption={obj?.caption ? String(obj.caption) : undefined}
+                                    variant="card"
+                                />
                             </ErrorBoundary>
                         )
                     })}
@@ -1171,14 +1364,19 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                     )}
                     {additional.map((d, i) => {
                         const code = diagramCode(d)
-                        if (!code) return null
+                        if (!code.trim()) return null
                         const title = String(d.title || "Model")
                         return (
                             <ErrorBoundary key={`add-${i}`} name={title}>
-                                <div className="space-y-2">
-                                    <h4 className="text-sm font-semibold">{title}{d.appliesTo ? <span className="text-muted-foreground font-normal"> — {String(d.appliesTo)}</span> : null}</h4>
-                                    <MermaidRenderer chart={code} title={title} />
-                                </div>
+                                <MermaidRenderer
+                                    chart={code}
+                                    title={title}
+                                    diagramType={d.type ? String(d.type) : detectMermaidType(code)}
+                                    appliesTo={d.appliesTo ? String(d.appliesTo) : undefined}
+                                    rationale={d.rationale ? String(d.rationale) : undefined}
+                                    caption={d.caption ? String(d.caption) : undefined}
+                                    variant="card"
+                                />
                             </ErrorBoundary>
                         )
                     })}

@@ -234,8 +234,10 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
             models.additionalDiagrams.forEach((diag, idx) => {
                 if (typeof diag?.code === 'string') {
                     for (const diagIssue of inspectDiagramSyntax(diag.code, diag.type || `additional[${idx}]`)) {
-                        addFinding(diagramSectionId, 'MINOR', 'DIAGRAM_SYNTAX', diagIssue, 3);
+                        addFinding(diagramSectionId, 'MAJOR', 'DIAGRAM_SYNTAX', diagIssue, 5);
                     }
+                } else if (diag && typeof diag === 'object') {
+                    addFinding(diagramSectionId, 'MAJOR', 'DIAGRAM_SYNTAX', `Dynamic diagram #${idx + 1} is missing Mermaid code.`, 5);
                 }
             });
         }

@@ -153,16 +153,19 @@ Generate the IEEE 830 Section 8 Appendices for **${projectName}** (prefix **${pr
 </input_integrity>
 
 <diagram_selection_policy>
-1. Always provide canonical flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, and structured multi-level dataFlowDiagram.
-2. For dataFlowDiagram, provide "levels" containing Level 0 (single P0 + external entities EE*), Level 1 (4-7 balanced processes P1..Pn + data stores D* + EE*), and Level 2 (decomposing the most complex P1 into sub-processes P1.1.. with parentProcessId "P1"). Keep node labels concise (2-5 words).
-3. Add 2-4 additionalDiagrams only when another Mermaid type (stateDiagram-v2, classDiagram, journey, erDiagram, flowchart, sequenceDiagram) communicates a key workflow or lifecycle better.
+1. Judge which diagrams genuinely explain THIS specific system's architecture, data, lifecycles, interactions, or delivery schedule — do NOT force every system into the same 3-4 diagrams.
+2. Canonical slots ('flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram', 'dataFlowDiagram') are optional when unneeded, and should be included only when workflows, temporal protocols, persistent entities, or structured data flows truly warrant them.
+3. For 'dataFlowDiagram' (when included), provide "levels" containing Level 0 (single P0 + external entities EE*), Level 1 (4-7 balanced processes P1..Pn + data stores D* + EE*), and optional Level 2 (decomposing a complex P1 into sub-processes P1.1.. with parentProcessId "P1"). Keep node labels concise (2-5 words).
+4. Populate 'additionalDiagrams' with 2-5 well-chosen Mermaid 12.4 diagrams chosen from: flowchart, sequenceDiagram, erDiagram, stateDiagram-v2, classDiagram, journey, gantt, mindmap, timeline, quadrantChart, requirementDiagram, C4Context, C4Container, C4Component, C4Dynamic, C4Deployment, gitGraph, pie, architecture-beta, block-beta. Include 'type', 'title', 'appliesTo', 'rationale', 'syntaxExplanation', 'code', and 'caption'.
 </diagram_selection_policy>
 
 <diagram_rendering_rules>
 1. Raw Mermaid string ONLY inside JSON "code" (no \`\`\`mermaid fences). Quote labels with spaces/symbols.
-2. Flowchart: NEVER use 'end', 'subgraph', or 'class' as node IDs.
-3. Sequence: NO activate/deactivate/+/-. NEVER quote alias IDs. Avoid {} in messages.
-4. ERD: 'ENTITY1 rel ENTITY2 : "label"' (label quoted). Attributes: 'type name [PK|FK|UK]'. Multiple keys comma-separated ('PK, FK'). NO colons in entity blocks; NO NN/NOT NULL.
+2. Visual ergonomics: Prefer 'flowchart LR' for linear/medium workflows (<= 8 nodes) or compact grouped 'subgraph' blocks over tall single-column chains so diagrams fit cleanly on screen. Keep node labels 2-6 words.
+3. Flowchart: NEVER use 'end', 'subgraph', or 'class' as node IDs. Close every 'subgraph' with 'end'.
+4. Sequence: NO activate/deactivate/+/-. NEVER quote alias IDs. Avoid {} in messages.
+5. ERD: 'ENTITY1 rel ENTITY2 : "label"' (label quoted). Attributes: 'type name [PK|FK|UK]'. Multiple keys comma-separated ('PK, FK'). NO colons in entity blocks; NO NN/NOT NULL.
+6. Extended types: Wrap hyphenated IDs in requirementDiagram in quotes ('id: "REQ-01"'). In C4*, use 'Rel(...)' macros (never '-->'). In gitGraph, use commit/branch/checkout/merge (never '-->').
 </diagram_rendering_rules>
 
 </constraints>
@@ -179,39 +182,45 @@ Return VALID JSON ONLY. No markdown wrappers. No explanations.
 
   const diagramSections = shouldIncludeDiagrams ? `
 <diagram_selection_policy>
-1. Do NOT force every system into the same diagram set. Choose the diagram whose semantics
-   actually match what each significant feature or user requirement (URS) expresses.
-2. Always provide the canonical flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, and
-   multi-level Gane-Sarson dataFlowDiagram (levels 0, 1, and optional level 2 sub-process breakdown)
-   when they add value (they underpin downstream viewing, Mermaid compilation, and export).
-3. Beyond those, for each major feature/URS that a different diagram type would communicate more
-   faithfully, add an entry to appendices.analysisModels.additionalDiagrams with:
-   - "type": the Mermaid diagram type (one of: flowchart, sequenceDiagram, erDiagram, stateDiagram-v2,
-     classDiagram, journey, gantt, mindmap, timeline, quadrantChart, requirementDiagram).
-   - "title": a short human title (e.g. "Order Lifecycle").
-   - "appliesTo": the feature name or requirement ID this diagram illustrates (e.g. "${projectPrefix}-REQ-004").
-   - "code": valid raw Mermaid (obeying the authority rules below).
-   - "caption": 4-6 word caption.
-4. Selection heuristics: lifecycle/status transitions → stateDiagram-v2; object structure/inheritance
-   → classDiagram; step-by-step user experience → journey; scheduling/phases → gantt; conceptual
-   breakdown → mindmap; chronology → timeline; prioritisation → quadrantChart; formal requirement
-   traceability → requirementDiagram; temporal message exchange → sequenceDiagram; process/decision
-   logic → flowchart; data model → erDiagram.
-5. Only include diagrams that genuinely aid comprehension. Prefer 2-5 well-chosen additional diagrams
-   over an exhaustive dump. Every diagram MUST be syntactically valid per the authority rules.
+1. Do NOT force every system into the same diagram set. Inspect the features, domain constraints,
+   architecture boundaries, lifecycles, and milestones, and choose only diagrams whose semantics
+   genuinely match what this system needs.
+2. Canonical slots ('flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram', and
+   multi-level Gane-Sarson 'dataFlowDiagram') are optional when unneeded — include each only when
+   it clearly clarifies this system rather than padding redundant views.
+3. Add entries to 'appendices.analysisModels.additionalDiagrams' for every architectural,
+   behavioral, UX, traceability, or planning view better represented by any Mermaid 12.4 type:
+   flowchart, sequenceDiagram, erDiagram, stateDiagram-v2, classDiagram, journey,
+   gantt, mindmap, timeline, quadrantChart, requirementDiagram, C4Context,
+   C4Container, C4Component, C4Dynamic, C4Deployment, gitGraph, pie,
+   architecture-beta, block-beta.
+   Include "type", "title", "appliesTo", "rationale" (why this type fits best),
+   "syntaxExplanation", "code", and "caption".
+4. Selection heuristics:
+   - system boundaries / containers / microservices -> C4Context / C4Container / architecture-beta
+   - entity lifecycles / statuses -> stateDiagram-v2
+   - domain objects / services -> classDiagram
+   - user flows / friction -> journey
+   - delivery phases / schedules -> gantt / timeline
+   - capability breakdown / risk matrix -> mindmap / quadrantChart / pie
+   - compliance / traceability -> requirementDiagram
+   - temporal API handshakes -> sequenceDiagram
+   - logical decision flow -> flowchart (prefer LR or compact subgraphs)
+   - persistence -> erDiagram
+5. Prefer 2-5 distinct, high-signal diagrams over repetitive filler. Every diagram MUST follow valid Mermaid 12.4 syntax.
 </diagram_selection_policy>` : "";
 
   const diagramRulesSection = shouldIncludeDiagrams ? `
 <diagram_rendering_rules>
 1. Mermaid syntax must be RAW string. No markdown code blocks.
-2. Quote ALL node labels with spaces/symbols (e.g., id1["Text"]).
-3. System Features must follow the structure defined above.
-4. ERD: Relationships — 'ENTITY1 rel ENTITY2 : "label"'. Label MUST be quoted. NO COLONS inside entity blocks.
-5. ERD Attributes: 'type name [PK|FK|UK] ["comment"]'. FORBIDDEN: NN, NOT NULL, non-standard constraints. Attribute names must be alphanumeric (e.g., user_id).
-6. Flowchart: NEVER use 'end', 'subgraph', or 'class' as node IDs. Labels with spaces must be quoted.
+2. Visual balance: Prefer 'flowchart LR' for <= 8 nodes or grouped 'subgraph' blocks over tall vertical linear chains; keep node labels concise (2-6 words).
+3. Quote ALL labels with spaces/symbols (e.g., id1["Text"]).
+4. ERD: Relationships — 'ENTITY1 rel ENTITY2 : "label"'. Label MUST be quoted if it contains spaces. NO COLONS inside entity blocks.
+5. ERD Attributes: 'type name [PK|FK|UK] ["comment"]'. FORBIDDEN: NN, NOT NULL, non-standard constraints.
+6. Flowchart: NEVER use 'end', 'subgraph', or 'class' as node IDs. Close every 'subgraph' with 'end'.
 7. Sequence: NO lifecycle activations (activate/deactivate/+/-). NEVER quote alias IDs. Avoid {} in messages.
-8. Multiple keys: comma-separated (e.g., 'int id PK, FK'). Space-separated (e.g., 'FK UK') is FORBIDDEN.
-9. stateDiagram-v2 / classDiagram / journey / gantt / mindmap / timeline: use canonical Mermaid syntax; the first line declares the type; keep labels quoted where they contain spaces or symbols.
+8. Multiple keys: comma-separated (e.g., 'int id PK, FK').
+9. Extended Mermaid 12 types (stateDiagram-v2, classDiagram, journey, gantt, mindmap, timeline, quadrantChart, requirementDiagram, C4*, gitGraph, pie, architecture-beta, block-beta): follow canonical Mermaid 12.4 headers and syntax; quote hyphenated IDs in requirementDiagram ('id: "REQ-01"').
 ${diagramAuthority ? `\n${diagramAuthority}` : ""}
 </diagram_rendering_rules>` : "";
 
@@ -253,12 +262,12 @@ ${diagramAuthority ? `\n${diagramAuthority}` : ""}
 
 [7] GLOSSARY: All domain terms, acronyms, abbreviations.`,
     appendices: `[8] APPENDICES
-- analysisModels: Structural models for the system. Include flowchartDiagram, sequenceDiagram,
-  entityRelationshipDiagram (each with "syntaxExplanation", "code", "caption"), AND
-  dataFlowDiagram (multi-level Gane-Sarson graph with "levels": Level 0 Context P0+EE*,
-  Level 1 Decomposition P1..Pn+D*, and Level 2 sub-processes P1.1.. with "parentProcessId",
-  plus "syntaxExplanation" and "caption"). ADDITIONALLY, select the most appropriate Mermaid
-  diagram type(s) for the system's key features and populate "additionalDiagrams" (see <diagram_selection_policy>).
+- analysisModels: Select the diagrams that best illuminate THIS system's workflows, protocols,
+  data structures, architecture boundaries, lifecycles, and schedule. Include applicable canonical
+  models (flowchartDiagram, sequenceDiagram, entityRelationshipDiagram with "syntaxExplanation",
+  "code", "caption"; dataFlowDiagram with "levels": Level 0 P0+EE*, Level 1 P1..Pn+D*, optional
+  Level 2 P1.1.. with "parentProcessId", plus "syntaxExplanation" and "caption") AND populate
+  "additionalDiagrams" dynamically using the best-fitting Mermaid 12.4 diagram types (see <diagram_selection_policy>).
 - tbdList: Numbered list of unresolved TBD references.`
   };
 

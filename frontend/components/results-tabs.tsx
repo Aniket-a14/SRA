@@ -272,6 +272,8 @@ export const ResultsTabs = memo(function ResultsTabs({
                   productScope={currentData.introduction?.productScope}
                   srsContent={JSON.stringify(data)}
                   canEdit={canEdit}
+                  collabDoc={collabDoc}
+                  onFlushCollab={onFlushCollab}
                   onRefresh={onRefresh}
                   onDiagramEditChange={onDiagramEditChange}
                 />

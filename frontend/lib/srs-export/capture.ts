@@ -1,6 +1,7 @@
 import type { AnalysisResult } from "@/types/analysis";
 import { getAdditionalDiagrams } from "./blocks";
 import { MERMAID_BASE_CONFIG, sanitizeMermaidCode, enqueueMermaidRender } from "../mermaid-config";
+import { getMermaidThemeConfig } from "../mermaid-theme";
 
 /** Convert a rendered SVG string into a PNG data URL via an offscreen canvas. */
 const svgToPngDataUrl = (svg: string): Promise<string | null> =>
@@ -16,8 +17,8 @@ const svgToPngDataUrl = (svg: string): Promise<string | null> =>
                 const p = viewBox.split(/\s+/).map(parseFloat);
                 if (p.length === 4) { width = p[2]; height = p[3]; }
             }
-            width = width || parseFloat(docEl.getAttribute("width") || "800");
-            height = height || parseFloat(docEl.getAttribute("height") || "600");
+            width = Math.min(4000, Math.max(120, width || parseFloat(docEl.getAttribute("width") || "800")));
+            height = Math.min(4000, Math.max(100, height || parseFloat(docEl.getAttribute("height") || "600")));
             docEl.setAttribute("width", `${width}px`);
             docEl.setAttribute("height", `${height}px`);
 
@@ -69,7 +70,10 @@ export async function captureDiagrams(data: AnalysisResult): Promise<Record<stri
             const mermaid = (mermaidModule as any).default;
 
             await enqueueMermaidRender(async () => {
-                mermaid.initialize({ ...MERMAID_BASE_CONFIG, theme: "base" });
+                mermaid.initialize({
+                    ...MERMAID_BASE_CONFIG,
+                    ...getMermaidThemeConfig({ dark: false, isExport: true }),
+                });
 
                 for (let i = 0; i < dynamic.length; i++) {
                     try {

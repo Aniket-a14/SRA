@@ -1,5 +1,5 @@
 import { SchemaType } from '@google/generative-ai';
-import { DFDAnalysisModelSchema } from '../utils/aiSchemas.js';
+import { DFDAnalysisModelSchema, AdditionalDiagramsSchema } from '../utils/aiSchemas.js';
 
 const STR = { type: SchemaType.STRING };
 const STR_ARRAY = { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } };
@@ -7,16 +7,6 @@ const STR_ARRAY = { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }
 const diagramObject = {
     type: SchemaType.OBJECT,
     properties: { syntaxExplanation: STR, code: STR, caption: STR },
-};
-
-const additionalDiagrams = {
-    type: SchemaType.ARRAY,
-    description: 'AI-selected diagrams: for each key feature/URS, the most fitting Mermaid type.',
-    items: {
-        type: SchemaType.OBJECT,
-        properties: { type: STR, title: STR, appliesTo: STR, code: STR, caption: STR },
-        required: ['type', 'title', 'code'],
-    },
 };
 
 const DIAGRAMS_SCHEMA = {
@@ -29,7 +19,7 @@ const DIAGRAMS_SCHEMA = {
                 sequenceDiagram: diagramObject,
                 entityRelationshipDiagram: diagramObject,
                 dataFlowDiagram: DFDAnalysisModelSchema,
-                additionalDiagrams,
+                additionalDiagrams: AdditionalDiagramsSchema,
             },
         },
         tbdList: STR_ARRAY,

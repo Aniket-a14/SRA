@@ -56,10 +56,30 @@ export async function validateAndAutoRepairDiagrams(srs, settings, { completed =
         const errorSummary = remainingIssues.join(' ');
         logger.info(`[Diagram Repair] Auto-repairing ${label} via AI due to: ${errorSummary}`);
         try {
-            const repaired = await repairDiagram(sanitized || original, errorSummary, settings);
-            if (repaired) {
-                assign(sanitizeMermaidCode(repaired, typeHint) || repaired);
-                await markCompleted(position);
+            let candidate = sanitized || original;
+            let bestCode = candidate;
+            let bestIssues = remainingIssues;
+
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const errMsg = bestIssues.join(' ');
+                const repaired = await repairDiagram(bestCode, errMsg, settings);
+                if (!repaired) break;
+
+                const cleaned = sanitizeMermaidCode(repaired, typeHint) || repaired.trim();
+                const postIssues = inspectDiagramSyntax(cleaned, typeHint);
+                if (postIssues.length <= bestIssues.length) {
+                    bestCode = cleaned;
+                    bestIssues = postIssues;
+                }
+                if (postIssues.length === 0) break;
+                logger.info(`[Diagram Repair] Retry ${attempt + 1} for ${label} still found issues: ${postIssues.join(' ')}`);
+            }
+
+            if (bestCode !== (sanitized || original) || bestIssues.length === 0) {
+                assign(bestCode);
+                if (bestIssues.length === 0) {
+                    await markCompleted(position);
+                }
             }
         } catch (err) {
             if (err.invocationDeadline) throw err;

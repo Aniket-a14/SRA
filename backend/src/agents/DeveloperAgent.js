@@ -3,7 +3,7 @@ import logger from '../config/logger.js';
 import { constructMasterPrompt } from '../utils/prompts.js';
 import { SRSShellSchema, SRSFeaturesSchema, SRSRequirementsSchema, SRSAppendicesSchema } from '../utils/aiSchemas.js';
 import { buildFormatSchema, buildFormatGuidelines } from '../formats/index.js';
-import { attachMermaidToDfd } from '../utils/dfdMermaid.js';
+import { attachMermaidToDfd, normalizeDfdLevels } from '../utils/dfdMermaid.js';
 import { TEMPERATURES } from '../utils/llmGenerationConfig.js';
 import { sanitizePromptBlock } from '../utils/promptSanitizer.js';
 import {
@@ -23,26 +23,24 @@ import {
 
 const MERMAID_RULES = `
 <diagram_rules>
-These rules govern ALL Mermaid diagram generation. Violations will produce invalid, unrenderable output.
+These rules govern ALL Mermaid 12.4 diagram generation. Violations produce invalid output or oversized layouts.
 
-1. Flowcharts: Use 'flowchart TD'. Shapes: '([Start/End])', '[Process]', '{Decision}', '[/IO/]', '[(Database)]', '[[Subroutine]]'. Links: '-->', '-.->' (dotted), '==>' (thick).
-2. Sequence Diagrams: Use 'sequenceDiagram'. Use 'actor User' for humans, 'participant' for systems.
-3. Sequence Activations: FORBIDDEN. Do NOT use '+', '-', 'activate', or 'deactivate'. They crash renderers if unbalanced. Use only standard arrows ('A->>B:', 'B-->>A:').
+1. Flowcharts: Use 'flowchart LR' for concise/medium workflows (<= 8 nodes) or grouped 'subgraph' blocks inside 'flowchart TD' so diagrams stay balanced and scannable without huge vertical height. Shapes: '([Start/End])', '[Process]', '{Decision}', '[(Database)]'. Links: '-->', '-.->', '==>'.
+2. Sequence Diagrams: Use 'sequenceDiagram'. Use 'actor User' or 'participant S as Service'.
+3. Sequence Activations: FORBIDDEN. Do NOT use '+', '-', 'activate', or 'deactivate'. Use standard arrows ('A->>B:', 'B-->>A:').
 4. Sequence Safety: Never quote alias IDs (use 'participant U as User', not 'participant U as "User"'). Avoid '{}' in messages.
-5. ERDs: Use 'erDiagram'. Fields: 'ENTITY { type name PK,FK }' — NO COLONS in field lines.
-6. ERD Relationships: '||--o{' (1:N), '||--||' (1:1). Label must always be quoted.
-7. ERD Attributes: ONLY PK, FK, UK are valid key markers. FORBIDDEN: NN, NOT NULL, or any non-standard constraint.
-8. Flowchart IDs: NEVER use 'end', 'subgraph', or 'class' as IDs. Use alphanumeric only. Labels with spaces must be double-quoted: 'id["My Label"]'.
-9. NO PARENTHESES in node IDs. Use double quotes for labels with special characters.
-10. Limit ERDs to top 10-12 core entities to prevent output truncation.
-11. Multi-Level DFD (dataFlowDiagram): Provide structured Gane-Sarson levels array:
+5. ERDs: Use 'erDiagram'. Fields: 'ENTITY { type name PK, FK }' — NO COLONS in field lines. Relationships: '||--o{', '||--||'. Label must be quoted if it has spaces.
+6. ERD Attributes: ONLY PK, FK, UK are valid key markers. FORBIDDEN: NN, NOT NULL.
+7. Flowchart IDs: NEVER use 'end', 'subgraph', or 'class' as node IDs. Close every 'subgraph' with 'end'. Wrap labels with spaces/symbols in quotes: 'id["My Label"]'.
+8. Extended Mermaid 12 Types (ALL supported in additionalDiagrams): 'stateDiagram-v2', 'classDiagram', 'journey', 'gantt', 'mindmap', 'timeline', 'quadrantChart', 'requirementDiagram', 'C4Context', 'C4Container', 'C4Component', 'C4Dynamic', 'C4Deployment', 'gitGraph', 'pie', 'architecture-beta', 'block-beta'. Keep hyphenated IDs quoted in requirementDiagram ('id: "REQ-01"'); use 'Rel(a, b, "label")' inside C4*; use commit/branch/checkout/merge inside gitGraph.
+9. Multi-Level DFD (dataFlowDiagram): Provide structured Gane-Sarson levels array:
    - Level 0 (Context): Exactly one process P0 paired with External Entities (EE1, EE2...) — NO data stores.
-   - Level 1 (Decomposition): Preserve every EE* from Level 0, decompose P0 into 5-7 processes (P1..Pn), and add Data Stores (D1..Dk). Never connect EE directly to D.
-   - Level 2 (Sub-Process Decomposition): Decompose the most complex Level 1 process (e.g. P1 -> P1.1, P1.2, P1.3 with parentProcessId "P1"), preserving its balanced external inputs/outputs.
+   - Level 1 (Decomposition): Preserve every EE* from Level 0, decompose P0 into 4-7 processes (P1..Pn), and add Data Stores (D1..Dk). Never connect EE directly to D.
+   - Level 2 (Sub-Process Decomposition): Optionally decompose the most complex Level 1 process (e.g. P1 -> P1.1, P1.2 with parentProcessId "P1").
 </diagram_rules>
 `;
 
-const REQUIRED_APPENDIX_DIAGRAMS = [
+const CANONICAL_APPENDIX_DIAGRAMS = [
   'flowchartDiagram',
   'sequenceDiagram',
   'entityRelationshipDiagram'
@@ -58,11 +56,21 @@ const compileAppendicesDfd = (payload) => {
 };
 
 export const hasCompleteAppendices = (candidate) => {
-  const models = candidate?.appendices?.analysisModels;
-  return Boolean(
-    models &&
-    REQUIRED_APPENDIX_DIAGRAMS.every((key) => typeof models[key]?.code === 'string' && models[key].code.trim())
+  const models = candidate?.appendices?.analysisModels || candidate?.diagrams?.analysisModels;
+  if (!models || typeof models !== 'object') return false;
+
+  const hasCanonical = CANONICAL_APPENDIX_DIAGRAMS.some(
+    (key) => typeof models[key]?.code === 'string' && models[key].code.trim()
   );
+  const hasDfd = Boolean(
+    (typeof models.dataFlowDiagram === 'string' && models.dataFlowDiagram.trim()) ||
+    normalizeDfdLevels(models.dataFlowDiagram).length > 0
+  );
+  const hasAdditional = Array.isArray(models.additionalDiagrams) && models.additionalDiagrams.some(
+    (item) => typeof item?.code === 'string' && item.code.trim()
+  );
+
+  return hasCanonical || hasDfd || hasAdditional;
 };
 
 export class DeveloperAgent extends BaseAgent {
@@ -282,30 +290,33 @@ ${rawInput}
 
     const systemInstruction = await this.getSystemInstruction(
       { projectName, version, profile, depth, strictness },
-      { profile: profile && profile !== "default" ? profile : "developer", noSchema: true, includeDiagrams: true, conciseDiagrams: true, sectionScope: 'appendices' }
+      { profile: profile && profile !== "default" ? profile : "developer", noSchema: true, includeDiagrams: true, conciseDiagrams: false, sectionScope: 'appendices' }
     );
 
     const prompt = `
 <role>
-You are the Lead Developer generating the Appendices section of an IEEE 830-1998 SRS. This section contains ONLY analysis models (Mermaid diagrams) and the TBD List.
+You are the Lead Developer generating the Appendices section of an IEEE 830-1998 SRS. This section contains domain-matched visual analysis models (Mermaid diagrams) and the TBD List.
 </role>
 
 <task>
-Generate the appendices containing:
-1. A flowchart diagram showing the primary system workflow.
-2. A sequence diagram showing a core user interaction flow.
-3. An entity relationship diagram showing the data model.
-4. A multi-level Gane-Sarson Data Flow Diagram (dataFlowDiagram) with Level 0 (Context), Level 1 (Process Decomposition), and Level 2 (Sub-Process Decomposition of the primary process) in structured "levels" JSON.
-5. A TBD list collecting all unresolved items from the SRS.
-Each Mermaid diagram must include "syntaxExplanation", "code", and "caption". dataFlowDiagram must include "syntaxExplanation", "caption", and "levels".
+Evaluate the system's domain, workflows, architecture, data structures, lifecycles, and schedule, then produce the strongest non-redundant set of diagrams inside appendices.analysisModels alongside tbdList:
+1. Canonical slots (populate when genuinely helpful for THIS system; omit redundant ones):
+   - flowchartDiagram: primary system/process flow (prefer 'flowchart LR' or compact subgraphs).
+   - sequenceDiagram: critical multi-actor / API handshake protocol.
+   - entityRelationshipDiagram: relational schema (only when structured persistent entities exist).
+   - dataFlowDiagram: structured multi-level Gane-Sarson DFD ("levels" 0, 1, optional level 2).
+2. Dynamic additionalDiagrams (2-5 high-value diagrams from the full Mermaid 12.4 catalog):
+   Choose the types that communicate each major capability best: stateDiagram-v2 (lifecycles), classDiagram (domain/service structure), C4Context/C4Container/C4Component/architecture-beta (system architecture), journey (UX flows), gantt/timeline (phases/milestones), requirementDiagram (traceability), mindmap/quadrantChart/pie/gitGraph/block-beta.
+   Every additionalDiagram entry MUST include "type", "title", "appliesTo", "rationale", "syntaxExplanation", "code", and "caption".
+3. tbdList collecting all unresolved TBD items from earlier sections.
 </task>
 
 <constraints>
-1. Diagrams must accurately reflect the content of the previous SRS sections — do not invent new entities or flows.
-2. Each diagram must have a concise caption (4-6 words max).
-3. Output RAW Mermaid syntax only (no markdown code blocks).
+1. Diagrams must accurately reflect the previous SRS sections — do not invent new entities or scope.
+2. Keep node labels concise (2-6 words) and captions short (4-6 words).
+3. Output RAW Mermaid syntax only inside JSON "code" fields (no markdown fences).
 4. The TBD list must reference all "TBD" or "To Be Determined" items found in earlier sections.
-5. Return one JSON object in the exact schema above. The outer response is JSON; only each diagram's code field contains raw Mermaid syntax (without markdown fences).
+5. Return one JSON object in the exact schema. Every included diagram must contain non-empty syntaxExplanation, code (or structured levels for dataFlowDiagram), and caption.
 </constraints>
 
 ${MERMAID_RULES}
@@ -334,23 +345,21 @@ ${rawInput}
     if (hasCompleteAppendices(firstAttempt)) return compileAppendicesDfd(firstAttempt);
 
     // Non-Gemini providers receive the schema as prompt guidance rather than a provider-level
-    // response constraint. Recover once from an incomplete object instead of silently persisting
-    // an appendix section that renders no diagrams.
-    logger.warn('[Lead Developer] Appendices response was missing one or more required diagrams; requesting a complete retry.');
+    // response constraint. Recover once when an appendix has zero usable diagrams.
+    logger.warn('[Lead Developer] Appendices response contained no valid diagrams; requesting a complete retry.');
     settings.onStream?.({ type: 'reset' });
     const recovery = await call(`${prompt}
 
 <recovery>
-The previous response was incomplete. It did not contain non-empty code for all required
-diagrams. Return a complete JSON object with appendices.analysisModels.flowchartDiagram,
-appendices.analysisModels.sequenceDiagram, appendices.analysisModels.entityRelationshipDiagram,
-and appendices.analysisModels.dataFlowDiagram (containing balanced Level 0, Level 1, and Level 2 levels).
-Each code-based diagram must contain non-empty syntaxExplanation, code, and caption fields.
-Do not omit any required field and do not return Mermaid outside the JSON object's code fields.
+The previous response was incomplete and contained no renderable diagrams inside appendices.analysisModels.
+Return a complete JSON object containing the fitting diagrams for this system (selected across
+flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, dataFlowDiagram, and additionalDiagrams),
+plus tbdList. Every code-based diagram must contain non-empty syntaxExplanation, code, and caption fields.
+Do not return Mermaid outside the JSON object's fields.
 </recovery>`);
 
     if (!hasCompleteAppendices(recovery)) {
-      throw new Error('Appendices generation returned an incomplete required diagram set.');
+      throw new Error('Appendices generation returned no valid diagrams.');
     }
     return compileAppendicesDfd(recovery);
   }
@@ -461,7 +470,7 @@ Apply all feedback items to the '${targetSectionName}' section. Produce a FULLY 
 1. Modify ONLY the target section. Content outside its scope stays untouched.
 2. Address every feedback item. If one cannot be applied without contradicting the input, say so in the affected text rather than silently ignoring it.
 3. Keep the document's specification register — declarative, third-person, present tense.
-4. If feedback references diagrams, adhere to the Mermaid 11.x syntax standards.
+4. If feedback references diagrams, adhere to the Mermaid 12.x syntax standards.
 5. Identifiers are stable configuration items. Preserve the numbering of every requirement you keep; if a requirement is split, the original keeps its identifier and the new obligation takes the next unused one. Never renumber to close a gap.
 </constraints>
 

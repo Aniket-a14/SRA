@@ -49,12 +49,13 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
 
         const erd = sanitizeMermaidCode('erDiagram\n  USER ||--o{ ORDER : "places"\n  USER {\n    string id PK, NOT NULL\n    string email NN\n  }');
         expect(erd).not.toMatch(/\b(?:NN|NOT\s+NULL)\b/);
-        expect(erd).toContain('PK,');
+        expect(erd).toContain('PK');
+        expect(erd).not.toContain('PK,');
     });
 
-    it('accepts valid Mermaid 12 diagrams across all 11 allowed types', () => {
+    it('accepts valid Mermaid 12 diagrams across all 20 supported diagram types', () => {
         const validSamples = {
-            flowchart: 'flowchart TD\n  Start([Start]) --> End([End])',
+            flowchart: 'flowchart LR\n  Start([Start]) --> End([End])',
             sequenceDiagram: 'sequenceDiagram\n  participant U as User\n  participant API\n  U->>API: GET /status',
             erDiagram: 'erDiagram\n  USER ||--o{ SESSION : "owns"',
             'stateDiagram-v2': 'stateDiagram-v2\n  [*] --> PENDING\n  PENDING --> COMPLETED',
@@ -64,7 +65,16 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
             mindmap: 'mindmap\n  root((SRA))\n    Formats\n    Diagrams',
             timeline: 'timeline\n  title Rollout\n  2026-Q4 : Production Launch',
             quadrantChart: 'quadrantChart\n  title Impact\n  x-axis Low --> High\n  y-axis Low --> High\n  Feature A: [0.8, 0.9]',
-            requirementDiagram: 'requirementDiagram\n  requirement req1 {\n    id: 1\n    text: Fast sync\n    risk: medium\n    verifymethod: test\n  }'
+            requirementDiagram: 'requirementDiagram\n  requirement req1 {\n    id: "REQ-01"\n    text: Fast sync\n    risk: medium\n    verifymethod: test\n  }',
+            C4Context: 'C4Context\n  Person(u, "User", "Stakeholder")\n  System(s, "SRA", "Platform")\n  Rel(u, s, "Authors SRS")',
+            C4Container: 'C4Container\n  System_Boundary(b1, "SRA") {\n    Container(api, "API", "Node.js", "Backend")\n  }',
+            C4Component: 'C4Component\n  Component(svc, "Repair", "Service", "Fixes syntax")',
+            C4Dynamic: 'C4Dynamic\n  Rel(u, api, "Submits SRS")',
+            C4Deployment: 'C4Deployment\n  Deployment_Node(cloud, "Vercel", "Cloud") {\n    Container(web, "Next.js", "App")\n  }',
+            gitGraph: 'gitGraph\n  commit\n  branch feat\n  checkout feat\n  commit\n  checkout main\n  merge feat',
+            pie: 'pie showData\n  title Distribution\n  "Auth" : 40\n  "Billing" : 60',
+            'architecture-beta': 'architecture-beta\n  service api(server)[API]\n  service db(database)[DB]\n  api:R -- L:db',
+            'block-beta': 'block-beta\n  columns 2\n  A["Input"] B["Engine"]'
         };
 
         for (const [type, code] of Object.entries(validSamples)) {
@@ -72,8 +82,31 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
         }
     });
 
-    it('rejects prohibited diagram types, unbalanced blocks, reserved flowchart IDs, and unquoted ERD relation labels', () => {
-        expect(inspectDiagramSyntax('C4Context\n  Person(u, "User")')[0]).toMatch(/Unsupported or prohibited/i);
+    it('sanitizes and validates tricky Mermaid edge cases without false positives', () => {
+        // Sequence prose containing "activate" must not trigger activation-marker false positive
+        const seqWithProse = 'sequenceDiagram\n  actor U as "End User"\n  U->>API: Request to deactivate session';
+        const cleanedSeq = sanitizeMermaidCode(seqWithProse, 'sequenceDiagram');
+        expect(cleanedSeq).toContain('actor U as End User');
+        expect(inspectDiagramSyntax(cleanedSeq, 'sequenceDiagram')).toEqual([]);
+
+        // Multiline %%{init}%% directive + trailing end comment
+        const withInit = '%%{\n  init: { "theme": "base" }\n}%%\nflowchart LR\n  subgraph Auth\n    A --> B\n  end %% close auth';
+        expect(inspectDiagramSyntax(withInit, 'flowchart')).toEqual([]);
+
+        // Hyphenated requirementDiagram id sanitized into quoted form
+        const reqRaw = 'requirementDiagram\n  functionalRequirement req1 {\n    id: REQ-101\n    text: Must sync\n    risk: low\n    verifymethod: test\n  }';
+        const reqCleaned = sanitizeMermaidCode(reqRaw, 'requirementDiagram');
+        expect(reqCleaned).toContain('id: "REQ-101"');
+        expect(inspectDiagramSyntax(reqCleaned, 'requirementDiagram')).toEqual([]);
+
+        // Quoted NN comment inside ERD attribute preserved cleanly
+        const erdComment = 'erDiagram\n  USER {\n    string ssn "Stored NOT NULL in vault"\n  }\n  USER ..o{ KEY : "owns"';
+        expect(inspectDiagramSyntax(sanitizeMermaidCode(erdComment, 'erDiagram'), 'erDiagram')).toEqual([]);
+    });
+
+    it('rejects unrecognized diagram headers, unbalanced blocks, reserved flowchart IDs, invalid C4 arrows, and unquoted ERD relation labels', () => {
+        expect(inspectDiagramSyntax('unknownDiagram\n  A --> B')[0]).toMatch(/Unrecognized Mermaid diagram header/i);
+        expect(inspectDiagramSyntax('C4Context\n  User --> API')[0]).toMatch(/Rel\(\.\.\.\)/i);
         expect(inspectDiagramSyntax('flowchart TD\n  subgraph A\n    X --> Y')[0]).toMatch(/unclosed subgraph/i);
         expect(inspectDiagramSyntax('flowchart TD\n  end[Finish] --> B')[0]).toMatch(/reserved keyword/i);
         expect(inspectDiagramSyntax('erDiagram\n  USER ||--o{ ORDER : places an order')[0]).toMatch(/double quotes/i);
@@ -238,5 +271,42 @@ describe('Diagram Pipeline, Contracts, Sanitizer & Linter (Mermaid 12.4)', () =>
         await validateAndAutoRepairDiagrams(srsDfd, {});
         expect(mockRepairDiagram).toHaveBeenCalledTimes(1);
         expect(srsDfd.appendices.analysisModels.dataFlowDiagram.levels[0].mermaidCode).toContain('Fixed DFD');
+    });
+
+    it('retries diagram repair once when the first AI repair response still fails syntax inspection and uses balanced LR editorial palette for Level 1 <= 8 nodes', async () => {
+        mockRepairDiagram
+            .mockResolvedValueOnce('flowchart TD\n  subgraph Unclosed2\n    A --> B')
+            .mockResolvedValueOnce('flowchart LR\n  subgraph Clean\n    A --> B\n  end');
+
+        const srsRetry = {
+            appendices: {
+                analysisModels: {
+                    additionalDiagrams: [
+                        { type: 'flowchart', title: 'Flow', code: 'flowchart TD\n  subgraph Unclosed1\n    A --> B', caption: 'Broken' }
+                    ]
+                }
+            }
+        };
+        const onCompleted = jest.fn();
+        await validateAndAutoRepairDiagrams(srsRetry, {}, { completed: [], onCompleted });
+        expect(mockRepairDiagram).toHaveBeenCalledTimes(2);
+        expect(srsRetry.appendices.analysisModels.additionalDiagrams[0].code).toContain('end');
+        expect(onCompleted).toHaveBeenCalledWith(['extra:0']);
+
+        const attached = attachMermaidToDfd({
+            levels: [
+                {
+                    level: 1,
+                    nodes: [
+                        { id: 'P1', type: 'process', label: 'Validate' },
+                        { id: 'D1', type: 'data_store', label: 'Store' }
+                    ],
+                    flows: [{ from: 'P1', to: 'D1', label: 'Write' }]
+                }
+            ]
+        });
+        expect(attached.dfd_level_1.direction).toBe('LR');
+        expect(attached.dfd_level_1.mermaidCode).toContain('flowchart LR');
+        expect(attached.dfd_level_1.mermaidCode).toContain('stroke:#1f1e1b');
     });
 });

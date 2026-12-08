@@ -2,15 +2,22 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { MermaidRenderer } from "@/components/mermaid-renderer"
-import { Edit2, Save, ExternalLink, Loader2, Sparkles, AlertTriangle } from "lucide-react"
+import { Edit2, Save, ExternalLink, Loader2, Sparkles, AlertTriangle, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/lib/auth-context"
 import { useAuthFetch } from "@/lib/hooks"
 import { resolveDefaultProviderSettings } from "@/lib/default-provider"
 import { extractErrorMessage } from "@/lib/api-response"
 import { throttle } from "@/lib/utils"
+import {
+    MERMAID_DIAGRAM_CATALOG,
+    detectMermaidType,
+    formatDiagramTypeLabel,
+    getDiagramStarterTemplate,
+} from "@/lib/mermaid-theme"
 import {
     Sheet,
     SheetContent,
@@ -20,29 +27,69 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet"
 
+export interface DiagramMetadataUpdate {
+    type?: string
+    title?: string
+    appliesTo?: string
+    rationale?: string
+    caption?: string
+}
+
 interface DiagramEditorProps {
     title: string
     initialCode: string
+    diagramType?: string
+    caption?: string
+    appliesTo?: string
+    rationale?: string
     syntaxExplanation?: string
     canEdit?: boolean
-    onSave: (newCode: string, options?: { inPlace?: boolean }) => Promise<void>
+    allowMetadataEdit?: boolean
+    onSave: (newCode: string, options?: { inPlace?: boolean; metadata?: DiagramMetadataUpdate }) => Promise<void>
+    onDelete?: () => Promise<void>
     onOpenChange?: (isOpen: boolean) => void
 }
 
-export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit = true, onSave, onOpenChange }: DiagramEditorProps) {
+export function DiagramEditor({
+    title,
+    initialCode,
+    diagramType,
+    caption,
+    appliesTo,
+    rationale,
+    syntaxExplanation,
+    canEdit = true,
+    allowMetadataEdit = false,
+    onSave,
+    onDelete,
+    onOpenChange,
+}: DiagramEditorProps) {
     const [open, setOpen] = useState(false)
     const [code, setCode] = useState(initialCode)
+    const [draftTitle, setDraftTitle] = useState(title)
+    const [draftType, setDraftType] = useState(diagramType || detectMermaidType(initialCode))
+    const [draftAppliesTo, setDraftAppliesTo] = useState(appliesTo || "")
+    const [draftRationale, setDraftRationale] = useState(rationale || "")
+    const [draftCaption, setDraftCaption] = useState(caption || "")
     const [isSaving, setIsSaving] = useState(false)
+    const [isDeleting, setIsDeleting] = useState(false)
     const [lastError, setLastError] = useState<string | null>(null)
     const [isRepairing, setIsRepairing] = useState(false)
     const [failedCodes, setFailedCodes] = useState<Set<string>>(new Set())
     const { token } = useAuth()
     const authFetch = useAuthFetch()
 
-    // Sync if prop changes externally
+    // Sync if props change externally
     useEffect(() => {
-        Promise.resolve().then(() => setCode(initialCode))
-    }, [initialCode])
+        Promise.resolve().then(() => {
+            setCode(initialCode)
+            setDraftTitle(title)
+            setDraftType(diagramType || detectMermaidType(initialCode))
+            setDraftAppliesTo(appliesTo || "")
+            setDraftRationale(rationale || "")
+            setDraftCaption(caption || "")
+        })
+    }, [initialCode, title, diagramType, appliesTo, rationale, caption])
 
     const handleOpenChange = (newOpen: boolean) => {
         setOpen(newOpen)
@@ -52,7 +99,16 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit =
     const handleSave = throttle(async () => {
         setIsSaving(true)
         try {
-            await onSave(code)
+            const metadata: DiagramMetadataUpdate | undefined = allowMetadataEdit
+                ? {
+                      type: draftType,
+                      title: draftTitle.trim() || title,
+                      appliesTo: draftAppliesTo.trim() || undefined,
+                      rationale: draftRationale.trim() || undefined,
+                      caption: draftCaption.trim() || undefined,
+                  }
+                : undefined
+            await onSave(code, metadata ? { metadata } : undefined)
             setOpen(false)
             onOpenChange?.(false)
             toast.success("Diagram saved successfully")
@@ -63,10 +119,23 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit =
         }
     }, 2000)
 
+    const handleDelete = async () => {
+        if (!onDelete || isDeleting) return
+        setIsDeleting(true)
+        try {
+            await onDelete()
+            toast.success("Diagram removed")
+        } catch {
+            toast.error("Failed to remove diagram")
+        } finally {
+            setIsDeleting(false)
+        }
+    }
+
     const openLiveEditor = () => {
         const state = {
             code: code,
-            mermaid: { theme: 'default' },
+            mermaid: { theme: 'base' },
             autoSync: true,
             updateDiagram: true
         }
@@ -162,48 +231,133 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit =
         }
     }, [canEdit, lastError, code, isRepairing, failedCodes, repairWithAI, repairAttempts])
 
+    const resolvedType = diagramType || detectMermaidType(initialCode)
+
     return (
-        <div className="space-y-4 h-full flex flex-col">
-            <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                    <h3 className="text-lg font-medium">{title}</h3>
-                    <div className="flex gap-2">
+        <div className="space-y-3 flex flex-col">
+            <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center rounded-sm border border-foreground/15 bg-muted/45 px-1.5 py-0.5 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                            {formatDiagramTypeLabel(resolvedType)}
+                        </span>
+                        <h3 className="text-base font-medium truncate">{title}</h3>
+                        {appliesTo && (
+                            <span className="text-xs font-mono text-muted-foreground bg-muted/50 px-1.5 py-0.5 rounded-sm">
+                                {appliesTo}
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                         <Button variant="outline" size="sm" onClick={openLiveEditor}>
-                            <ExternalLink className="mr-2 h-4 w-4" />
+                            <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
                             Mermaid Live
                         </Button>
                         {canEdit && (
                         <Sheet open={open} onOpenChange={handleOpenChange}>
                             <SheetTrigger asChild>
                                 <Button size="sm">
-                                    <Edit2 className="mr-2 h-4 w-4" />
+                                    <Edit2 className="mr-1.5 h-3.5 w-3.5" />
                                     Edit Diagram
                                 </Button>
                             </SheetTrigger>
                             <SheetContent side="right" className="w-full sm:max-w-4xl sm:w-[80vw] flex flex-col h-full p-0">
-                                <div className="p-6 pb-0 shrink-0">
-                                    <SheetHeader className="mb-4">
+                                <div className="p-6 pb-3 shrink-0 space-y-3">
+                                    <SheetHeader>
                                         <SheetTitle>Edit {title}</SheetTitle>
                                         <SheetDescription>
-                                            Modify the Mermaid diagram code below. Changes are reflected in the preview.
+                                            Modify the Mermaid 12.x definition below. Live preview updates automatically.
                                         </SheetDescription>
                                     </SheetHeader>
+                                    {allowMetadataEdit && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                                            <div>
+                                                <label className="text-[11px] font-mono uppercase text-muted-foreground block mb-1">Diagram Type</label>
+                                                <select
+                                                    value={draftType}
+                                                    onChange={(e) => {
+                                                        const nextType = e.target.value
+                                                        setDraftType(nextType)
+                                                        if (!code.trim() || code.trim() === getDiagramStarterTemplate(draftType).trim()) {
+                                                            setCode(getDiagramStarterTemplate(nextType))
+                                                        }
+                                                    }}
+                                                    className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs font-mono"
+                                                >
+                                                    {MERMAID_DIAGRAM_CATALOG.map((entry) => (
+                                                        <option key={entry.type} value={entry.type}>
+                                                            {entry.label} ({entry.type})
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] font-mono uppercase text-muted-foreground block mb-1">Title</label>
+                                                <Input
+                                                    value={draftTitle}
+                                                    onChange={(e) => setDraftTitle(e.target.value)}
+                                                    className="h-8 text-xs"
+                                                    placeholder="Diagram title"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] font-mono uppercase text-muted-foreground block mb-1">Applies To</label>
+                                                <Input
+                                                    value={draftAppliesTo}
+                                                    onChange={(e) => setDraftAppliesTo(e.target.value)}
+                                                    className="h-8 text-xs font-mono"
+                                                    placeholder="e.g. REQ-001 or Auth"
+                                                />
+                                            </div>
+                                            <div className="sm:col-span-2">
+                                                <label className="text-[11px] font-mono uppercase text-muted-foreground block mb-1">Selection Rationale</label>
+                                                <Input
+                                                    value={draftRationale}
+                                                    onChange={(e) => setDraftRationale(e.target.value)}
+                                                    className="h-8 text-xs"
+                                                    placeholder="Why this diagram type fits this feature..."
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] font-mono uppercase text-muted-foreground block mb-1">Caption</label>
+                                                <Input
+                                                    value={draftCaption}
+                                                    onChange={(e) => setDraftCaption(e.target.value)}
+                                                    className="h-8 text-xs"
+                                                    placeholder="Short figure caption"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
                                     {syntaxExplanation && (
-                                        <div className="mb-4 p-4 border rounded-md bg-muted/50 text-sm font-mono whitespace-pre-wrap">
-                                            <p className="font-bold mb-2">DIAGRAM SYNTAX AUTHORITY SPECIFICATION:</p>
+                                        <div className="p-3 border rounded-md bg-muted/40 text-xs font-mono whitespace-pre-wrap">
+                                            <p className="font-semibold mb-1">DIAGRAM NOTES:</p>
                                             {syntaxExplanation}
                                         </div>
                                     )}
                                 </div>
 
                                 <div className="flex-1 min-h-0 overflow-y-auto p-6 pt-0">
-                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-full min-h-[500px]">
+                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-full min-h-[420px]">
                                         <div className="h-full flex flex-col gap-2">
-                                            <h4 className="font-medium text-sm">Mermaid Code</h4>
+                                            <div className="flex items-center justify-between">
+                                                <h4 className="font-medium text-sm">Mermaid Code</h4>
+                                                {allowMetadataEdit && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="h-6 px-2 text-[11px] font-mono"
+                                                        onClick={() => setCode(getDiagramStarterTemplate(draftType))}
+                                                    >
+                                                        Insert Starter
+                                                    </Button>
+                                                )}
+                                            </div>
                                             <Textarea
                                                 value={code}
                                                 onChange={(e) => setCode(e.target.value)}
-                                                className="font-mono text-sm h-full resize-none p-4 leading-relaxed flex-1"
+                                                className="font-mono text-sm h-full min-h-[300px] resize-none p-4 leading-relaxed flex-1"
                                                 placeholder="Enter Mermaid syntax here..."
                                             />
                                         </div>
@@ -223,12 +377,14 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit =
                                                     </Button>
                                                 )}
                                             </div>
-                                            <div className="h-full border rounded-md overflow-hidden bg-white/50 p-4 relative flex-1 flex flex-col">
-                                                <div className="flex-1 overflow-auto flex items-center justify-center p-4 min-h-0">
+                                            <div className="border rounded-md overflow-hidden bg-muted/15 p-3 relative flex-1 flex flex-col min-h-[300px]">
+                                                <div className="flex-1 overflow-auto min-h-0">
                                                     <MermaidRenderer
                                                         chart={code}
-                                                        title={`${title} (Preview)`}
-                                                        className="h-full shadow-none border-0"
+                                                        title={`${draftTitle || title} (Preview)`}
+                                                        diagramType={draftType}
+                                                        variant="fluid"
+                                                        className="shadow-none border-0"
                                                         onError={(err) => setLastError(err)}
                                                     />
                                                 </div>
@@ -256,28 +412,59 @@ export function DiagramEditor({ title, initialCode, syntaxExplanation, canEdit =
                                     </div>
                                 </div>
 
-                                <div className="p-6 border-t mt-auto bg-background z-10 flex justify-end gap-2">
-                                    <Button variant="outline" onClick={() => { handleOpenChange(false); setCode(initialCode); }}>
-                                        Cancel
-                                    </Button>
-                                    <Button onClick={handleSave} disabled={isSaving}>
-                                        <Save className="h-4 w-4 mr-2" />
-                                        {isSaving ? "Saving..." : "Save Changes"}
-                                    </Button>
+                                <div className="p-6 border-t mt-auto bg-background z-10 flex justify-between gap-2">
+                                    <div>
+                                        {onDelete && (
+                                            <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={handleDelete} disabled={isDeleting || isSaving}>
+                                                <Trash2 className="h-4 w-4 mr-1.5" />
+                                                {isDeleting ? "Removing..." : "Remove"}
+                                            </Button>
+                                        )}
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <Button variant="outline" onClick={() => { handleOpenChange(false); setCode(initialCode); }}>
+                                            Cancel
+                                        </Button>
+                                        <Button onClick={handleSave} disabled={isSaving}>
+                                            <Save className="h-4 w-4 mr-2" />
+                                            {isSaving ? "Saving..." : "Save Changes"}
+                                        </Button>
+                                    </div>
                                 </div>
                             </SheetContent>
                         </Sheet>
                         )}
+                        {canEdit && onDelete && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                                onClick={handleDelete}
+                                disabled={isDeleting}
+                                title="Remove diagram"
+                                aria-label={`Remove ${title}`}
+                            >
+                                <Trash2 className="h-4 w-4" />
+                            </Button>
+                        )}
                     </div>
                 </div>
+                {rationale && (
+                    <p className="text-xs text-muted-foreground">{rationale}</p>
+                )}
             </div>
 
-            {/* Read-only view in the main flow */}
-            <div className="flex-1 min-h-[300px] overflow-auto relative">
+            {/* Bounded editorial view in the main flow */}
+            <div className="relative">
                 <MermaidRenderer
                     key={initialCode}
                     chart={initialCode}
                     title={title}
+                    diagramType={resolvedType}
+                    caption={caption}
+                    appliesTo={appliesTo}
+                    variant="card"
                     onError={(err) => setLastError(err)}
                 />
                 {isRepairing && !open && (

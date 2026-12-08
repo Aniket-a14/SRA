@@ -4,11 +4,13 @@ import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
 import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
     walkSection,
+    collectDfdExportEntries,
     getDiagramCode,
     type AnyData,
     type NormalizedRequirement,
     type SectionRenderer,
 } from "./section-walker";
+import { formatDiagramTypeLabel } from "../mermaid-theme";
 
 class MarkdownRenderer implements SectionRenderer {
     sectionHeading(section: FormatSection): string[] {
@@ -142,12 +144,24 @@ class MarkdownRenderer implements SectionRenderer {
     diagramsBlock(models: AnyData | undefined): string[] {
         if (!models) return [];
         const lines: string[] = [];
-        const push = (title: string, code: string) => {
+        const push = (title: string, code: string, meta?: string) => {
             if (!code) return;
-            lines.push(`### ${title}`, "```mermaid", code.trim(), "```", "");
+            lines.push(`### ${title}`);
+            if (meta) lines.push(meta);
+            lines.push("```mermaid", code.trim(), "```", "");
         };
         push("System Architecture Flowchart", getDiagramCode(models.flowchartDiagram));
         push("Sequence Model", getDiagramCode(models.sequenceDiagram));
+        if (models.dataFlowDiagram) {
+            const dfdEntries = collectDfdExportEntries(models.dataFlowDiagram);
+            for (const entry of dfdEntries) {
+                const headingTitle =
+                    entry.level === 0
+                        ? "Data Flow Diagram — Level 0 (Context)"
+                        : `Data Flow Diagram — Level ${entry.level}`;
+                push(headingTitle, entry.mermaidCode, entry.caption ? `*${entry.caption}*` : undefined);
+            }
+        }
         push("Entity Relationship Model", getDiagramCode(models.entityRelationshipDiagram));
         const additional = Array.isArray(models.additionalDiagrams) ? (models.additionalDiagrams as AnyData[]) : [];
         additional.forEach((d, idx) => {
@@ -156,7 +170,10 @@ class MarkdownRenderer implements SectionRenderer {
             if (!code.trim()) return;
             const baseTitle = typeof d.title === "string" && d.title.trim() ? d.title.trim() : `Additional Diagram ${idx + 1}`;
             const scope = typeof d.appliesTo === "string" && d.appliesTo.trim() ? ` (${d.appliesTo.trim()})` : "";
-            push(`${baseTitle}${scope}`, code);
+            const typeText = typeof d.type === "string" && d.type.trim() ? `**Type:** ${formatDiagramTypeLabel(d.type)}` : "";
+            const capText = typeof d.caption === "string" && d.caption.trim() ? `*${d.caption.trim()}*` : "";
+            const meta = [typeText, capText].filter(Boolean).join(" — ") || undefined;
+            push(`${baseTitle}${scope}`, code, meta);
         });
         return lines;
     }

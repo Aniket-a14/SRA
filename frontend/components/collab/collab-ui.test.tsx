@@ -213,7 +213,11 @@ describe("v4.5 Collaborative Frontend UI", () => {
 
         fireEvent.click(screen.getByRole("button", { name: /Add Analysis Model Diagram/i }));
         const addTitleInput = screen.getByLabelText("Additional diagram 1 title") as HTMLInputElement;
-        expect(addTitleInput.value).toBe("New Model");
+        expect(addTitleInput.value).toBe("State Machine");
+        const addTypeSelect = screen.getByLabelText("Additional diagram 1 type") as HTMLSelectElement;
+        expect(addTypeSelect.value).toBe("stateDiagram-v2");
+        fireEvent.change(addTypeSelect, { target: { value: "C4Context" } });
+        expect(addTypeSelect.value).toBe("C4Context");
     });
 
     it("renders ReviewCommentsSheet, creates threads, replies, resolves/reopens, shows ORPHANED notice, and locks VIEWER", async () => {

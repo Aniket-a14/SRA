@@ -59,14 +59,16 @@ const summarizeGeneratedDiagrams = (draft) => {
         return typeof value === 'string' ? value.trim().length > 0 : Boolean(value?.code?.trim());
     });
     const dfdLevels = models.dataFlowDiagram ? normalizeDfdLevels(models.dataFlowDiagram).length : 0;
-    const additional = Array.isArray(models.additionalDiagrams)
-        ? models.additionalDiagrams.filter((diagram) => typeof diagram?.code === 'string' && diagram.code.trim()).length
-        : 0;
+    const additionalEntries = Array.isArray(models.additionalDiagrams)
+        ? models.additionalDiagrams.filter((diagram) => typeof diagram?.code === 'string' && diagram.code.trim())
+        : [];
+    const additional = additionalEntries.length;
 
     return {
         fixed: dfdLevels > 0 ? [...fixedPresent, 'dataFlowDiagram'] : fixedPresent,
         dfdLevels,
         additional,
+        additionalTypes: additionalEntries.map((d) => d.type || 'flowchart'),
         total: fixedPresent.length + (dfdLevels > 0 ? 1 : 0) + additional
     };
 };

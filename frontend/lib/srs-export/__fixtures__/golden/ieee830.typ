@@ -180,4 +180,11 @@ _None specified._
 )
 
 = Appendix B: Analysis Models
-// Architecture diagrams embedded in export bundle
+== System Architecture Flowchart
+#raw("flowchart TD\n  A[Start] --> B[Process] --> C[End]", lang: "mermaid", block: true)
+
+== Sequence Model
+#raw("sequenceDiagram\n  User->>System: Request\n  System-->>User: Response", lang: "mermaid", block: true)
+
+== Entity Relationship Model
+#raw("erDiagram\n  USER ||--o{ ORDER : places", lang: "mermaid", block: true)

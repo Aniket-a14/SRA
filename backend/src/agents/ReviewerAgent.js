@@ -35,7 +35,7 @@ ${defectChecklistFor(spec?.id)}
 5. Distinguish what is wrong from what you would have written differently. Report defects, not preferences.
 6. Report at most the 5 most severe findings, in plain text, without code fences or quoted examples.
 7. Avoid double quotes inside string fields unless technically necessary.
-8. Mermaid syntax: no activation bars (+/-) in sequence diagrams; no colons in ERD field blocks; avoid NN keys in ERDs.
+8. Mermaid 12 syntax & diagram fit: inspect canonical diagrams, DFD levels, and additionalDiagrams captions/types/counts. Flag missing or mischosen diagram types for complex workflows/lifecycles/architectures, forbidden activation bars (+/-) in sequence diagrams, colons in ERD fields, or NN constraints in ERDs.
 </constraints>
 
 <examples>

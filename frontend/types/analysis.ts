@@ -95,6 +95,8 @@ export interface DynamicDiagram {
     type: string;
     title: string;
     appliesTo?: string;
+    rationale?: string;
+    syntaxExplanation?: string;
     code: string;
     caption?: string;
 }

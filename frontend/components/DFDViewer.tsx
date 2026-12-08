@@ -27,7 +27,7 @@ interface DFDViewerProps {
 function openMermaidLive(code: string) {
     const state = {
         code,
-        mermaid: { theme: "default" },
+        mermaid: { theme: "base" },
         autoSync: true,
         updateDiagram: true,
     }
@@ -156,17 +156,17 @@ export const DFDViewer = ({ data, isExport = false, className }: DFDViewerProps)
 
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground border-t border-foreground/5 pt-2">
                     <span className="inline-flex items-center gap-1.5">
-                        <span className="inline-block h-2.5 w-3.5 rounded-[2px] border border-slate-800 bg-slate-100" />
+                        <span className="inline-block h-2.5 w-3.5 rounded-[2px] border border-[#1f1e1b] bg-[#f2f0ec]" />
                         External Entity
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                        <span className="inline-block h-2.5 w-4 rounded-full border border-blue-600 bg-blue-50" />
+                        <span className="inline-block h-2.5 w-4 rounded-full border border-[#26466d] bg-[#edf2f7]" />
                         Process
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                         <svg viewBox="0 0 16 12" className="h-3 w-4 shrink-0" aria-hidden="true">
-                            <path d="M1.5 2.5C1.5 1.4 4.4 0.8 8 0.8s6.5 0.6 6.5 1.7v7c0 1.1-2.9 1.7-6.5 1.7s-6.5-0.6-6.5-1.7z" fill="#ecfdf5" stroke="#059669" strokeWidth="1.3" />
-                            <ellipse cx="8" cy="2.5" rx="6.5" ry="1.7" fill="#ecfdf5" stroke="#059669" strokeWidth="1.3" />
+                            <path d="M1.5 2.5C1.5 1.4 4.4 0.8 8 0.8s6.5 0.6 6.5 1.7v7c0 1.1-2.9 1.7-6.5 1.7s-6.5-0.6-6.5-1.7z" fill="#eff5f1" stroke="#2f5e48" strokeWidth="1.3" />
+                            <ellipse cx="8" cy="2.5" rx="6.5" ry="1.7" fill="#eff5f1" stroke="#2f5e48" strokeWidth="1.3" />
                         </svg>
                         Data Store
                     </span>

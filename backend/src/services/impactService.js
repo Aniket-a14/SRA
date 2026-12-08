@@ -2,6 +2,8 @@ import prisma from '../config/prisma.js';
 import { resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
 import { assertAnalysisAccess } from '../utils/ownership.js';
+import { extractAnalysisModels } from '../utils/mermaidUtils.js';
+import { normalizeDfdLevels } from '../utils/dfdMermaid.js';
 
 const tokenize = (text) => String(text || '')
     .toLowerCase()
@@ -182,10 +184,42 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
         if (!fileMap.has(k)) fileMap.set(k, l);
     }
 
-    const diagrams = doc?.appendices?.diagrams || doc?.appendices || {};
-    const impactedDiagrams = Object.entries(diagrams)
-        .filter(([, code]) => typeof code === 'string' && impactedEntities.some((e) => e.name && code.toLowerCase().includes(e.name.toLowerCase())))
-        .map(([diagramKey]) => diagramKey);
+    const entityNames = impactedEntities.map((e) => e.name).filter(Boolean);
+    const matchesEntity = (haystack) => {
+        if (typeof haystack !== 'string' || !haystack.trim()) return false;
+        const lower = haystack.toLowerCase();
+        return entityNames.some((name) => lower.includes(name.toLowerCase()));
+    };
+
+    const impactedDiagrams = [];
+    const models = extractAnalysisModels(doc);
+    if (models && typeof models === 'object') {
+        for (const key of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
+            const code = typeof models[key] === 'string' ? models[key] : models[key]?.code;
+            if (matchesEntity(code) || matchesEntity(models[key]?.caption)) {
+                impactedDiagrams.push(key);
+            }
+        }
+        if (models.dataFlowDiagram) {
+            const dfdLevels = normalizeDfdLevels(models.dataFlowDiagram);
+            const dfdMatched = dfdLevels.some(
+                (lvl) => matchesEntity(lvl.mermaidCode) || matchesEntity(lvl.title) || lvl.nodes?.some((n) => matchesEntity(n.label))
+            );
+            if (dfdMatched) impactedDiagrams.push('dataFlowDiagram');
+        }
+        if (Array.isArray(models.additionalDiagrams)) {
+            models.additionalDiagrams.forEach((diag, idx) => {
+                if (matchesEntity(diag?.code) || matchesEntity(diag?.title) || matchesEntity(diag?.appliesTo)) {
+                    impactedDiagrams.push(diag.title || `${diag.type || 'diagram'}#${idx + 1}`);
+                }
+            });
+        }
+    } else {
+        const legacyDiagrams = doc?.appendices?.diagrams || doc?.appendices || {};
+        for (const [diagramKey, code] of Object.entries(legacyDiagrams)) {
+            if (matchesEntity(code)) impactedDiagrams.push(diagramKey);
+        }
+    }
 
     return {
         analysisId,

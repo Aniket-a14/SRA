@@ -113,7 +113,11 @@ export const mergeRefinedAppendices = (draft, refined) => {
     const models = { ...before, ...after };
 
     for (const key of FIXED_DIAGRAMS) {
-        if (!models[key]?.code?.trim() && before[key]?.code) models[key] = before[key];
+        if (after[key] !== undefined && !models[key]?.code?.trim() && before[key]?.code) {
+            models[key] = before[key];
+        } else if (after[key] === undefined && before[key]) {
+            models[key] = before[key];
+        }
     }
 
     if (after.dataFlowDiagram && normalizeDfdLevels(after.dataFlowDiagram).length > 0) {
@@ -152,9 +156,11 @@ const IEEE_ALIAS_MAP = new Map([
     ['tbdlist', 'Appendices']
 ]);
 
+const DIAGRAM_REF_RE = /diagram|dfd|data flow|flowchart|erd|entity relationship|sequence|state\s*diagram|class\s*diagram|c4(?:context|container|component|dynamic|deployment)?|gantt|timeline|mindmap|journey|quadrant|requirement\s*diagram|git\s*graph|architecture-?beta|block-?beta|mermaid|additionaldiagram|tbd|appendix|appendices/i;
+
 function inferLegacyTarget(issueText = '') {
     const lower = String(issueText || '').toLowerCase();
-    if (/diagram|dfd|data flow|flowchart|erd|sequence|tbd|appendix|appendices/.test(lower)) return 'Appendices';
+    if (DIAGRAM_REF_RE.test(lower)) return 'Appendices';
     if (/requirement|security|performance|nfr|interface|glossary|scalab|uptime/.test(lower)) return 'Requirements';
     if (/feature|function|stimulus|behavior|behaviour/.test(lower)) return 'Features';
     return 'Shell';
@@ -187,8 +193,8 @@ function inferFormatTargetSection(item, spec) {
         const tableSec = sections.find((s) => s.kind === 'table');
         if (tableSec) return tableSec.id;
     }
-    if (/diagram|dfd|data flow|flowchart|erd|sequence|appendix|appendices/.test(combined)) {
-        const diagSec = sections.find((s) => s.kind === 'diagrams' || s.id === 'appendices');
+    if (DIAGRAM_REF_RE.test(combined)) {
+        const diagSec = sections.find((s) => s.kind === 'diagrams' || s.id === 'appendices' || s.id === 'diagrams');
         if (diagSec) return diagSec.id;
     }
     if (/story|stories|acceptance/.test(combined)) {
@@ -516,7 +522,7 @@ export async function runReflectionLoop({
                     await storeRefinement({ ...cacheScope, output: refinedSection });
                 }
 
-                if (targetId === 'appendices' || targetId === 'diagrams') {
+                if (targetId === 'appendices' || targetId === 'diagrams' || spec?.sections?.find((s) => s.id === targetId)?.kind === 'diagrams') {
                     srsDraft = mergeRefinedAppendices(srsDraft, refinedSection);
                 } else if (refinedSection && typeof refinedSection === 'object') {
                     srsDraft = normalizeFormatDoc({ ...srsDraft, ...refinedSection }, spec);

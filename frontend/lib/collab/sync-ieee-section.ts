@@ -1,9 +1,11 @@
 import * as Y from "yjs";
 import {
     addCollectionRecord,
+    applyChangedResultSectionsToYDoc,
     applyTextDiffToYText,
     deleteCollectionRecord,
     sortCollectionEntries,
+    yDocToResultJson,
 } from "@/lib/contracts/collab";
 import { COLLAB_LOCAL_ORIGIN } from "@/lib/collab/use-collab-document";
 import type { AnalysisResult, SystemFeature } from "@/types/analysis";
@@ -83,6 +85,17 @@ function syncRequirementsArray(doc: Y.Doc, colMap: Y.Map<unknown>, nextReqs: Arr
  */
 export function syncIeeeSectionToYDoc(doc: Y.Doc, section: keyof AnalysisResult, value: unknown) {
     if (!doc) return;
+    if (section === "appendices" || section === "glossary") {
+        const baseline = yDocToResultJson(doc, {}, "ieee830");
+        applyChangedResultSectionsToYDoc(
+            doc,
+            baseline,
+            { ...baseline, [section]: value },
+            "ieee830",
+            COLLAB_LOCAL_ORIGIN
+        );
+        return;
+    }
     doc.transact(() => {
         const srs = doc.getMap("srs");
 

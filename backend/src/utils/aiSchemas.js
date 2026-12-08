@@ -386,16 +386,37 @@ export const DFDAnalysisModelSchema = {
     required: ["syntaxExplanation", "levels", "caption"]
 };
 
+export const AdditionalDiagramsSchema = {
+    type: SchemaType.ARRAY,
+    description: "AI-selected Mermaid diagrams fitted to the system's domain, workflows, data model, state lifecycles, and architecture.",
+    items: {
+        type: SchemaType.OBJECT,
+        properties: {
+            type: {
+                type: SchemaType.STRING,
+                description: "Mermaid diagram header/type: flowchart, sequenceDiagram, erDiagram, stateDiagram-v2, classDiagram, journey, gantt, mindmap, timeline, quadrantChart, requirementDiagram, C4Context, C4Container, C4Component, gitGraph, pie, architecture-beta, or block-beta."
+            },
+            title: { type: SchemaType.STRING },
+            appliesTo: { type: SchemaType.STRING, description: "Feature, subsystem, or requirement scope illustrated." },
+            rationale: { type: SchemaType.STRING, description: "Why this diagram type clarifies this part of the SRS." },
+            syntaxExplanation: { type: SchemaType.STRING },
+            code: { type: SchemaType.STRING, description: "Valid raw Mermaid code matching the declared type." },
+            caption: { type: SchemaType.STRING }
+        },
+        required: ["type", "title", "code"]
+    }
+};
+
 export const SRSAppendicesSchema = {
     type: SchemaType.OBJECT,
-    description: "SRS Appendices containing structural technical diagrams and TBD lists.",
+    description: "SRS Appendices containing AI-selected structural/behavioral Mermaid diagrams and TBD lists.",
     properties: {
         appendices: {
             type: SchemaType.OBJECT,
             properties: {
                 analysisModels: {
                     type: SchemaType.OBJECT,
-                    description: "Structural Mermaid diagrams and multi-level DFDs for the architecture.",
+                    description: "Select only the diagrams that best illuminate the specification; emit domain-fitting types across canonical slots and additionalDiagrams.",
                     properties: {
                         flowchartDiagram: {
                             type: SchemaType.OBJECT,
@@ -425,23 +446,8 @@ export const SRSAppendicesSchema = {
                             required: ["syntaxExplanation", "code", "caption"]
                         },
                         dataFlowDiagram: DFDAnalysisModelSchema,
-                        additionalDiagrams: {
-                            type: SchemaType.ARRAY,
-                            description: "AI-selected diagrams: for each key feature/URS, the most fitting Mermaid diagram type.",
-                            items: {
-                                type: SchemaType.OBJECT,
-                                properties: {
-                                    type: { type: SchemaType.STRING, description: "Mermaid type, e.g. stateDiagram-v2, classDiagram, journey, gantt, mindmap, timeline, quadrantChart, requirementDiagram, flowchart, sequenceDiagram, erDiagram" },
-                                    title: { type: SchemaType.STRING },
-                                    appliesTo: { type: SchemaType.STRING, description: "Feature name or requirement ID this diagram illustrates." },
-                                    code: { type: SchemaType.STRING, description: "Valid raw Mermaid code." },
-                                    caption: { type: SchemaType.STRING }
-                                },
-                                required: ["type", "title", "code"]
-                            }
-                        }
-                    },
-                    required: ["flowchartDiagram", "sequenceDiagram", "entityRelationshipDiagram", "dataFlowDiagram"]
+                        additionalDiagrams: AdditionalDiagramsSchema
+                    }
                 },
                 tbdList: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }
             },
@@ -572,21 +578,7 @@ export const SRSSchema = {
                             }
                         },
                         dataFlowDiagram: DFDAnalysisModelSchema,
-                        additionalDiagrams: {
-                            type: SchemaType.ARRAY,
-                            description: "AI-selected diagrams: for each key feature/URS, the most fitting Mermaid diagram type.",
-                            items: {
-                                type: SchemaType.OBJECT,
-                                properties: {
-                                    type: { type: SchemaType.STRING },
-                                    title: { type: SchemaType.STRING },
-                                    appliesTo: { type: SchemaType.STRING },
-                                    code: { type: SchemaType.STRING },
-                                    caption: { type: SchemaType.STRING }
-                                },
-                                required: ["type", "title", "code"]
-                            }
-                        }
+                        additionalDiagrams: AdditionalDiagramsSchema
                     }
                 },
                 tbdList: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }

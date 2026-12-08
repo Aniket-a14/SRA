@@ -59,7 +59,18 @@ const FIXTURES = {
         appendices: {
             analysisModels: {
                 flowchartDiagram: 'flowchart TD\nA-->B',
-                dataFlowDiagram: { dfd_level_0: { title: 'Ctx', nodes: [], edges: [] } }
+                dataFlowDiagram: { dfd_level_0: { title: 'Ctx', nodes: [], edges: [] } },
+                additionalDiagrams: [
+                    {
+                        type: 'C4Context',
+                        title: 'Platform Boundary',
+                        appliesTo: 'FR-1',
+                        rationale: 'Shows external gateway boundaries',
+                        syntaxExplanation: 'C4 context actors and systems',
+                        code: 'C4Context\n  Person(u, "Driver")\n  System(s, "Dispatch")\n  Rel(u, s, "Polls")',
+                        caption: 'C4 context model'
+                    }
+                ]
             },
             tbdList: ['Region rollout']
         },
@@ -147,6 +158,7 @@ describe('@sra/contracts collaborative Yjs codec', () => {
             if (formatId === 'ieee830') {
                 assert.deepEqual(projected.introduction.references, ['IEEE 830', 'IEEE 830']);
                 assert.deepEqual(projected.appendices.analysisModels.dataFlowDiagram, fixture.appendices.analysisModels.dataFlowDiagram);
+                assert.deepEqual(projected.appendices.analysisModels.additionalDiagrams, fixture.appendices.analysisModels.additionalDiagrams);
                 assert.deepEqual(projected.qualityAudit, fixture.qualityAudit);
             }
             if (formatId === 'volere') {

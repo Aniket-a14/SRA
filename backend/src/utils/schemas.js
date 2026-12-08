@@ -70,6 +70,17 @@ const DfdLevelSchema = z.union([
     z.string(),
 ]);
 
+export const DynamicDiagramSchema = z.object({
+    id: z.string().optional(),
+    type: z.string(),
+    title: z.string(),
+    appliesTo: z.string().optional(),
+    rationale: z.string().optional(),
+    syntaxExplanation: z.string().optional(),
+    code: z.string(),
+    caption: z.string().optional(),
+}).passthrough();
+
 export const AnalysisModelsSchema = z.object({
     flowchartDiagram: z.union([DiagramSchema, z.string()]).optional(),
     sequenceDiagram: z.union([DiagramSchema, z.string()]).optional(),
@@ -92,7 +103,8 @@ export const AnalysisModelsSchema = z.object({
         DiagramSchema,
         z.string(),
     ]).optional(),
-});
+    additionalDiagrams: z.array(DynamicDiagramSchema).optional(),
+}).passthrough();
 
 export const AppendicesSchema = z.object({
     analysisModels: AnalysisModelsSchema,

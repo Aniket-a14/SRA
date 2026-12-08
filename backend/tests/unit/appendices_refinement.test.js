@@ -84,8 +84,15 @@ describe('generateAppendices — diagram contract', () => {
         }
     });
 
-    it('recognises only appendices with all required diagram code', () => {
+    it('recognises appendices with canonical, DFD, or dynamic additional diagrams', () => {
         expect(hasCompleteAppendices(complete())).toBe(true);
+        expect(hasCompleteAppendices({
+            appendices: {
+                analysisModels: {
+                    additionalDiagrams: [{ type: 'C4Context', title: 'Context', code: 'C4Context\n  Person(u, "User")', caption: 'C4 Context' }]
+                }
+            }
+        })).toBe(true);
         expect(hasCompleteAppendices({ appendices: { analysisModels: {} } })).toBe(false);
     });
 
@@ -173,23 +180,24 @@ describe('generateAppendices — diagram contract', () => {
     });
 });
 
-describe('SRSAppendicesSchema — required diagram fields', () => {
-    it('requires the fixed diagram set and its code fields', () => {
+describe('SRSAppendicesSchema — dynamic diagram schema contract', () => {
+    it('keeps canonical slots optional while enforcing valid metadata/code shapes for all diagrams', () => {
         const appendices = SRSAppendicesSchema.properties.appendices;
         const models = appendices.properties.analysisModels;
 
         expect(appendices.required).toEqual(expect.arrayContaining(['analysisModels', 'tbdList']));
-        expect(models.required).toEqual(expect.arrayContaining([
-            'flowchartDiagram',
-            'sequenceDiagram',
-            'entityRelationshipDiagram',
-            'dataFlowDiagram'
-        ]));
+        expect(models.required).toBeUndefined();
         for (const diagramKey of ['flowchartDiagram', 'sequenceDiagram', 'entityRelationshipDiagram']) {
             expect(models.properties[diagramKey].required).toEqual(
                 expect.arrayContaining(['syntaxExplanation', 'code', 'caption'])
             );
         }
+        expect(models.properties.additionalDiagrams.items.required).toEqual(
+            expect.arrayContaining(['type', 'title', 'code'])
+        );
+        expect(Object.keys(models.properties.additionalDiagrams.items.properties)).toEqual(
+            expect.arrayContaining(['type', 'title', 'appliesTo', 'rationale', 'syntaxExplanation', 'code', 'caption'])
+        );
     });
 });
 

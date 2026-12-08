@@ -406,9 +406,11 @@ const STRUCTURED_SCHEMAS = Object.freeze({
         { name: 'author', required: true }
     ],
     additionalDiagrams: [
-        { name: 'type', kind: 'scalar' },
+        { name: 'type', required: false },
         { name: 'title', required: true },
         { name: 'appliesTo', required: false },
+        { name: 'rationale', required: false },
+        { name: 'syntaxExplanation', required: false },
         { name: 'code', required: true },
         { name: 'caption', required: false }
     ],
