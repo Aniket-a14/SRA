@@ -1,6 +1,6 @@
 import type { AnalysisResult } from "@/types/analysis";
-import { getFormatSpec, resolveFormatId } from "@/lib/formats";
-import type { FormatSection, FormatField } from "@/lib/formats/types";
+import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
+import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
     walkSection,
     getDiagramCode,
@@ -158,6 +158,30 @@ class MarkdownRenderer implements SectionRenderer {
         });
         return lines;
     }
+
+    tableBlock(section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        const cols = Array.isArray(section.columns) && section.columns.length > 0
+            ? section.columns.map((c) => ({ id: c.id, label: c.label }))
+            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+        if (cols.length === 0) return this.emptyNote();
+        const escapeCell = (v: unknown) => String(v ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+        const header = `| ${cols.map((c) => escapeCell(c.label)).join(" | ")} |`;
+        const sep = `| ${cols.map(() => "---").join(" | ")} |`;
+        const body = rows.map((row) => `| ${cols.map((c) => escapeCell(row[c.id])).join(" | ")} |`);
+        return [header, sep, ...body, ""];
+    }
+
+    traceabilityMatrixBlock(_section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        const escapeCell = (v: unknown) => String(v ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+        const header = "| Source Requirement | Target Requirement | Verification | Coverage Status | Notes |";
+        const sep = "| --- | --- | --- | --- | --- |";
+        const body = rows.map((r) =>
+            `| ${escapeCell(r.sourceReqId)} | ${escapeCell(r.targetReqId)} | ${escapeCell(r.verificationId)} | ${escapeCell(r.coverageStatus)} | ${escapeCell(r.notes)} |`
+        );
+        return [header, sep, ...body, ""];
+    }
 }
 
 /**
@@ -170,7 +194,10 @@ export function exportSrsToMarkdown(
     generatedAt: Date = new Date()
 ): { text: string; filename: string } {
     const resolvedId = formatId || resolveFormatId(data);
-    const spec = getFormatSpec(resolvedId);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    const spec = snapshot && !formatId
+        ? resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot })
+        : resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined });
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const anyData = data as unknown as AnyData;
     const renderer = new MarkdownRenderer();

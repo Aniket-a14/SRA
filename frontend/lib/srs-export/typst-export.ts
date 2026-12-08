@@ -1,6 +1,6 @@
 import type { AnalysisResult } from "@/types/analysis";
-import { getFormatSpec, resolveFormatId } from "@/lib/formats";
-import type { FormatSection, FormatField } from "@/lib/formats/types";
+import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
+import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
     walkSection,
     sanitizeCommentLine,
@@ -193,6 +193,40 @@ class TypstRenderer implements SectionRenderer {
         // matches the pre-refactor placeholder comment exactly.
         return ["// Architecture diagrams embedded in export bundle", ""];
     }
+
+    tableBlock(section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        const cols = Array.isArray(section.columns) && section.columns.length > 0
+            ? section.columns.map((c) => ({ id: c.id, label: c.label }))
+            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+        if (cols.length === 0) return this.emptyNote();
+        return [
+            "#table(",
+            `  columns: (${cols.map(() => "1fr").join(", ")}),`,
+            "  stroke: 0.5pt + rgb(\"#cbd5e1\"),",
+            "  fill: (col, row) => if row == 0 { rgb(\"#f1f5f9\") } else { none },",
+            `  ${cols.map((c) => `[*${escapeTypst(c.label)}*]`).join(", ")},`,
+            ...rows.map((r) => `  ${cols.map((c) => `[${escapeTypst(String(r[c.id] ?? ""))}]`).join(", ")},`),
+            ")",
+            "",
+        ];
+    }
+
+    traceabilityMatrixBlock(_section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        return [
+            "#table(",
+            "  columns: (1fr, 1fr, 1fr, 1fr, 2fr),",
+            "  stroke: 0.5pt + rgb(\"#cbd5e1\"),",
+            "  fill: (col, row) => if row == 0 { rgb(\"#f1f5f9\") } else { none },",
+            "  [*Source ID*], [*Target ID*], [*Verification*], [*Status*], [*Notes*],",
+            ...rows.map((r) =>
+                `  [${escapeTypst(String(r.sourceReqId ?? ""))}], [${escapeTypst(String(r.targetReqId ?? ""))}], [${escapeTypst(String(r.verificationId ?? ""))}], [${escapeTypst(String(r.coverageStatus ?? ""))}], [${escapeTypst(String(r.notes ?? ""))}],`
+            ),
+            ")",
+            "",
+        ];
+    }
 }
 
 /**
@@ -205,7 +239,8 @@ export function exportSrsToTypst(
     generatedAt: Date = new Date()
 ): { typ: string; filename: string } {
     const resolvedId = formatId || resolveFormatId(data);
-    const spec = getFormatSpec(resolvedId);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    const spec = resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined });
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
     const anyData = data as unknown as AnyData;

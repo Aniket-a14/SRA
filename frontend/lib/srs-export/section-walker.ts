@@ -162,6 +162,8 @@ export interface SectionRenderer {
     issuesList(items: AnyData[]): string[];
     glossaryTable(items: AnyData[]): string[];
     diagramsBlock(models: AnyData | undefined): string[];
+    tableBlock?(section: FormatSection, rows: AnyData[]): string[];
+    traceabilityMatrixBlock?(section: FormatSection, rows: AnyData[]): string[];
 }
 
 /**
@@ -275,6 +277,18 @@ export function walkSection(section: FormatSection, data: AnyData, r: SectionRen
 
         case "glossary":
             lines.push(...r.glossaryTable(asArray(value)));
+            break;
+
+        case "table":
+            if (r.tableBlock) {
+                lines.push(...r.tableBlock(section, asArray(value)));
+            }
+            break;
+
+        case "traceability-matrix":
+            if (r.traceabilityMatrixBlock) {
+                lines.push(...r.traceabilityMatrixBlock(section, asArray(value)));
+            }
             break;
 
         case "diagrams": {

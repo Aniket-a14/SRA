@@ -1,6 +1,6 @@
 import type { AnalysisResult } from "@/types/analysis";
-import { getFormatSpec, resolveFormatId } from "@/lib/formats";
-import type { FormatSection, FormatField } from "@/lib/formats/types";
+import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
+import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
     walkSection,
     toStr,
@@ -467,6 +467,47 @@ class LatexRenderer implements SectionRenderer {
         });
         return lines;
     }
+
+    tableBlock(section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        const cols = Array.isArray(section.columns) && section.columns.length > 0
+            ? section.columns.map((c) => ({ id: c.id, label: c.label }))
+            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+        if (cols.length === 0) return this.emptyNote();
+        const colSpec = cols.map((_, idx) => (idx === cols.length - 1 ? "X" : "l")).join(" ");
+        return [
+            `\\begin{tabularx}{\\linewidth}{@{} ${colSpec} @{}}`,
+            "\\toprule",
+            `${cols.map((c) => `\\textbf{${escapeLatex(c.label)}}`).join(" & ")} \\\\`,
+            "\\midrule",
+            ...rows.map((row) => `${cols.map((c) => formatLatexText(safeField(row[c.id]))).join(" & ")} \\\\`),
+            "\\bottomrule",
+            "\\end{tabularx}",
+            "\\vspace{6pt}",
+            "",
+        ];
+    }
+
+    traceabilityMatrixBlock(_section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        return [
+            "\\begin{tabularx}{\\linewidth}{@{} l l l l X @{}}",
+            "\\toprule",
+            "\\textbf{Source ID} & \\textbf{Target ID} & \\textbf{Verification} & \\textbf{Status} & \\textbf{Notes} \\\\",
+            "\\midrule",
+            ...rows.map((r) => [
+                escapeLatex(safeField(r.sourceReqId)),
+                escapeLatex(safeField(r.targetReqId)),
+                escapeLatex(safeField(r.verificationId)),
+                escapeLatex(safeField(r.coverageStatus)),
+                formatLatexText(safeField(r.notes)),
+            ].join(" & ") + " \\\\"),
+            "\\bottomrule",
+            "\\end{tabularx}",
+            "\\vspace{6pt}",
+            "",
+        ];
+    }
 }
 
 export interface LatexExportOptions {
@@ -485,7 +526,8 @@ export function exportSrsToLatex(
     options: LatexExportOptions = {},
 ): { tex: string; filename: string } {
     const resolvedId = formatId || resolveFormatId(data);
-    const spec = getFormatSpec(resolvedId);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    const spec = resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined });
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
     const anyData = data as unknown as AnyData;
