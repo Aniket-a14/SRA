@@ -46,7 +46,7 @@ jest.unstable_mockModule('../../src/middleware/auditLogger.js', () => ({
 describe('POST /auth/signup-organization — atomic user + organization registration', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        process.env.JWT_SECRET = 'test-secret-key-min-32-chars-long-enough';
+        process.env.JWT_SECRET = 'x'.repeat(32);
         mockTransaction.mockImplementation(async (cb) => cb(txClient));
     });
 
