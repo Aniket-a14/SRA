@@ -42,7 +42,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { initials, StatusBadge } from "@/components/org/ui";
 import { writeLastOrgSlug } from "@/lib/account-mode";
 import { useAuth } from "@/lib/auth-context";
-import { cn } from "@/lib/utils";
+import { cn, roleLabel } from "@/lib/utils";
 import type { OrganizationRecord } from "@/types/organization";
 
 interface OrgPortalShellProps {
@@ -288,7 +288,7 @@ export function OrgPortalShell({
                         {organization?.name || "Organizations"}
                     </span>
                 </div>
-                {organization?.myRole && <StatusBadge className="font-mono">{organization.myRole}</StatusBadge>}
+                {organization?.myRole && <StatusBadge>{roleLabel(organization.myRole)}</StatusBadge>}
             </header>
 
             <main className="flex min-h-0 flex-1 flex-col md:pl-64">

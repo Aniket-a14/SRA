@@ -41,18 +41,12 @@ const ICON_MAP: Record<string, React.ElementType> = {
     BookOpen
 }
 
-const ARCHITECTURE_CHART = `graph TD
-    UI[Next.js 16 Workspace] -->|REST / JWT| Gateway[API Gateway]
-    Gateway -->|Verify Session| Auth[Auth & RLS Service]
-    Gateway -->|Dispatch Job| QStash[Upstash QStash Queue]
-    QStash --> Worker[Serverless Worker]
-    Worker --> L1[L1: Intake Mapping]
-    L1 --> L2[L2: Multi-Agent MAS]
-    L2 --> L3[L3: 6Cs & RAG Audit]
-    L3 --> L4[L4: Refinement Hub]
-    L4 --> L5[L5: Knowledge Indexer]
-    L5 --> VectorDB[(Supabase pgvector)]
-    CLI[SRA CLI @sra-srs/sra-cli] -->|Bi-directional Sync| Gateway`
+const HOW_IT_WORKS_CHART = `graph LR
+    Notes[Your notes] --> Draft[Structured draft]
+    Draft --> Check[Quality check]
+    Check --> Review[Your team reviews]
+    Review --> Approve[Approved version]
+    Approve --> Export[PDF, Word and more]`
 
 export function DocsOverviewClient() {
     const [copied, setCopied] = React.useState(false)
@@ -76,13 +70,13 @@ export function DocsOverviewClient() {
                 <div className="space-y-4 border-b border-foreground/10 pb-10">
                     <div className="inline-flex items-center gap-3 text-xs font-mono text-muted-foreground">
                         <span className="w-6 h-px bg-foreground/30" />
-                        <span>Documentation & Reference</span>
+                        <span>Documentation</span>
                     </div>
                     <h1 className="text-4xl sm:text-5xl font-display leading-[1.05] tracking-tight text-foreground">
                         Smart Requirements Analyzer
                     </h1>
                     <p className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-2xl font-sans">
-                        Complete technical reference, architecture blueprints, specification standards, developer CLI guides, and REST API contracts for the SRA multi-agent requirements platform.
+                        How to turn your notes into a requirements document, work on it with your team and share it. Developers will also find the command line and API guides here.
                     </p>
                 </div>
 
@@ -92,56 +86,53 @@ export function DocsOverviewClient() {
                         <div>
                             <span className="inline-flex items-center gap-3 text-[10px] font-mono uppercase tracking-[0.2em] text-muted-foreground/70">
                                 <span className="w-6 h-px bg-foreground/30" />
-                                System Blueprint
+                                Overview
                             </span>
-                            <h2 className="text-2xl font-display font-medium mt-1">Multi-Layer Manufacturing Pipeline</h2>
+                            <h2 className="text-2xl font-display font-medium mt-1">From notes to an approved document</h2>
                         </div>
-                        <span className="font-mono text-xs text-muted-foreground">
-                            v5.0.0 Architecture
-                        </span>
                     </div>
 
                     <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                        SRA treats requirements engineering as an asynchronous manufacturing process. Rather than unreliable one-shot prompting, requirements undergo multi-agent synthesis, deterministic 6Cs auditing, and bi-directional code traceability.
+                        Describe what you want to build. SRA drafts it in a recognised format and checks it, then your team edits and approves it.
                     </p>
 
-                    {/* Mermaid Architecture Chart */}
+                    {/* How it works */}
                     <div className="p-4 border border-foreground/10 bg-muted/5 overflow-hidden">
-                        <MermaidRenderer chart={ARCHITECTURE_CHART} title="SRA Architecture Blueprint" />
+                        <MermaidRenderer chart={HOW_IT_WORKS_CHART} title="How SRA works" />
                     </div>
 
-                    {/* System Guarantees */}
+                    {/* What you can rely on */}
                     <div className="grid sm:grid-cols-2 gap-4 pt-2">
                         <div className="p-4 border border-foreground/10 bg-muted/5 space-y-1">
                             <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                                 <GitBranch className="h-4 w-4 text-emerald-600" />
-                                <span>Recursive Versioning Tree</span>
+                                <span>Every version is kept</span>
                             </div>
                             <p className="text-[11px] text-muted-foreground leading-normal">
-                                All revisions branch non-destructively via <code className="font-mono text-[10px]">rootId</code> and <code className="font-mono text-[10px]">parentId</code> to preserve complete audit history.
+                                A change creates a new version, so you can compare it with earlier ones or go back.
                             </p>
                         </div>
 
                         <div className="p-4 border border-foreground/10 bg-muted/5 space-y-1">
                             <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                                 <Lock className="h-4 w-4 text-primary" />
-                                <span>Zero-Trust BYOK Security</span>
+                                <span>Your own AI key</span>
                             </div>
                             <p className="text-[11px] text-muted-foreground leading-normal">
-                                Customer API keys are encrypted with AES-256-GCM, never logged, and loaded only in ephemeral memory during execution.
+                                Your provider key is stored encrypted and is never shown in full again.
                             </p>
                         </div>
                     </div>
                 </div>
 
-                {/* The 8 Enterprise Pillars Grid */}
-                <div id="pillars" className="space-y-6 scroll-mt-20">
+                {/* Chapters */}
+                <div id="chapters" className="space-y-6 scroll-mt-20">
                     <div className="border-b border-foreground/10 pb-4">
                         <span className="inline-flex items-center gap-3 text-[10px] font-mono uppercase tracking-[0.2em] text-muted-foreground/70">
                             <span className="w-6 h-px bg-foreground/30" />
-                            Knowledge Base
+                            Contents
                         </span>
-                        <h2 className="text-2xl font-display font-medium mt-1">Documentation Pillars</h2>
+                        <h2 className="text-2xl font-display font-medium mt-1">Chapters</h2>
                     </div>
 
                     <div className="grid sm:grid-cols-2 gap-4">
@@ -195,11 +186,11 @@ export function DocsOverviewClient() {
                     <div className="space-y-1 border-b border-foreground/10 pb-3">
                         <span className="inline-flex items-center gap-3 text-[10px] font-mono uppercase tracking-[0.2em] text-muted-foreground/70">
                             <span className="w-6 h-px bg-foreground/30" />
-                            Quick Execution
+                            For developers
                         </span>
-                        <h3 className="text-lg font-display font-semibold">Start with the SRA CLI</h3>
+                        <h3 className="text-lg font-display font-semibold">Use it from your terminal</h3>
                         <p className="text-xs text-muted-foreground">
-                            Integrate requirements synthesis and verification into your local development terminal in under 2 minutes:
+                            Install the command line tool, sign in and start an analysis:
                         </p>
                     </div>
 
@@ -229,7 +220,7 @@ export function DocsOverviewClient() {
                             <div className="flex items-center justify-between">
                                 <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-muted-foreground/70 font-semibold flex items-center gap-1.5">
                                     <ListFilter className="h-3.5 w-3.5 text-primary" />
-                                    Portal Structure
+                                    On this page
                                 </p>
                             </div>
 
@@ -238,13 +229,13 @@ export function DocsOverviewClient() {
                                     href="#blueprint"
                                     className="block py-1 px-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/10 transition-colors font-medium"
                                 >
-                                    01. System Blueprint
+                                    01. Overview
                                 </a>
                                 <a
-                                    href="#pillars"
+                                    href="#chapters"
                                     className="block py-1 px-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/10 transition-colors font-medium"
                                 >
-                                    02. Documentation Pillars (8)
+                                    02. Chapters
                                 </a>
                                 <div className="ml-3 pl-2 border-l border-foreground/10 space-y-0.5 my-0.5">
                                     {DOCS_CATEGORIES.map((cat, cIdx) => (
@@ -261,7 +252,7 @@ export function DocsOverviewClient() {
                                     href="#quickstart"
                                     className="block py-1 px-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/10 transition-colors font-medium"
                                 >
-                                    03. SRA CLI Quickstart
+                                    03. For developers
                                 </a>
                             </nav>
                         </div>

@@ -76,7 +76,7 @@ describe("LoginPage — Personal & Organization unified auth", () => {
         fireEvent.change(screen.getByLabelText("Work Email"), { target: { value: "founder@acme.io" } });
         fireEvent.change(screen.getByLabelText("Password"), { target: { value: "StrongPass123!" } });
         fireEvent.change(screen.getByLabelText("Organization Name"), { target: { value: "Acme Biotech" } });
-        fireEvent.change(screen.getByLabelText(/Slug/i), { target: { value: "Acme Biotech" } });
+        fireEvent.change(screen.getByLabelText(/Short name/i), { target: { value: "Acme Biotech" } });
         fireEvent.change(screen.getByLabelText(/Domain/i), { target: { value: "acme.io" } });
 
         fireEvent.click(screen.getByRole("button", { name: "Create Organization" }));
@@ -112,7 +112,7 @@ describe("LoginPage — Personal & Organization unified auth", () => {
 
         render(<LoginPage />);
 
-        const slugInput = screen.getByLabelText(/Organization Slug/i) as HTMLInputElement;
+        const slugInput = screen.getByLabelText(/Workspace name/i) as HTMLInputElement;
         expect(slugInput.value).toBe("medcorp");
 
         fireEvent.change(screen.getByLabelText("Work Email"), { target: { value: "qa@medcorp.org" } });

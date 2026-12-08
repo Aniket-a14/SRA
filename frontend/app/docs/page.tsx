@@ -4,9 +4,9 @@ import { JsonLd } from "@/components/seo/json-ld";
 import { buildDocsOverviewJsonLd, createPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createPageMetadata({
-  title: "Documentation & Reference",
+  title: "Documentation",
   description:
-    "Architecture blueprints, multi-format SRS standards (IEEE 830, ISO 29148, Volere, Agile PRD), SRA CLI guides, and REST API reference.",
+    "How to create, review and share requirements documents with SRA, plus command line and API guides for developers.",
   path: "/docs",
   keywords: [
     "SRA Documentation",

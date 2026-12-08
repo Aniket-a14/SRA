@@ -78,7 +78,7 @@ export function DocsSearch({ open, onOpenChange }: DocsSearchProps) {
                     <div className="flex items-center gap-3">
                         <Search className="h-4 w-4 text-muted-foreground shrink-0" />
                         <Input
-                            placeholder="Search docs, APIs, CLI commands, standards..."
+                            placeholder="Search the docs..."
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             className="border-0 focus-visible:ring-0 focus-visible:ring-offset-0 p-0 h-8 text-sm placeholder:text-muted-foreground/60"
@@ -94,7 +94,7 @@ export function DocsSearch({ open, onOpenChange }: DocsSearchProps) {
                     {filteredResults.length === 0 ? (
                         <div className="p-8 text-center text-sm text-muted-foreground space-y-1">
                             <p>No documentation results found for &ldquo;{query}&rdquo;</p>
-                            <p className="text-xs text-muted-foreground/60">Try searching for keywords like &ldquo;CLI&rdquo;, &ldquo;BYOK&rdquo;, &ldquo;IEEE 830&rdquo;, or &ldquo;REST API&rdquo;.</p>
+                            <p className="text-xs text-muted-foreground/60">Try &ldquo;export&rdquo;, &ldquo;API key&rdquo;, &ldquo;IEEE 830&rdquo; or &ldquo;command line&rdquo;.</p>
                         </div>
                     ) : (
                         filteredResults.map((item, idx) => (
@@ -134,9 +134,8 @@ export function DocsSearch({ open, onOpenChange }: DocsSearchProps) {
                 <div className="px-4 py-2 bg-muted/20 border-t border-foreground/10 flex items-center justify-between text-[10px] text-muted-foreground font-mono">
                     <span className="flex items-center gap-1">
                         <Sparkles className="h-3 w-3 text-primary" />
-                        SRA Enterprise Documentation Index
+                        SRA documentation
                     </span>
-                    <span>v5.0.0</span>
                 </div>
             </DialogContent>
         </Dialog>

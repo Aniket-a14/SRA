@@ -1,30 +1,24 @@
 ---
-title: "Collaborative Real-Time Multi-User Editing, Project RBAC & Export Hardening"
-description: "SRA 4.3.0 introduces conflict-free Yjs real-time collaboration across all four SRS standards, role-based project sharing and invites, live collaborator presence, and print-ready multi-standard LaTeX/PDF formatting."
+title: "Edit together, share projects and export cleanly"
+description: "Work on a specification at the same time as your team, control who can edit, and get exports that match what is on screen."
 date: "2026-11-30"
 version: "4.3.0"
-tags: ["Collaboration", "Yjs CRDT", "RBAC", "Real-Time", "PDF Export", "Multi-Standard"]
+tags: ["Collaboration", "Sharing", "Export"]
 milestone: true
 ---
 
-Release 4.3.0 brings real-time team collaboration to the SRA workspace across **IEEE 830**, **ISO/IEC/IEEE 29148:2018**, **Volere**, and **Agile PRD** specifications.
+## Edit at the same time
 
-## Real-Time Yjs Collaborative Editing
+- Several people can edit one document without overwriting each other.
+- See who is online and which section they are in.
+- Undo and redo your own changes.
 
-Multiple editors can refine requirements concurrently without overwriting one another:
+## Share a project
 
-- **Conflict-Free CRDT Merge**: Local keystrokes, item additions, and deletions run over a shared **Yjs** document contract synced through authenticated SSE hints, incremental deltas, and transactional PostgreSQL persistence.
-- **Cursor & IME Safety**: Cooperative inputs preserve exact selection positions across incoming remote edits and wait cleanly across IME compositions.
-- **Live Presence & Undo/Redo**: See who is online and which section teammates are actively editing, with per-session undo/redo history.
+- Invite people with a link.
+- **Owners** manage access and finalize documents, **editors** write and refine, and **viewers** read and export.
 
-## Project-Level RBAC & Team Invites
+## Better exports
 
-Projects can now be shared cleanly with fine-grained access control:
-
-- **Roles (`OWNER` / `EDITOR` / `VIEWER`)**: Owners manage team access and finalize specs, Editors co-edit documents and run AI refinements/chat, and Viewers inspect specifications and exports in read-only mode.
-- **Fragment-Based Invite Links**: Invitations carry high-entropy tokens inside URL fragments (`/projects/invite#token`), hashed server-side before storage and automatically scrubbed from browser history on landing.
-
-## Export Fidelity & Native Format Locking
-
-- **Flushed Live Exports**: Downloading PDF, Word (`.docx`), LaTeX (`.tex`), Markdown (`.md`), Typst (`.typ`), Overleaf projects, or complete `.zip` bundles flushes pending collaborative changes first so every artifact matches what the team sees.
-- **Typography Overhaul**: Reworked LaTeX templates across all four SRS standards for clean monochrome print fidelity and consistent hierarchy.
+- PDF, Word, LaTeX, Markdown, Typst, Overleaf and ZIP downloads include the latest edits.
+- Cleaner, more consistent layout for printing in all four writing formats.

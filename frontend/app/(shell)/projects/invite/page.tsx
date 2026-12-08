@@ -44,7 +44,7 @@ export default function AcceptProjectInvitePage() {
                 // ignore
             }
             setStatus("error");
-            setMessage("This invite link is missing its token. Ask the project owner for a fresh link.");
+            setMessage("This invite link is incomplete. Ask the project owner for a new one.");
         });
     }, []);
 

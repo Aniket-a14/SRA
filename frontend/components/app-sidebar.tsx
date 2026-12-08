@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { cn } from "@/lib/utils"
+import { cn, roleLabel } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -190,7 +190,7 @@ export function AppSidebar({
                             >
                                 <Users className="mr-2 h-3.5 w-3.5 text-primary" />
                                 <span className="flex-1 truncate">{team.name}</span>
-                                <span className="ml-2 text-[10px] font-mono text-muted-foreground">{team.myRole}</span>
+                                <span className="ml-2 text-[10px] text-muted-foreground">{roleLabel(team.myRole)}</span>
                                 {activeTeamId === team.id && <Check className="h-3.5 w-3.5 ml-1" />}
                             </DropdownMenuItem>
                         ))}

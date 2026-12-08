@@ -39,7 +39,7 @@ describe("ImportSrsPanel", () => {
         const textbox = await screen.findByPlaceholderText(/or paste Markdown/i);
         fireEvent.change(textbox, { target: { value: "URS-1: Maintain sterile pressure." } });
 
-        fireEvent.click(screen.getByLabelText(/Infer custom schema directly/i));
+        fireEvent.click(screen.getByLabelText(/Follow the layout of the uploaded file/i));
 
         mockAuthFetch.mockResolvedValueOnce({
             ok: true,
@@ -76,7 +76,7 @@ describe("ImportSrsPanel", () => {
         const onImported = vi.fn();
         render(<ImportSrsPanel organizationId="org-1" onImported={onImported} />);
 
-        const select = (await screen.findByLabelText(/Target schema or company template/i)) as HTMLSelectElement;
+        const select = (await screen.findByLabelText(/Layout or company template/i)) as HTMLSelectElement;
         expect(select.value).toBe("");
         expect(screen.getByRole("option", { name: "Auto-detect from file" })).toBeInTheDocument();
 

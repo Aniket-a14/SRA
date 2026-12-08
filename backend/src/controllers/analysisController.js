@@ -1371,7 +1371,7 @@ export const finalizeAnalysis = async (req, res, next) => {
         }
 
         return successResponse(res, {
-            message: "Analysis finalized and broken into reusable chunks with semantic embeddings",
+            message: "Analysis finalized and saved for reuse",
             id: id,
             chunksStored: chunks.length
         });

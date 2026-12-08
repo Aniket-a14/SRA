@@ -1,6 +1,6 @@
 "use client";
 
-import { plural } from "@/lib/utils"
+import { plural, roleLabel } from "@/lib/utils"
 import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -342,7 +342,7 @@ export default function TeamDetailPage() {
                     <div>
                         <div className="flex items-center gap-2.5 flex-wrap">
                             <h1 className={PAGE_TITLE}>{team.name}</h1>
-                            <Badge variant="outline">{team.myRole}</Badge>
+                            <Badge variant="outline">{roleLabel(team.myRole)}</Badge>
                             {isCurrentWorkspace && <Badge>Active workspace</Badge>}
                         </div>
                         <p className="mt-1 text-sm text-muted-foreground">
@@ -496,7 +496,7 @@ export default function TeamDetailPage() {
                                     </div>
                                     <div className="flex items-center gap-1.5 shrink-0">
                                         <Badge variant="outline" className="text-[10px]">
-                                            {proj.myRole}
+                                            {roleLabel(proj.myRole)}
                                         </Badge>
                                         {canDetach && (
                                             <Button
@@ -596,7 +596,7 @@ export default function TeamDetailPage() {
                                         </select>
                                     ) : (
                                         <Badge variant="outline" className="text-[11px]">
-                                            {member.role}
+                                            {roleLabel(member.role)}
                                         </Badge>
                                     )}
                                     {canEditThisRole && (
@@ -626,7 +626,7 @@ export default function TeamDetailPage() {
                                     <div>
                                         <span className="font-medium">{invite.email || "Anyone with link"}</span>
                                         <span className="ml-2 text-xs text-muted-foreground">
-                                            Role: {invite.role} · Expires {formatRelative(invite.expiresAt)}
+                                            Role: {roleLabel(invite.role)} · Expires {formatRelative(invite.expiresAt)}
                                         </span>
                                     </div>
                                     <Button

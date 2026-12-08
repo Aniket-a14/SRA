@@ -120,7 +120,7 @@ export function renderSraOgImage({
           }}
         >
           <span>{badge}</span>
-          <span>MULTI-AGENT REQUIREMENTS ENGINEERING</span>
+          <span>REQUIREMENTS, WRITTEN AND CHECKED</span>
         </div>
       </div>
     ),

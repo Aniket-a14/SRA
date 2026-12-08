@@ -37,13 +37,13 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
     page,
   }) => {
     await page.goto("/docs");
-    await expect(page).toHaveTitle("Documentation & Reference | SRA");
+    await expect(page).toHaveTitle("Documentation | SRA");
     expect(await page.locator('link[rel="canonical"]').getAttribute("href")).toBe(
       "https://sra-xi.vercel.app/docs"
     );
 
     await page.goto("/docs/pipeline");
-    await expect(page).toHaveTitle("Analysis Pipeline Docs | SRA");
+    await expect(page).toHaveTitle("How It Works Docs | SRA");
     expect(await page.locator('link[rel="canonical"]').getAttribute("href")).toBe(
       "https://sra-xi.vercel.app/docs/pipeline"
     );
@@ -58,6 +58,12 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
       "TechArticle",
       "BreadcrumbList",
     ]);
+  });
+
+  test("the removed operations chapter sends readers to the docs", async ({ page }) => {
+    await page.goto("/docs/operations");
+    await expect(page).toHaveURL(/\/docs$/);
+    await expect(page).toHaveTitle("Documentation | SRA");
   });
 
   test("auth routes emit noindex robots directive", async ({ page }) => {
@@ -106,7 +112,7 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
   }) => {
     await page.goto("/pricing");
     await expect(page).toHaveTitle("Pricing | SRA");
-    await expect(page.getByRole("heading", { name: "Pricing built for BYOK engineering." })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Simple pricing. Your own AI key." })).toBeVisible();
     await page.getByRole("button", { name: "Monthly" }).click();
     await expect(page.getByText("$19")).toBeVisible();
     await expect(page.getByText("$49")).toBeVisible();

@@ -8,14 +8,14 @@ import { buildPricingJsonLd, createPageMetadata } from "@/lib/seo";
 export const metadata: Metadata = createPageMetadata({
     title: "Pricing",
     description:
-        "Transparent pricing for solo engineers, shared engineering squads, and governed enterprise organizations. Personal workspaces are free forever with BYOK AI keys.",
+        "Pricing for individuals, teams and regulated organizations. Personal is free; you use your own AI key.",
     path: "/pricing",
     keywords: [
         "SRA pricing",
         "Requirements engineering pricing",
         "Organization governance plans",
-        "Zero-third-party TEI residency",
-        "BYOK SRS generator",
+        "Validation documentation software",
+        "SRS generator",
     ],
 });
 
@@ -32,12 +32,12 @@ export default function PricingPage() {
                         Plans &amp; Licensing
                     </span>
                     <h1 className="text-5xl md:text-7xl font-display tracking-tight leading-[0.95] mb-6">
-                        Pricing built for BYOK engineering.
+                        Simple pricing. Your own AI key.
                     </h1>
                     <p className="text-lg text-muted-foreground max-w-2xl leading-relaxed">
-                        Start free forever on Personal using your own Gemini, OpenAI, Claude, Grok, or
-                        OpenRouter keys. Upgrade when your squad needs shared reviews, multi-document
-                        Validation Suites, or zero-third-party embedding residency.
+                        Start free on Personal with your own Gemini, OpenAI, Claude, Grok or Groq
+                        key. Upgrade when your team needs shared reviews, or your company needs
+                        validation suites, roles and an audit trail.
                     </p>
                 </div>
             </div>

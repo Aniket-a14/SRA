@@ -23,7 +23,7 @@ export default function RestoreAccountPage() {
         e.preventDefault()
         const backendUrl = (process.env.NEXT_PUBLIC_BACKEND_URL || "").replace(/\/$/, "")
         if (!backendUrl) {
-            toast.error("Backend URL is not configured")
+            toast.error("Account restore is unavailable right now")
             return
         }
 

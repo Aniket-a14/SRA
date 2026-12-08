@@ -5,39 +5,33 @@ import { useEffect, useRef, useState } from "react";
 const steps = [
   {
     number: "I",
-    title: "Capture, import, or compile templates",
-    description: "Start from stakeholder notes, import existing PDF/Word specs into versioned diffs, or compile custom DOCX/PDF templates across 11 built-in standards.",
-    code: `POST /api/v1/analyze
-Authorization: Bearer <access_token>
-Content-Type: application/json
+    title: "Start with what you have",
+    description: "Paste notes, upload an existing Word or PDF specification, or begin from your company template.",
+    code: `Warehouse staff scan incoming stock
+and flag low quantities.
 
-{
-  "format": "iso29148",
-  "text": "Warehouse staff scan incoming stock and flag low quantities."
-}`,
+Format     ISO/IEC/IEEE 29148
+Template   none`,
   },
   {
     number: "II",
-    title: "Multi-agent generation & suites",
-    description: "Product Owner, Hybrid GraphRAG, Architect, and Developer agents draft specs or V-Model / GAMP 5 Validation Suites while tracing suspect links across versions.",
-    code: `[ProductOwner]   refining scope & baseline rules...
-[HybridGraphRAG] retrieving Cloudflare BGE + graph context...
-[Architect]      designing entities & NFR traceability...
-[Developer]      drafting ISO 29148 / URS->FRS sections...
-[MermaidRepair]  verified 4 diagrams (Mermaid 12.4)
-[Critic]         rubric score 91 / 100 — baseline ready`,
+    title: "Get a reviewed draft",
+    description: "AI roles settle the scope, plan the structure, write each section and critique the result. Regulated teams can generate a linked set of validation documents.",
+    code: `Scope       clarified
+Research    related past documents found
+Structure   data and interfaces mapped
+Sections    written
+Diagrams    drawn and checked
+Review      score 91 / 100, ready`,
   },
   {
     number: "III",
-    title: "Sync via CLI, MCP & GitHub Issues",
-    description: "Co-edit live via Yjs CRDT, export Tectonic LaTeX PDFs, sync GitHub Issues, connect coding agents over MCP, and run impact checks from the terminal.",
-    code: `$ sra init
-$ sra sync
-$ sra mcp-setup
-$ sra issues sync
-$ sra check && sra push
-
-# 14 / 16 requirements verified against repo files`,
+    title: "Review, share, keep it current",
+    description: "Edit together, approve a version, export it, and check that your code still matches what was agreed.",
+    code: `✓ Comments resolved
+✓ Version 2 approved
+✓ Exported to PDF and Word
+✓ 14 of 16 requirements found in code`,
   },
 ];
 
@@ -153,7 +147,7 @@ export function HowItWorksSection() {
                   <div className="w-3 h-3 rounded-full bg-background/20" />
                 </div>
                 <span className="text-xs font-mono text-background/40 truncate">
-                  {activeStep === 0 ? "request.json" : activeStep === 1 ? "pipeline.log" : "terminal"}
+                  {activeStep === 0 ? "your notes" : activeStep === 1 ? "progress" : "checklist"}
                 </span>
               </div>
 

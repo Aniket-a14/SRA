@@ -154,7 +154,7 @@ export function DocContentRenderer({ content, className }: DocContentRendererPro
                     i++
                 }
                 result.push(
-                    <ul key={`ul-${i}`} className="list-disc list-inside space-y-1 text-xs sm:text-sm text-foreground/80 my-2.5 pl-1">
+                    <ul key={`ul-${i}`} className="list-disc space-y-1 text-xs sm:text-sm text-foreground/80 my-2.5 pl-5">
                         {listItems.map((item, lIdx) => (
                             <li key={lIdx} className="leading-relaxed">
                                 {renderInlineMarkdown(item)}
@@ -173,7 +173,7 @@ export function DocContentRenderer({ content, className }: DocContentRendererPro
                     i++
                 }
                 result.push(
-                    <ol key={`ol-${i}`} className="list-decimal list-inside space-y-1 text-xs sm:text-sm text-foreground/80 my-2.5 pl-1">
+                    <ol key={`ol-${i}`} className="list-decimal space-y-1 text-xs sm:text-sm text-foreground/80 my-2.5 pl-5">
                         {listItems.map((item, lIdx) => (
                             <li key={lIdx} className="leading-relaxed">
                                 {renderInlineMarkdown(item)}

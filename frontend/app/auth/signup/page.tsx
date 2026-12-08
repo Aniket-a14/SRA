@@ -73,7 +73,7 @@ export default function SignupPage() {
                 <div className="border border-foreground/10 p-8 lg:p-10">
                     <h1 className="text-3xl font-display tracking-tight text-center mb-2">Create an account</h1>
                     <p className="text-sm text-muted-foreground text-center mb-8">
-                        Start turning stakeholder text into a real spec
+                        Start turning your notes into a real specification
                     </p>
 
                     <form onSubmit={handleSignup} className="space-y-5">

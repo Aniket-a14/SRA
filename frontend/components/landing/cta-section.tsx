@@ -55,12 +55,12 @@ export function CtaSection() {
                 <h2 className="text-4xl lg:text-7xl font-display tracking-tight mb-8 leading-[0.95]">
                   Ready to ship
                   <br />
-                  verified architecture?
+                  better requirements?
                 </h2>
 
                 <p className="text-xl text-muted-foreground mb-12 leading-relaxed max-w-xl">
-                  Author across 11 built-in standards or custom DOCX/PDF templates, govern multi-document
-                  Validation Suites in Organization hubs, and keep engineering repos synchronized.
+                  Write to 11 built-in standards or your own template, review together, and keep
+                your code in step.
                 </p>
 
                 <div className="flex flex-wrap items-start gap-4">

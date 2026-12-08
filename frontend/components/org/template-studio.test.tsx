@@ -41,7 +41,7 @@ describe("TemplateStudio (Visual FormatSpecV2 Builder & Compiler)", () => {
             target: { value: "IQ" },
         });
         fireEvent.click(screen.getByText("+ Custom Table"));
-        fireEvent.click(screen.getByText("Inspect FormatSpecV2 JSON"));
+        fireEvent.click(screen.getByText("Show raw definition"));
 
         expect(screen.getByText(/"idPrefix": "IQ"/)).toBeInTheDocument();
 

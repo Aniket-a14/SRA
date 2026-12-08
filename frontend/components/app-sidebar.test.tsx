@@ -83,12 +83,12 @@ describe("AppSidebar", () => {
             pathname = path;
             params = { id };
             const view = render(<AppSidebar />);
-            expect(screen.queryByText("Pipeline progress")).toBeNull();
+            expect(screen.queryByText("Document progress")).toBeNull();
             view.unmount();
         }
         pathname = "/analysis/a1";
         params = { id: "a1" };
         render(<AppSidebar />);
-        expect(screen.getByText("Pipeline progress")).toBeInTheDocument();
+        expect(screen.getByText("Document progress")).toBeInTheDocument();
     });
 });

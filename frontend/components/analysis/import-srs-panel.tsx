@@ -141,9 +141,9 @@ export function ImportSrsPanel({
                 </label>
 
                 <div className="space-y-1">
-                    <span className="text-xs font-medium">Target schema or company template</span>
+                    <span className="text-xs font-medium">Layout or company template</span>
                     <select
-                        aria-label="Target schema or company template"
+                        aria-label="Layout or company template"
                         disabled={inferCustom}
                         value={selectedTemplate}
                         onChange={(e) => setSelectedTemplate(e.target.value)}
@@ -185,7 +185,7 @@ export function ImportSrsPanel({
                 />
                 <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                 <span>
-                    Infer custom schema directly from uploaded Excel tabs, CSV columns, or headings
+                    Follow the layout of the uploaded file (Excel tabs, CSV columns or headings)
                 </span>
             </label>
 

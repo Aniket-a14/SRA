@@ -16,7 +16,6 @@ import {
 } from "lucide-react"
 import { DOCS_CATEGORIES, DocCategory } from "@/lib/docs-data"
 import { cn } from "@/lib/utils"
-import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 
@@ -75,12 +74,9 @@ export function DocsSidebar({ onSearchClick, onNavigate, className }: DocsSideba
                             SRA
                         </span>
                         <span className="text-[10px] text-muted-foreground font-mono mt-1 px-1.5 py-0.2 border border-foreground/10">
-                            DOCS TREE
+                            DOCS
                         </span>
                     </Link>
-                    <Badge variant="outline" className="text-[10px] font-mono py-0 px-1.5 border-foreground/20">
-                        v5.0.0
-                    </Badge>
                 </div>
 
                 {/* Quick Search Button */}
@@ -91,7 +87,7 @@ export function DocsSidebar({ onSearchClick, onNavigate, className }: DocsSideba
                 >
                     <div className="flex items-center gap-2">
                         <Search className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" />
-                        <span className="font-mono text-[11px]">Search docs tree...</span>
+                        <span className="font-mono text-[11px]">Search docs...</span>
                     </div>
                     <kbd className="hidden sm:inline-flex px-1 py-0.5 text-[9px] font-mono text-muted-foreground bg-background border border-foreground/10">
                         ⌘K
@@ -102,7 +98,7 @@ export function DocsSidebar({ onSearchClick, onNavigate, className }: DocsSideba
                 <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground pt-1 border-t border-foreground/5">
                     <span className="flex items-center gap-1">
                         <GitFork className="h-3 w-3 text-primary" />
-                        <span>Tree Navigator</span>
+                        <span>Contents</span>
                     </span>
                     <div className="flex items-center gap-2">
                         <button
@@ -140,7 +136,7 @@ export function DocsSidebar({ onSearchClick, onNavigate, className }: DocsSideba
                             )}
                         >
                             <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
-                            <span className="font-sans text-xs">00. Executive Architecture</span>
+                            <span className="font-sans text-xs">00. Overview</span>
                         </Link>
                     </div>
 

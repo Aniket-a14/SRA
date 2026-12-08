@@ -1,6 +1,6 @@
 "use client";
 
-import { plural } from "@/lib/utils"
+import { plural, roleLabel } from "@/lib/utils"
 import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -204,7 +204,7 @@ export default function TeamsPage() {
                                                 <div className="flex items-center gap-2 flex-wrap">
                                                     <h2 className="text-lg font-semibold truncate">{team.name}</h2>
                                                     <Badge variant="outline" className="text-[10px]">
-                                                        {team.myRole}
+                                                        {roleLabel(team.myRole)}
                                                     </Badge>
                                                     {isActive && (
                                                         <Badge className="text-[10px]">Active</Badge>

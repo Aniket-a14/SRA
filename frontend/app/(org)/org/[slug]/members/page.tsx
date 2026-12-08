@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/utils";
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
 import { Copy, Trash2 } from "lucide-react";
@@ -43,7 +44,7 @@ export default function OrgMembersPage() {
         if (!organization) return;
         const trimmedEmail = inviteEmail.trim().toLowerCase();
         if (inviteRole !== "MEMBER" && !trimmedEmail) {
-            toast.error(`An email address is required to invite a ${inviteRole}.`);
+            toast.error(`An email address is required for the ${roleLabel(inviteRole)} role.`);
             return;
         }
         setBusy(true);
@@ -171,8 +172,8 @@ export default function OrgMembersPage() {
                                         onChange={(e) => setInviteEmail(e.target.value)}
                                         placeholder={
                                             emailRequired
-                                                ? `Invitee email (required for ${inviteRole})`
-                                                : "Restrict to email (optional for MEMBER)"
+                                                ? `Email (required for ${roleLabel(inviteRole)})`
+                                                : "Email (optional for members)"
                                         }
                                         className="flex-1"
                                     />
@@ -183,7 +184,7 @@ export default function OrgMembersPage() {
                                         className="sm:w-56"
                                     >
                                         {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((role) => (
-                                            <option key={role} value={role}>{role}</option>
+                                            <option key={role} value={role}>{roleLabel(role)}</option>
                                         ))}
                                     </NativeSelect>
                                     <Button type="submit" disabled={busy || (emailRequired && !inviteEmail.trim())}>
@@ -192,8 +193,8 @@ export default function OrgMembersPage() {
                                 </div>
                                 <p className="text-xs text-muted-foreground">
                                     {emailRequired
-                                        ? `Email is required to invite ${inviteRole}. Open invite links are only permitted for MEMBER.`
-                                        : "Optional for MEMBER: leave blank to generate an open invite link, or enter an email to lock the invite."}
+                                        ? `Email is required for the ${roleLabel(inviteRole)} role. Only member invites can be an open link.`
+                                        : "Optional for members: leave blank for a link anyone can use, or enter an email so only that person can."}
                                 </p>
                             </form>
 
@@ -250,11 +251,11 @@ export default function OrgMembersPage() {
                                                     className="w-52 font-mono text-xs"
                                                 >
                                                     {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((r) => (
-                                                        <option key={r} value={r}>{r}</option>
+                                                        <option key={r} value={r}>{roleLabel(r)}</option>
                                                     ))}
                                                 </NativeSelect>
                                             ) : (
-                                                <StatusBadge className="font-mono">{m.role}</StatusBadge>
+                                                <StatusBadge>{roleLabel(m.role)}</StatusBadge>
                                             )}
 
                                             {canEdit && (
@@ -285,7 +286,7 @@ export default function OrgMembersPage() {
                                     <div key={inv.id} className="flex items-center justify-between gap-3 px-5 py-3">
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                                             <span className="truncate font-mono text-xs">{inv.email || "Open invite link"}</span>
-                                            <StatusBadge className="font-mono">{inv.role}</StatusBadge>
+                                            <StatusBadge>{roleLabel(inv.role)}</StatusBadge>
                                             <span className="text-xs text-muted-foreground">
                                                 Expires {new Date(inv.expiresAt).toLocaleDateString()}
                                             </span>
@@ -309,7 +310,7 @@ export default function OrgMembersPage() {
                     {isCurrentOwner && (
                         <Section label="Transfer ownership">
                             <p className="mb-4 text-sm text-muted-foreground">
-                                Transfer ownership of {organization.name} to another active member. You will be demoted to ADMIN and any pending ADMIN invites you issued will be revoked.
+                                Transfer ownership of {organization.name} to another active member. You will become an admin, and any admin invites you sent that are still open will be cancelled.
                             </p>
                             {transferCandidates.length === 0 ? (
                                 <p className="text-sm text-muted-foreground">
@@ -331,7 +332,7 @@ export default function OrgMembersPage() {
                                             <option value="">Select a member to become OWNER...</option>
                                             {transferCandidates.map((m) => (
                                                 <option key={m.userId} value={m.userId}>
-                                                    {m.user?.name ? `${m.user.name} (${m.user.email})` : m.user?.email} ({m.role})
+                                                    {m.user?.name ? `${m.user.name} (${m.user.email})` : m.user?.email} ({roleLabel(m.role)})
                                                 </option>
                                             ))}
                                         </NativeSelect>
@@ -352,7 +353,7 @@ export default function OrgMembersPage() {
                                                 <span className="font-mono">
                                                     {selectedTransferMember.user?.name || selectedTransferMember.user?.email}
                                                 </span>
-                                                ? You will become an ADMIN and lose owner-only privileges.
+                                                ? You will become an admin and lose owner-only powers.
                                             </p>
                                             <div className="flex items-center gap-2">
                                                 <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={handleTransferOwnership}>

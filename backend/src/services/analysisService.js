@@ -394,7 +394,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         let poOutput = checkpoint.poOutput;
         if (!poOutput) {
             logger.info("--> Agent: Product Owner");
-            emitProgress('product_owner', 'Refining scope and features with the Product Owner agent...');
+            emitProgress('product_owner', 'Working out the scope and features...');
             poOutput = await poAgent.refineIntent(text, { projectName, version: promptVersion });
             await checkpointAndYield({ poOutput }, 'product_owner');
         } else {
@@ -420,7 +420,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         let ragSourceAnalysisIds = checkpoint.ragSourceAnalysisIds || [];
         if (ragContext == null) {
             logger.info("--> Pillar 2: Active Requirement Recycling (Multi-Query RAG)");
-            emitProgress('rag_retrieval', 'Searching prior requirements for reusable context...');
+            emitProgress('rag_retrieval', 'Looking at your earlier documents for anything to reuse...');
             let allRecyclableChunks = [];
 
             // Surgical RAG: Search for EACH identified feature (defer graph traversal to one consolidated step)
@@ -484,7 +484,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         }
         let archRagSourceAnalysisIds = checkpoint.archRagSourceAnalysisIds || [];
         if (spec.tier === 'detailed' && !checkpoint.archDone) {
-            emitProgress('architect', 'Designing system architecture...');
+            emitProgress('architect', 'Designing how the system fits together...');
             let ragContexts = archRagContexts;
             if (!ragContexts) {
                 beforeModelSection('architect_retrieval');
@@ -561,7 +561,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             // an AI call to fix diagrams that are already valid.
             if (!checkpoint.diagramsRepaired) {
                 logger.info("--> Service: Pre-Audit Diagram Repair");
-                emitProgress('diagram_repair', 'Validating and auto-repairing diagrams...');
+                emitProgress('diagram_repair', 'Checking and fixing the diagrams...');
                 await repairAndCheckpointDiagrams();
                 await checkpointAndYieldBefore(
                     { srsDraft, diagramsRepaired: true, diagramRepairCompleted: undefined }, 'diagram_repair', STAGE_COST_MS.reflection_pass
@@ -618,7 +618,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
             if (spec.tier === 'detailed' && !checkpoint.diagramsRepaired) {
                 logger.info("--> Service: Pre-Audit Diagram Repair (format)");
-                emitProgress('diagram_repair', 'Validating and auto-repairing diagrams...');
+                emitProgress('diagram_repair', 'Checking and fixing the diagrams...');
                 await repairAndCheckpointDiagrams();
                 await checkpointAndYieldBefore(
                     { srsDraft, diagramsRepaired: true, diagramRepairCompleted: undefined }, 'diagram_repair', STAGE_COST_MS.reflection_pass
@@ -691,7 +691,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 { srsDraft, auditDone: finalIndustryAudit }, 'audit_complete', STAGE_COST_MS.final_evaluation
             );
         }
-        emitProgress('final_evaluation', 'Running final RAG faithfulness evaluation...');
+        emitProgress('final_evaluation', 'Running the final quality check...');
         const retrievedContextParts = [
             ragContext,
             archRagContexts?.components,
@@ -796,7 +796,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         if (budgetStopped && (madeProgress || (isResume && canRetryWithoutProgress))) {
             const pause = caught.paused ? caught : new PipelinePausedError(lastSavedStage);
             logger.info({ msg: '[Pipeline] Yielding to a new invocation', analysisId, stage: pause.stage, madeProgress });
-            emitProgress(pause.stage, 'Continuing in a new worker invocation...', { paused: true });
+            emitProgress(pause.stage, 'Still working, continuing from where it got to...', { paused: true });
             throw pause;
         }
         const error = caught?.paused ? new Error('AI Request Timeout', { cause: caught }) : caught;

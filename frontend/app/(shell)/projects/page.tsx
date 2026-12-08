@@ -1,6 +1,6 @@
 "use client";
 
-import { plural } from "@/lib/utils"
+import { plural, roleLabel } from "@/lib/utils"
 import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
@@ -131,7 +131,7 @@ export default function ProjectsPage() {
                                     className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/15"
                                 >
                                     <Users className="h-3 w-3" />
-                                    Team Workspace ({activeTeam.myRole})
+                                    Team Workspace ({roleLabel(activeTeam.myRole)})
                                 </Link>
                             )}
                         </div>

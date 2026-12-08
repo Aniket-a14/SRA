@@ -188,8 +188,8 @@ function NewAnalysisContent() {
         const maxBytes = isLocalBackend ? 10 * 1024 * 1024 : maxHostedBinaryBytes
         if (file.size > maxBytes) {
             toast.error(isLocalBackend
-                ? "File exceeds 10 MB ingestion limit."
-                : "Hosted uploads support files up to 3.2 MB. Trim the file or use a self-hosted backend for files up to 10 MB.")
+                ? "Files can be up to 10 MB. Please use a smaller file."
+                : "Files can be up to 3.2 MB. Please use a smaller file.")
             return
         }
         setIsIngesting(true)
@@ -531,7 +531,7 @@ function NewAnalysisContent() {
                     <p className="text-muted-foreground text-sm">
                         {composerMode === "import"
                             ? "Upload an existing Word, Excel, CSV, ReqIF, PDF, or Markdown SRS to preserve IDs, edit in Live Grid, or evolve into new versions."
-                            : "Paste raw stakeholder notes or a rough brief. The pipeline extracts scope, features, and structured requirements in the format you choose."}
+                            : "Paste raw stakeholder notes or a rough brief. SRA picks out the scope, features and requirements and writes them in the format you choose."}
                     </p>
                 </div>
 
@@ -906,7 +906,7 @@ function NewAnalysisContent() {
                         className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs text-amber-700 hover:bg-amber-500/10 transition-colors"
                     >
                         <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                        You need your own API key to generate. Add a Gemini, OpenAI, Claude, or Grok key in Settings.
+                        You need your own API key to generate. Add a Gemini, OpenAI, Claude, Grok or Groq key in Settings.
                     </Link>
                 )}
 

@@ -244,7 +244,7 @@ function LoginContent() {
             }
 
             const orgSlugCreated = data?.organization?.slug
-            toast.success(`Organization "${data?.organization?.name || orgName}" initialized`)
+            toast.success(`Organization "${data?.organization?.name || orgName}" created`)
             login(data.token, data.user, orgSlugCreated ? `/org/${orgSlugCreated}` : "/org")
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Organization registration failed")
@@ -386,7 +386,7 @@ function LoginContent() {
                     <div className="border border-foreground/10 bg-background/90 p-8 lg:p-10">
                         <div className="flex items-center justify-center gap-2 mb-3">
                             <span className="font-mono text-[10px] uppercase tracking-widest px-2 py-0.5 border border-foreground/15 text-muted-foreground">
-                                Enterprise Portal
+                                For companies
                             </span>
                         </div>
                         <h1 className="text-3xl font-display tracking-tight text-center mb-2">
@@ -394,8 +394,8 @@ function LoginContent() {
                         </h1>
                         <p className="text-sm text-muted-foreground text-center mb-6">
                             {orgAction === "login"
-                                ? "Access your organization hub, governance policies, and suites"
-                                : "Provision your owner account and organization workspace in one step"}
+                                ? "Open your organization, its rules and document suites"
+                                : "Create your account and your organization in one step"}
                         </p>
 
                         {/* Sub-switcher: Organization Sign In vs Register Organization */}
@@ -437,7 +437,7 @@ function LoginContent() {
                                 <form onSubmit={handleOrgLogin} className="space-y-4">
                                     <div className="space-y-1.5">
                                         <Label htmlFor="org-login-slug" className="font-mono text-xs uppercase tracking-wide text-muted-foreground">
-                                            Organization Slug <span className="lowercase text-muted-foreground/60">(optional)</span>
+                                            Workspace name <span className="lowercase text-muted-foreground/60">(optional)</span>
                                         </Label>
                                         <Input
                                             id="org-login-slug"
@@ -495,7 +495,7 @@ function LoginContent() {
                                         <span className="w-full border-t border-foreground/10" />
                                     </div>
                                     <div className="relative flex justify-center text-xs font-mono uppercase">
-                                        <span className="bg-background px-3 text-muted-foreground">Or sign in via SSO</span>
+                                        <span className="bg-background px-3 text-muted-foreground">Or sign in with</span>
                                     </div>
                                 </div>
 
@@ -555,7 +555,7 @@ function LoginContent() {
                                 <div className="grid grid-cols-2 gap-3">
                                     <div className="space-y-1.5">
                                         <Label htmlFor="org-reg-slug" className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
-                                            Slug <span className="lowercase text-muted-foreground/60">(opt.)</span>
+                                            Short name <span className="lowercase text-muted-foreground/60">(opt.)</span>
                                         </Label>
                                         <Input
                                             id="org-reg-slug"

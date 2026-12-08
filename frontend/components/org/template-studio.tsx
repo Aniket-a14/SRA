@@ -791,7 +791,7 @@ export function TemplateStudio({
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button type="button" variant="ghost" size="sm" onClick={() => setShowJsonPreview((p) => !p)}>
                     <Code2 className="h-3.5 w-3.5" />
-                    {showJsonPreview ? "Hide FormatSpecV2 JSON" : "Inspect FormatSpecV2 JSON"}
+                    {showJsonPreview ? "Hide raw definition" : "Show raw definition"}
                 </Button>
                 <Button type="submit" disabled={saving} className={primaryActionClass}>
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

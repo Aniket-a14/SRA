@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/utils";
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -77,7 +78,7 @@ export default function OrganizationsDirectoryPage() {
                         <Field label="Name">
                             <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Acme BioSystems" />
                         </Field>
-                        <Field label="URL slug (optional)">
+                        <Field label="Web address name (optional)">
                             <Input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="acme-biosystems" pattern="[a-z0-9][a-z0-9-]*" className="font-mono" />
                         </Field>
                         <Field label="Company domain (optional)">
@@ -123,7 +124,7 @@ export default function OrganizationsDirectoryPage() {
                         >
                             <div className="flex flex-wrap items-center gap-2">
                                 <h2 className="truncate text-lg font-semibold">{org.name}</h2>
-                                <StatusBadge>{org.myRole}</StatusBadge>
+                                <StatusBadge>{roleLabel(org.myRole)}</StatusBadge>
                             </div>
                             <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
                                 /org/{org.slug}{org.domain ? ` · ${org.domain}` : ""}

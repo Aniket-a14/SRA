@@ -37,6 +37,14 @@ export function TaskInspectorDialog({
     const model = String(promptSettings.modelName || "Default model")
     const format = String(promptSettings.format || "ieee830")
     const isPartial = analysis.resultQuality === "PARTIAL"
+    // A run that failed or is still going has not done these, whatever the record holds so far.
+    const written = !analysis.status || analysis.status === "COMPLETED"
+    const steps = [
+        { name: "Read your notes", done: written },
+        { name: "Wrote the draft", done: written },
+        { name: "Checked its quality", done: written && !isPartial },
+        { name: "Saved for reuse", done: Boolean(analysis.isFinalized) },
+    ]
 
     const rawAnalysis = analysis as unknown as Record<string, unknown>
     const auditScores = ((rawAnalysis?.metadata as Record<string, unknown>)?.qualityAudit ||
@@ -54,10 +62,10 @@ export function TaskInspectorDialog({
                         </div>
                         <div>
                             <DialogTitle className="text-lg font-display">
-                                Task & Execution Inspector
+                                Details
                             </DialogTitle>
                             <DialogDescription className="text-xs">
-                                Pipeline metadata, agent provenance, and 6Cs rubric quality audit.
+                                Which AI wrote this document, how far it got and how it scored.
                             </DialogDescription>
                         </div>
                     </div>
@@ -80,7 +88,7 @@ export function TaskInspectorDialog({
                                     </Badge>
                                     {isPartial && (
                                         <Badge className="bg-amber-500/10 text-amber-600 border-transparent text-xs font-mono">
-                                            Partial Checkpoint
+                                            Partly finished
                                         </Badge>
                                     )}
                                 </div>
@@ -98,7 +106,7 @@ export function TaskInspectorDialog({
                                 <div className="p-2.5 rounded bg-muted/20 border border-foreground/5 space-y-1">
                                     <span className="text-muted-foreground flex items-center gap-1 font-mono text-[10px] uppercase">
                                         <Layers className="h-3.5 w-3.5 text-blue-500" />
-                                        Standard
+                                        Format
                                     </span>
                                     <p className="font-medium uppercase">{format}</p>
                                 </div>
@@ -106,10 +114,10 @@ export function TaskInspectorDialog({
                                 <div className="p-2.5 rounded bg-muted/20 border border-foreground/5 space-y-1">
                                     <span className="text-muted-foreground flex items-center gap-1 font-mono text-[10px] uppercase">
                                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                                        Persistence
+                                        State
                                     </span>
                                     <p className="font-medium">
-                                        {analysis.isFinalized ? "Finalized (KB)" : "Draft"}
+                                        {analysis.isFinalized ? "Finalized" : "Draft"}
                                     </p>
                                 </div>
 
@@ -123,76 +131,44 @@ export function TaskInspectorDialog({
                             </div>
                         </div>
 
-                        {/* Pipeline Stages Execution Milestones */}
+                        {/* Steps */}
                         <div className="space-y-3">
                             <h4 className="text-xs font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                                5-Layer Pipeline Execution Milestones
+                                Steps
                             </h4>
 
-                            <div className="rounded-lg border border-foreground/10 divide-y divide-foreground/5 text-xs bg-card">
-                                <div className="p-3 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                        <span className="font-medium">Layer 1: Strategic Intake Mapping</span>
-                                    </div>
-                                    <span className="text-muted-foreground font-mono text-[11px]">Passed validation gate</span>
-                                </div>
-
-                                <div className="p-3 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                        <span className="font-medium">Layer 2: Multi-Agent System (PO, Architect, Developer)</span>
-                                    </div>
-                                    <span className="text-muted-foreground font-mono text-[11px]">Sectional synthesis</span>
-                                </div>
-
-                                <div className="p-3 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                        <span className="font-medium">Layer 3: Objective Review & 6Cs Quality Audit</span>
-                                    </div>
-                                    <span className="text-muted-foreground font-mono text-[11px]">Critic reflection loop</span>
-                                </div>
-
-                                <div className="p-3 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                        <span className="font-medium">Layer 4: Interactive Refinement Hub</span>
-                                    </div>
-                                    <span className="text-muted-foreground font-mono text-[11px]">Self-healing diagrams</span>
-                                </div>
-
-                                <div className="p-3 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <span className={`h-2 w-2 rounded-full ${analysis.isFinalized ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
-                                        <span className="font-medium">Layer 5: Knowledge Persistence (pgvector)</span>
-                                    </div>
-                                    <span className="text-muted-foreground font-mono text-[11px]">
-                                        {analysis.isFinalized ? "Indexed into Knowledge Graph" : "Draft state (unfinalized)"}
-                                    </span>
-                                </div>
-                            </div>
+                            <ul className="rounded-lg border border-foreground/10 divide-y divide-foreground/5 text-xs bg-card">
+                                {steps.map((step) => (
+                                    <li key={step.name} className="p-3 flex items-center justify-between gap-3">
+                                        <span className="flex items-center gap-2 font-medium">
+                                            <span className={`h-2 w-2 shrink-0 rounded-full ${step.done ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
+                                            {step.name}
+                                        </span>
+                                        <span className="text-muted-foreground text-[11px]">{step.done ? "Done" : "Not yet"}</span>
+                                    </li>
+                                ))}
+                            </ul>
                         </div>
 
-                        {/* 6Cs Requirements Quality Score Breakdown */}
+                        {/* Quality score */}
                         {auditScores && (
                             <div className="space-y-3">
                                 <h4 className="text-xs font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                                     <ShieldCheck className="h-4 w-4 text-primary" />
-                                    6Cs Quality Audit Rubric
+                                    Quality check
                                 </h4>
 
                                 <div className="p-4 rounded-xl border border-foreground/10 bg-card space-y-3">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-xs font-medium">Aggregate Quality Score</span>
+                                        <span className="text-xs font-medium">Quality score</span>
                                         <span className="font-mono text-sm font-semibold text-primary">
                                             {typeof auditScores.score === "number" ? `${auditScores.score}/100` : "Passed"}
                                         </span>
                                     </div>
                                     {Array.isArray(auditScores.issues) && auditScores.issues.length > 0 ? (
                                         <div className="space-y-1 text-xs text-muted-foreground">
-                                            <p className="font-medium text-foreground">Detected Quality Flags:</p>
+                                            <p className="font-medium text-foreground">Things to look at:</p>
                                             <ul className="list-disc list-inside space-y-1">
                                                 {auditScores.issues.map((issue: string, idx: number) => (
                                                     <li key={idx}>{issue}</li>

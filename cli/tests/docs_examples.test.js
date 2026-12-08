@@ -16,7 +16,10 @@ const SOURCES = [
     'frontend/components/docs/docs-overview-client.tsx',
     'frontend/components/landing/developers-section.tsx',
     'frontend/components/landing/how-it-works-section.tsx',
-    'frontend/components/landing/features-section.tsx'
+    'frontend/components/landing/features-section.tsx',
+    ...fs.readdirSync(`${ROOT}frontend/content/changelog`)
+        .filter((file) => file.endsWith('.mdx'))
+        .map((file) => `frontend/content/changelog/${file}`)
 ].filter((file) => fs.existsSync(ROOT + file));
 
 /** Lines that read as something to type: at the start of a line, a code span or a shell chain. */

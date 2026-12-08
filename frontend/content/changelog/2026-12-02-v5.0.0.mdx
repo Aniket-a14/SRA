@@ -1,27 +1,28 @@
 ---
-title: "Deterministic Contracts, Baselines, Multimodal Ingest, MCP & Self-Hosted Queue"
-description: "SRA 5.0.0 introduces locked specification baselines and impact analysis, deterministic OpenAPI and test codegen, multimodal brief ingestion, dual-mode MCP server integration, bidirectional GitHub Issues sync, a self-hosted PostgreSQL worker queue, and live token usage observability."
+title: "Approved versions, change impact and links to your engineering tools"
+description: "Freeze an approved specification, see what a change affects, start from existing files, and keep GitHub Issues and your coding assistant in step with it."
 date: "2026-12-02"
 version: "5.0.0"
-tags: ["v5.0", "Baselines", "Impact Analysis", "Codegen", "MCP", "GitHub Sync", "Observability"]
+tags: ["Baselines", "Impact analysis", "Integrations"]
 milestone: true
 ---
 
-Release 5.0.0 transforms SRA into a closed-loop requirements-to-engineering platform spanning multimodal brief intake, locked baselines, deterministic artifact code generation, and bidirectional agent tooling.
+## Approvals and change impact
 
-## Baselines & Change-Impact Analysis
+- Freeze an approved version as a baseline, so everyone knows what was signed off.
+- Before you accept a change, see which requirements, tests and parts of the design it touches.
 
-- **Locked Specification Baselines (`Baseline`)**: Freeze approved revisions across **IEEE 830**, **ISO/IEC/IEEE 29148:2018**, **Volere**, and **Agile PRD**, review/approve them in-place, and surface baseline controls directly in the workspace via `BaselineImpactBar`.
-- **Impact Analysis & Traceability (`sra impact`)**: Compute downstream code/test/architecture blast radius from modified requirements and track requirement verification states locally (`sra check --deep`, including interior tags and parameterized `test.each` / `it.each` suites).
+## Start from what you already have
 
-## Deterministic Contracts, Codegen & GitHub Sync
+- Attach PDFs, text or Markdown files and images to your brief.
+- Generate an API outline and starter tests from your requirements. The same input always gives the same output.
 
-- **Single-Source `@sra/contracts`**: Canonical requirement extraction (`requirements.js`) and deterministic OpenAPI YAML + Vitest/Jest/Gherkin test stub generation (`codegen.js`) shared across backend, CLI, and frontend (`sra generate --offline`).
-- **Multimodal Brief Ingestion**: Ingest attached PDF, Markdown, plain-text, and image artifacts into normalized brief context with shared `50,000`-character validation.
-- **Bidirectional GitHub Issues Sync (`sra issues`, `/api/integrations`)**: Portable CSV/JSON backlog export and webhook-verified idempotent GitHub Issues synchronization tagged with `[SRA:<reqId>]`.
+## Connect your tools
 
-## Dual-Mode MCP Server, Self-Hosted Queue & Runtime Hardening
+- Keep GitHub Issues in step with your requirements, or export the backlog as CSV or JSON.
+- Let Codex, Claude Code or Cursor read your specification while they work.
+- See how much of your AI provider allowance each step of a run used.
 
-- **Model Context Protocol (`@sra-srs/mcp-server`, `sra mcp`, `/api/mcp`)**: Expose projects, specifications, impact graphs, and traceability checks to Codex CLI, Claude Code, and Cursor via stdio or Streamable HTTP.
-- **Self-Hosted Worker Queue & Token Observatory**: Built-in PostgreSQL `SKIP LOCKED` job worker (`postgresWorkerQueue`) alongside environment-agnostic QStash execution, plus per-stage `TokenUsageEvent` tracking in `TokenUsageObservatory`.
-- **Production Pipeline Reliability**: Serialized RAG DB slot concurrency with bounded `statement_timeout`/`lock_timeout` transactions, required schema constraints across Agile PRD and nested item schemas, transient SSE stream-drop retry/failover, and immediate timeout failover.
+## Reliability
+
+- Long runs recover better from slow or dropped connections.

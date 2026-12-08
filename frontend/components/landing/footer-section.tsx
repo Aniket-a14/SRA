@@ -9,7 +9,7 @@ const footerLinks = {
   Product: [
     { name: "Features", href: "/#features" },
     { name: "How it works", href: "/#how-it-works" },
-    { name: "Architecture", href: "/#architecture" },
+    { name: "Quality", href: "/#architecture" },
     { name: "Pricing", href: "/pricing" },
     { name: "Org Portal", href: "/auth/login?mode=org" },
     { name: "Changelog", href: "/changelog" },
@@ -46,9 +46,8 @@ export function FooterSection() {
               </Link>
 
               <p className="text-muted-foreground leading-relaxed mb-8 max-w-xs">
-                Smart Requirements Analyzer. Executive-grade IEEE 830, ISO/IEC/IEEE 29148,
-                Volere, Agile PRD, and GAMP 5 Validation Suites engineered by a checkpointed
-                multi-agent GraphRAG pipeline.
+                Smart Requirements Analyzer. Turns notes into reviewed requirements documents,
+              to IEEE 830, ISO/IEC/IEEE 29148, Volere, Agile PRD and GAMP 5.
               </p>
             </div>
 

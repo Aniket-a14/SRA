@@ -4,7 +4,7 @@ import React from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Redo2, Undo2, Users, Share2, Lock, CheckCircle2, RefreshCw, WifiOff } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, roleLabel } from "@/lib/utils";
 import type { CollabPeer } from "@/lib/collab/collab-api";
 import type { CollabSyncStatus } from "@/lib/collab/use-collab-document";
 import type { ProjectRole } from "@/lib/contracts/collab";
@@ -110,7 +110,7 @@ export function CollabPresenceBar({
                                     <TooltipContent side="bottom" className="text-xs">
                                         <p className="font-medium">
                                             {peer.name}
-                                            {isSelf ? " (You)" : ""} · {peer.role}
+                                            {isSelf ? " (You)" : ""} · {roleLabel(peer.role)}
                                         </p>
                                         <p className="text-muted-foreground">
                                             {peer.editingLabel

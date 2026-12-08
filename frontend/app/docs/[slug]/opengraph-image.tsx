@@ -27,7 +27,7 @@ export default async function DocsSlugOpenGraphImage({
     title: category?.title || "SRA Documentation",
     description:
       category?.description ||
-      "Technical documentation, standards reference, and API contracts for Smart Requirements Analyzer.",
+      "Guides for Smart Requirements Analyzer.",
     badge: `SRA DOCUMENTATION  ·  /DOCS/${slug.toUpperCase()}`,
   });
 }

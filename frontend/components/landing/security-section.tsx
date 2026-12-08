@@ -6,27 +6,27 @@ import { Shield, Lock, Eye, FileCheck } from "lucide-react";
 const securityFeatures = [
   {
     icon: Lock,
-    title: "AES-256-GCM BYOK & TEI vault",
-    description: "Credentials for Gemini, OpenAI, Claude, Grok, OpenRouter, and private TEI endpoints are encrypted at rest with AES-256-GCM and never leave the server in plaintext.",
+    title: "Your keys stay yours",
+    description: "AI provider keys are encrypted when stored and are never shown again, only their last few characters.",
   },
   {
     icon: Shield,
-    title: "6-Role Organization RBAC",
-    description: "Enforce Owner, Admin, Standards Architect, Approver, Member, and Auditor permissions across Teams, Validation Suites, custom templates, and locked baselines.",
+    title: "A role for every reviewer",
+    description: "Owner, Admin, Standards Architect, Approver, Member and Auditor, across teams, templates, suites and approved versions.",
   },
   {
     icon: Eye,
-    title: "Zero-3rd-Party RAG residency",
-    description: "Run Cloudflare BGE + OpenAI hybrid indexing by default with zero platform Gemini dependency, or lock Organizations strictly to private or ops-managed TEI endpoints.",
+    title: "Keep indexing in-house",
+    description: "Organizations can keep the indexing of their documents on their own server, or switch it off.",
   },
   {
     icon: FileCheck,
-    title: "Immutable audits & GDPR",
-    description: "Tamper-evident organization audit logs, SHA-256 token rotation, CSP + CSRF guards, and built-in GDPR Art. 15, 17, and 20 full account export and permanent erasure.",
+    title: "Audit trail and your rights",
+    description: "Organization changes are logged. You can export your account data or erase it for good at any time (GDPR).",
   },
 ];
 
-const certifications = ["AES-256-GCM", "6-Role Org RBAC", "Zero-3rd-Party TEI", "Baseline Locks", "Org Audit Trail", "GDPR Export"];
+const certifications = ["Encrypted keys", "Six roles", "In-house indexing", "Locked versions", "Audit trail", "GDPR export"];
 
 export function SecuritySection() {
   const [isVisible, setIsVisible] = useState(false);
@@ -64,9 +64,8 @@ export function SecuritySection() {
               Your data.
             </h2>
             <p className="text-xl text-muted-foreground leading-relaxed mb-12">
-              Bring your own API key and keep full ownership of your architecture. Encryption,
-              refresh-token rotation, team isolation, and distributed rate limiting are built
-              into every layer of the platform.
+              Bring your own AI key and keep ownership of your documents. Keys are encrypted,
+              each team sees only its own work, and sign-ins are protected against abuse.
             </p>
 
             {/* Certifications */}

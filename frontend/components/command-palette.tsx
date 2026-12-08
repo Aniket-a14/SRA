@@ -310,55 +310,55 @@ export function CommandPalette({
                         onSelect={() => handleSelect(() => router.push("/settings"))}
                     >
                         <Settings className="mr-2 h-4 w-4 text-muted-foreground" />
-                        <span>AI Provider & BYOK Settings</span>
+                        <span>AI provider keys and settings</span>
                     </CommandItem>
                     <CommandItem
                         value="action-documentation"
                         onSelect={() => handleSelect(() => router.push("/docs"))}
                     >
                         <BookOpen className="mr-2 h-4 w-4 text-indigo-500" />
-                        <span>Browse Enterprise Documentation</span>
+                        <span>Browse documentation</span>
                     </CommandItem>
                 </CommandGroup>
 
                 <CommandSeparator />
 
-                {/* Documentation Pillars */}
+                {/* Documentation */}
                 <CommandGroup heading="Documentation & Guides">
                     <CommandItem
                         value="docs-getting-started"
                         onSelect={() => handleSelect(() => router.push("/docs/getting-started"))}
                     >
                         <Sparkles className="mr-2 h-4 w-4 text-primary" />
-                        <span>Docs: Getting Started & Fast-Track Quickstart</span>
+                        <span>Docs: Getting started</span>
                     </CommandItem>
                     <CommandItem
                         value="docs-pipeline"
                         onSelect={() => handleSelect(() => router.push("/docs/pipeline"))}
                     >
                         <Activity className="mr-2 h-4 w-4 text-emerald-500" />
-                        <span>Docs: 5-Layer Multi-Agent AI Pipeline</span>
+                        <span>Docs: How it works</span>
                     </CommandItem>
                     <CommandItem
                         value="docs-standards"
                         onSelect={() => handleSelect(() => router.push("/docs/standards"))}
                     >
                         <FileText className="mr-2 h-4 w-4 text-amber-500" />
-                        <span>Docs: Standards (IEEE 830, ISO 29148, Volere, PRD)</span>
+                        <span>Docs: Formats and exports</span>
                     </CommandItem>
                     <CommandItem
                         value="docs-cli"
                         onSelect={() => handleSelect(() => router.push("/docs/cli"))}
                     >
                         <FileText className="mr-2 h-4 w-4 text-blue-500" />
-                        <span>Docs: SRA CLI Toolkit (@sra-srs/sra-cli)</span>
+                        <span>Docs: Command line</span>
                     </CommandItem>
                     <CommandItem
                         value="docs-api"
                         onSelect={() => handleSelect(() => router.push("/docs/api"))}
                     >
                         <Database className="mr-2 h-4 w-4 text-purple-500" />
-                        <span>Docs: REST API Reference & Integration</span>
+                        <span>Docs: REST API</span>
                     </CommandItem>
                     <CommandItem
                         value="docs-security"

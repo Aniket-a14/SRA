@@ -10,7 +10,7 @@ import { buildChangelogJsonLd, createPageMetadata } from "@/lib/seo";
 export const metadata: Metadata = createPageMetadata({
   title: "Changelog",
   description:
-    "Release notes for the SRA platform — the multi-agent analysis pipeline, the multi-format specification engine, the CLI, and the infrastructure underneath them.",
+    "What is new in SRA, release by release.",
   path: "/changelog",
 });
 
@@ -34,8 +34,7 @@ export default function ChangelogPage() {
             Changelog
           </h1>
           <p className="text-muted-foreground max-w-2xl leading-relaxed">
-            What shipped in the analysis pipeline, the specification engine and the CLI,
-            and what each release means for the work you do with them.
+            What is new, and what it means for your work.
             {latest && (
               <>
                 {" "}

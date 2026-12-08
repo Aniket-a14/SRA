@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/utils";
 import React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -36,7 +37,7 @@ export default function OrgNewTemplatePage() {
                 <Loading label="Loading template editor" />
             ) : !organization.capabilities?.canManageTemplates ? (
                 <Notice>
-                    Your role ({organization.myRole}) cannot create or modify organization templates. Ask an Owner, Admin, or Standards Architect.
+                    Your role ({roleLabel(organization.myRole)}) cannot create or modify organization templates. Ask an Owner, Admin, or Standards Architect.
                 </Notice>
             ) : (
                 <TemplateStudio

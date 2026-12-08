@@ -21,7 +21,7 @@ export function DocsFeedback() {
                     Was this page helpful?
                 </span>
                 <p className="text-[11px] text-muted-foreground font-sans">
-                    Help us improve the SRA enterprise documentation.
+                    Help us improve the documentation.
                 </p>
             </div>
 

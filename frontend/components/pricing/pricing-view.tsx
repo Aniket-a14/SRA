@@ -15,7 +15,7 @@ import {
 const CATEGORIES = [
     "Specification & AI",
     "Workspaces & Governance",
-    "Knowledge Graph & Residency",
+    "Data & Audit",
     "Ecosystem & Support",
 ] as const;
 
@@ -38,7 +38,7 @@ export function PricingView() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-10 border-b border-foreground/10">
                 <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
                     <ShieldCheck className="w-4 h-4 text-foreground shrink-0" />
-                    <span>Zero AI token markup — bring your own provider keys across all plans</span>
+                    <span>No markup on AI usage. You bring your own key on every plan.</span>
                 </div>
 
                 <div

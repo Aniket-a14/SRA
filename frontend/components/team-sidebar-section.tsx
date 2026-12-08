@@ -1,6 +1,7 @@
 "use client"
 
 /** Who is in the selected team. Personal has no equivalent, so this only shows for a team. */
+import { roleLabel } from "@/lib/utils"
 import { useMemo } from "react"
 import Link from "next/link"
 import useSWR from "swr"
@@ -43,7 +44,7 @@ export function TeamSidebarSection({ teamId }: { teamId: string }) {
                                 <AvatarFallback className="text-[9px]">{name.slice(0, 2).toUpperCase()}</AvatarFallback>
                             </Avatar>
                             <span className="truncate">{name}</span>
-                            <span className="ml-auto shrink-0 text-[10px] font-mono">{member.role}</span>
+                            <span className="ml-auto shrink-0 text-[10px]">{roleLabel(member.role)}</span>
                         </li>
                     )
                 })}

@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/utils";
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -88,7 +89,7 @@ function AcceptOrgInviteInner() {
                 writeAccountMode("organization");
                 setStatus("success");
                 setJoinedSlug(data.organization.slug);
-                setMessage(`Joined ${data.organization.name} with role ${data.membership.role}.`);
+                setMessage(`Joined ${data.organization.name} with the ${roleLabel(data.membership.role)} role.`);
             } catch (err) {
                 if (!mountedRef.current) return;
                 setStatus("error");
@@ -111,7 +112,7 @@ function AcceptOrgInviteInner() {
                 </div>
                 {inviteToken === "" ? (
                     <>
-                        <h2 className="text-lg font-medium">Missing invite token</h2>
+                        <h2 className="text-lg font-medium">This invite link is incomplete</h2>
                         <p className="text-sm text-muted-foreground">Check the link your organization administrator sent you.</p>
                     </>
                 ) : status === "accepting" || status === "idle" ? (

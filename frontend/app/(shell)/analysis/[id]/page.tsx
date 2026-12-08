@@ -408,13 +408,13 @@ function AnalysisDetailContent() {
                         }
                     }, false);
                 }
-                toast.error("The backend requires clarification. Answer the questions and re-run the check.");
+                toast.error("We need a few more details. Answer the questions and run the check again.");
                 setIsProceeding(false);
                 return;
             }
             const queued = result.data;
             if (!queued?.id || !['queued', 'pending', 'in_progress', 'failed'].includes(String(queued.status).toLowerCase())) {
-                throw new Error("The backend did not return an analysis record.");
+                throw new Error("We could not load this analysis. Please try again.");
             }
             if (String(queued.status).toLowerCase() === 'failed') {
                 toast.warning("The analysis was saved, but it could not be queued.");
@@ -435,7 +435,7 @@ function AnalysisDetailContent() {
         setIsFinalizing(true);
         try {
             await finalizeAnalysis(id, token!, authFetch, expectedContentRevision !== undefined ? { expectedContentRevision } : undefined);
-            toast.success("SRS Finalized & Added to Knowledge Base");
+            toast.success("Document finalized and saved for reuse");
             setIsFinalized(true);
             mutate();
         } catch (err) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/utils";
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Copy, Check, Link2, Trash2, UserPlus, Loader2 } from "lucide-react";
@@ -249,7 +250,7 @@ export function ShareProjectDialog({
                                                     </Button>
                                                 </>
                                             ) : (
-                                                <Badge variant="secondary">{m.role}</Badge>
+                                                <Badge variant="secondary">{roleLabel(m.role)}</Badge>
                                             )}
                                         </div>
                                     </div>
@@ -269,7 +270,7 @@ export function ShareProjectDialog({
                                         <div key={inv.id} className="flex items-center justify-between rounded-md border border-dashed border-border px-3 py-1.5 text-xs">
                                             <div className="min-w-0">
                                                 <span className="font-medium">{inv.email || "Anyone with link"}</span>
-                                                <span className="ml-2 text-muted-foreground">({inv.role})</span>
+                                                <span className="ml-2 text-muted-foreground">({roleLabel(inv.role)})</span>
                                             </div>
                                             <Button
                                                 type="button"

@@ -54,7 +54,7 @@ export function TokenUsageObservatory() {
             })
             .catch((err) => {
                 if (!cancelled) {
-                    setError(err instanceof Error ? err.message : "Failed to load token & cost ledger.")
+                    setError(err instanceof Error ? err.message : "Could not load usage and cost.")
                 }
             })
             .finally(() => {
@@ -87,7 +87,7 @@ export function TokenUsageObservatory() {
     if (loading || !summary || summary.totals.calls === 0) {
         return (
             <div className="border border-foreground/10 p-5 text-xs text-muted-foreground font-mono">
-                {loading ? "Loading token & cost ledger..." : "No usage events recorded yet."}
+                {loading ? "Loading usage and cost..." : "No usage events recorded yet."}
             </div>
         )
     }

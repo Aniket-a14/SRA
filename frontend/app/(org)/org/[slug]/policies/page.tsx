@@ -5,7 +5,8 @@ import { useParams } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
-import { Field, Loading, NativeSelect, Section, StatusBadge } from "@/components/org/ui";
+import { describeAction, Field, Loading, NativeSelect, Section, StatusBadge } from "@/components/org/ui";
+import { PROVIDER_LABELS } from "@/components/provider-key-manager";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -25,25 +26,39 @@ const PROVIDERS = ["GEMINI", "OPENAI", "CLAUDE", "GROK", "GROQ"] as const;
 const EMBEDDING_MODES: Array<{ value: OrgEmbeddingMode; label: string; description: string }> = [
     {
         value: "lexical_only",
-        label: "Zero 3rd-Party Lexical + Graph (Default)",
-        description: "Runs PostgreSQL tsvector, trigram similarity, and knowledge-graph traversal at $0 external egress."
+        label: "Keyword search only (default)",
+        description: "Nothing is sent to an outside indexing service."
     },
     {
         value: "zero_third_party_tei",
-        label: "Zero 3rd-Party Dedicated TEI (BGE-Base)",
-        description: "Uses your private HTTPS Hugging Face TEI endpoint or a platform-provisioned dedicated instance."
+        label: "Private indexing server",
+        description: "Search by meaning on a server you run, or one set up for your organization. Nothing goes to an outside service."
     },
     {
         value: "org_byok_openai",
-        label: "Organization BYOK OpenAI Embeddings",
-        description: "Uses the shared OpenAI key configured above with text-embedding-3-small (768d)."
+        label: "Your OpenAI key",
+        description: "Search by meaning using the shared OpenAI key above. Document text is sent to OpenAI."
     },
     {
         value: "platform_hybrid",
-        label: "Platform Hybrid Cascade (Free-First)",
-        description: "Uses SRA free-first Cloudflare Workers AI -> TEI -> Voyage/OpenAI cascade. External egress permitted."
+        label: "SRA shared indexing",
+        description: "Search by meaning with nothing to set up. Document text is sent to outside indexing services."
     }
 ];
+
+const providerName = (provider: string) =>
+    PROVIDER_LABELS[provider as keyof typeof PROVIDER_LABELS] ?? provider;
+
+/**
+ * Read from the saved server addresses, not from the status alone: the backend also reports
+ * ACTIVE for the OpenAI and shared modes, which have no indexing server at all.
+ */
+function indexingServerStatus(status: string, ownUrl?: string | null, managedUrl?: string | null): string {
+    if (status === "SUSPENDED") return "The indexing server for your organization is paused.";
+    if (ownUrl) return "Your indexing server is saved and in use.";
+    if (managedUrl) return "The indexing server set up for your organization is in use.";
+    return "No indexing server is set up yet. Until then, search uses keywords only.";
+}
 
 export default function OrgPoliciesKeysAuditPage() {
     const params = useParams<{ slug: string }>();
@@ -154,7 +169,7 @@ function OrgPoliciesForms({
                 }),
             });
             await readApiJson(res);
-            toast.success("Organization governance policies saved");
+            toast.success("Policy saved");
             setDefaultFormatId(null);
             setRequireOrgKeys(null);
             setCategoryApprovers({});
@@ -188,7 +203,7 @@ function OrgPoliciesForms({
                 }),
             });
             await readApiJson(res);
-            toast.success("Data residency and embedding policy updated");
+            toast.success("Indexing choice saved");
             setNewPrivateTeiToken("");
             setClearPrivateTeiToken(false);
             setDraftEmbeddingMode(null);
@@ -196,7 +211,7 @@ function OrgPoliciesForms({
             await refresh();
             await loadGovernanceData();
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to save embedding policy");
+            toast.error(err instanceof Error ? err.message : "Failed to save the indexing choice");
         } finally {
             setSaving(false);
         }
@@ -217,7 +232,7 @@ function OrgPoliciesForms({
                 }),
             });
             await readApiJson(res);
-            toast.success(`Saved shared ${newKeyProvider} organization key`);
+            toast.success(`Saved the shared ${providerName(newKeyProvider)} key`);
             setNewKeyValue("");
             setNewKeyLabel("");
             await loadGovernanceData();
@@ -234,7 +249,7 @@ function OrgPoliciesForms({
         try {
             const res = await authFetch(ORG_ENDPOINTS.deleteKey(organization.slug, provider), { method: "DELETE" });
             await readApiJson(res);
-            toast.success(`Removed ${provider} organization key`);
+            toast.success(`Removed the shared ${providerName(provider)} key`);
             await loadGovernanceData();
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not delete key");
@@ -256,10 +271,10 @@ function OrgPoliciesForms({
                                     >
                                         <option value="ieee830">IEEE 830</option>
                                         <option value="iso29148">ISO/IEC/IEEE 29148</option>
-                                        <option value="volere">Volere Shell</option>
+                                        <option value="volere">Volere</option>
                                         <option value="agile-prd">Agile PRD</option>
-                                        <option value="urs">GxP URS</option>
-                                        <option value="frs">Functional Spec (FRS)</option>
+                                        <option value="urs">User requirements (URS)</option>
+                                        <option value="frs">Functional specification (FRS)</option>
                                     </NativeSelect>
                                 </Field>
                                 <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -283,12 +298,12 @@ function OrgPoliciesForms({
                                                     disabled={!organization.capabilities?.canManagePolicies}
                                                     value={categoryApprovers[cat] || "APPROVER"}
                                                     onChange={(e) => setCategoryApprovers((prev) => ({ ...prev, [cat]: e.target.value as OrgRole }))}
-                                                    className="h-8 w-40 font-mono text-xs"
+                                                    className="h-8 w-44 text-xs"
                                                 >
-                                                    <option value="APPROVER">APPROVER</option>
-                                                    <option value="STANDARDS_ARCHITECT">ARCHITECT</option>
-                                                    <option value="ADMIN">ADMIN</option>
-                                                    <option value="OWNER">OWNER</option>
+                                                    <option value="APPROVER">Approver</option>
+                                                    <option value="STANDARDS_ARCHITECT">Standards architect</option>
+                                                    <option value="ADMIN">Admin</option>
+                                                    <option value="OWNER">Owner</option>
                                                 </NativeSelect>
                                             </label>
                                         ))}
@@ -316,7 +331,7 @@ function OrgPoliciesForms({
                                                 onChange={(e) => setNewKeyProvider(e.target.value)}
                                             >
                                                 {PROVIDERS.map((p) => (
-                                                    <option key={p} value={p}>{p}</option>
+                                                    <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>
                                                 ))}
                                             </NativeSelect>
                                             <Input
@@ -346,7 +361,7 @@ function OrgPoliciesForms({
                                             keys.map((k) => (
                                                 <div key={k.id} className="flex items-center justify-between gap-3 py-2.5">
                                                     <div className="flex min-w-0 items-center gap-2">
-                                                        <StatusBadge className="font-mono">{k.provider}</StatusBadge>
+                                                        <StatusBadge>{providerName(k.provider)}</StatusBadge>
                                                         <span className="truncate font-mono text-xs text-muted-foreground">{k.maskedKey}</span>
                                                         {k.label && <span className="truncate text-xs text-muted-foreground">({k.label})</span>}
                                                     </div>
@@ -356,7 +371,7 @@ function OrgPoliciesForms({
                                                         size="icon"
                                                         disabled={saving}
                                                         onClick={() => handleDeleteKey(k.provider)}
-                                                        aria-label={`Remove ${k.provider} key`}
+                                                        aria-label={`Remove ${providerName(k.provider)} key`}
                                                         className="text-muted-foreground hover:text-destructive"
                                                     >
                                                         <Trash2 className="h-4 w-4" />
@@ -371,31 +386,13 @@ function OrgPoliciesForms({
                     </div>
 
                     <form onSubmit={handleSaveEmbeddings}>
-                        <Section label="Data residency & embeddings" bodyClassName="space-y-5 p-5">
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3">
-                                <div className="space-y-0.5">
-                                    <p className="text-sm font-medium">Zero 3rd-party provisioning status</p>
-                                    <p className="text-xs text-muted-foreground">
-                                        {provisioningStatus === "PENDING_DEDICATED_TEI"
-                                            ? "Pending dedicated TEI endpoint. Queries stay on PostgreSQL Lexical + Knowledge Graph at $0 idle cost."
-                                            : provisioningStatus === "SUSPENDED"
-                                                ? "Dedicated TEI provisioning is suspended for this organization."
-                                                : embPolicy?.opsManagedTeiUrl && !embPolicy?.privateTeiUrl
-                                                    ? "Platform-managed dedicated TEI endpoint is active for this organization."
-                                                    : "Custom or configured embedding mode is active."}
-                                    </p>
-                                </div>
-                                <StatusBadge className="font-mono">
-                                    {provisioningStatus === "ACTIVE"
-                                        ? "ACTIVE"
-                                        : provisioningStatus === "SUSPENDED"
-                                            ? "SUSPENDED"
-                                            : "PENDING_DEDICATED_TEI"}
-                                </StatusBadge>
-                            </div>
+                        <Section label="Search indexing" bodyClassName="space-y-5 p-5">
+                            <p className="text-sm text-muted-foreground">
+                                Search and reuse work by indexing your documents. Choose where that happens. Writing a document still uses your AI provider.
+                            </p>
 
                             <fieldset className="space-y-2.5">
-                                <legend className="text-sm font-medium">Embedding routing mode</legend>
+                                <legend className="text-sm font-medium">Where documents are indexed</legend>
                                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                                     {EMBEDDING_MODES.map((option) => (
                                         <label
@@ -425,30 +422,36 @@ function OrgPoliciesForms({
                             </fieldset>
 
                             {embeddingMode === "zero_third_party_tei" && (
+                                <p role="status" className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm">
+                                    {indexingServerStatus(provisioningStatus, embPolicy?.privateTeiUrl, embPolicy?.opsManagedTeiUrl)}
+                                </p>
+                            )}
+
+                            {embeddingMode === "zero_third_party_tei" && (
                                 <div className="grid grid-cols-1 gap-4 rounded-xl border border-border p-4 md:grid-cols-2">
-                                    <Field label="Private TEI Endpoint URL (HTTPS)">
+                                    <Field label="Server address (HTTPS)">
                                         <Input
                                             type="url"
-                                            aria-label="Private TEI Endpoint URL"
+                                            aria-label="Server address"
                                             disabled={!organization.capabilities?.canManagePolicies}
                                             value={privateTeiUrl}
                                             onChange={(e) => setDraftPrivateTeiUrl(e.target.value)}
-                                            placeholder={embPolicy?.opsManagedTeiUrl || "https://tei.vpc.example.com"}
+                                            placeholder={embPolicy?.opsManagedTeiUrl || "https://indexing.example.com"}
                                             className="font-mono text-xs"
                                         />
                                     </Field>
-                                    <Field label="TEI Bearer Token (optional, AES-GCM encrypted)">
+                                    <Field label="Access token (optional, stored encrypted)">
                                         <div className="space-y-2">
                                             <Input
                                                 type="password"
-                                                aria-label="TEI Bearer Token"
+                                                aria-label="Access token"
                                                 disabled={!organization.capabilities?.canManagePolicies}
                                                 value={newPrivateTeiToken}
                                                 onChange={(e) => {
                                                     setNewPrivateTeiToken(e.target.value);
                                                     if (e.target.value) setClearPrivateTeiToken(false);
                                                 }}
-                                                placeholder={embPolicy?.hasPrivateTeiToken ? `Stored (${embPolicy.maskedTeiToken || "••••••••"})` : "Paste bearer token"}
+                                                placeholder={embPolicy?.hasPrivateTeiToken ? `Stored (${embPolicy.maskedTeiToken || "••••••••"})` : "Paste access token"}
                                                 className="font-mono text-xs"
                                             />
                                             {embPolicy?.hasPrivateTeiToken && organization.capabilities?.canManagePolicies && (
@@ -459,7 +462,7 @@ function OrgPoliciesForms({
                                                         checked={clearPrivateTeiToken}
                                                         onChange={(e) => setClearPrivateTeiToken(e.target.checked)}
                                                     />
-                                                    Clear stored TEI bearer token
+                                                    Remove the stored token
                                                 </label>
                                             )}
                                         </div>
@@ -469,7 +472,7 @@ function OrgPoliciesForms({
 
                             {organization.capabilities?.canManagePolicies && (
                                 <div className="flex justify-end">
-                                    <Button type="submit" disabled={saving}>Save embedding policy</Button>
+                                    <Button type="submit" disabled={saving}>Save indexing choice</Button>
                                 </div>
                             )}
                         </Section>
@@ -485,7 +488,7 @@ function OrgPoliciesForms({
                                         <TableHead className="px-5">Time</TableHead>
                                         <TableHead>Action</TableHead>
                                         <TableHead>Actor</TableHead>
-                                        <TableHead className="px-5">Resource</TableHead>
+                                        <TableHead className="px-5">Item</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -494,10 +497,10 @@ function OrgPoliciesForms({
                                             <TableCell className="whitespace-nowrap px-5 text-xs text-muted-foreground">
                                                 {new Date(log.createdAt).toLocaleString()}
                                             </TableCell>
-                                            <TableCell className="font-mono text-xs">{log.action}</TableCell>
+                                            <TableCell className="text-xs" title={log.action}>{describeAction(log.action)}</TableCell>
                                             <TableCell className="text-xs">{log.user?.email || log.user?.name || "System"}</TableCell>
-                                            <TableCell className="px-5 font-mono text-xs text-muted-foreground">
-                                                {log.resource}:{log.resourceId || "n/a"}
+                                            <TableCell className="px-5 text-xs text-muted-foreground" title={log.resourceId || undefined}>
+                                                {describeAction(log.resource)}
                                             </TableCell>
                                         </TableRow>
                                     ))}

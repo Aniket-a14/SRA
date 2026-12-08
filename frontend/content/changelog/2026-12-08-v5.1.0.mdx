@@ -1,26 +1,24 @@
 ---
-title: "Organization Hub, Hybrid GraphRAG Embeddings, Zero-3rd-Party TEI & Unified Pricing"
-description: "SRA 5.1.0 removes the platform Gemini key dependency via Cloudflare Workers AI + OpenAI Hybrid GraphRAG, adds dedicated Zero-3rd-Party TEI residency for Organizations, launches atomic Organization registration and unified Org login on /auth/login, ships GAMP 5 Validation Suites & Custom Templates docs, and introduces a dedicated /pricing experience."
+title: "Organization workspaces, validation document sets and clear pricing"
+description: "Companies can now set up their own workspace, produce complete validation document sets, upload their own templates, and compare plans on a new pricing page."
 date: "2026-12-08"
 version: "5.1.0"
-tags: ["v5.1", "Organizations", "Hybrid GraphRAG", "Cloudflare AI", "Zero-3rd-Party TEI", "Pricing", "Suites"]
+tags: ["Organizations", "Templates", "Pricing"]
 milestone: true
 ---
 
-Release 5.1.0 completes SRA's multi-tenant enterprise architecture and zero-platform-Gemini GraphRAG migration while unifying Personal, Team, and Organization onboarding across the public website.
+## A workspace for your organization
 
-## Zero-Platform-Gemini Hybrid GraphRAG & Enterprise Residency
+- Register an organization in one step and invite your people with the role each one needs.
+- Sign in to a personal and team workspace or to an organization workspace. The two are kept separate.
+- Choose where your organization's documents are indexed for search, including options that send nothing to an outside service.
 
-- **Cloudflare Workers AI + OpenAI Hybrid Router (`hybridEmbeddingRouter`)**: Personal and standard Team workspaces now embed into PostgreSQL `pgvector` (768-d) using **Cloudflare Workers AI** (`@cf/baai/bge-base-en-v1.5`) with optional **OpenAI** (`text-embedding-3-small`) fallback—eliminating platform Gemini quota and key bottlenecks completely.
-- **Enterprise Zero-3rd-Party TEI Residency**: Organizations govern embedding residency explicitly across `lexical_only`, `private_tei`, `ops_managed_tei`, `org_byok_openai`, and opt-in `platform_hybrid`, backed by SSRF-guarded TEI URL validation (`validateTeiUrl`) and AES-256-GCM encrypted TEI bearer tokens.
+## More document types
 
-## Organization Workspaces, Suites & Unified Auth (`/auth/login?mode=org`)
+- Eleven built-in document types, from IEEE 830 and Agile PRD to the validation set used in regulated work (URS, FRS, DS, IQ, OQ, PQ and traceability matrix).
+- Produce a linked set of documents from one brief.
+- Upload your own Word or PDF template and generate documents that follow it.
 
-- **Atomic Organization Registration (`POST /api/v1/auth/signup-organization`)**: Provision an owner account, Organization slug/domain, `OWNER` RBAC membership, and default governance policies in a single database transaction.
-- **Separate Organization Sign In & Register on `/auth/login`**: Switch seamlessly between **Personal / Team** and **Organization** portals—including workspace-slug routing into `/org/[slug]`, OAuth SSO redirect preservation, and direct in-page Organization registration.
-- **GAMP 5 Validation Suites & Custom Template Compiler**: Documented end-to-end workflows for `11` built-in specification standards (`IEEE 830`, `ISO 29148`, `Volere`, `Agile PRD`, plus `URS`, `FRS`, `DS`, `IQ`, `OQ`, `PQ`, `RTM`), 3 suite blueprints, and uploaded DOCX/PDF custom schema compilation.
+## Pricing and website
 
-## Website Overhaul & Separate `/pricing` Page
-
-- **Dedicated `/pricing` Experience**: Transparent BYOK-first tiers (**Personal `$0` Free forever**, **Team**, and **Organization**) with monthly/annual comparison matrix and **Dodo Payments** Merchant of Record checkout hooks.
-- **Updated Landing & Technical Documentation**: Refreshed architecture stages, security guarantees, CLI/MCP quickstarts, REST API catalog, and sitemap/robots SEO coverage across `/pricing` and `/org/`.
+- A new [pricing page](/pricing) compares the Personal, Team and Organization plans. Personal is free, and you use your own AI provider key.

@@ -27,7 +27,7 @@ export const SITE_NAME = "SRA - Smart Requirements Analyzer";
 export const SHORT_SITE_NAME = "SRA";
 export const DEFAULT_TITLE = "SRA - Smart Requirements Analyzer";
 export const DEFAULT_DESCRIPTION =
-  "Turn raw stakeholder text into verified IEEE 830, ISO 29148, Volere, and Agile PRD specifications using a multi-agent AI pipeline, real-time collaboration, and CLI traceability.";
+  "Turn notes into reviewed IEEE 830, ISO 29148, Volere and Agile PRD requirements documents with AI, work on them together, and keep them matched to your code.";
 
 export const SEO_KEYWORDS: string[] = [
   "Smart Requirements Analyzer",
@@ -38,11 +38,11 @@ export const SEO_KEYWORDS: string[] = [
   "ISO/IEC/IEEE 29148",
   "Volere Requirements",
   "Agile PRD",
-  "Multi-Agent AI",
+  "AI Requirements Writing",
   "Software Architecture",
-  "RAG Knowledge Graph",
-  "Yjs Real-Time Collaboration",
-  "LaTeX PDF Export",
+  "Requirements Traceability",
+  "Collaborative Specification Editing",
+  "Validation Documentation",
 ];
 
 export const DEFAULT_ROBOTS: Metadata["robots"] = {
@@ -221,13 +221,13 @@ export function buildHomeJsonLd(latestRelease?: ReleaseMetaSummary | null) {
         ...(latestRelease?.version ? { softwareVersion: latestRelease.version } : {}),
         description: DEFAULT_DESCRIPTION,
         featureList: [
-          "Multi-agent AI specification drafting across 11 built-in standards & custom DOCX/PDF templates",
-          "Organization Workspaces with 6-role RBAC, GAMP 5 Validation Suites, & suspect-trace baselines",
-          "Hybrid Cloudflare Workers AI (768-d) + OpenAI GraphRAG & Enterprise Zero-3rd-Party TEI residency",
-          "Real-time Yjs CRDT collaborative editing, GitHub Issues sync, & MCP server",
-          "Publication-grade Tectonic LaTeX PDF, DOCX, Markdown, and CSV exports",
-          "Bring Your Own Key (Gemini, OpenAI, Claude, Grok, OpenRouter) with AES-256-GCM encryption",
-          "CLI bidirectional sync (@sra/cli)",
+          "AI-drafted, reviewed specifications in 11 built-in standards or your own Word and PDF templates",
+          "Organizations with six roles, GAMP 5 validation suites and approved versions",
+          "Learns from your finalised documents, with an option to keep indexing in-house",
+          "Live collaborative editing, GitHub Issues sync and coding-assistant connection",
+          "PDF, Word, Markdown and CSV export",
+          "Use your own Gemini, OpenAI, Claude, Grok or Groq key",
+          "Command line tool to keep specifications and code in step",
         ],
         offers: {
           "@type": "Offer",
@@ -247,9 +247,9 @@ export function buildDocsOverviewJsonLd() {
     "@graph": [
       {
         "@type": "CollectionPage",
-        name: "SRA Documentation & Technical Reference",
+        name: "SRA Documentation",
         description:
-          "Architecture blueprints, specification standards, CLI guides, and REST API reference for SRA.",
+          "How to create, review and share requirements documents with SRA, plus developer guides.",
         url: canonicalUrl("/docs"),
         inLanguage: "en-US",
       },
@@ -321,7 +321,7 @@ export function buildChangelogJsonLd(latestRelease?: ReleaseMetaSummary | null) 
         "@type": "CollectionPage",
         name: "SRA Changelog",
         description:
-          "Release notes for the SRA multi-agent analysis pipeline, specification engine, and CLI.",
+          "What is new in SRA.",
         url: canonicalUrl("/changelog"),
         ...(latestRelease?.date ? { dateModified: latestRelease.date } : {}),
         inLanguage: "en-US",
@@ -345,7 +345,7 @@ export function buildPricingJsonLd() {
         "@type": "WebPage",
         name: "SRA Pricing",
         description:
-          "Plans for solo engineers, shared teams, and regulated organizations using BYOK AI and private GraphRAG residency.",
+          "Plans for individuals, teams and regulated organizations.",
         url: canonicalUrl("/pricing"),
         inLanguage: "en-US",
       },

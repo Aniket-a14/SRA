@@ -191,8 +191,8 @@ export function DocumentCanvas({
                         variant="ghost"
                         size="icon"
                         onClick={() => setIsInspectorOpen(true)}
-                        aria-label="Execution Inspector"
-                        title="Task & Execution Inspector"
+                        aria-label="Document details"
+                        title="Document details"
                     >
                         <Activity className="h-4 w-4 text-emerald-500" />
                     </Button>
@@ -736,7 +736,7 @@ export function DocumentCanvas({
                 </div>
             </div>
 
-            {/* Task & Manufacturing Execution Inspector */}
+            {/* Document details */}
             {isInspectorOpen && (
                 <TaskInspectorDialog
                     analysis={liveAnalysis}

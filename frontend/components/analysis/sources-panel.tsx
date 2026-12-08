@@ -18,7 +18,7 @@ export function SourcesPanel({ sources }: SourcesPanelProps) {
                     Knowledge Sources
                 </CardTitle>
                 <CardDescription className="text-[10px]">
-                    Intelligence retrieved from finalized projects via Layer 5 (Granular RAG)
+                    Taken from your finalized documents
                 </CardDescription>
             </CardHeader>
             <CardContent>

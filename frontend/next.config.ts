@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
     // test files.
     tsconfigPath: "./tsconfig.build.json",
   },
+  async redirects() {
+    // The operations chapter described our own hosting and was removed from the docs.
+    return [{ source: '/docs/operations', destination: '/docs', permanent: true }]
+  },
   async headers() {
     return [
       {

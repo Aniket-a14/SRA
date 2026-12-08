@@ -20,7 +20,7 @@ export interface PricingTier {
 }
 
 export interface ComparisonRow {
-    category: "Specification & AI" | "Workspaces & Governance" | "Knowledge Graph & Residency" | "Ecosystem & Support";
+    category: "Specification & AI" | "Workspaces & Governance" | "Data & Audit" | "Ecosystem & Support";
     feature: string;
     personal: string | boolean;
     team: string | boolean;
@@ -51,25 +51,25 @@ export const PRICING_TIERS: PricingTier[] = [
         id: "personal",
         name: "Personal",
         badge: "Individual",
-        tagline: "Solo engineers & architects authoring specifications with their own AI keys.",
+        tagline: "For one person writing specifications with their own AI key.",
         monthlyPrice: 0,
         annualPrice: 0,
         unit: "Free forever",
         ctaLabel: "Start free",
         fallbackHref: "/auth/signup",
         highlights: [
-            "Unlimited specs across 11 built-in standards (IEEE 830, ISO 29148, Volere, Agile PRD, GxP)",
-            "5 BYOK AI providers (Gemini, OpenAI, Claude, Grok, OpenRouter) + per-role model overrides",
-            "6-stage verification pipeline, structural quality scoring, & Yjs workspace",
-            "Cloudflare Workers AI (768-d) + OpenAI Hybrid GraphRAG indexing",
-            "CLI (@sra-srs/sra-cli), MCP server, & LaTeX / DOCX / Markdown / CSV exports",
+            "Unlimited documents in 11 built-in standards",
+            "Use your own Gemini, OpenAI, Claude, Grok or Groq key",
+            "Every draft reviewed and quality-scored before you read it",
+            "Export to PDF, Word, Markdown, CSV and Overleaf",
+            "Command line tool and coding-assistant connection",
         ],
     },
     {
         id: "team",
         name: "Team",
         badge: "Most Popular",
-        tagline: "Shared engineering squads reviewing, versioning, and syncing specs together.",
+        tagline: "For teams that write, review and keep specifications together.",
         monthlyPrice: 19,
         annualPrice: 15,
         unit: "per seat / month",
@@ -82,18 +82,18 @@ export const PRICING_TIERS: PricingTier[] = [
             annual: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_TEAM_ANNUAL_URL),
         },
         highlights: [
-            "Everything in Personal, plus shared Team projects & member invitations",
-            "Team-scoped custom template library & live Yjs collaborative editing",
-            "GitHub Issues two-way sync, traceability diffing, & impact analysis",
-            "Real-time comment threads, @mentions, & version baseline snapshots",
-            "Priority Team workspace support",
+            "Everything in Personal, plus shared projects and invites",
+            "Edit the same document together, live",
+            "Comment threads and approved version snapshots",
+            "GitHub Issues sync and change impact checks",
+            "Priority support",
         ],
     },
     {
         id: "organization",
         name: "Organization",
-        badge: "Enterprise Governance",
-        tagline: "Regulated engineering & quality orgs needing suites, RBAC, and zero-3rd-party RAG.",
+        badge: "Governed",
+        tagline: "For regulated companies that need sign-off, roles and an audit trail.",
         monthlyPrice: 49,
         annualPrice: 39,
         unit: "per seat / month",
@@ -105,136 +105,52 @@ export const PRICING_TIERS: PricingTier[] = [
             annual: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_ORG_ANNUAL_URL),
         },
         highlights: [
-            "Everything in Team, plus multi-team Organization Hub (/org/[slug])",
-            "6-role RBAC (Owner, Admin, Standards Architect, Approver, Member, Auditor)",
-            "Multi-document Validation Suites (GAMP 5 URS -> FRS -> DS -> IQ/OQ/PQ -> RTM)",
-            "Upload custom DOCX/PDF templates compiled into enforced JSON schemas",
-            "Zero-3rd-Party Embedding Residency (Private or Ops-Managed TEI) & full audit logs",
+            "Everything in Team, across many teams in one place",
+            "Six roles, from Owner to Auditor",
+            "Linked validation document sets (GAMP 5, URS to RTM)",
+            "Your company templates, applied to every document",
+            "Audit log, and the option to keep indexing in-house",
         ],
     },
 ];
 
 export const PRICING_COMPARISON: ComparisonRow[] = [
-    {
-        category: "Specification & AI",
-        feature: "11 built-in industry standards & GxP suite formats",
-        personal: true,
-        team: true,
-        organization: true,
-    },
-    {
-        category: "Specification & AI",
-        feature: "6-stage multi-agent verification pipeline",
-        personal: true,
-        team: true,
-        organization: true,
-    },
-    {
-        category: "Specification & AI",
-        feature: "BYOK keys (Gemini, OpenAI, Claude, Grok, OpenRouter)",
-        personal: "User keys",
-        team: "User & project keys",
-        organization: "Org-governed + Vault",
-    },
-    {
-        category: "Specification & AI",
-        feature: "Custom DOCX / PDF template compiler",
-        personal: "Personal scope",
-        team: "Shared Team scope",
-        organization: "Org-wide governance",
-    },
-    {
-        category: "Workspaces & Governance",
-        feature: "Shared Team workspaces & collaborative commenting",
-        personal: false,
-        team: true,
-        organization: true,
-    },
-    {
-        category: "Workspaces & Governance",
-        feature: "Multi-team Organization Hub & hybrid team attachment",
-        personal: false,
-        team: false,
-        organization: true,
-    },
-    {
-        category: "Workspaces & Governance",
-        feature: "6-role RBAC (Approver, Standards Architect, Auditor)",
-        personal: false,
-        team: false,
-        organization: true,
-    },
-    {
-        category: "Workspaces & Governance",
-        feature: "Multi-document Validation Suites & suspect-trace propagation",
-        personal: false,
-        team: false,
-        organization: true,
-    },
-    {
-        category: "Workspaces & Governance",
-        feature: "Locked baselines & approval policies per category",
-        personal: false,
-        team: false,
-        organization: true,
-    },
-    {
-        category: "Knowledge Graph & Residency",
-        feature: "Cloudflare BGE-base (768-d) + OpenAI Hybrid GraphRAG",
-        personal: true,
-        team: true,
-        organization: "Opt-in policy",
-    },
-    {
-        category: "Knowledge Graph & Residency",
-        feature: "Strict Zero-3rd-Party Embedding Residency (Dedicated TEI)",
-        personal: false,
-        team: false,
-        organization: true,
-    },
-    {
-        category: "Knowledge Graph & Residency",
-        feature: "Immutable Organization security & governance audit logs",
-        personal: "Personal activity",
-        team: "Team activity",
-        organization: "Full org audit stream",
-    },
-    {
-        category: "Ecosystem & Support",
-        feature: "CLI (@sra-srs/sra-cli), MCP server, & Overleaf / GitHub Issues sync",
-        personal: true,
-        team: true,
-        organization: true,
-    },
-    {
-        category: "Ecosystem & Support",
-        feature: "Dodo Payments Merchant of Record invoicing & GST/VAT handling",
-        personal: "Free forever",
-        team: true,
-        organization: "Card, invoice & PO",
-    },
+    { category: "Specification & AI", feature: "11 built-in standards, including validation documents", personal: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "Review and quality score on every draft", personal: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", team: "Your keys", organization: "Yours or company keys" },
+    { category: "Specification & AI", feature: "Your own Word or PDF templates", personal: "Private", team: "Shared with the team", organization: "Company-wide" },
+    { category: "Workspaces & Governance", feature: "Shared projects, comments and live editing", personal: false, team: true, organization: true },
+    { category: "Workspaces & Governance", feature: "Many teams in one organization", personal: false, team: false, organization: true },
+    { category: "Workspaces & Governance", feature: "Six roles, including Approver and Auditor", personal: false, team: false, organization: true },
+    { category: "Workspaces & Governance", feature: "Validation suites that flag out-of-date links", personal: false, team: false, organization: true },
+    { category: "Workspaces & Governance", feature: "Approval rules per document type", personal: false, team: false, organization: true },
+    { category: "Data & Audit", feature: "Learns from your finalised documents", personal: true, team: true, organization: "You decide" },
+    { category: "Data & Audit", feature: "Keep document indexing on your own server", personal: false, team: false, organization: true },
+    { category: "Data & Audit", feature: "Audit log", personal: "Your activity", team: "Team activity", organization: "Whole organization" },
+    { category: "Ecosystem & Support", feature: "Command line tool, GitHub Issues and Overleaf", personal: true, team: true, organization: true },
+    { category: "Ecosystem & Support", feature: "Tax invoices (GST and VAT)", personal: "Free", team: true, organization: "Card, invoice or PO" },
 ];
 
 export const PRICING_FAQS: PricingFaq[] = [
     {
-        question: "What does BYOK mean, and why is Personal free forever?",
+        question: "Why is Personal free?",
         answer:
-            "SRA routes every LLM synthesis and verification call through your encrypted provider keys (Gemini, OpenAI, Anthropic Claude, xAI Grok, or OpenRouter) with zero AI token markup. Because your personal workspace runs against your own model quota, solo authoring stays $0 forever.",
+            "The AI runs on your own provider key (Gemini, OpenAI, Claude, Grok or Groq), so you pay your provider for what you use and we add nothing on top. That is why working on your own costs $0.",
     },
     {
-        question: "Do I pay extra for GraphRAG vector embeddings?",
+        question: "Is there an extra charge for learning from past documents?",
         answer:
-            "No platform surcharge. Personal and standard Team workspaces index specifications using SRA's Cloudflare Workers AI (bge-base-en-v1.5, 768-d) hybrid pipeline and optional OpenAI fallback without requiring any platform Gemini key. Regulated organizations can lock GraphRAG to dedicated private or ops-managed TEI endpoints so zero text leaves their boundary.",
+            "No. Indexing your finalised documents is included. Organizations that must keep that step in-house can point it at their own server or turn it off.",
     },
     {
-        question: "How are paid Team and Organization plans billed?",
+        question: "How are paid plans billed?",
         answer:
-            "Paid seats are processed through Dodo Payments as Merchant of Record, handling global cards, UPI, local payment methods, and automated GST/VAT invoices worldwide. You can register an Organization workspace today for free onboarding and upgrade seats directly once ready.",
+            "Payments are handled by Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. You can set up an organization today and upgrade seats when you are ready.",
     },
     {
-        question: "Can we switch between Monthly and Annual or mix Personal and Organization workspaces?",
+        question: "Can one account use both personal and organization workspaces?",
         answer:
-            "Yes. Every user account can belong to Personal projects, attached standalone Teams, and governed Organizations simultaneously. Annual billing saves ~20% per seat and can be managed from billing settings.",
+            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing saves about 20% per seat.",
     },
 ];
 

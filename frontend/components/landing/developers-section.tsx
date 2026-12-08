@@ -31,12 +31,12 @@ sra export --format xlsx`,
 
 const features = [
   {
-    title: "MCP coding agent bridge",
-    description: "Run sra mcp-setup to connect Cursor, Claude Code, or Windsurf directly to your specs."
+    title: "Works with coding assistants",
+    description: "Run sra mcp-setup so Cursor, Claude Code or Codex can read your specs."
   },
   {
-    title: "Impact & drift checks",
-    description: "sra impact and sra check verify referenced source files and highlight suspect downstream links."
+    title: "See what a change touches",
+    description: "sra impact and sra check show the files affected and the links that broke."
   },
   {
     title: "GitHub Issues sync",
@@ -44,7 +44,7 @@ const features = [
   },
   {
     title: "Import & templates",
-    description: "Ingest legacy Word/PDF specs with sra import or scaffold with custom organization templates."
+    description: "Bring in old Word or PDF specs with sra import, or start from your own template."
   },
 ];
 
@@ -121,9 +121,8 @@ export function DevelopersSection() {
               <span className="text-muted-foreground">go stale.</span>
             </h2>
             <p className="text-xl text-muted-foreground mb-12 leading-relaxed">
-              The sra CLI closes the loop between your architecture specification and repository.
-              Sync multi-standard requirements as <code className="font-mono text-sm">sra.spec.json</code>, verify referenced files in CI,
-              and push traceability telemetry back to the timeline.
+              The sra command line tool keeps the specification and your repository together:
+              pull it into the project, check it in CI and send the results back.
             </p>
 
             {/* Features */}

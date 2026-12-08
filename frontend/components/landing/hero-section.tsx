@@ -64,7 +64,7 @@ export function HeroSection() {
         >
           <span className="inline-flex items-center gap-3 text-sm font-mono text-muted-foreground">
             <span className="w-8 h-px bg-foreground/30" />
-            Multi-agent requirements engineering
+            Requirements documents, drafted and checked by AI
           </span>
         </div>
 
@@ -108,9 +108,9 @@ export function HeroSection() {
               isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
             }`}
           >
-            Turn stakeholder briefs or legacy specs into verified architecture across
-            11 standards, custom DOCX/PDF templates, and GAMP 5 validation suites.
-            Powered by 6-stage GraphRAG agents, encrypted BYOK AI, and live code traceability.
+            Turn rough notes or an old specification into a clear, reviewed requirements
+              document. Pick an industry standard or your own company template, and keep it
+              matched to your code.
           </p>
 
           {/* CTAs */}
@@ -152,10 +152,10 @@ export function HeroSection() {
           {[...Array(2)].map((_, i) => (
             <div key={i} className="flex gap-16">
               {[
-                { value: "11", label: "spec formats: IEEE 830, ISO 29148, Volere, PRD, GxP", company: "MULTI-STANDARD" },
-                { value: "5", label: "LLM providers with encrypted BYOK fallback", company: "PROVIDER-AGNOSTIC" },
-                { value: "3", label: "GraphRAG lanes: Cloudflare, OpenAI & Private TEI", company: "HYBRID RAG" },
-                { value: "6", label: "export targets including Tectonic LaTeX PDF", company: "PUBLICATION READY" },
+                { value: "11", label: "standards: IEEE 830, ISO 29148, Volere, PRD, GxP", company: "ANY FORMAT" },
+                { value: "5", label: "AI providers, used with your own key", company: "YOUR CHOICE" },
+                { value: "7", label: "linked documents in a validation suite", company: "REGULATED WORK" },
+                { value: "6", label: "export formats, including PDF and Word", company: "READY TO SHARE" },
               ].map((stat) => (
                 <div key={`${stat.company}-${i}`} className="flex items-baseline gap-4">
                   <span className="text-4xl lg:text-5xl font-display">{stat.value}</span>

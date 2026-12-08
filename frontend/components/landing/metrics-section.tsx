@@ -54,19 +54,19 @@ const metrics = [
     value: 5,
     suffix: "",
     prefix: "",
-    label: "Encrypted BYOK LLM providers",
+    label: "AI providers you can bring",
   },
   {
     value: 6,
     suffix: "",
     prefix: "",
-    label: "Publication export formats",
+    label: "Export formats",
   },
   {
     value: 85,
     suffix: " / 100",
     prefix: "",
-    label: "Automated baseline gate",
+    label: "Quality bar for each draft",
   },
 ];
 
@@ -94,16 +94,16 @@ export function MetricsSection() {
           <div>
             <span className="inline-flex items-center gap-3 text-sm font-mono text-muted-foreground mb-6">
               <span className="w-8 h-px bg-foreground/30" />
-              Under the hood
+              In numbers
             </span>
             <h2
               className={`text-4xl lg:text-6xl font-display tracking-tight transition-all duration-700 ${
                 isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
               }`}
             >
-              A pipeline you
+              Everything you
               <br />
-              can inspect.
+              need to sign off.
             </h2>
           </div>
         </div>

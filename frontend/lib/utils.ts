@@ -123,3 +123,9 @@ export function debounce<T extends (...args: any[]) => any>(
     }, wait);
   };
 }
+
+/** `STANDARDS_ARCHITECT` → `Standards architect`. Roles are codes to the API, not to readers. */
+export function roleLabel(role?: string | null): string {
+  const words = String(role || "").replace(/_/g, " ").trim().toLowerCase()
+  return words ? words[0].toUpperCase() + words.slice(1) : ""
+}

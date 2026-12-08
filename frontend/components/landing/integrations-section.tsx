@@ -3,22 +3,22 @@
 import { useEffect, useState, useRef } from "react";
 
 const integrations = [
-  { name: "Gemini", category: "BYOK LLM Provider" },
-  { name: "OpenAI", category: "LLM & Embeddings" },
-  { name: "Claude", category: "BYOK LLM Provider" },
-  { name: "Grok", category: "BYOK LLM Provider" },
-  { name: "OpenRouter", category: "Multi-Model Routing" },
-  { name: "Cloudflare AI", category: "Workers BGE GraphRAG" },
-  { name: "Private TEI", category: "Zero-3rd-Party RAG" },
-  { name: "GitHub Issues", category: "Two-Way Spec Sync" },
-  { name: "MCP Server", category: "Coding Agent Tools" },
-  { name: "PostgreSQL", category: "Database + pgvector" },
-  { name: "Upstash Redis", category: "Rate Limiting + Pub/Sub" },
-  { name: "Yjs", category: "CRDT Real-Time Sync" },
-  { name: "Upstash QStash", category: "Durable Job Queue" },
-  { name: "Tectonic LaTeX", category: "Native PDF Compilation" },
-  { name: "Mermaid 12.4", category: "Syntax-Repaired Diagrams" },
-  { name: "React Flow", category: "Interactive Knowledge Graph" },
+  { name: "Gemini", category: "AI provider" },
+  { name: "OpenAI", category: "AI provider" },
+  { name: "Claude", category: "AI provider" },
+  { name: "Grok", category: "AI provider" },
+  { name: "Groq", category: "AI provider" },
+  { name: "Word", category: "Import and export" },
+  { name: "Excel & CSV", category: "Requirement tables" },
+  { name: "PDF", category: "Import and export" },
+  { name: "Overleaf", category: "Open in one click" },
+  { name: "Markdown", category: "Import and export" },
+  { name: "ReqIF", category: "Requirements tools" },
+  { name: "GitHub Issues", category: "Keep tickets in step" },
+  { name: "GitHub", category: "Sign in and CI checks" },
+  { name: "Google", category: "Sign in" },
+  { name: "Cursor & Claude Code", category: "Coding assistants" },
+  { name: "Terminal", category: "sra command line" },
 ];
 
 export function IntegrationsSection() {
@@ -52,12 +52,12 @@ export function IntegrationsSection() {
             <span className="w-8 h-px bg-foreground/30" />
           </span>
           <h2 className="text-4xl lg:text-6xl font-display tracking-tight mb-6">
-            Real infrastructure.
+            Works with
             <br />
-            Built for production.
+            what you use.
           </h2>
           <p className="text-xl text-muted-foreground">
-            Production-grade providers and runtimes powering drafting, collaboration, and export.
+            Your AI provider, your file formats and your developer tools.
           </p>
         </div>
 

@@ -393,7 +393,7 @@ export function AuditLogViewer() {
 
                             {inspectEntry.userAgent && (
                                 <div>
-                                    <span className="font-mono text-muted-foreground block mb-1">User Agent:</span>
+                                    <span className="font-mono text-muted-foreground block mb-1">Browser:</span>
                                     <div className="p-2 bg-muted/20 border rounded font-mono text-[11px] break-all">
                                         {inspectEntry.userAgent}
                                     </div>

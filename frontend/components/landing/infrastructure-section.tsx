@@ -3,12 +3,12 @@
 import { useEffect, useState, useRef } from "react";
 
 const pipelineStages = [
-  { city: "Product Owner", region: "Refines scope & org baseline policy", latency: "Stage 1" },
-  { city: "Hybrid GraphRAG", region: "Cloudflare BGE / OpenAI / Private TEI", latency: "Stage 2" },
-  { city: "Architect", region: "System & suite trace topology", latency: "Stage 3" },
-  { city: "Sectional Developer", region: "Parallel DAG drafting & custom templates", latency: "Stage 4" },
-  { city: "Diagram & Impact Sync", region: "Mermaid 12.4 repair & suspect traces", latency: "Stage 5" },
-  { city: "Reviewer & Critic", region: "6-dimension gate (85/100)", latency: "Stage 6" },
+  { city: "Product owner", region: "Settles the scope and your rules", latency: "Stage 1" },
+  { city: "Research", region: "Brings in your past documents", latency: "Stage 2" },
+  { city: "Architect", region: "Plans the structure and links", latency: "Stage 3" },
+  { city: "Writers", region: "Draft the sections side by side", latency: "Stage 4" },
+  { city: "Diagrams", region: "Draws them and flags what changed", latency: "Stage 5" },
+  { city: "Reviewer", region: "Scores quality before you see it", latency: "Stage 6" },
 ];
 
 export function InfrastructureSection() {
@@ -47,32 +47,32 @@ export function InfrastructureSection() {
           >
             <span className="inline-flex items-center gap-3 text-sm font-mono text-muted-foreground mb-6">
               <span className="w-8 h-px bg-foreground/30" />
-              Architecture
+              Quality
             </span>
             <h2 className="text-4xl lg:text-6xl font-display tracking-tight mb-8">
-              Grounded by
+              Checked before
               <br />
-              design.
+              you see it.
             </h2>
             <p className="text-xl text-muted-foreground leading-relaxed mb-12">
-              Every draft is grounded in Hybrid GraphRAG retrieval rather than model guesswork,
-              drafted in parallel by section, and gated by an automated reflection loop.
-              Checkpointed execution lets pipelines resume cleanly without re-running completed stages.
+              Drafts build on your own past documents instead of guesswork, and each one is
+              reviewed and scored before it reaches you. If a run is interrupted, it carries
+              on from the last finished step.
             </p>
 
             {/* Stats */}
             <div className="grid grid-cols-3 gap-8">
               <div>
                 <div className="text-4xl lg:text-5xl font-display mb-2">6</div>
-                <div className="text-sm text-muted-foreground">Specialized stages</div>
+                <div className="text-sm text-muted-foreground">Drafting stages</div>
               </div>
               <div>
                 <div className="text-4xl lg:text-5xl font-display mb-2">11</div>
-                <div className="text-sm text-muted-foreground">Built-in spec formats</div>
+                <div className="text-sm text-muted-foreground">Built-in standards</div>
               </div>
               <div>
-                <div className="text-4xl lg:text-5xl font-display mb-2">3</div>
-                <div className="text-sm text-muted-foreground">RAG residency lanes</div>
+                <div className="text-4xl lg:text-5xl font-display mb-2">85</div>
+                <div className="text-sm text-muted-foreground">Quality bar, out of 100</div>
               </div>
             </div>
           </div>
@@ -86,10 +86,10 @@ export function InfrastructureSection() {
             <div className="border border-foreground/10">
               {/* Header */}
               <div className="px-6 py-4 border-b border-foreground/10 flex items-center justify-between">
-                <span className="text-sm font-mono text-muted-foreground">Analysis Pipeline</span>
+                <span className="text-sm font-mono text-muted-foreground">How a draft is made</span>
                 <span className="flex items-center gap-2 text-xs font-mono text-green-600">
                   <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                  Checkpointed
+                  Resumable
                 </span>
               </div>
 

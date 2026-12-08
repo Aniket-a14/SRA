@@ -97,7 +97,7 @@ export function ImprovementDialog({ open, onOpenChange, analysisId, version }: I
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         <Sparkles className="h-5 w-5 text-amber-500" />
-                        Layer 4: Surgical Edit (v{version} → v{version + 1})
+                        Request a change (v{version} → v{version + 1})
                     </DialogTitle>
                     <DialogDescription>
                         Describe what needs to change. The AI will edit only the affected sections while preserving everything else.

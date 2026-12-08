@@ -7,11 +7,11 @@ import { useLayer } from "@/lib/layer-context"
 import { cn } from "@/lib/utils"
 
 const layers = [
-    { id: 1, label: "Structured Input", icon: FileText },
-    { id: 2, label: "Validation Gate", icon: ShieldCheck },
-    { id: 3, label: "Drafting", icon: Bot },
-    { id: 4, label: "Refinement", icon: Sparkles },
-    { id: 5, label: "Knowledge Base", icon: Database },
+    { id: 1, label: "Your notes", icon: FileText },
+    { id: 2, label: "Check", icon: ShieldCheck },
+    { id: 3, label: "Draft", icon: Bot },
+    { id: 4, label: "Refine", icon: Sparkles },
+    { id: 5, label: "Save for reuse", icon: Database },
 ] as const
 
 /** The id of the open document, or undefined on every other page (projects and teams have ids too). */
@@ -30,7 +30,7 @@ export function PipelineSteps() {
     return (
         <div className="px-4 py-4 border-b border-foreground/10">
             <h2 className="mb-3 text-xs font-mono uppercase tracking-wide text-muted-foreground">
-                Pipeline progress
+                Document progress
             </h2>
             <div className="space-y-1">
                 {layers.map((layer) => {

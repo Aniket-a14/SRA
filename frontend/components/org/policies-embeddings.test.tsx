@@ -61,7 +61,7 @@ vi.mock("sonner", () => ({
     toast: { success: vi.fn(), error: vi.fn() },
 }))
 
-describe("OrgPoliciesKeysAuditPage — Data residency & embeddings", () => {
+describe("OrgPoliciesKeysAuditPage search indexing", () => {
     beforeEach(() => {
         mockAuthFetch.mockReset().mockResolvedValue(
             new Response(JSON.stringify({ keys: [], logs: [], organization: fixtures.org }), {
@@ -72,21 +72,23 @@ describe("OrgPoliciesKeysAuditPage — Data residency & embeddings", () => {
         mockRefresh.mockReset().mockResolvedValue(undefined)
     })
 
-    it("shows PENDING_DEDICATED_TEI by default and saves zero_third_party_tei endpoint config", async () => {
+    it("explains a missing server in plain words and saves a private server", async () => {
         render(<OrgPoliciesKeysAuditPage />)
 
-        expect(screen.getByText("Data residency & embeddings")).toBeInTheDocument()
-        expect(screen.getByText("PENDING_DEDICATED_TEI")).toBeInTheDocument()
+        expect(screen.getByText("Search indexing")).toBeInTheDocument()
+        // A server status means nothing while search is keyword-only.
+        expect(screen.queryByText(/No indexing server is set up/)).not.toBeInTheDocument()
+        expect(document.body).not.toHaveTextContent(/TEI|PENDING_|tsvector|pgvector|egress/)
 
-        const teiRadio = screen.getByRole("radio", { name: /Zero 3rd-Party Dedicated TEI/i })
-        fireEvent.click(teiRadio)
+        fireEvent.click(screen.getByRole("radio", { name: /Private indexing server/ }))
+        expect(screen.getByRole("status")).toHaveTextContent("No indexing server is set up yet")
 
-        const urlInput = screen.getByLabelText("Private TEI Endpoint URL")
-        const tokenInput = screen.getByLabelText("TEI Bearer Token")
+        const urlInput = screen.getByLabelText("Server address")
+        const tokenInput = screen.getByLabelText("Access token")
         fireEvent.change(urlInput, { target: { value: "https://tei.vpc.acme.com" } })
         fireEvent.change(tokenInput, { target: { value: "tei-secret-token-123" } })
 
-        const saveBtn = screen.getByRole("button", { name: "Save embedding policy" })
+        const saveBtn = screen.getByRole("button", { name: "Save indexing choice" })
         fireEvent.click(saveBtn)
 
         await waitFor(() => {
@@ -112,7 +114,7 @@ describe("OrgPoliciesKeysAuditPage — Data residency & embeddings", () => {
         )
     })
 
-    it("saves Standards and approval independently without submitting embeddings, and supports SUSPENDED + token clearing", async () => {
+    it("saves approval rules without touching indexing, and removes a stored token from a paused server", async () => {
         const origEmbeddings = fixtures.org.policies.embeddings
         fixtures.org.policies.embeddings = {
             mode: "zero_third_party_tei",
@@ -125,7 +127,7 @@ describe("OrgPoliciesKeysAuditPage — Data residency & embeddings", () => {
 
         try {
             render(<OrgPoliciesKeysAuditPage />)
-            expect(screen.getByText("SUSPENDED")).toBeInTheDocument()
+            expect(screen.getByRole("status")).toHaveTextContent("is paused")
 
             fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
             await waitFor(() => {
@@ -139,8 +141,8 @@ describe("OrgPoliciesKeysAuditPage — Data residency & embeddings", () => {
             expect(policyPayload.policies.embeddings).toBeUndefined()
 
             mockAuthFetch.mockClear()
-            fireEvent.click(screen.getByLabelText("Clear stored TEI bearer token"))
-            fireEvent.click(screen.getByRole("button", { name: "Save embedding policy" }))
+            fireEvent.click(screen.getByLabelText("Remove the stored token"))
+            fireEvent.click(screen.getByRole("button", { name: "Save indexing choice" }))
             await waitFor(() => {
                 expect(mockAuthFetch).toHaveBeenCalledWith(
                     expect.stringContaining("/organizations/acme-corp"),
@@ -150,6 +152,18 @@ describe("OrgPoliciesKeysAuditPage — Data residency & embeddings", () => {
             const embPut = mockAuthFetch.mock.calls.find((c) => c[1]?.method === "PUT")
             const embPayload = JSON.parse(embPut![1].body as string)
             expect(embPayload.policies.embeddings.clearPrivateTeiToken).toBe(true)
+        } finally {
+            fixtures.org.policies.embeddings = origEmbeddings
+        }
+    })
+
+    it("does not claim a server is active just because another mode reports ACTIVE", () => {
+        const origEmbeddings = fixtures.org.policies.embeddings
+        fixtures.org.policies.embeddings = { ...origEmbeddings, mode: "platform_hybrid", provisioningStatus: "ACTIVE" }
+        try {
+            render(<OrgPoliciesKeysAuditPage />)
+            fireEvent.click(screen.getByRole("radio", { name: /Private indexing server/ }))
+            expect(screen.getByRole("status")).toHaveTextContent("No indexing server is set up yet")
         } finally {
             fixtures.org.policies.embeddings = origEmbeddings
         }

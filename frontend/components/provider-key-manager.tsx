@@ -209,9 +209,8 @@ export function ProviderKeyManager() {
                         AI provider keys
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                        Bring your own key to generate specs — required for every provider, Gemini
-                        included. The platform key is used only for embeddings, so add at least one
-                        generation key here before running an analysis.
+                        SRA writes documents using your own account with an AI provider. Add at least
+                        one key here before you run an analysis.
                     </p>
                 </div>
                 <Dialog open={isAddOpen} onOpenChange={(open) => open ? setIsAddOpen(true) : closeDialog()}>

@@ -79,7 +79,7 @@ describe("AcceptOrgInvitePage", () => {
         await waitFor(() => {
             expect(screen.getByText("Invitation Accepted")).toBeInTheDocument();
         });
-        expect(screen.getByText(/Joined Acme Bio with role APPROVER/i)).toBeInTheDocument();
+        expect(screen.getByText(/Joined Acme Bio with the Approver role/i)).toBeInTheDocument();
         expect(screen.getByRole("link", { name: /Open organization/i })).toHaveAttribute(
             "href",
             "/org/acme-bio"

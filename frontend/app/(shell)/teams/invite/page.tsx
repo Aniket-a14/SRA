@@ -63,7 +63,7 @@ export default function AcceptTeamInvitePage() {
                 // Ignore sessionStorage errors.
             }
             setStatus("error");
-            setMessage("This team invite link is missing its token. Ask a team administrator for a fresh invite.");
+            setMessage("This invite link is incomplete. Ask a team admin for a new one.");
         });
     }, []);
 

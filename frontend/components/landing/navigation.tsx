@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth-context";
 const navLinks = [
   { name: "Features", href: "/#features" },
   { name: "How it works", href: "/#how-it-works" },
-  { name: "Architecture", href: "/#architecture" },
+  { name: "Quality", href: "/#architecture" },
   { name: "CLI", href: "/#developers" },
   { name: "Docs", href: "/docs" },
   { name: "Pricing", href: "/pricing" },
