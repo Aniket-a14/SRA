@@ -650,17 +650,22 @@ export async function evolveAnalysis({
     const baseDoc = structuredClone(analysis.resultJson || {});
     // MOCK_AI is the only case that edits without a model. A failed model call is an error:
     // pasting the instruction into the document as a requirement is not an answer to it.
-    const proposed = process.env.MOCK_AI === 'true'
-        ? applyDeterministicDelta(baseDoc, effective.spec, changeRequest)
-        : await requestEvolvedDocument({ userId, analysis, spec: effective.spec, baseDoc, changeRequest });
-    const updatedDoc = normalizeFormatDoc(proposed, effective.spec);
+    const baseIds = storedIds(baseDoc, effective.spec);
+    const attempt = async (dropped) => {
+        const proposed = process.env.MOCK_AI === 'true'
+            ? applyDeterministicDelta(baseDoc, effective.spec, changeRequest)
+            : await requestEvolvedDocument({ userId, analysis, spec: effective.spec, baseDoc, changeRequest, dropped });
+        const updatedDoc = normalizeFormatDoc(proposed, effective.spec);
+        const idPreservationReport = buildIdPreservationReport(baseIds, updatedDoc, effective.spec);
+        const lost = idPreservationReport.missingIds.filter((id) => !mentions(changeRequest, id));
+        return { updatedDoc, idPreservationReport, lost };
+    };
 
-    const idPreservationReport = buildIdPreservationReport(
-        storedIds(baseDoc, effective.spec),
-        updatedDoc,
-        effective.spec
-    );
-    const lost = idPreservationReport.missingIds.filter((id) => !mentions(changeRequest, id));
+    // Smaller models often return only the new items of a list. Say which ones went missing and
+    // ask once more before refusing.
+    let result = await attempt([]);
+    if (result.lost.length > 0) result = await attempt(result.lost);
+    const { updatedDoc, idPreservationReport, lost } = result;
     if (lost.length > 0) {
         const err = new Error(`The proposed change drops ${lost.length} item(s) the request did not mention: ${lost.slice(0, 10).join(', ')}. Nothing was saved. To remove them, name their IDs in the request.`);
         err.statusCode = 422;
@@ -735,7 +740,7 @@ function mentions(text, id) {
 
 const CHARS_PER_TOKEN = 3;
 
-async function requestEvolvedDocument({ userId, analysis, spec, baseDoc, changeRequest }) {
+async function requestEvolvedDocument({ userId, analysis, spec, baseDoc, changeRequest, dropped = [] }) {
     const settings = analysis.metadata?.promptSettings || {};
     const cfg = await resolveProviderKey(userId, settings.modelProvider, settings.modelName, {
         organizationId: analysis.project?.organizationId || analysis.project?.team?.organizationId || analysis.organizationId || null
@@ -744,7 +749,10 @@ async function requestEvolvedDocument({ userId, analysis, spec, baseDoc, changeR
     const adapter = getAdapter(provider, cfg.apiKey);
 
     const { formatSpecSnapshot: _snapshot, diff: _diff, qualityAudit: _audit, ...content } = baseDoc;
-    const prompt = `Apply this change request to the specification below.\n\nCHANGE REQUEST:\n${changeRequest}\n\nCURRENT SPECIFICATION (JSON):\n${JSON.stringify(content)}`;
+    const correction = dropped.length
+        ? `\n\nYour previous answer removed these items, which the change request does not name: ${dropped.join(', ')}. Return every list you change in full: all of its existing items plus your edits.`
+        : '';
+    const prompt = `Apply this change request to the specification below.\n\nCHANGE REQUEST:\n${changeRequest}\n\nCURRENT SPECIFICATION (JSON):\n${JSON.stringify(content)}${correction}`;
     if (cfg.inputTokenLimit && prompt.length / CHARS_PER_TOKEN > cfg.inputTokenLimit) {
         const err = new Error('This specification is too large for the selected model to read in full. Choose a model with a larger context window.');
         err.statusCode = 422;
@@ -754,7 +762,7 @@ async function requestEvolvedDocument({ userId, analysis, spec, baseDoc, changeR
 
     const reply = await adapter.generateContent({
         prompt,
-        systemInstruction: 'Return a JSON object holding only the top-level keys you changed, each with its complete new value in the same shape. Never renumber or drop requirements the request does not name.',
+        systemInstruction: 'Return a JSON object holding only the top-level keys you changed, each with its complete new value in the same shape: a list you return holds all of its existing items, unchanged ones included. Never renumber or drop requirements the request does not name.',
         modelName: cfg.modelName || DEFAULT_MODELS[provider],
         maxOutputTokens: clampOutputTokens(resolveOutputTokenLimits(cfg.outputTokenLimit).srsRequirements, cfg.outputTokenLimit),
         jsonMode: true

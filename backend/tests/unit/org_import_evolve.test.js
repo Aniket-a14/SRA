@@ -178,6 +178,23 @@ describe('evolve', () => {
         expect(mockPrisma.analysis.create).not.toHaveBeenCalled();
     });
 
+    it('asks once more, naming what was dropped, and saves the complete answer', async () => {
+        mockGenerate
+            .mockResolvedValueOnce(JSON.stringify({ userNeeds: [{ id: 'URS-13', description: 'New need.' }] }))
+            .mockResolvedValueOnce(JSON.stringify({ userNeeds: [...baseDoc().userNeeds, { id: 'URS-13', description: 'New need.' }] }));
+        const result = await evolve();
+        expect(mockGenerate).toHaveBeenCalledTimes(2);
+        expect(mockGenerate.mock.calls[1][0].prompt).toContain('URS-1, URS-12');
+        expect(result.analysis.resultJson.userNeeds.map((n) => n.id)).toEqual(['URS-1', 'URS-12', 'URS-13']);
+    });
+
+    it('stops after one correction', async () => {
+        reply([{ id: 'URS-13', description: 'New need.' }]);
+        await expect(evolve()).rejects.toMatchObject({ code: 'REQUIREMENT_IDS_LOST' });
+        expect(mockGenerate).toHaveBeenCalledTimes(2);
+        expect(mockPrisma.analysis.create).not.toHaveBeenCalled();
+    });
+
     it('allows removing a requirement the request names', async () => {
         reply([{ id: 'URS-12', description: 'Pump shall stop on overpressure.' }]);
         const result = await evolve('Remove URS-1.');
