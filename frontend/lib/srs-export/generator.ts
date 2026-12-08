@@ -13,7 +13,7 @@ import {
 import type { AnalysisResult } from "@/types/analysis";
 import { getAcronym } from "@/lib/utils";
 import { RequirementCounter, type BuildContext } from "./types";
-import { getFormatSpec } from "@/lib/formats";
+import { getFormatSpec, type FormatSpec } from "@/lib/formats";
 import { buildSpecDoc } from "./specDoc";
 import { revisionTable } from "./blocks";
 
@@ -75,7 +75,8 @@ export async function generateSrsDocx(
     formatId: string,
     images: Record<string, string> = {},
 ): Promise<Blob> {
-    const spec = getFormatSpec(formatId);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    const spec = getFormatSpec(formatId, snapshot?.id === formatId ? snapshot : undefined);
     const projectTitle = data.introduction?.projectName || data.projectTitle || title || "Project";
     const acronym = getAcronym(projectTitle) || "SRA";
 

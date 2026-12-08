@@ -2,8 +2,12 @@ import crypto from 'crypto';
 import path from 'path';
 import zlib from 'zlib';
 import mammoth from 'mammoth';
+import { load as loadYaml, JSON_SCHEMA } from 'js-yaml';
 import prisma from '../config/prisma.js';
 import { getAdapter, DEFAULT_MODELS, normalizeProvider } from './providers/index.js';
+import { parseDelimitedTable } from '../contracts/spreadsheet.js';
+import { parseXlsxWorkbook } from '../contracts/xlsx.js';
+import { parseReqIf } from '../contracts/reqif.js';
 
 export const MAX_INGEST_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_DOCX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024; // 30 MB zip-bomb cap
@@ -13,6 +17,15 @@ export const MAX_EXTRACTED_CHARS = 45000;
 const EXT_TO_MIME = Object.freeze({
     '.pdf': 'application/pdf',
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.csv': 'text/csv',
+    '.tsv': 'text/tab-separated-values',
+    '.reqif': 'application/reqif+xml',
+    '.tex': 'application/x-tex',
+    '.typ': 'text/x-typst',
+    '.json': 'application/json',
+    '.yaml': 'application/yaml',
+    '.yml': 'application/yaml',
     '.txt': 'text/plain',
     '.md': 'text/markdown',
     '.png': 'image/png',
@@ -189,6 +202,8 @@ export function assertSafeDocxArchive(buffer) {
     }
 }
 
+export const assertSafeZipArchive = assertSafeDocxArchive;
+
 export function verifyImageMagicBytes(buffer, mimeType) {
     if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
     if (mimeType === 'image/png') {
@@ -281,7 +296,7 @@ export async function ingestBriefArtifact({
         : EXT_TO_MIME[ext];
 
     if (!resolvedMime || !ALLOWED_MIMES.has(resolvedMime)) {
-        const err = new Error(`Unsupported file type "${ext || mimeType || 'unknown'}". Allowed: .pdf, .docx, .md, .txt, .png, .jpg, .webp`);
+        const err = new Error(`Unsupported file type "${ext || mimeType || 'unknown'}". Allowed: .pdf, .docx, .xlsx, .csv, .tsv, .reqif, .md, .txt, .tex, .typ, .json, .yaml, .png, .jpg, .webp`);
         err.statusCode = 400;
         throw err;
     }
@@ -305,9 +320,10 @@ export async function ingestBriefArtifact({
     let extractionStatus = 'EXTRACTED';
     let extractedText = '';
     let segments = [];
+    let structuredData = null;
     const warnings = [];
 
-    if (resolvedMime === 'text/plain' || resolvedMime === 'text/markdown') {
+    const assertNoBinarySignature = () => {
         const hasBinarySig = buffer.includes(0x00)
             || buffer.subarray(0, 5).toString('latin1') === '%PDF-'
             || (buffer.length >= 4 && buffer.readUInt32LE(0) === 0x04034b50)
@@ -315,17 +331,72 @@ export async function ingestBriefArtifact({
             || verifyImageMagicBytes(buffer, 'image/jpeg')
             || verifyImageMagicBytes(buffer, 'image/webp');
         if (hasBinarySig) {
-            const err = new Error('Binary content is not allowed in plain text or markdown uploads');
+            const err = new Error('Binary content is not allowed in plain text, CSV, markup, or XML uploads');
             err.statusCode = 400;
             throw err;
         }
+    };
+
+    if (resolvedMime === 'text/plain' || resolvedMime === 'text/markdown' || resolvedMime === 'application/x-tex' || resolvedMime === 'text/x-typst') {
+        assertNoBinarySignature();
         const rawText = buffer.toString('utf8');
         if (rawText.length > MAX_EXTRACTED_CHARS) {
             extractionStatus = 'PARTIAL';
             warnings.push(`Extracted text exceeded ${MAX_EXTRACTED_CHARS.toLocaleString()} characters and was truncated.`);
         }
         extractedText = rawText.slice(0, MAX_EXTRACTED_CHARS);
-        segments = [{ kind: 'plain_text', provenance: 'utf8', text: extractedText }];
+        segments = [{ kind: resolvedMime, provenance: 'utf8', text: extractedText }];
+    } else if (resolvedMime === 'text/csv' || resolvedMime === 'text/tab-separated-values') {
+        assertNoBinarySignature();
+        const rawText = buffer.toString('utf8');
+        const delimiter = resolvedMime === 'text/tab-separated-values' || ext === '.tsv' ? '\t' : undefined;
+        const parsedTable = parseDelimitedTable(rawText, { delimiter });
+        structuredData = {
+            kind: ext === '.tsv' || resolvedMime === 'text/tab-separated-values' ? 'tsv' : 'csv',
+            ...parsedTable
+        };
+        const previewLines = [
+            parsedTable.headers.join(' | '),
+            ...parsedTable.records.slice(0, 500).map((rec) => parsedTable.headers.map((h) => String(rec[h] ?? '')).join(' | '))
+        ];
+        extractedText = previewLines.join('\n').slice(0, MAX_EXTRACTED_CHARS);
+        segments = [{ kind: 'spreadsheet_table', provenance: structuredData.kind, rowCount: parsedTable.records.length, headers: parsedTable.headers }];
+    } else if (resolvedMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+        assertSafeDocxArchive(buffer);
+        const workbook = await parseXlsxWorkbook(buffer, {
+            inflateRaw: (payload, maxSize) => zlib.inflateRawSync(payload, { maxOutputLength: Math.min(maxSize + 4096, MAX_DOCX_UNCOMPRESSED_BYTES) })
+        });
+        structuredData = { kind: 'xlsx', sheets: workbook.sheets };
+        const summaryParts = workbook.sheets
+            .filter((s) => !s.hidden)
+            .map((s) => `[Sheet: ${s.name}]\n${s.headers.join(' | ')}\n${s.records.slice(0, 300).map((r) => s.headers.map((h) => String(r[h] ?? '')).join(' | ')).join('\n')}`);
+        extractedText = summaryParts.join('\n\n').slice(0, MAX_EXTRACTED_CHARS);
+        segments = workbook.sheets.map((s) => ({ kind: 'xlsx_sheet', sheetName: s.name, hidden: s.hidden, rowCount: s.records.length, headers: s.headers }));
+    } else if (resolvedMime === 'application/reqif+xml') {
+        assertNoBinarySignature();
+        const parsed = parseReqIf(buffer.toString('utf8'));
+        structuredData = { kind: 'reqif', ...parsed };
+        extractedText = [
+            `# ${parsed.title}`,
+            ...parsed.requirements.map((r) => `- ${r.reqId}: ${r.description}${r.rationale ? ` (Rationale: ${r.rationale})` : ''}`)
+        ].join('\n').slice(0, MAX_EXTRACTED_CHARS);
+        segments = [{ kind: 'reqif_spec', title: parsed.title, requirementCount: parsed.requirements.length, relationCount: parsed.relations.length }];
+    } else if (resolvedMime === 'application/json' || resolvedMime === 'application/yaml') {
+        assertNoBinarySignature();
+        const rawText = buffer.toString('utf8');
+        let parsed;
+        try {
+            parsed = resolvedMime === 'application/json'
+                ? JSON.parse(rawText)
+                : loadYaml(rawText, { schema: JSON_SCHEMA });
+        } catch (parseErr) {
+            const err = new Error(`Malformed ${ext || 'structured'} file: ${parseErr.message}`);
+            err.statusCode = 400;
+            throw err;
+        }
+        structuredData = { kind: resolvedMime === 'application/json' ? 'json' : 'yaml', parsed };
+        extractedText = rawText.slice(0, MAX_EXTRACTED_CHARS);
+        segments = [{ kind: structuredData.kind, provenance: 'structured' }];
     } else if (resolvedMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
         assertSafeDocxArchive(buffer);
         const result = await mammoth.extractRawText({ buffer });
@@ -412,6 +483,7 @@ export async function ingestBriefArtifact({
             ? wrapUntrustedDocument({ filename, extractionStatus, text: extractedText })
             : '',
         segments,
+        structuredData,
         warnings
     };
 }

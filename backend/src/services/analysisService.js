@@ -17,7 +17,7 @@ import { extractAnalysisModels } from '../utils/mermaidUtils.js';
 import { runReflectionLoop } from './pipeline/reflectionStage.js';
 import { generateSrsSections } from './pipeline/developerStage.js';
 import { generateFormatDoc } from './pipeline/formatGenerator.js';
-import { getFormat, isValidFormatId, DEFAULT_FORMAT_ID } from '../formats/index.js';
+import { getFormat, isValidFormatId, DEFAULT_FORMAT_ID, resolveFormatSpec } from '../formats/index.js';
 import { ProductOwnerAgent } from '../agents/ProductOwnerAgent.js';
 import { ArchitectAgent } from '../agents/ArchitectAgent.js';
 import { DeveloperAgent } from '../agents/DeveloperAgent.js';
@@ -41,7 +41,8 @@ import {
     assertAnalysisAccess,
     assertAnalysisCapability,
     invalidateProjectMembersCaches,
-    resolveAnalysisAccess
+    resolveAnalysisAccess,
+    resolveOrgAccess
 } from '../utils/ownership.js';
 
 // Gemini free-tier rate limits (requests/minute) are the reason for these — not
@@ -116,10 +117,11 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     // resolves it, and they are user-funded AI calls too.
     let providerConfig = null;
 
-    // Resolve the target SRS format up front (outside the try) so it's available for the
-    // final lint/persist step too. Defaults to IEEE-830 (the legacy sectional pipeline).
-    const formatId = settings.format && isValidFormatId(settings.format) ? settings.format : DEFAULT_FORMAT_ID;
-    const spec = getFormat(formatId);
+    // Resolve the target SRS format / FormatSpecV2 snapshot up front (outside the try) so it's
+    // available for the final lint/persist step too. Defaults to IEEE-830 (the legacy pipeline).
+    const spec = settings?.formatSpecSnapshot
+        ? resolveFormatSpec({ formatId: settings.format, formatSpecSnapshot: settings.formatSpecSnapshot })
+        : getFormat(settings.format && isValidFormatId(settings.format) ? settings.format : DEFAULT_FORMAT_ID);
 
     // Section-level progress for the SSE stream endpoint (GET /api/analysis/:id/stream) —
     // best-effort only, never lets a broadcast failure affect the actual pipeline run.
@@ -290,7 +292,14 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // was selected without a configured key, rather than silently falling back to Gemini.
         const { provider, apiKey, modelName, inputTokenLimit, outputTokenLimit } = process.env.MOCK_AI === 'true'
             ? { provider: 'GEMINI', apiKey: null, modelName: null }
-            : await resolveProviderKey(userId, settings.modelProvider, settings.modelName);
+            : await resolveProviderKey(userId, settings.modelProvider, settings.modelName, {
+                organizationId: settings?.organizationId || null
+            });
+        const organizationId = settings?.organizationId || null;
+        // See modelFallbackService: the candidate list is what carries the scope through BaseAgent.
+        const fallbackModels = organizationId
+            ? settings?.fallbackModels?.map((candidate) => ({ ...candidate, organizationId }))
+            : settings?.fallbackModels;
         // userId rides along so every agent call can be attributed to the key it spends —
         // quota is tracked per user per model, which is what lets the picker say *which*
         // model is out and lets a failed run be resumed on a different one.
@@ -301,7 +310,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             projectId: projectId || null,
             ...(executionSignal ? { signal: executionSignal } : {}),
             allowModelFallback: settings?.allowModelFallback === true,
-            fallbackModels: settings?.fallbackModels,
+            fallbackModels,
             onModelFallback: ({ provider: nextProvider, modelName: nextModel, agent }) =>
                 emitProgress('model_fallback', `Using ${nextModel} for ${agent} after the selected model became unavailable.`, {
                     modelProvider: nextProvider, modelName: nextModel, fallback: true
@@ -321,7 +330,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         const parallelAudit = !isFreeTierGemini;
 
         // Optional BYOK per-role model overrides (e.g., independent generator vs reviewer/critic).
-        // Each unique override resolves and bills strictly to the caller's stored provider key.
+        // Each unique override resolves under the same key rules as the primary model.
         const roleConfigs = {
             architect: providerConfig,
             developer: providerConfig,
@@ -339,7 +348,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     roleConfigs[role] = roleKeyCache.get(cacheKey);
                     continue;
                 }
-                const resolvedRoleKey = await resolveProviderKey(userId, override.modelProvider, override.modelName);
+                const resolvedRoleKey = await resolveProviderKey(userId, override.modelProvider, override.modelName, { organizationId });
                 const roleCfg = {
                     _shared: false,
                     provider: resolvedRoleKey.provider,
@@ -352,7 +361,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     projectId: projectId || null,
                     ...(executionSignal ? { signal: executionSignal } : {}),
                     allowModelFallback: settings?.allowModelFallback === true,
-                    fallbackModels: settings?.fallbackModels,
+                    fallbackModels,
                     onModelFallback: providerConfig.onModelFallback
                 };
                 roleKeyCache.set(cacheKey, roleCfg);
@@ -985,12 +994,16 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         throw terminalError;
     }
 
-    // Run Universal Quality Check (Linting) across ALL 4 SRS formats (`ieee830`, `iso29148`, `volere`, `agile-prd`).
+    // Run Universal Quality Check (Linting) across ALL built-in & custom SRS formats.
     const qualityAudit = lintRequirements(resultJson, finalIndustryAudit, spec);
     resultJson = {
         ...resultJson,
         formatId: spec.id,
         formatName: spec.name,
+        ...(spec.category ? { documentCategory: spec.category } : {}),
+        ...(spec.custom || settings?.formatSpecSnapshot || settings?.templateId
+            ? { formatSpecSnapshot: settings?.formatSpecSnapshot || spec }
+            : {}),
         qualityAudit,
         promptSettings: settings // Store settings
     };
@@ -1025,6 +1038,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         }
     }
 
+    // A project the worker has to create belongs to the organization the run was made for,
+    // provided the author may still create documents there.
+    const orgAccess = !projectId && settings?.organizationId
+        ? await resolveOrgAccess(settings.organizationId, userId)
+        : null;
+    const deferredOrganizationId = orgAccess?.capabilities?.canCreateDocuments ? settings.organizationId : null;
+
     // Atomic Creation with Transaction
     const transactionResult = await prisma.$transaction(async (tx) => {
         // 1. Defer Project Creation if missing and successful
@@ -1040,7 +1060,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     description: (typeof resultJson.introduction?.purpose === 'string'
                         ? resultJson.introduction.purpose
                         : (resultJson.introduction?.purpose?.content || "Auto-created from analysis")).slice(0, 100),
-                    userId: userId
+                    userId: userId,
+                    ...(deferredOrganizationId ? { organizationId: deferredOrganizationId } : {})
                 }
             });
             finalProjectId = newProject.id;
@@ -1193,9 +1214,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
  *
  * @returns {Promise<import('../generated/prisma/index.js').Analysis>} the created draft row
  */
-export const createDraftAnalysis = async (userId, srsData, projectId, settings = {}) => {
+export const createDraftAnalysis = async (userId, srsData, projectId, settings = {}, scopeMeta = {}) => {
     const projectName = srsData.details?.projectName?.content || "Draft Project";
     const purpose = srsData.details?.fullDescription?.content || "";
+    const resolvedFormatSpec = settings?.formatSpecSnapshot
+        ? resolveFormatSpec({ formatId: settings?.format, formatSpecSnapshot: settings.formatSpecSnapshot })
+        : null;
 
     return prisma.analysis.create({
         data: {
@@ -1203,6 +1227,11 @@ export const createDraftAnalysis = async (userId, srsData, projectId, settings =
             inputText: JSON.stringify(srsData), // Serialize structured input
             resultJson: { // Schema-satisfying placeholder until the pipeline fills it in
                 projectTitle: projectName,
+                ...(resolvedFormatSpec ? {
+                    formatId: resolvedFormatSpec.id,
+                    formatName: resolvedFormatSpec.name,
+                    formatSpecSnapshot: resolvedFormatSpec
+                } : {}),
                 introduction: {
                     projectName,
                     purpose,
@@ -1240,6 +1269,11 @@ export const createDraftAnalysis = async (userId, srsData, projectId, settings =
             version: 1,
             title: (srsData.details?.projectName?.content || "Draft Analysis") + " (Draft)",
             projectId,
+            ...(scopeMeta?.templateId ? { templateId: scopeMeta.templateId } : {}),
+            ...(scopeMeta?.templateVersion ? { templateVersion: scopeMeta.templateVersion } : {}),
+            ...(scopeMeta?.documentCategory ? { documentCategory: scopeMeta.documentCategory } : {}),
+            ...(scopeMeta?.suiteId ? { suiteId: scopeMeta.suiteId } : {}),
+            ...(scopeMeta?.suiteSlotKey ? { suiteSlotKey: scopeMeta.suiteSlotKey } : {}),
             status: "DRAFT", // Pipeline lifecycle status (typed column)
             metadata: {
                 trigger: 'initial',

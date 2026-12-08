@@ -1,6 +1,6 @@
 import type { AnalysisResult } from "@/types/analysis";
-import { getFormatSpec, resolveFormatId } from "@/lib/formats";
-import type { FormatSection, FormatField } from "@/lib/formats/types";
+import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
+import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import {
     walkSection,
     toStr,
@@ -156,6 +156,28 @@ function formatTableCell(raw: string): string {
 }
 
 const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{4pt}";
+
+/**
+ * Data tables (test scripts, inventories, the matrix) must wrap and break across pages:
+ * `l` columns run long cells off the right edge and `tabularx` cannot split, so a long
+ * protocol silently lost everything past the first page. The `{}` before each row stops a
+ * cell starting with "[" being read as the optional argument of the previous "\\\\".
+ */
+function longTable(headers: string[], rows: string[][]): string[] {
+    const column = `>{\\raggedright\\arraybackslash}p{\\dimexpr\\linewidth/${headers.length}-2\\tabcolsep\\relax}`;
+    return [
+        `\\begin{longtable}{@{} ${headers.map(() => column).join(" ")} @{}}`,
+        "\\toprule",
+        `${headers.map((h) => `\\textbf{${escapeLatex(h)}}`).join(" & ")} \\\\`,
+        "\\midrule",
+        "\\endhead",
+        "\\bottomrule",
+        "\\endfoot",
+        ...rows.map((cells) => `{}${cells.map(formatTableCell).join(" & ")} \\\\`),
+        "\\end{longtable}",
+        "",
+    ];
+}
 
 /**
  * Extract genuine executive purpose prose across any SRS format without falling back
@@ -467,6 +489,26 @@ class LatexRenderer implements SectionRenderer {
         });
         return lines;
     }
+
+    tableBlock(section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        const cols = Array.isArray(section.columns) && section.columns.length > 0
+            ? section.columns.map((c) => ({ id: c.id, label: c.label }))
+            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+        if (cols.length === 0) return this.emptyNote();
+        return longTable(
+            cols.map((c) => c.label),
+            rows.map((row) => cols.map((c) => safeField(row[c.id]))),
+        );
+    }
+
+    traceabilityMatrixBlock(_section: FormatSection, rows: AnyData[]): string[] {
+        if (rows.length === 0) return this.emptyNote();
+        return longTable(
+            ["Source ID", "Target ID", "Verification", "Status", "Notes"],
+            rows.map((r) => [r.sourceReqId, r.targetReqId, r.verificationId, r.coverageStatus, r.notes].map(safeField)),
+        );
+    }
 }
 
 export interface LatexExportOptions {
@@ -485,7 +527,8 @@ export function exportSrsToLatex(
     options: LatexExportOptions = {},
 ): { tex: string; filename: string } {
     const resolvedId = formatId || resolveFormatId(data);
-    const spec = getFormatSpec(resolvedId);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    const spec = resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined });
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
     const anyData = data as unknown as AnyData;
@@ -671,6 +714,11 @@ export function exportSrsToLatex(
     });
 
     lines.push("\\end{document}");
+
+    // Only documents with data tables load longtable, so the others come out unchanged.
+    if (lines.some((line) => line.startsWith("\\begin{longtable}"))) {
+        lines.splice(lines.indexOf("\\usepackage{tabularx}") + 1, 0, "\\usepackage{longtable}");
+    }
 
     const tex = lines.join("\n");
     const filename = `${safeTitle.replace(/\s+/g, "_")}_${spec.id.toUpperCase()}.tex`;

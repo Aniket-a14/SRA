@@ -14,7 +14,8 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network, MessageSquare } from "lucide-react"
+import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network, MessageSquare, Table2, UploadCloud } from "lucide-react"
+import { apiUrl, readApiJson } from "@/lib/org-api"
 import dynamic from "next/dynamic"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -26,7 +27,7 @@ import { ErrorBoundary } from "@/components/error-boundary"
 import { SourcesPanel } from "@/components/analysis/sources-panel"
 import { CliTraceabilityPanel } from "@/components/analysis/cli-traceability-panel"
 import { FormatResults } from "@/components/analysis/format-results"
-import { getFormatSpec, resolveFormatId } from "@/lib/formats"
+import { resolveFormatId, resolveFormatSpec } from "@/lib/formats"
 import { CollabPresenceBar } from "@/components/collab/collab-presence-bar"
 import { useCollabDocument } from "@/lib/collab/use-collab-document"
 import * as React from "react"
@@ -39,6 +40,9 @@ const ResultsTabs = dynamic(() => import("@/components/results-tabs").then(mod =
     loading: () => <div className="h-[600px] w-full bg-muted/5 animate-pulse" />
 })
 const KnowledgeGraphTab = dynamic(() => import("@/components/analysis/tabs/knowledge-graph-tab").then(mod => mod.KnowledgeGraphTab), {
+    loading: () => <div className="h-[500px] w-full bg-muted/5 animate-pulse" />
+})
+const SpreadsheetGridView = dynamic(() => import("@/components/analysis/spreadsheet-grid-view").then(mod => mod.SpreadsheetGridView), {
     loading: () => <div className="h-[500px] w-full bg-muted/5 animate-pulse" />
 })
 const VersionTimeline = dynamic(() => import("@/components/version-timeline").then(mod => mod.VersionTimeline), {
@@ -84,7 +88,7 @@ export function DocumentCanvas({
     const [isCommentsOpen, setIsCommentsOpen] = React.useState(false)
     const [openCommentsCount, setOpenCommentsCount] = React.useState(0)
     const [isPdfExporting, setIsPdfExporting] = React.useState(false)
-    const [formatSectionView, setFormatSectionView] = React.useState<"spec" | "graph">("spec")
+    const [formatSectionView, setFormatSectionView] = React.useState<"spec" | "spreadsheet" | "matrix" | "graph">("spec")
     const isPdfExportingRef = React.useRef(false)
 
     const collab = useCollabDocument({
@@ -128,7 +132,7 @@ export function DocumentCanvas({
     )
 
     const nativeFormatId = resolveFormatId(liveAnalysis)
-    const nativeSpec = getFormatSpec(nativeFormatId)
+    const nativeSpec = resolveFormatSpec(liveAnalysis as unknown as { formatId?: string; formatSpecSnapshot?: import("@/lib/formats/types").FormatSpec })
     const reviewSections = React.useMemo(
         () =>
             nativeSpec.sections.length > 0
@@ -164,7 +168,7 @@ export function DocumentCanvas({
         <div className={cn("flex flex-col h-full bg-background", className)}>
             {/* Toolbar — every action here operates on the document itself, so it lives
                 with the document rather than in the outer page chrome. */}
-            <div className="border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex items-center justify-between gap-3 shrink-0 bg-muted/5">
+            <div className="border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-muted/5">
                 <div className="flex items-center gap-2">
                     <CollabPresenceBar
                         peers={collab.peers}
@@ -182,7 +186,7 @@ export function DocumentCanvas({
                     />
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div data-testid="document-actions" className="ml-auto flex flex-wrap items-center justify-end gap-1">
                     <Button
                         variant="ghost"
                         size="icon"
@@ -276,6 +280,34 @@ export function DocumentCanvas({
                     <Button variant="ghost" size="icon" onClick={onImproveClick} disabled={!collab.canEdit} aria-label="Improve SRS" title="Improve SRS">
                         <Sparkles className="h-4 w-4 text-amber-500" />
                     </Button>
+
+                    <Sheet>
+                        <SheetTrigger asChild>
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                disabled={!collab.canEdit}
+                                aria-label="Update from Excel or Change Request"
+                                title="Merge Excel / Change Request"
+                            >
+                                <UploadCloud className="h-4 w-4 text-emerald-600" />
+                            </Button>
+                        </SheetTrigger>
+                        <SheetContent className="w-[420px] sm:w-[540px] p-6 overflow-y-auto">
+                            <SheetHeader className="mb-5">
+                                <SheetTitle>Update Specification (v{analysis.version})</SheetTitle>
+                            </SheetHeader>
+                            <UpdateFromSourceForm
+                                analysisId={analysisId}
+                                authFetch={authFetch}
+                                onFlushCollab={collab.flushNow}
+                                onUpdated={(nextId) => {
+                                    onRefresh?.();
+                                    if (nextId !== analysisId) onNavigate(nextId);
+                                }}
+                            />
+                        </SheetContent>
+                    </Sheet>
 
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -395,6 +427,58 @@ export function DocumentCanvas({
                                 )}
                             >
                                 Download Typst (.typ)
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuLabel className="text-[10px] font-mono uppercase text-muted-foreground">
+                                Spreadsheets &amp; ALM Interchange
+                            </DropdownMenuLabel>
+                            <DropdownMenuItem
+                                onClick={async () => {
+                                    const loading = toast.loading("Building multi-sheet Excel workbook...");
+                                    try {
+                                        await collab.flushNow();
+                                        const [{ saveAs }, { exportSrsToExcel }] = await Promise.all([
+                                            import("file-saver"),
+                                            import("@/lib/srs-export"),
+                                        ]);
+                                        const { blob, filename } = exportSrsToExcel(liveAnalysis, projectTitle, nativeFormatId);
+                                        saveAs(blob, filename);
+                                        toast.success("Excel workbook (.xlsx) downloaded", { id: loading });
+                                    } catch (err) {
+                                        console.error("Excel Export Failed", err);
+                                        toast.error("Failed to generate Excel workbook", { id: loading });
+                                    }
+                                }}
+                            >
+                                Download Excel Workbook (.xlsx)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => saveTextExport(
+                                    async () => {
+                                        const { exportSrsToCsv } = await import("@/lib/srs-export");
+                                        const { text, filename } = exportSrsToCsv(liveAnalysis, projectTitle, nativeFormatId);
+                                        return { content: text, filename };
+                                    },
+                                    "text/csv;charset=utf-8",
+                                    "CSV",
+                                    "Failed to generate CSV file",
+                                )}
+                            >
+                                Download CSV Table (.csv)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => saveTextExport(
+                                    async () => {
+                                        const { exportSrsToReqIf } = await import("@/lib/srs-export");
+                                        const { xml, filename } = exportSrsToReqIf(liveAnalysis, projectTitle, nativeFormatId);
+                                        return { content: xml, filename };
+                                    },
+                                    "application/xml;charset=utf-8",
+                                    "ReqIF",
+                                    "Failed to generate ReqIF export",
+                                )}
+                            >
+                                Download ReqIF 1.2 (.reqif)
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={() => {
@@ -528,17 +612,28 @@ export function DocumentCanvas({
                         </div>
                     )}
                     <ErrorBoundary name="Results View">
-                        {nativeFormatId === "ieee830" ? (
-                            <ResultsTabs
-                                data={liveAnalysis}
-                                collabDoc={collab.doc}
-                                collabRevision={collab.contentRevision}
-                                canEdit={collab.canEdit}
-                                onFlushCollab={collab.flushNow}
-                                onFocusSection={collab.setActiveSection}
-                                onDiagramEditChange={onDiagramEditChange}
-                                onRefresh={onRefresh}
-                            />
+                        {nativeFormatId === "ieee830" && formatSectionView === "spec" ? (
+                            <div className="space-y-2">
+                                <div className="px-4 sm:px-6 pt-3 flex items-center justify-end gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFormatSectionView("spreadsheet")}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border border-foreground/15 bg-muted/30 hover:bg-muted/60"
+                                    >
+                                        <Table2 className="h-3.5 w-3.5" /> Spreadsheet Grid
+                                    </button>
+                                </div>
+                                <ResultsTabs
+                                    data={liveAnalysis}
+                                    collabDoc={collab.doc}
+                                    collabRevision={collab.contentRevision}
+                                    canEdit={collab.canEdit}
+                                    onFlushCollab={collab.flushNow}
+                                    onFocusSection={collab.setActiveSection}
+                                    onDiagramEditChange={onDiagramEditChange}
+                                    onRefresh={onRefresh}
+                                />
+                            </div>
                         ) : (
                             <div className="space-y-4">
                                 <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-foreground/10 px-4 sm:px-6 py-2 flex items-center justify-between gap-3">
@@ -555,6 +650,33 @@ export function DocumentCanvas({
                                             )}
                                         >
                                             Specification
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormatSectionView("spreadsheet")}
+                                            aria-pressed={formatSectionView === "spreadsheet"}
+                                            className={cn(
+                                                "px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5",
+                                                formatSectionView === "spreadsheet"
+                                                    ? "bg-background text-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
+                                            )}
+                                        >
+                                            <Table2 className="h-3.5 w-3.5" />
+                                            Spreadsheet
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormatSectionView("matrix")}
+                                            aria-pressed={formatSectionView === "matrix"}
+                                            className={cn(
+                                                "px-3 py-1 rounded-md text-xs font-medium transition-colors",
+                                                formatSectionView === "matrix"
+                                                    ? "bg-background text-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
+                                            )}
+                                        >
+                                            Traceability Matrix
                                         </button>
                                         <button
                                             type="button"
@@ -583,6 +705,21 @@ export function DocumentCanvas({
                                         canEdit={collab.canEdit}
                                         peers={collab.peers}
                                         onFocusSection={collab.setActiveSection}
+                                    />
+                                ) : formatSectionView === "spreadsheet" ? (
+                                    <SpreadsheetGridView
+                                        analysis={liveAnalysis}
+                                        projectTitle={projectTitle}
+                                        collabDoc={collab.doc}
+                                        canEdit={collab.canEdit}
+                                    />
+                                ) : formatSectionView === "matrix" ? (
+                                    <SpreadsheetGridView
+                                        analysis={liveAnalysis}
+                                        projectTitle={projectTitle}
+                                        collabDoc={collab.doc}
+                                        canEdit={collab.canEdit}
+                                        matrixOnly={true}
                                     />
                                 ) : (
                                     <div className="px-4 sm:px-6 pb-10">
@@ -637,4 +774,234 @@ export function DocumentCanvas({
             />
         </div>
     )
+}
+
+interface MergeDiffSummary {
+    added: Array<{ reqId: string; description?: string; sectionId?: string }>;
+    modified: Array<{ reqId: string; field: string; before: string; after: string; sectionId?: string }>;
+    unchangedCount: number;
+    unapplied?: Array<{ reqId: string; field: string; reason: string }>;
+}
+
+function UpdateFromSourceForm({
+    analysisId,
+    authFetch,
+    onFlushCollab,
+    onUpdated,
+}: {
+    analysisId: string;
+    authFetch: (url: string, init?: RequestInit) => Promise<Response>;
+    onFlushCollab?: () => Promise<unknown>;
+    onUpdated: (nextId: string) => void;
+}) {
+    const [tab, setTab] = React.useState<"merge" | "evolve">("merge");
+    const [file, setFile] = React.useState<File | null>(null);
+    const [changeRequest, setChangeRequest] = React.useState("");
+    const [previewDiff, setPreviewDiff] = React.useState<MergeDiffSummary | null>(null);
+    const [mergeNotice, setMergeNotice] = React.useState<string | null>(null);
+    const [mergeError, setMergeError] = React.useState<string | null>(null);
+    const [evolveError, setEvolveError] = React.useState<string | null>(null);
+    const [busy, setBusy] = React.useState(false);
+
+    const readBase64 = (f: File) =>
+        new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const raw = String(reader.result || "");
+                const i = raw.indexOf(",");
+                resolve(i >= 0 ? raw.slice(i + 1) : raw);
+            };
+            reader.onerror = () => reject(new Error("Could not read file"));
+            reader.readAsDataURL(f);
+        });
+
+    const handleMerge = async (dryRun: boolean) => {
+        if (!file) {
+            toast.error("Select an edited .xlsx, .csv, .tsv, or .reqif file first");
+            return;
+        }
+        setBusy(true);
+        setMergeNotice(null);
+        setMergeError(null);
+        try {
+            await onFlushCollab?.();
+            const res = await authFetch(apiUrl(`/api/v1/analyze/${encodeURIComponent(analysisId)}/import-merge`), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    filename: file.name,
+                    mimeType: file.type || null,
+                    base64Data: await readBase64(file),
+                    dryRun,
+                }),
+            });
+            const data = await readApiJson<{
+                preview?: boolean;
+                unchanged?: boolean;
+                diffSummary: MergeDiffSummary;
+                analysis?: { id: string };
+            }>(res);
+            setPreviewDiff(data.diffSummary || null);
+            if (dryRun) {
+                if (data.unchanged) {
+                    const msg = "No changes detected in uploaded file.";
+                    setMergeNotice(msg);
+                    toast.info(msg);
+                } else {
+                    toast.success("Diff preview calculated");
+                }
+            } else if (data.unchanged) {
+                const msg = "No changes detected — no new version was created.";
+                setMergeNotice(msg);
+                toast.info(msg);
+            } else if (data.analysis?.id) {
+                const unappliedCount = data.diffSummary?.unapplied?.length || 0;
+                toast.success(
+                    unappliedCount > 0
+                        ? `Merged spreadsheet edits into new version (${unappliedCount} unapplied)`
+                        : "Merged spreadsheet edits into new version"
+                );
+                onUpdated(data.analysis.id);
+            }
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : "Spreadsheet merge failed";
+            setMergeError(msg);
+            toast.error(msg);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleEvolve = async () => {
+        if (!changeRequest.trim()) {
+            toast.error("Describe the change request to apply");
+            return;
+        }
+        setBusy(true);
+        setEvolveError(null);
+        try {
+            await onFlushCollab?.();
+            const res = await authFetch(apiUrl(`/api/v1/analyze/${encodeURIComponent(analysisId)}/evolve`), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ changeRequest: changeRequest.trim() }),
+            });
+            const data = await readApiJson<{ analysis: { id: string } }>(res);
+            toast.success("Created evolved specification version");
+            onUpdated(data.analysis.id);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : "Change request evolution failed";
+            setEvolveError(msg);
+            toast.error(msg);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="space-y-4">
+            <div className="inline-flex rounded-lg bg-muted/50 p-1 w-full">
+                <button
+                    type="button"
+                    onClick={() => setTab("merge")}
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md ${tab === "merge" ? "bg-background shadow-xs" : "text-muted-foreground"}`}
+                >
+                    Merge Excel / CSV / ReqIF
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setTab("evolve")}
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md ${tab === "evolve" ? "bg-background shadow-xs" : "text-muted-foreground"}`}
+                >
+                    Change Request Delta
+                </button>
+            </div>
+
+            {tab === "merge" ? (
+                <div className="space-y-3">
+                    <p className="text-xs text-muted-foreground">
+                        Upload an edited Excel workbook (`.xlsx`), CSV, or ReqIF file. Matching rows update by Requirement ID into a clean `v+1` revision.
+                    </p>
+                    <input
+                        type="file"
+                        aria-label="Upload file to merge"
+                        accept=".xlsx,.csv,.tsv,.reqif"
+                        onChange={(e) => {
+                            setFile(e.target.files?.[0] || null);
+                            setPreviewDiff(null);
+                            setMergeNotice(null);
+                            setMergeError(null);
+                        }}
+                        className="block w-full text-xs text-muted-foreground file:mr-2 file:py-1.5 file:px-3 file:rounded file:border file:border-foreground/15 file:text-xs"
+                    />
+                    <div className="flex gap-2">
+                        <Button type="button" variant="outline" size="sm" disabled={busy || !file} onClick={() => handleMerge(true)}>
+                            Preview Diff
+                        </Button>
+                        <Button type="button" size="sm" disabled={busy || !file} onClick={() => handleMerge(false)}>
+                            Merge as New Version
+                        </Button>
+                    </div>
+                    {mergeError && (
+                        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700">
+                            {mergeError}
+                        </div>
+                    )}
+                    {mergeNotice && (
+                        <div role="status" className="rounded-lg border border-foreground/15 bg-muted/30 p-3 text-xs text-muted-foreground">
+                            {mergeNotice}
+                        </div>
+                    )}
+                    {previewDiff && (
+                        <div className="rounded-lg border border-foreground/15 p-3 text-xs space-y-1.5 bg-muted/20">
+                            <div className="font-semibold">
+                                +{previewDiff.added.length} added · {previewDiff.modified.length} modified · {previewDiff.unchangedCount} unchanged
+                            </div>
+                            {previewDiff.modified.slice(0, 5).map((m, idx) => (
+                                <div key={idx} className="font-mono text-[11px] text-muted-foreground">
+                                    {m.reqId} ({m.field}): &ldquo;{String(m.before ?? "").slice(0, 35)}&rdquo; → &ldquo;{String(m.after ?? "").slice(0, 35)}&rdquo;
+                                </div>
+                            ))}
+                            {Array.isArray(previewDiff.unapplied) && previewDiff.unapplied.length > 0 && (
+                                <div className="pt-1.5 border-t border-foreground/10 space-y-1">
+                                    <div className="font-semibold text-amber-700 dark:text-amber-400">
+                                        Unapplied ({previewDiff.unapplied.length})
+                                    </div>
+                                    {previewDiff.unapplied.map((u, idx) => (
+                                        <div key={idx} className="font-mono text-[11px] text-amber-700 dark:text-amber-400">
+                                            {u.reqId || "(unknown)"}{u.field ? ` (${u.field})` : ""}: {u.reason}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <div className="space-y-3">
+                    <p className="text-xs text-muted-foreground">
+                        Describe scope changes or added requirements. Untouched IDs are preserved across versions.
+                    </p>
+                    <textarea
+                        rows={5}
+                        value={changeRequest}
+                        onChange={(e) => {
+                            setChangeRequest(e.target.value);
+                            if (evolveError) setEvolveError(null);
+                        }}
+                        placeholder="e.g. Add URS-12 requiring SSO SAML login and update URS-3 timeout from 30s to 15s."
+                        className="w-full px-3 py-2 text-xs rounded border border-foreground/15 bg-background"
+                    />
+                    {evolveError && (
+                        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700">
+                            {evolveError}
+                        </div>
+                    )}
+                    <Button type="button" size="sm" disabled={busy || !changeRequest.trim()} onClick={handleEvolve}>
+                        Apply Change Request (v+1)
+                    </Button>
+                </div>
+            )}
+        </div>
+    );
 }

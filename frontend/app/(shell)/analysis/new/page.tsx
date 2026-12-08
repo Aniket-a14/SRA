@@ -8,7 +8,8 @@ import { useWorkspace } from "@/lib/workspace-context"
 import { fetchProject } from "@/lib/projects-api"
 import { PromptSettings } from "@/types/project"
 import { toast } from "sonner"
-import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip } from "lucide-react"
+import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip, UploadCloud } from "lucide-react"
+import { ImportSrsPanel } from "@/components/analysis/import-srs-panel"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -24,16 +25,18 @@ import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 import { extractErrorMessage } from "@/lib/api-response"
 
-// No model id is hardcoded here — the picker fills modelName in from the models the
-// user's own provider keys expose (see buildModelOptions + NEXT_PUBLIC_GEMINI_MODELS).
+// No model id or format is hardcoded here — the picker fills modelName in from the models
+// the user's own provider keys expose, and leaving format unset lets the organization's
+// default format policy apply on the backend.
 const DEFAULT_SETTINGS: PromptSettings = {
     profile: "default",
     depth: 3,
     strictness: 3,
     modelProvider: "google",
     modelName: "",
-    format: "ieee830",
 }
+
+const AUTO_FORMAT_VALUE = "__default__"
 
 const FORMAT_OPTIONS = listFormatSpecs()
 
@@ -114,7 +117,11 @@ function NewAnalysisContent() {
     const authFetch = useAuthFetch()
     const projectId = searchParams.get("projectId")
     const urlTeamId = searchParams.get("teamId")
+    const organizationIdParam = searchParams.get("organizationId")
     const targetTeamId = !projectId ? (urlTeamId || activeTeamId || null) : null
+    const [composerMode, setComposerMode] = useState<"generate" | "import">(() =>
+        searchParams.get("mode") === "import" || Boolean(organizationIdParam) ? "import" : "generate"
+    )
     const targetTeam = targetTeamId
         ? teams.find((t) => t.id === targetTeamId) || (activeTeam?.id === targetTeamId ? activeTeam : null)
         : null
@@ -141,7 +148,7 @@ function NewAnalysisContent() {
     })
     const [settings, setSettings] = useState<PromptSettings>(() => ({
         ...DEFAULT_SETTINGS,
-        format: initialFormat || DEFAULT_SETTINGS.format
+        ...(initialFormat ? { format: initialFormat } : {}),
     }))
     const [providerKeys, setProviderKeys] = useState<ProviderKeyLite[]>([])
     const [keysLoaded, setKeysLoaded] = useState(false)
@@ -391,6 +398,7 @@ function NewAnalysisContent() {
         void requestNotificationPermission()
 
         try {
+            const { format: selectedFormat, ...restSettings } = settings
             const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, {
                 method: "POST",
                 credentials: "include",
@@ -414,7 +422,8 @@ function NewAnalysisContent() {
                     teamId: snapshotTeamId || undefined,
                     ...(attachedArtifactIds.length > 0 ? { artifactIds: attachedArtifactIds } : {}),
                     settings: {
-                        ...settings,
+                        ...restSettings,
+                        ...(selectedFormat ? { format: selectedFormat } : {}),
                         modelName: selectedModel.value,
                         modelProvider: settingsProviders[selectedModel.provider],
                         // Project settings can contain a fallback that was later made primary,
@@ -492,14 +501,51 @@ function NewAnalysisContent() {
                 ) : null}
 
                 <div className="text-center mb-8">
+                    <div className="inline-flex items-center gap-1 rounded-lg bg-muted/50 p-1 mb-4 border border-foreground/10">
+                        <button
+                            type="button"
+                            onClick={() => setComposerMode("generate")}
+                            className={cn(
+                                "px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5",
+                                composerMode === "generate" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                            )}
+                        >
+                            <Sparkles className="w-3.5 h-3.5" /> Generate with AI
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setComposerMode("import")}
+                            className={cn(
+                                "px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5",
+                                composerMode === "import" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                            )}
+                        >
+                            <UploadCloud className="w-3.5 h-3.5" /> Upload Existing SRS
+                        </button>
+                    </div>
                     <h1 className="text-3xl lg:text-4xl font-display tracking-tight mb-2">
-                        {firstName ? `What are we specifying, ${firstName}?` : "What are we specifying today?"}
+                        {composerMode === "import"
+                            ? "Import & update an existing specification"
+                            : (firstName ? `What are we specifying, ${firstName}?` : "What are we specifying today?")}
                     </h1>
                     <p className="text-muted-foreground text-sm">
-                        Paste raw stakeholder notes or a rough brief. The pipeline extracts scope,
-                        features, and structured requirements in the format you choose.
+                        {composerMode === "import"
+                            ? "Upload an existing Word, Excel, CSV, ReqIF, PDF, or Markdown SRS to preserve IDs, edit in Live Grid, or evolve into new versions."
+                            : "Paste raw stakeholder notes or a rough brief. The pipeline extracts scope, features, and structured requirements in the format you choose."}
                     </p>
                 </div>
+
+                {composerMode === "import" ? (
+                    <div className="rounded-2xl border border-foreground/15 bg-background shadow-sm p-5">
+                        <ImportSrsPanel
+                            projectId={projectId || null}
+                            teamId={targetTeamId || null}
+                            organizationId={organizationIdParam || null}
+                            onImported={(id) => router.push(`/analysis/${id}`)}
+                        />
+                    </div>
+                ) : (
+                <>
 
                 {/* Chat-style composer — the input layer. A single focused surface: name it,
                     describe it, pick a model, send. */}
@@ -649,13 +695,21 @@ function NewAnalysisContent() {
                                         <div className="space-y-1.5">
                                             <Label>Output format</Label>
                                             <Select
-                                                value={settings.format || "ieee830"}
-                                                onValueChange={(val) => setSettings(prev => ({ ...prev, format: val }))}
+                                                value={settings.format || AUTO_FORMAT_VALUE}
+                                                onValueChange={(val) =>
+                                                    setSettings(prev => ({
+                                                        ...prev,
+                                                        format: val === AUTO_FORMAT_VALUE ? undefined : val,
+                                                    }))
+                                                }
                                             >
                                                 <SelectTrigger className="h-8 text-xs">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
+                                                    <SelectItem value={AUTO_FORMAT_VALUE} className="text-xs">
+                                                        Workspace / Organization Default
+                                                    </SelectItem>
                                                     {FORMAT_OPTIONS.map(f => (
                                                         <SelectItem key={f.id} value={f.id} className="text-xs">
                                                             {f.name}
@@ -664,7 +718,9 @@ function NewAnalysisContent() {
                                                 </SelectContent>
                                             </Select>
                                             <p className="text-[11px] text-muted-foreground">
-                                                {FORMAT_OPTIONS.find(f => f.id === (settings.format || "ieee830"))?.description}
+                                                {settings.format
+                                                    ? FORMAT_OPTIONS.find(f => f.id === settings.format)?.description
+                                                    : "Uses your organization's default format policy (or IEEE 830 if unset)."}
                                             </p>
                                         </div>
 
@@ -879,6 +935,8 @@ function NewAnalysisContent() {
                         ))}
                     </div>
                 </div>
+                </>
+                )}
             </div>
         </div>
     )

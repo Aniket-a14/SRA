@@ -219,6 +219,14 @@ function hydrateRequirementList(parentMap, key, items, prefix = 'req') {
             rec.set('verificationMethod', new Y.Text(coercePlainString(item.verificationMethod)));
             rec.set('source', new Y.Text(coercePlainString(item.source)));
             if (item.metadata !== undefined) rec.set('metadataJson', JSON.stringify(item.metadata));
+            const extraAttrs = {};
+            const reservedKeys = new Set(['id', 'description', 'rationale', 'fitCriterion', 'verificationMethod', 'source', 'metadata']);
+            for (const [k, v] of Object.entries(item)) {
+                if (!reservedKeys.has(k) && v !== undefined) extraAttrs[k] = v;
+            }
+            if (Object.keys(extraAttrs).length > 0) {
+                rec.set('customAttrsJson', JSON.stringify(extraAttrs));
+            }
         } else {
             rec.set('shape', 'string');
             rec.set('description', new Y.Text(String(item || '')));
@@ -246,6 +254,19 @@ function decodeRequirementList(collectionMap) {
         const metaRaw = record.get('metadataJson');
         if (typeof metaRaw === 'string' && metaRaw) {
             try { out.metadata = JSON.parse(metaRaw); } catch { /* ignore malformed cached meta */ }
+        }
+        const customRaw = record.get('customAttrsJson');
+        if (typeof customRaw === 'string' && customRaw) {
+            try {
+                const parsed = JSON.parse(customRaw);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    Object.assign(out, parsed);
+                }
+            } catch { /* ignore malformed custom attributes */ }
+        }
+        if (out.priority === undefined) {
+            const legacyPriority = readYText(record, 'priority', '');
+            if (legacyPriority) out.priority = legacyPriority;
         }
         return out;
     });
@@ -390,8 +411,50 @@ const STRUCTURED_SCHEMAS = Object.freeze({
         { name: 'appliesTo', required: false },
         { name: 'code', required: true },
         { name: 'caption', required: false }
+    ],
+    'traceability-matrix': [
+        { name: 'sourceReqId', required: true },
+        { name: 'targetReqId', required: true },
+        { name: 'verificationId', required: false },
+        { name: 'coverageStatus', required: false },
+        { name: 'notes', required: false }
     ]
 });
+
+const tableRowSpecFields = (section, items = []) => {
+    if (Array.isArray(section?.columns) && section.columns.length > 0) {
+        return section.columns.map((c) => ({ name: c.id || c.key, required: Boolean(c.required) }));
+    }
+    const keys = new Set();
+    for (const row of Array.isArray(items) ? items : []) {
+        if (row && typeof row === 'object' && !Array.isArray(row)) {
+            for (const key of Object.keys(row)) {
+                if (key !== 'id' && key !== 'sortKey' && key !== 'deleted') keys.add(key);
+            }
+        }
+    }
+    return [...keys].map((name) => ({ name, required: false }));
+};
+
+function resolveCollabFormatSpec(data, explicitFormatId = null, doc = null, customSpec = null) {
+    if (customSpec && typeof customSpec === 'object' && Array.isArray(customSpec.sections)) {
+        return customSpec;
+    }
+    if (data?.formatSpecSnapshot && typeof data.formatSpecSnapshot === 'object' && Array.isArray(data.formatSpecSnapshot.sections)) {
+        return data.formatSpecSnapshot;
+    }
+    if (doc) {
+        const metaSpecRaw = doc.getMap('meta')?.get('formatSpecJson');
+        if (typeof metaSpecRaw === 'string' && metaSpecRaw) {
+            try {
+                const parsed = JSON.parse(metaSpecRaw);
+                if (parsed && Array.isArray(parsed.sections)) return parsed;
+            } catch { /* ignore */ }
+        }
+    }
+    const formatId = explicitFormatId || doc?.getMap('meta')?.get('formatId') || resolveFormatId(data) || DEFAULT_FORMAT_ID;
+    return getFormatSpec(formatId);
+}
 
 function hydrateDiagramsSection(srsMap, sectionId, sectionVal, topAppendices) {
     let diagRoot = srsMap.get(sectionId);
@@ -491,15 +554,17 @@ function decodeDiagramsSection(diagRoot, fallbackRaw) {
  * Populate an empty/fresh Y.Doc from a serialized `resultJson` payload in one transaction,
  * parameterized cleanly by the FormatSpec so all 4 SRS standards share one CRDT codec.
  */
-export function hydrateYDocFromResultJson(doc, resultJson = {}, explicitFormatId = null, origin = LOCAL_ORIGIN) {
+export function hydrateYDocFromResultJson(doc, resultJson = {}, explicitFormatId = null, origin = LOCAL_ORIGIN, customSpec = null) {
     const data = resultJson && typeof resultJson === 'object' ? resultJson : {};
-    const formatId = explicitFormatId || resolveFormatId(data) || DEFAULT_FORMAT_ID;
-    const spec = getFormatSpec(formatId);
+    const spec = resolveCollabFormatSpec(data, explicitFormatId, doc, customSpec);
 
     doc.transact(() => {
         const meta = doc.getMap('meta');
         if (!meta.has('schemaVersion')) meta.set('schemaVersion', COLLAB_CONTRACT_VERSION);
         if (!meta.has('formatId')) meta.set('formatId', spec.id);
+        if ((customSpec || data.formatSpecSnapshot) && !meta.has('formatSpecJson')) {
+            meta.set('formatSpecJson', JSON.stringify(spec));
+        }
         ensureYText(meta, 'projectTitle', data.projectTitle || data.title || '');
 
         const srs = doc.getMap('srs');
@@ -541,7 +606,11 @@ export function hydrateYDocFromResultJson(doc, resultJson = {}, explicitFormatId
                 case 'user-stories':
                 case 'issues':
                 case 'glossary':
+                case 'traceability-matrix':
                     hydrateStructuredRows(srs, section.id, Array.isArray(val) ? val : [], STRUCTURED_SCHEMAS[section.kind], section.id);
+                    break;
+                case 'table':
+                    hydrateStructuredRows(srs, section.id, Array.isArray(val) ? val : [], tableRowSpecFields(section, val), section.id);
                     break;
                 case 'diagrams':
                     hydrateDiagramsSection(srs, section.id, val, data.appendices);
@@ -563,12 +632,11 @@ export function hydrateYDocFromResultJson(doc, resultJson = {}, explicitFormatId
  * Project live CRDT state back into `AnalysisResult` JSON, preserving non-CRDT server metadata
  * (`formatName`, `qualityAudit`, `layer3Status`, `benchmarks`) safely.
  */
-export function yDocToResultJson(doc, baseResultJson = {}, explicitFormatId = null) {
+export function yDocToResultJson(doc, baseResultJson = {}, explicitFormatId = null, customSpec = null) {
     const base = baseResultJson && typeof baseResultJson === 'object' ? structuredClone(baseResultJson) : {};
     const meta = doc.getMap('meta');
     const srs = doc.getMap('srs');
-    const formatId = explicitFormatId || meta.get('formatId') || resolveFormatId(base) || DEFAULT_FORMAT_ID;
-    const spec = getFormatSpec(formatId);
+    const spec = resolveCollabFormatSpec(base, explicitFormatId, doc, customSpec);
 
     const out = {
         ...base,
@@ -621,8 +689,14 @@ export function yDocToResultJson(doc, baseResultJson = {}, explicitFormatId = nu
             case 'user-stories':
             case 'issues':
             case 'glossary':
+            case 'traceability-matrix':
                 if (srs.get(section.id) instanceof Y.Map) {
                     out[section.id] = decodeStructuredRows(srs.get(section.id), STRUCTURED_SCHEMAS[section.kind]);
+                }
+                break;
+            case 'table':
+                if (srs.get(section.id) instanceof Y.Map) {
+                    out[section.id] = decodeStructuredRows(srs.get(section.id), tableRowSpecFields(section, base[section.id]));
                 }
                 break;
             case 'diagrams':
@@ -657,11 +731,10 @@ function replaceCollectionFromArray(doc, parentMap, key, itemType, items, origin
  * Re-apply ONLY the sections that differ between `baselineJson` and `updatedJson`
  * onto an active `doc`, preserving untouched sections during cross-epoch recovery.
  */
-export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updatedJson = {}, explicitFormatId = null, origin = LOCAL_ORIGIN) {
+export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updatedJson = {}, explicitFormatId = null, origin = LOCAL_ORIGIN, customSpec = null) {
     const base = baselineJson && typeof baselineJson === 'object' ? baselineJson : {};
     const next = updatedJson && typeof updatedJson === 'object' ? updatedJson : {};
-    const formatId = explicitFormatId || resolveFormatId(next) || resolveFormatId(base) || DEFAULT_FORMAT_ID;
-    const spec = getFormatSpec(formatId);
+    const spec = resolveCollabFormatSpec(next, explicitFormatId, doc, customSpec) || resolveCollabFormatSpec(base, explicitFormatId, doc, customSpec);
     let touched = false;
 
     doc.transact(() => {
@@ -718,7 +791,11 @@ export function applyChangedResultSectionsToYDoc(doc, baselineJson = {}, updated
                 case 'user-stories':
                 case 'issues':
                 case 'glossary':
+                case 'traceability-matrix':
                     replaceCollectionFromArray(doc, srs, section.id, section.kind, nextVal, origin);
+                    break;
+                case 'table':
+                    replaceCollectionFromArray(doc, srs, section.id, tableRowSpecFields(section, nextVal), nextVal, origin);
                     break;
                 case 'diagrams': {
                     let diagRoot = srs.get(section.id);
@@ -801,7 +878,8 @@ export function addCollectionRecord(doc, collectionMap, itemType, initialFields 
         throw Object.assign(new Error(`Maximum of ${COLLAB_LIMITS.MAX_COLLECTION_ITEMS} items per collection reached`), { statusCode: 400 });
     }
     const lastKey = existing.length > 0 ? existing[existing.length - 1].sortKey : '';
-    const newId = makeRecordId(itemType, existing.length + 1);
+    const recordPrefix = Array.isArray(itemType) ? 'row' : itemType;
+    const newId = makeRecordId(recordPrefix, existing.length + 1);
 
     doc.transact(() => {
         const rec = new Y.Map();
@@ -810,7 +888,18 @@ export function addCollectionRecord(doc, collectionMap, itemType, initialFields 
         rec.set('sortKey', sortKeyBetween(lastKey, ''));
         rec.set('deleted', false);
 
-        if (itemType === 'string') {
+        if (Array.isArray(itemType)) {
+            for (const f of itemType) {
+                rec.set(f.name, new Y.Text(coercePlainString(initialFields[f.name])));
+            }
+        } else if (itemType === 'table') {
+            if (initialFields && typeof initialFields === 'object') {
+                for (const [colKey, colVal] of Object.entries(initialFields)) {
+                    if (colKey === 'id' || colKey === 'sortKey' || colKey === 'deleted') continue;
+                    rec.set(colKey, new Y.Text(coercePlainString(colVal)));
+                }
+            }
+        } else if (itemType === 'string') {
             rec.set('text', new Y.Text(coercePlainString(initialFields.text ?? initialFields)));
         } else if (itemType === 'requirement') {
             const isStringShape = typeof initialFields === 'string' || initialFields.shape === 'string';
@@ -822,6 +911,14 @@ export function addCollectionRecord(doc, collectionMap, itemType, initialFields 
                 rec.set('fitCriterion', new Y.Text(coercePlainString(initialFields.fitCriterion)));
                 rec.set('verificationMethod', new Y.Text(coercePlainString(initialFields.verificationMethod)));
                 rec.set('source', new Y.Text(coercePlainString(initialFields.source)));
+                const extraAttrs = {};
+                const reservedKeys = new Set(['id', 'shape', 'description', 'rationale', 'fitCriterion', 'verificationMethod', 'source', 'metadata']);
+                for (const [k, v] of Object.entries(initialFields)) {
+                    if (!reservedKeys.has(k) && v !== undefined) extraAttrs[k] = v;
+                }
+                if (Object.keys(extraAttrs).length > 0) {
+                    rec.set('customAttrsJson', JSON.stringify(extraAttrs));
+                }
             }
         } else if (itemType === 'feature') {
             rec.set('name', new Y.Text(coercePlainString(initialFields.name || 'New Feature')));

@@ -6,8 +6,14 @@ import { projectAccessWhere, assertAnalysisAccess, assertProjectAccess } from '.
 import { getBaselineForAnalysis } from '../services/baselineService.js';
 import { analyzeChangeImpact } from '../services/impactService.js';
 import { buildContractsForAnalysis } from '../services/codegen/index.js';
-import { getFormat, resolveFormatId } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
+import { serializeDelimitedTable } from '../contracts/spreadsheet.js';
+import { buildXlsxWorkbook } from '../contracts/xlsx.js';
+import { buildReqIfPayload, buildRequirementSheet, buildSpecSheets } from '../contracts/sheet.js';
+import { serializeReqIf } from '../contracts/reqif.js';
+import { listTemplates } from '../services/templateService.js';
+import { getSuite } from '../services/suiteService.js';
 
 export function buildBackendMcpHandlers(userId) {
     return {
@@ -35,8 +41,8 @@ export function buildBackendMcpHandlers(userId) {
         async getSpec({ analysisId }) {
             const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
             const doc = analysis.resultJson || {};
-            const formatId = resolveFormatId(doc);
-            const formatSpec = getFormat(formatId);
+            const formatSpec = resolveFormatSpec(doc);
+            const formatId = formatSpec.id;
             const baseline = await getBaselineForAnalysis({ analysisId, userId });
             return {
                 analysisId: analysis.id,
@@ -135,6 +141,79 @@ export function buildBackendMcpHandlers(userId) {
                 orderBy: [{ reqId: 'asc' }, { filePath: 'asc' }]
             });
             return { analysisId, links: rows };
+        },
+
+        async listTemplates({ organizationId = null, category = null }) {
+            const templates = await listTemplates(userId, { organizationId, category, includeSystem: true });
+            return {
+                templates: templates.map((t) => ({
+                    id: t.id,
+                    slug: t.slug,
+                    name: t.name,
+                    category: t.category,
+                    scope: t.scope,
+                    isSystem: Boolean(t.isSystem),
+                    version: t.version
+                }))
+            };
+        },
+
+        // The same builders as the web and CLI exports, so any of these files merges back.
+        async exportTable({ analysisId, format = 'csv' }) {
+            const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
+            const doc = analysis.resultJson || {};
+            const spec = resolveFormatSpec(doc);
+            const flat = buildRequirementSheet(doc, spec);
+            if (format === 'reqif') {
+                const payload = buildReqIfPayload(doc, spec);
+                const xml = serializeReqIf({
+                    identifier: analysisId,
+                    projectTitle: doc.projectTitle || 'Untitled Specification',
+                    formatName: spec.name || spec.id,
+                    ...payload
+                });
+                return { analysisId, format, contentType: 'application/xml', content: xml, rowCount: payload.requirements.length };
+            }
+            if (format === 'xlsx') {
+                const bytes = buildXlsxWorkbook(buildSpecSheets(doc, spec));
+                return {
+                    analysisId,
+                    format,
+                    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    base64: Buffer.from(bytes).toString('base64'),
+                    rowCount: flat.rows.length
+                };
+            }
+            const delimiter = format === 'tsv' ? '\t' : ',';
+            const text = serializeDelimitedTable(
+                flat.columns.map((c) => c.header),
+                flat.rows.map((r) => flat.columns.map((c) => r[c.key] ?? '')),
+                { delimiter }
+            );
+            return {
+                analysisId,
+                format,
+                contentType: format === 'tsv' ? 'text/tab-separated-values' : 'text/csv',
+                content: text,
+                rowCount: flat.rows.length
+            };
+        },
+
+        async getSuiteTraces({ suiteId }) {
+            const suite = await getSuite(userId, suiteId);
+            return {
+                suiteId: suite.id,
+                name: suite.name,
+                suspectCount: suite.suspectCount,
+                slots: (suite.slots || []).map((s) => ({
+                    slotKey: s.slotKey,
+                    label: s.label,
+                    category: s.category,
+                    status: s.status,
+                    analysisId: s.analysisId
+                })),
+                traces: suite.traces || []
+            };
         }
     };
 }

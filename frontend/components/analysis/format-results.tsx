@@ -327,6 +327,7 @@ function LiveStructuredRowsEditor({
     doc,
     collectionMap,
     kind,
+    columns,
     sectionId,
     sectionTitle,
     onFocusSection,
@@ -334,6 +335,7 @@ function LiveStructuredRowsEditor({
     doc: Y.Doc
     collectionMap: Y.Map<unknown>
     kind: string
+    columns?: Array<{ id: string; label: string; type?: string }>
     sectionId: string
     sectionTitle: string
     onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
@@ -370,9 +372,18 @@ function LiveStructuredRowsEditor({
             { key: "term", label: "Term", kind: "text" },
             { key: "definition", label: "Definition", kind: "textarea" },
         ],
+        "traceability-matrix": [
+            { key: "sourceReqId", label: "Source ID", kind: "text" },
+            { key: "targetReqId", label: "Target ID", kind: "text" },
+            { key: "verificationId", label: "Verification ID", kind: "text" },
+            { key: "coverageStatus", label: "Coverage Status", kind: "text" },
+            { key: "notes", label: "Notes", kind: "textarea" },
+        ],
     }
 
-    const specs = fieldsByKind[kind] || []
+    const specs = kind === "table" && Array.isArray(columns) && columns.length > 0
+        ? columns.map((c) => ({ key: c.id, label: c.label, kind: "text" as const }))
+        : (fieldsByKind[kind] || [])
 
     return (
         <div className="space-y-3">
@@ -434,7 +445,15 @@ function LiveStructuredRowsEditor({
                 variant="outline"
                 size="sm"
                 className="w-full border-dashed text-xs"
-                onClick={() => addCollectionRecord(doc, collectionMap, kind, {}, COLLAB_LOCAL_ORIGIN)}
+                onClick={() => addCollectionRecord(
+                    doc,
+                    collectionMap,
+                    kind,
+                    kind === "table" && Array.isArray(columns) && columns.length > 0
+                        ? Object.fromEntries(columns.map((c) => [c.id, ""]))
+                        : {},
+                    COLLAB_LOCAL_ORIGIN,
+                )}
             >
                 <Plus className="h-3.5 w-3.5 mr-1.5" /> Add {sectionTitle} entry
             </Button>
@@ -899,13 +918,16 @@ function LiveSectionEditor({
         case "personas":
         case "user-stories":
         case "issues":
-        case "glossary": {
+        case "glossary":
+        case "table":
+        case "traceability-matrix": {
             const rowsMap = getOrCreateYMap(doc, srs, section.id)
             return (
                 <LiveStructuredRowsEditor
                     doc={doc}
                     collectionMap={rowsMap}
                     kind={section.kind}
+                    columns={section.columns}
                     sectionId={section.id}
                     sectionTitle={section.title}
                     onFocusSection={onFocusSection}
@@ -1053,6 +1075,67 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                             <dd className="text-sm text-muted-foreground">{String(g.definition || "")}</dd>
                         </CardContent></Card>
                     ))}
+                </div>
+            )
+        }
+
+        case "table": {
+            const rows = Array.isArray(value) ? value as AnyData[] : []
+            if (rows.length === 0) return <p className="text-sm italic text-muted-foreground">No rows recorded.</p>
+            const cols = Array.isArray(section.columns) && section.columns.length > 0
+                ? section.columns
+                : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((id) => ({ id, label: id, type: "text" as const }))
+            return (
+                <div className="rounded-lg border border-foreground/15 overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                        <thead className="bg-muted/40 border-b border-foreground/15">
+                            <tr>
+                                {cols.map((c) => (
+                                    <th key={c.id} className="px-3 py-2 font-semibold">{c.label}</th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-foreground/10">
+                            {rows.map((row, rIdx) => (
+                                <tr key={rIdx}>
+                                    {cols.map((c) => (
+                                        <td key={c.id} className="px-3 py-2">{String(row[c.id] ?? "—")}</td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )
+        }
+
+        case "traceability-matrix": {
+            const rows = Array.isArray(value) ? value as AnyData[] : []
+            if (rows.length === 0) return <p className="text-sm italic text-muted-foreground">No traceability links defined.</p>
+            return (
+                <div className="rounded-lg border border-foreground/15 overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                        <thead className="bg-muted/40 border-b border-foreground/15">
+                            <tr>
+                                <th className="px-3 py-2 font-semibold">Source ID</th>
+                                <th className="px-3 py-2 font-semibold">Target ID</th>
+                                <th className="px-3 py-2 font-semibold">Verification ID</th>
+                                <th className="px-3 py-2 font-semibold">Coverage Status</th>
+                                <th className="px-3 py-2 font-semibold">Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-foreground/10">
+                            {rows.map((row, rIdx) => (
+                                <tr key={rIdx}>
+                                    <td className="px-3 py-2 font-mono text-primary">{String(row.sourceReqId ?? "—")}</td>
+                                    <td className="px-3 py-2 font-mono">{String(row.targetReqId ?? "—")}</td>
+                                    <td className="px-3 py-2 font-mono">{String(row.verificationId ?? "—")}</td>
+                                    <td className="px-3 py-2">{String(row.coverageStatus ?? "Pending")}</td>
+                                    <td className="px-3 py-2 text-muted-foreground">{String(row.notes ?? "")}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
                 </div>
             )
         }

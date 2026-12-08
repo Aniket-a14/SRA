@@ -34,6 +34,7 @@ jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => (
 }));
 jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     resolveAnalysisAccess: jest.fn(),
+    resolveOrgAccess: jest.fn(),
     resolveProjectAccess: jest.fn().mockResolvedValue({ role: 'OWNER' })
 }));
 

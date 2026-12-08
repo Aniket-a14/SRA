@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
-import { getFormat, resolveFormatId } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
-import { assertAnalysisAccess, assertAnalysisCapability } from '../utils/ownership.js';
+import { hasMinimumOrgRole, assertAnalysisAccess, assertAnalysisCapability, resolveOrgAccess } from '../utils/ownership.js';
 
 const TRACE_STATUS_MAP = Object.freeze({
     verified: 'VERIFIED',
@@ -182,11 +182,46 @@ export async function submitBaselineForReview({ analysisId, userId, notes = null
     });
 }
 
+/** What the organization's baseline policy says about this caller and this document. */
+async function resolveOrgApprovalPolicy(analysis, userId, client) {
+    const organizationId = analysis.project?.organizationId || analysis.project?.team?.organizationId || analysis.organizationId || null;
+    if (!organizationId) return null;
+
+    const org = await resolveOrgAccess(organizationId, userId, client);
+    const category = analysis.documentCategory || 'SRS';
+    const requiredRole = org?.organization?.policies?.baselineRulesByCategory?.[category]?.requiredApproverRole || 'APPROVER';
+    const meetsMinimum = Boolean(org) && hasMinimumOrgRole(org.role, requiredRole);
+    return {
+        category,
+        requiredRole,
+        meetsMinimum,
+        // Enough to review without project finalize rights: the named role itself, or an approving
+        // role above it. Rank alone would hand STANDARDS_ARCHITECT the APPROVER's sign-off.
+        grantsReview: meetsMinimum && (org.role === requiredRole || Boolean(org.capabilities?.canApproveBaselines))
+    };
+}
+
 /**
- * Approve or request changes on a baseline (OWNER or Team ADMIN only via `canFinalize`).
+ * Review rights come from project `canFinalize` (OWNER or Team ADMIN) or, for a document the
+ * caller can already see, from the organization's baseline policy.
+ */
+async function assertBaselineReviewer(analysisId, userId, client) {
+    try {
+        return await assertAnalysisCapability(analysisId, userId, 'canFinalize');
+    } catch (denial) {
+        if (denial.statusCode !== 403) throw denial;
+        const access = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
+        const policy = await resolveOrgApprovalPolicy(access.analysis, userId, client);
+        if (!policy?.grantsReview) throw denial;
+        return access;
+    }
+}
+
+/**
+ * Approve, request changes on, or reopen a baseline.
  */
 export async function reviewBaseline({ analysisId, userId, decision, notes = null, expectedContentHash = null, client = prisma }) {
-    const { analysis } = await assertAnalysisCapability(analysisId, userId, 'canFinalize');
+    const { analysis } = await assertBaselineReviewer(analysisId, userId, client);
     if (analysis.status !== 'COMPLETED') {
         const error = new Error('Only COMPLETED analyses can be reviewed for baseline sign-off.');
         error.statusCode = 400;
@@ -198,6 +233,15 @@ export async function reviewBaseline({ analysisId, userId, decision, notes = nul
         const error = new Error('decision must be APPROVE, REQUEST_CHANGES, or REOPEN');
         error.statusCode = 400;
         throw error;
+    }
+    if (normalizedDecision === 'APPROVE') {
+        const policy = await resolveOrgApprovalPolicy(analysis, userId, client);
+        if (policy && !policy.meetsMinimum) {
+            const error = new Error(`Organization baseline policy requires ${policy.requiredRole} role to approve ${policy.category} documents.`);
+            error.statusCode = 403;
+            error.code = 'ORG_APPROVAL_POLICY_DENIED';
+            throw error;
+        }
     }
 
     return client.$transaction(async (tx) => {
@@ -346,7 +390,7 @@ export async function syncNormalizedRequirementLinks({ analysisId, projectId = n
         ? await client.analysis.findUnique({ where: { id: analysisId }, select: { resultJson: true, projectId: true } })
         : null;
     const canonical = analysis?.resultJson
-        ? extractCanonicalRequirements(analysis.resultJson, getFormat(resolveFormatId(analysis.resultJson)))
+        ? extractCanonicalRequirements(analysis.resultJson, resolveFormatSpec(analysis.resultJson))
         : [];
     const reqByGroupName = new Map();
     for (const r of canonical) {

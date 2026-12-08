@@ -62,6 +62,7 @@ async function logAuditEvent(event) {
         prisma.auditLog.create({
             data: {
                 userId: event.userId || null,
+                ...(event.organizationId ? { organizationId: String(event.organizationId) } : {}),
                 action: auditEntry.action,
                 resource: auditEntry.resource,
                 resourceId: auditEntry.resourceId ? String(auditEntry.resourceId) : null,
@@ -211,6 +212,18 @@ export async function auditTeamAction(userId, teamId, action, metadata = {}) {
         action,
         resource: 'team',
         resourceId: teamId,
+        metadata,
+        changes: metadata
+    });
+}
+
+export async function auditOrgAction(userId, organizationId, action, metadata = {}, resource = 'organization', resourceId = null) {
+    return logAuditEvent({
+        userId,
+        organizationId,
+        action,
+        resource,
+        resourceId: resourceId || organizationId,
         metadata,
         changes: metadata
     });

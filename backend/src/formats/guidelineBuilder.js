@@ -36,6 +36,8 @@ const KIND_SHAPE = {
     'issues': 'an array of { issue, type, impact }',
     'glossary': 'an array of { term, definition }',
     'diagrams': 'an object { analysisModels: { flowchartDiagram, sequenceDiagram, entityRelationshipDiagram, dataFlowDiagram: { levels: [{ level, title, parentProcessId?, direction?, nodes: [{ id, type, label }], flows: [{ from, to, label }] }], caption, syntaxExplanation }, additionalDiagrams[] }, tbdList[] }',
+    'table': 'an array of structured row objects matching the specified columns',
+    'traceability-matrix': 'an array of { sourceReqId, targetReqId, verificationId?, coverageStatus, notes? }',
 };
 
 const FIELD_SHAPE = {
@@ -45,9 +47,29 @@ const FIELD_SHAPE = {
     'user-classes': 'array of { userClass, characteristics }',
 };
 
-const sectionLine = (section, model) => {
+const mergeSectionAttrs = (spec, section) => {
+    const map = new Map();
+    for (const a of spec?.customAttributes || []) {
+        const id = a?.id || a?.key;
+        if (id) map.set(id, { ...a, id });
+    }
+    for (const a of section?.customAttributes || []) {
+        const id = a?.id || a?.key;
+        if (id) map.set(id, { ...a, id });
+    }
+    return [...map.values()];
+};
+
+const sectionLine = (section, model, spec = {}) => {
     const shape = KIND_SHAPE[section.kind] || 'a string';
     let line = `- "${section.id}" (${section.number}. ${section.title}) — ${shape}.`;
+    const prefix = section.idPrefix || spec.idPrefix;
+    if (prefix && (section.kind === 'feature-list' || section.kind === 'requirement-group' || section.idPrefix)) {
+        line += ` Assign sequential requirement IDs starting with "${prefix}-".`;
+    }
+    if (section.kind === 'traceability-matrix') {
+        line += ` Traceability Matrix${section.sourceSection || section.targetSection ? ` linking "${section.sourceSection || 'upstream'}" -> "${section.targetSection || 'downstream'}"` : ''}.`;
+    }
     if (section.guideline) line += ` ${section.guideline}`;
     if (section.kind === 'group' && section.fields) {
         const fields = section.fields
@@ -55,8 +77,21 @@ const sectionLine = (section, model) => {
             .join('\n');
         line += `\n${fields}`;
     }
-    if (section.kind === 'feature-list') {
+    if (section.kind === 'table' && Array.isArray(section.columns) && section.columns.length > 0) {
+        const cols = section.columns
+            .map((c) => `    • "${c.id || c.key}" (${c.label}, ${c.type || c.kind || 'text'}${(c.enumValues || c.options)?.length ? `: ${(c.enumValues || c.options).join('|')}` : ''}${c.required ? ', required' : ''})`)
+            .join('\n');
+        line += `\n${cols}`;
+    }
+    if (section.kind === 'feature-list' || section.kind === 'requirement-group') {
         line += ` ${requirementModelNote(section.requirementModel || model)}`;
+        const attrs = mergeSectionAttrs(spec, section);
+        if (attrs.length > 0) {
+            const extra = attrs
+                .map((a) => `${a.id} (${a.type || a.kind || 'text'}${(a.enumValues || a.options)?.length ? `: ${(a.enumValues || a.options).join('|')}` : ''})`)
+                .join(', ');
+            line += ` Custom fields on each requirement item: ${extra}.`;
+        }
     }
     return line;
 };
@@ -71,11 +106,12 @@ export const buildFormatGuidelines = (spec, sectionIds = null) => {
         ? spec.sections.filter((s) => sectionIds.includes(s.id))
         : spec.sections;
 
-    const lines = sections.map((s) => sectionLine(s, model)).join('\n');
+    const lines = sections.map((s) => sectionLine(s, model, spec)).join('\n');
+    const prefixNote = spec.idPrefix ? `\nDefault requirement ID prefix: "${spec.idPrefix}-".` : '';
 
     return `<format_guidelines format="${spec.name}">
 Produce a ${spec.name} document. Return a JSON object whose TOP-LEVEL keys are EXACTLY the
-section ids below (plus "projectTitle" and "revisionHistory"). Do not add, rename, or omit keys.
+section ids below (plus "projectTitle" and "revisionHistory"). Do not add, rename, or omit keys.${prefixNote}
 
 ${requirementModelNote(model)}
 

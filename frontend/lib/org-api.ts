@@ -1,0 +1,64 @@
+const BASE = () => (process.env.NEXT_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
+
+export function apiUrl(path: string): string {
+    const clean = path.startsWith('/') ? path : `/${path}`;
+    return `${BASE()}${clean}`;
+}
+
+export async function readApiJson<T = Record<string, unknown>>(res: Response): Promise<T> {
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const msg = (payload && (payload.message || payload.error)) || `Request failed (${res.status})`;
+        const err = new Error(msg) as Error & { statusCode?: number; code?: string; details?: unknown };
+        err.statusCode = res.status;
+        err.code = payload?.code;
+        err.details = payload?.details;
+        throw err;
+    }
+    return (payload?.data !== undefined ? payload.data : payload) as T;
+}
+
+export const ORG_ENDPOINTS = {
+    list: () => apiUrl('/api/v1/organizations'),
+    detail: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}`),
+    acceptInvite: () => apiUrl('/api/v1/organizations/invites/accept'),
+    invites: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/invites`),
+    revokeInvite: (idOrSlug: string, inviteId: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/invites/${encodeURIComponent(inviteId)}`),
+    member: (idOrSlug: string, memberId: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/members/${encodeURIComponent(memberId)}`),
+    leave: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/leave`),
+    transferOwnership: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/transfer-ownership`),
+    attachableTeams: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/attachable-teams`),
+    teams: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/teams`),
+    attachTeam: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/teams/attach`),
+    detachTeam: (idOrSlug: string, teamId: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/teams/${encodeURIComponent(teamId)}`),
+    projects: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/projects`),
+    documents: (idOrSlug: string, query = '') =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/documents${query}`),
+    auditLogs: (idOrSlug: string, query = '') =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/audit-logs${query}`),
+    keys: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/keys`),
+    deleteKey: (idOrSlug: string, provider: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/keys/${encodeURIComponent(provider)}`),
+};
+
+export const TEMPLATE_ENDPOINTS = {
+    list: (query = '') => apiUrl(`/api/v1/templates${query}`),
+    detail: (idOrSlug: string) => apiUrl(`/api/v1/templates/${encodeURIComponent(idOrSlug)}`),
+    blueprints: (query = '') => apiUrl(`/api/v1/templates/blueprints${query}`),
+    compileUpload: () => apiUrl('/api/v1/templates/compile-upload'),
+};
+
+export const SUITE_ENDPOINTS = {
+    list: (query = '') => apiUrl(`/api/v1/suites${query}`),
+    create: () => apiUrl('/api/v1/suites'),
+    detail: (id: string) => apiUrl(`/api/v1/suites/${encodeURIComponent(id)}`),
+    generateNode: (id: string, slotKey: string) =>
+        apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/nodes/${encodeURIComponent(slotKey)}/generate`),
+    traces: (id: string) => apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/traces`),
+    resolveSuspect: (id: string, traceId: string) =>
+        apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/traces/${encodeURIComponent(traceId)}/resolve`),
+};

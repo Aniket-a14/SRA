@@ -99,7 +99,7 @@ async function createInitialCollabRecordTx(tx, analysis, actorUserId) {
     const initialDoc = hydrateYDocFromResultJson(
         new Y.Doc(),
         analysis.resultJson || {},
-        analysis.resultJson?.formatId || null
+        analysis.resultJson?.formatSpecSnapshot || analysis.resultJson?.formatId || null
     );
     const bytes = Y.encodeStateAsUpdate(initialDoc);
     const created = await tx.analysisCollabDoc.create({
@@ -312,7 +312,7 @@ export async function applyCollabSync(userId, analysisId, { docEpoch, clientRequ
             new Uint8Array(collab.yjsState),
             incomingBytes,
             locked.resultJson || {},
-            locked.resultJson?.formatId || null
+            locked.resultJson?.formatSpecSnapshot || locked.resultJson?.formatId || null
         );
 
         const nextRevision = collab.contentRevision + 1;
@@ -437,7 +437,7 @@ export async function resetCollabEpochTx(tx, analysisId, resultJson, actorUserId
     const hydrated = hydrateYDocFromResultJson(
         new Y.Doc(),
         resultJson || {},
-        resultJson?.formatId || null
+        resultJson?.formatSpecSnapshot || resultJson?.formatId || null
     );
     const nextEpoch = crypto.randomUUID();
     const stateBuffer = Buffer.from(Y.encodeStateAsUpdate(hydrated));

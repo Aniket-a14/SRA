@@ -8,6 +8,7 @@ import {
     paragraph,
     bulletList,
     userClasses,
+    genericTable,
     glossaryTable,
     normalizeItem,
     richRuns,
@@ -125,6 +126,40 @@ function sectionBlocks(section: FormatSection, ctx: BuildContext): DocBlock[] {
         case "issues":
             asArray(value).forEach((it) => body.push(new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: safeStr(it.issue), bold: true }), ...(it.impact ? [new TextRun({ text: ` — ${safeStr(it.impact)}`, size: 20 })] : [])] })));
             break;
+        case "table": {
+            const rows = asArray(value);
+            if (rows.length === 0) {
+                body.push(...prose(""));
+            } else {
+                const cols = Array.isArray(section.columns) && section.columns.length > 0
+                    ? section.columns.map((c) => ({ id: c.id, label: c.label }))
+                    : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+                body.push(genericTable(
+                    cols.map((c) => c.label),
+                    rows.map((r) => cols.map((c) => safeStr(r[c.id]))),
+                ));
+            }
+            break;
+        }
+        case "traceability-matrix": {
+            const rows = asArray(value);
+            if (rows.length === 0) {
+                body.push(...prose(""));
+            } else {
+                body.push(genericTable(
+                    ["Source ID", "Target ID", "Verification ID", "Coverage Status", "Notes"],
+                    rows.map((r) => [
+                        safeStr(r.sourceReqId),
+                        safeStr(r.targetReqId),
+                        safeStr(r.verificationId),
+                        safeStr(r.coverageStatus),
+                        safeStr(r.notes),
+                    ]),
+                    [16, 16, 16, 16, 36],
+                ));
+            }
+            break;
+        }
     }
     return body;
 }

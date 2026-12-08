@@ -76,6 +76,13 @@ model User {
   baselineAuditEvents  BaselineAuditEvent[]  @relation("BaselineAuditActor")
   tokenUsageEvents     TokenUsageEvent[]
   sourceArtifacts      AnalysisSourceArtifact[]
+  ownedOrganizations   Organization[]        @relation("OrgOwner")
+  orgMemberships       OrganizationMember[]  @relation("OrgMemberUser")
+  orgInvitesSent       OrganizationInvite[]  @relation("OrgInvitedBy")
+  orgInvitesAccepted   OrganizationInvite[]  @relation("OrgAcceptedBy")
+  ownedTemplates       DocumentTemplate[]    @relation("TemplateOwner")
+  ownedBlueprints      DocumentSuiteBlueprint[] @relation("BlueprintOwner")
+  createdSuites        AnalysisSuite[]       @relation("SuiteCreator")
 
   @@index([deletedAt])
 }
@@ -115,19 +122,22 @@ model Session {
 /// requires. Retention is bounded (see reconciliationService) so the trail does not itself
 /// become an unbounded store of personal data.
 model AuditLog {
-  id         String   @id @default(uuid())
-  userId     String?
-  action     String
-  resource   String?
-  resourceId String?
-  ipAddress  String?
-  userAgent  String?
-  status     String   @default("success")
-  metadata   Json?
-  createdAt  DateTime @default(now())
-  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  id             String        @id @default(uuid())
+  userId         String?
+  organizationId String?
+  action         String
+  resource       String?
+  resourceId     String?
+  ipAddress      String?
+  userAgent      String?
+  status         String        @default("success")
+  metadata       Json?
+  createdAt      DateTime      @default(now())
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
   @@index([userId])
+  @@index([organizationId, createdAt])
   @@index([action])
   @@index([createdAt])
 }
@@ -182,9 +192,18 @@ model Analysis {
   comments         AnalysisComment[]
   baseline         AnalysisBaseline?
   requirementLinks RequirementLink[]
-  tokenUsageEvents TokenUsageEvent[]
-  sourceArtifacts  AnalysisSourceArtifact[]
+  tokenUsageEvents  TokenUsageEvent[]
+  sourceArtifacts   AnalysisSourceArtifact[]
   externalWorkItems ExternalWorkItemLink[]
+  templateId        String?
+  templateVersion   Int?
+  documentCategory  DocumentCategory?
+  suiteId           String?
+  suiteSlotKey      String?
+  template          DocumentTemplate?        @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  suite             AnalysisSuite?           @relation(fields: [suiteId], references: [id], onDelete: SetNull)
+  downstreamTraces  CrossDocRequirementTrace[] @relation("UpstreamTraces")
+  upstreamTraces    CrossDocRequirementTrace[] @relation("DownstreamTraces")
 
   @@unique([rootId, version])
   @@index([userId])
@@ -195,6 +214,8 @@ model Analysis {
   @@index([projectId, status, createdAt(sort: Desc)])
   @@index([userId, status, createdAt(sort: Desc)])
   @@index([status])
+  @@index([templateId])
+  @@index([suiteId])
 }
 
 /// Heavyweight intermediate pipeline state isolated from Analysis.metadata to prevent
@@ -227,30 +248,36 @@ model Account {
 }
 
 model Project {
-  id          String          @id @default(uuid())
-  name        String
-  description String?
-  userId      String
-  teamId      String?
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
-  settings    Json?
-  analyses    Analysis[]
-  nodes       GraphNode[]
-  members     ProjectMember[]
-  invites     ProjectInvite[]
+  id             String          @id @default(uuid())
+  name           String
+  description    String?
+  userId         String
+  teamId         String?
+  organizationId String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  settings       Json?
+  analyses       Analysis[]
+  nodes          GraphNode[]
+  members        ProjectMember[]
+  invites        ProjectInvite[]
   baselines        AnalysisBaseline[]
   requirementLinks RequirementLink[]
   tokenUsageEvents TokenUsageEvent[]
   sourceArtifacts  AnalysisSourceArtifact[]
   externalWorkItems ExternalWorkItemLink[]
-  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  team        Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  suites         AnalysisSuite[]
+  // Restrict: a shared project must be reassigned, never cascaded away with its author.
+  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  team           Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
   @@index([userId])
   @@index([userId, updatedAt(sort: Desc)])
   @@index([teamId])
   @@index([teamId, updatedAt(sort: Desc)])
+  @@index([organizationId])
+  @@index([organizationId, updatedAt(sort: Desc)])
 }
 
 enum TeamRole {
@@ -261,21 +288,27 @@ enum TeamRole {
 }
 
 model Team {
-  id          String       @id @default(uuid())
-  name        String
-  slug        String       @unique
-  description String?
-  ownerId     String
-  authVersion Int          @default(1)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id             String        @id @default(uuid())
+  name           String
+  slug           String        @unique
+  description    String?
+  ownerId        String
+  organizationId String?
+  authVersion    Int           @default(1)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
-  owner    User         @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  members  TeamMember[]
-  invites  TeamInvite[]
-  projects Project[]
+  owner        User                    @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  organization Organization?           @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  members      TeamMember[]
+  invites      TeamInvite[]
+  projects     Project[]
+  templates    DocumentTemplate[]
+  blueprints   DocumentSuiteBlueprint[]
+  suites       AnalysisSuite[]
 
   @@index([ownerId])
+  @@index([organizationId])
   @@map("teams")
 }
 
@@ -911,4 +944,241 @@ model ExternalWorkItemLink {
   @@index([provider, externalId])
   @@index([projectId, state])
   @@map("external_work_item_links")
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  STANDARDS_ARCHITECT
+  APPROVER
+  MEMBER
+  AUDITOR
+}
+
+enum TemplateScope {
+  SYSTEM
+  ORGANIZATION
+  TEAM
+  PERSONAL
+}
+
+enum DocumentCategory {
+  SRS
+  URS
+  FRS
+  DS
+  IQ
+  OQ
+  PQ
+  PRD
+  RTM
+  CUSTOM
+}
+
+enum SuiteTraceRelation {
+  DERIVES
+  DESIGNED_BY
+  VERIFIED_BY_IQ
+  VERIFIED_BY_OQ
+  VERIFIED_BY_PQ
+  CONSOLIDATES
+  RELATED
+}
+
+model Organization {
+  id           String   @id @default(uuid())
+  name         String
+  slug         String   @unique
+  domain       String?
+  ownerId      String
+  authVersion  Int      @default(1)
+  policies     Json?
+  brandingJson Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  owner        User                     @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members      OrganizationMember[]
+  invites      OrganizationInvite[]
+  teams        Team[]
+  projects     Project[]
+  providerKeys OrgProviderKey[]
+  templates    DocumentTemplate[]
+  blueprints   DocumentSuiteBlueprint[]
+  suites       AnalysisSuite[]
+  auditLogs    AuditLog[]
+
+  @@index([ownerId])
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid())
+  organizationId String
+  userId         String
+  role           OrgRole  @default(MEMBER)
+  invitedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation("OrgMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model OrganizationInvite {
+  id             String    @id @default(uuid())
+  organizationId String
+  email          String?
+  tokenHash      String    @unique
+  role           OrgRole   @default(MEMBER)
+  invitedById    String?
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  acceptedById   String?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User?        @relation("OrgInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  acceptedBy   User?        @relation("OrgAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, revokedAt, acceptedAt])
+  @@index([invitedById])
+  @@map("organization_invites")
+}
+
+model OrgProviderKey {
+  id              String     @id @default(uuid())
+  organizationId  String
+  provider        AiProvider
+  encryptedKey    String
+  maskedKey       String
+  label           String?
+  availableModels Json?
+  isActive        Boolean    @default(true)
+  createdById     String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+  @@index([organizationId])
+  @@map("org_provider_keys")
+}
+
+model DocumentTemplate {
+  id                String           @id @default(uuid())
+  scope             TemplateScope    @default(ORGANIZATION)
+  organizationId    String?
+  teamId            String?
+  ownerUserId       String?
+  slug              String
+  name              String
+  description       String?
+  category          DocumentCategory @default(CUSTOM)
+  version           Int              @default(1)
+  isPublished       Boolean          @default(true)
+  isDefault         Boolean          @default(false)
+  archivedAt        DateTime?
+  specJson          Json
+  exportProfileJson Json?
+  sourceArtifactId  String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team         Team?         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  owner        User?         @relation("TemplateOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  analyses     Analysis[]
+
+  @@index([organizationId, category, isPublished])
+  @@index([teamId, isPublished])
+  @@index([ownerUserId, isPublished])
+  @@index([slug, version])
+  @@map("document_templates")
+}
+
+model DocumentSuiteBlueprint {
+  id             String        @id @default(uuid())
+  scope          TemplateScope @default(ORGANIZATION)
+  organizationId String?
+  teamId         String?
+  ownerUserId    String?
+  slug           String
+  name           String
+  description    String?
+  nodesJson      Json
+  isDefault      Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization?   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team         Team?           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  owner        User?           @relation("BlueprintOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  suites       AnalysisSuite[]
+
+  @@index([organizationId])
+  @@index([teamId])
+  @@index([ownerUserId])
+  @@index([slug])
+  @@map("document_suite_blueprints")
+}
+
+model AnalysisSuite {
+  id                String   @id @default(uuid())
+  name              String
+  description       String?
+  projectId         String?
+  organizationId    String?
+  teamId            String?
+  createdById       String?
+  blueprintId       String?
+  blueprintSnapshot Json?
+  status            String   @default("ACTIVE")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project      Project?                @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  organization Organization?           @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  team         Team?                   @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  createdBy    User?                   @relation("SuiteCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  blueprint    DocumentSuiteBlueprint? @relation(fields: [blueprintId], references: [id], onDelete: SetNull)
+  analyses     Analysis[]
+  traces       CrossDocRequirementTrace[]
+
+  @@index([organizationId, updatedAt(sort: Desc)])
+  @@index([teamId, updatedAt(sort: Desc)])
+  @@index([projectId])
+  @@index([createdById])
+  @@map("analysis_suites")
+}
+
+model CrossDocRequirementTrace {
+  id                   String             @id @default(uuid())
+  suiteId              String
+  upstreamAnalysisId   String
+  upstreamReqId        String
+  downstreamAnalysisId String
+  downstreamReqId      String
+  relationType         SuiteTraceRelation @default(DERIVES)
+  isSuspect            Boolean            @default(false)
+  suspectReason        String?
+  upstreamFingerprint  String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  suite              AnalysisSuite @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+  upstreamAnalysis   Analysis      @relation("UpstreamTraces", fields: [upstreamAnalysisId], references: [id], onDelete: Cascade)
+  downstreamAnalysis Analysis      @relation("DownstreamTraces", fields: [downstreamAnalysisId], references: [id], onDelete: Cascade)
+
+  @@unique([suiteId, upstreamAnalysisId, upstreamReqId, downstreamAnalysisId, downstreamReqId, relationType])
+  @@index([suiteId, isSuspect])
+  @@index([upstreamAnalysisId, upstreamReqId])
+  @@index([downstreamAnalysisId, downstreamReqId])
+  @@map("cross_doc_requirement_traces")
 }

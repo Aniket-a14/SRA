@@ -87,6 +87,31 @@ vi.mock("@/components/analysis/tabs/knowledge-graph-tab", () => ({
     ),
 }));
 
+describe("DocumentCanvas toolbar", () => {
+    // On a phone the actions did not wrap, which put Finalize and Export off screen.
+    // jsdom has no layout, so this pins the classes that let the row wrap.
+    it("lets the document actions wrap onto a second line", () => {
+        render(
+            <DocumentCanvas
+                analysis={{ projectTitle: "Fleet Portal" } as unknown as Analysis}
+                analysisId="a1"
+                token="t"
+                currentUserId="u1"
+                onRefresh={vi.fn()}
+                onNavigate={vi.fn()}
+                isFinalizing={false}
+                onFinalize={vi.fn()}
+                onImproveClick={vi.fn()}
+            />
+        );
+        const actions = screen.getByTestId("document-actions");
+        expect(actions).toHaveClass("flex-wrap");
+        expect(actions).not.toHaveClass("shrink-0");
+        expect(actions.parentElement).toHaveClass("flex-wrap");
+        expect(actions).toContainElement(screen.getByRole("button", { name: "Finalize" }));
+    });
+});
+
 describe("DocumentCanvas PDF export in-flight guard", () => {
     beforeEach(() => {
         mockExportSrsToPdf.mockReset();

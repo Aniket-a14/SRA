@@ -1,5 +1,5 @@
 import prisma from '../config/prisma.js';
-import { getFormat, resolveFormatId } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
 import { assertAnalysisAccess } from '../utils/ownership.js';
 
@@ -37,7 +37,7 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
     const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
     const depthLimit = Math.max(1, Math.min(5, Number(maxDepth) || 3));
     const doc = analysis.resultJson || {};
-    const formatSpec = getFormat(resolveFormatId(doc));
+    const formatSpec = resolveFormatSpec(doc);
     const allRequirements = extractCanonicalRequirements(doc, formatSpec);
 
     const requestedSet = new Set((Array.isArray(reqIds) ? reqIds : []).map((id) => String(id).trim()).filter(Boolean));

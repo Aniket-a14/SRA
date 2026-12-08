@@ -5,6 +5,10 @@ import { api } from '../api/api-client.js';
 import { readSpec } from '../lib/spec.js';
 import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
+import { buildReqIfPayload, buildRequirementSheet, buildSpecSheets } from '../lib/contracts/sheet.js';
+import { serializeDelimitedTable } from '../lib/contracts/spreadsheet.js';
+import { buildXlsxWorkbook } from '../lib/contracts/xlsx.js';
+import { serializeReqIf } from '../lib/contracts/reqif.js';
 import { generateContractsBundle } from '../lib/contracts/codegen.js';
 import { logger } from '../utils/logger.js';
 
@@ -101,6 +105,63 @@ export function buildCliMcpHandlers() {
             }
             const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`));
             return { analysisId, links: baseline?.requirementLinks || [] };
+        },
+
+        async listTemplates({ organizationId = null, category = null }) {
+            const qs = new URLSearchParams();
+            if (organizationId) qs.set('organizationId', organizationId);
+            if (category) qs.set('category', category);
+            const suffix = qs.toString() ? `?${qs.toString()}` : '';
+            return unwrap(await api.get(`/api/templates${suffix}`));
+        },
+
+        // The same builders as `sra export` and the web app, so table sections are never dropped.
+        async exportTable({ analysisId, format = 'csv' }) {
+            const analysis = unwrap(await api.get(`/api/analyze/${analysisId}?mode=sync`));
+            const doc = analysis?.resultJson || analysis || {};
+            const formatId = doc.formatId || 'ieee830';
+            const spec = doc.formatSpecSnapshot || getFallbackFormatSpec(formatId) || { id: formatId, name: formatId, sections: [] };
+            if (format === 'reqif') {
+                const payload = buildReqIfPayload(doc, spec);
+                return {
+                    analysisId,
+                    format,
+                    content: serializeReqIf({
+                        identifier: analysisId,
+                        projectTitle: doc.projectTitle || 'Untitled Specification',
+                        formatName: spec.name || spec.id,
+                        ...payload
+                    }),
+                    rowCount: payload.requirements.length
+                };
+            }
+            const { columns, rows } = buildRequirementSheet(doc, spec);
+            if (format === 'xlsx') {
+                const bytes = buildXlsxWorkbook(buildSpecSheets(doc, spec));
+                return { analysisId, format, base64: Buffer.from(bytes).toString('base64'), rowCount: rows.length };
+            }
+            return {
+                analysisId,
+                format,
+                content: serializeDelimitedTable(
+                    columns.map((c) => c.header),
+                    rows.map((r) => columns.map((c) => r[c.key] ?? '')),
+                    { delimiter: format === 'tsv' ? '\t' : ',' }
+                ),
+                rowCount: rows.length
+            };
+        },
+
+        async getSuiteTraces({ suiteId }) {
+            const detail = unwrap(await api.get(`/api/suites/${encodeURIComponent(suiteId)}`));
+            const suite = detail?.suite || detail;
+            return {
+                suiteId: suite?.id || suiteId,
+                name: suite?.name || '',
+                suspectCount: suite?.suspectCount || 0,
+                slots: suite?.slots || [],
+                traces: suite?.traces || []
+            };
         }
     };
 }

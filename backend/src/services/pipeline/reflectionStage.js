@@ -178,6 +178,14 @@ function inferFormatTargetSection(item, spec) {
         }
     }
 
+    if (/trace|matrix|rtm|coverage|cross[- ]?ref/i.test(combined)) {
+        const rtmSec = sections.find((s) => s.kind === 'traceability-matrix');
+        if (rtmSec) return rtmSec.id;
+    }
+    if (/table|test case|script|step|verification|matrix/.test(combined)) {
+        const tableSec = sections.find((s) => s.kind === 'table');
+        if (tableSec) return tableSec.id;
+    }
     if (/diagram|dfd|data flow|flowchart|erd|sequence|appendix|appendices/.test(combined)) {
         const diagSec = sections.find((s) => s.kind === 'diagrams' || s.id === 'appendices');
         if (diagSec) return diagSec.id;

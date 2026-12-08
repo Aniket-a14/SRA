@@ -62,7 +62,15 @@ jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     invalidateProjectMembersCaches: mockInvalidateProjectMembersCaches,
     invalidateTeamMembersCaches: jest.fn(),
     resolveAnalysisAccess: mockResolveAnalysisAccess,
-    resolveProjectAccess: jest.fn()
+    resolveProjectAccess: jest.fn(),
+    ORG_ROLE_RANK: {},
+    hasMinimumOrgRole: jest.fn(() => true),
+    computeOrgCapabilities: jest.fn(() => ({})),
+    assertOrgAccess: jest.fn(),
+    assertOrgCapability: jest.fn(),
+    resolveOrgAccess: jest.fn(),
+    organizationAccessWhere: jest.fn(() => ({})),
+    teamAccessWhere: jest.fn(() => ({}))
 }));
 jest.unstable_mockModule('../../src/services/analysisService.js', () => ({
     getUserAnalyses: jest.fn(),

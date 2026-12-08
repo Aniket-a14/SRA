@@ -51,7 +51,7 @@ describe('ensureProjectExists', () => {
         )).resolves.toBe('existing-project');
 
         expect(findFirst).toHaveBeenCalledWith({
-            where: { userId: 'user-1', teamId: null, name: 'Password Reset' }
+            where: { userId: 'user-1', teamId: null, organizationId: null, name: 'Password Reset' }
         });
         expect(create).not.toHaveBeenCalled();
     });

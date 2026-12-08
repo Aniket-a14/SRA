@@ -16,9 +16,21 @@ export type SectionKind =
     | 'user-stories'
     | 'issues'
     | 'glossary'
-    | 'diagrams';
+    | 'diagrams'
+    | 'table'
+    | 'traceability-matrix';
 
 export type FieldKind = 'prose' | 'list' | 'shell-list' | 'user-classes';
+
+export type TableColumnType = 'text' | 'enum' | 'number' | 'boolean' | 'date' | 'req-ref';
+
+export interface TableColumnSpec {
+    id: string;
+    label: string;
+    type: TableColumnType;
+    enumValues?: string[];
+    required?: boolean;
+}
 
 /**
  * Mirrors `backend/src/formats/schemaBuilder.js`. `ieee` requirements are plain strings; the
@@ -39,20 +51,45 @@ export interface FormatSection {
     title: string;
     kind: SectionKind;
     guideline?: string;
+    idPrefix?: string;
     fields?: FormatField[];
+    columns?: TableColumnSpec[];
+    customAttributes?: TableColumnSpec[];
     requirementModel?: RequirementModel;
     appendix?: boolean;
 }
+
+export type CustomAttributeSpec = TableColumnSpec;
 
 export interface FormatSpec {
     id: string;
     name: string;
     description: string;
     tier: 'detailed' | 'light';
+    category?: string;
+    idPrefix?: string;
+    customAttributes?: TableColumnSpec[];
     legacyPipeline?: boolean;
     coverSubtitle: string;
     requirementModel: RequirementModel;
     sections: FormatSection[];
+}
+
+export interface SuiteBlueprintNode {
+    slotKey: string;
+    label: string;
+    category: string;
+    defaultFormatId: string;
+    required: boolean;
+    upstreamSlots: string[];
+    traceRelation?: string;
+}
+
+export interface SuiteBlueprint {
+    id: string;
+    name: string;
+    description: string;
+    nodes: SuiteBlueprintNode[];
 }
 
 export interface FormatMeta {
@@ -75,4 +112,5 @@ export interface RequirementShell {
     /** ISO 29148 only: Inspection | Analysis | Demonstration | Test, or TBD when unassigned. */
     verificationMethod?: string;
     source?: string;
+    [key: string]: unknown;
 }

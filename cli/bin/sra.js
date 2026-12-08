@@ -29,6 +29,9 @@ import { generate } from '../src/commands/generate.js';
 import { impact } from '../src/commands/impact.js';
 import { mcpServe, mcpSetup } from '../src/commands/mcp.js';
 import { issues } from '../src/commands/issues.js';
+import { exportSpec } from '../src/commands/export.js';
+import { importArtifact } from '../src/commands/import.js';
+import { templatesCommand } from '../src/commands/templates.js';
 
 // The banner is decoration. It must never land in a `--json` pipe or MCP JSON-RPC stdio stream,
 // and it is noise in a CI log, so it is drawn only for a human at an interactive terminal.
@@ -217,5 +220,44 @@ program
     .option('--dir <path>', 'target project directory')
     .option('--json', 'machine-readable output')
     .action(mcpSetup);
+
+program
+    .command('export')
+    .description('Export specification to multi-sheet XLSX, CSV, TSV, or ReqIF 1.2 XML')
+    .option('-a, --analysis <id>', 'target analysis id')
+    .option('-f, --format <fmt>', 'output format (xlsx | csv | tsv | reqif)', 'xlsx')
+    .option('-o, --out <path>', 'output file path')
+    .option('--force', 'overwrite an existing output file')
+    .option('--offline', 'export from local sra.spec.json without API calls')
+    .option('--json', 'machine-readable output')
+    .action(exportSpec);
+
+program
+    .command('import <file>')
+    .description('Import or merge an existing Excel, CSV, ReqIF, Word, PDF, or Markdown SRS into the platform')
+    .option('-p, --project <id>', 'target project id')
+    .option('--org <id>', 'organization id scope')
+    .option('-t, --template <id>', 'template id or slug to enforce')
+    .option('-f, --format <id>', 'built-in format id (ieee830, iso29148, volere, agile-prd, urs, frs, ds, iq, oq, pq, rtm)')
+    .option('--infer', 'infer a custom FormatSpecV2 schema from the uploaded artifact')
+    .option('--link', 'link the newly imported analysis in sra.config.json')
+    .option('--merge', 'run 3-way spreadsheet/ReqIF merge update against an existing analysis')
+    .option('-a, --analysis <id>', 'target analysis id when using --merge')
+    .option('--in-place', 'apply merge in place instead of creating a new version')
+    .option('--dry-run', 'preview parsed rows / diff without creating or modifying analyses')
+    .option('--json', 'machine-readable output')
+    .action(importArtifact);
+
+program
+    .command('templates')
+    .description('List FormatSpecV2 templates or compile an uploaded Excel/CSV/Word/Markdown file into a template')
+    .option('--org <id>', 'organization id filter or owner scope')
+    .option('-c, --category <cat>', 'document category (URS, FRS, DS, IQ, OQ, PQ, RTM, SRS, CUSTOM)')
+    .option('--compile <file>', 'compile a company template file into a FormatSpecV2 schema')
+    .option('--name <name>', 'compiled template name')
+    .option('--prefix <prefix>', 'requirement ID prefix (e.g. URS, IQ)')
+    .option('--save', 'save compiled template immediately')
+    .option('--json', 'machine-readable output')
+    .action(templatesCommand);
 
 program.parse();
