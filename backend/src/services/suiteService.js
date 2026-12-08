@@ -23,7 +23,6 @@ import {
     assertProjectAccess,
     assertTeamAccess,
     invalidateProjectMembersCaches,
-    organizationAccessWhere,
     projectAccessWhere
 } from '../utils/ownership.js';
 
@@ -137,16 +136,12 @@ export async function listSuites(userId, { organizationId = null, projectId = nu
         await assertProjectAccess(projectId, userId, 'VIEWER');
     }
 
-    const where = organizationId
-        ? { organizationId }
-        : projectId
-            ? { projectId }
-            : {
-                OR: [
-                    { organization: organizationAccessWhere(userId) },
-                    { project: projectAccessWhere(userId) }
-                ]
-            };
+    // A listing names the suite and quotes its brief, so it follows project visibility too.
+    const where = {
+        ...(organizationId ? { organizationId } : {}),
+        ...(projectId ? { projectId } : {}),
+        project: projectAccessWhere(userId)
+    };
 
     const rows = await prisma.analysisSuite.findMany({
         where,

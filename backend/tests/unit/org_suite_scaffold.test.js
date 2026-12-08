@@ -3,7 +3,7 @@ import { BUILTIN_SUITE_BLUEPRINTS, getFormat } from '../../src/formats/index.js'
 
 const mockPrisma = {
     analysis: { create: jest.fn(), findFirst: jest.fn() },
-    analysisSuite: { findUnique: jest.fn(), update: jest.fn() },
+    analysisSuite: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
     crossDocRequirementTrace: { createMany: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     auditLog: { create: jest.fn() },
     $transaction: jest.fn()
@@ -22,11 +22,10 @@ jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertProjectAccess: mockProjectAccess,
     assertTeamAccess: jest.fn(),
     invalidateProjectMembersCaches: jest.fn(),
-    organizationAccessWhere: jest.fn(),
-    projectAccessWhere: jest.fn()
+    projectAccessWhere: jest.fn((userId) => ({ visibleTo: userId }))
 }));
 
-const { generateSuiteNode, getSuite, resolveSuiteTrace } = await import('../../src/services/suiteService.js');
+const { generateSuiteNode, getSuite, listSuites, resolveSuiteTrace } = await import('../../src/services/suiteService.js');
 
 const gamp = BUILTIN_SUITE_BLUEPRINTS.find((b) => b.id === 'gamp5-validation');
 const slots = gamp.nodes.map((n) => ({
@@ -157,4 +156,26 @@ describe('suspect trace links', () => {
         expect(traces[0].upstreamFingerprint).not.toBe(before);
         expect((await getSuite('user-1', 'suite-1')).suspectCount).toBe(0);
     });
+});
+
+describe('suite listing', () => {
+    it.each([
+        ['everything', {}],
+        ['one organization', { organizationId: 'org-1' }],
+        ['one project', { projectId: 'proj-1' }]
+    ])('only lists suites in projects the reader can see (%s)', async (_name, filter) => {
+        mockPrisma.analysisSuite.findMany.mockResolvedValue([]);
+        await listSuites('user-1', filter);
+        expect(mockPrisma.analysisSuite.findMany.mock.calls[0][0].where).toEqual({ ...filter, project: { visibleTo: 'user-1' } });
+    });
+});
+
+it('does not let a table row stand in for the requirement with the same ID', async () => {
+    const { requirementFingerprints } = await import('../../src/services/suiteTraceService.js');
+    const doc = (text) => ({
+        formatId: 'urs',
+        userNeeds: [{ id: 'URS-1', description: text }],
+        acceptanceCriteria: [{ scenarioId: 'URS-1', scenario: 'same either way' }]
+    });
+    expect(requirementFingerprints(doc('before')).get('URS-1')).not.toBe(requirementFingerprints(doc('after')).get('URS-1'));
 });

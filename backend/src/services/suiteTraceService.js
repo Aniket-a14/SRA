@@ -30,12 +30,16 @@ export function latestBySlot(analyses = []) {
 /** requirement or table-row ID -> hash of everything it says (not which section it sits in). */
 export function requirementFingerprints(resultJson) {
     const { rows } = buildRequirementSheet(resultJson || {}, resolveFormatSpec(resultJson || {}));
-    return new Map(rows.map((row) => {
+    const fingerprints = new Map();
+    for (const row of rows) {
+        // Requirements are listed first; a table row repeating an ID must not stand in for one.
+        if (fingerprints.has(row.reqId)) continue;
         const content = Object.entries(row)
             .filter(([key, value]) => key !== 'section' && value !== '' && value !== null && value !== undefined)
             .sort(([a], [b]) => (a < b ? -1 : 1));
-        return [row.reqId, fnv1aHex(JSON.stringify(content))];
-    }));
+        fingerprints.set(row.reqId, fnv1aHex(JSON.stringify(content)));
+    }
+    return fingerprints;
 }
 
 /** upstream link -> fingerprint it has now, or null when the upstream slot cannot be read. */

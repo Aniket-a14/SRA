@@ -579,7 +579,13 @@ export function mergeSheetRecords(doc, spec, { rows = [], tables = [], append = 
         else mergeRequirement(record);
     }
 
-    const sheetNames = views.map((v) => ({ view: v, name: sanitizeSheetName(v.section.title, new Set()).toLowerCase() }));
+    // Tab names are cut to 31 characters and numbered when they collide, in workbook order.
+    const used = new Set(['document control', 'requirements']);
+    const sheetNames = views.filter((v) => v.section.kind === 'table').map((v) => ({
+        view: v,
+        exported: sanitizeSheetName(v.section.title, used).toLowerCase(),
+        plain: sanitizeSheetName(v.section.title, new Set()).toLowerCase()
+    }));
     const matrixViews = views.filter((v) => v.section.kind === 'traceability-matrix');
     for (const table of tables) {
         const name = String(table.name || '').toLowerCase();
@@ -591,7 +597,7 @@ export function mergeSheetRecords(doc, spec, { rows = [], tables = [], append = 
                 else if (matrixViews[0]) mergeTableRow(matrixViews[0], record, rowKey);
                 continue;
             }
-            const match = sheetNames.find((s) => s.name === name && s.view.section.kind === 'table');
+            const match = sheetNames.find((s) => s.exported === name) || sheetNames.find((s) => s.plain === name);
             if (match) mergeTableRow(match.view, record, rowKey);
         }
     }

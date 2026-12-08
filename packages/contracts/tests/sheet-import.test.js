@@ -106,3 +106,22 @@ test('a table column called Description survives a ReqIF round trip, even when e
     assert.deepEqual(merged.doc, doc);
     assert.equal(merged.added.length + merged.modified.length, 0);
 });
+
+test('table tabs whose long titles collide at 31 characters still merge back', async () => {
+    const { buildXlsxWorkbook, parseXlsxWorkbook } = await import('../src/xlsx.js');
+    const { inflateRawSync } = await import('node:zlib');
+    const columns = [{ id: 'key', label: 'Key' }, { id: 'value', label: 'Value' }];
+    const spec = {
+        id: 'long', name: 'Long',
+        sections: [
+            { id: 'a', number: '1', title: 'Installation Verification Results Site A', kind: 'table', columns },
+            { id: 'b', number: '2', title: 'Installation Verification Results Site B', kind: 'table', columns }
+        ]
+    };
+    const doc = { a: [{ key: 'A-1', value: 'one' }], b: [{ key: 'B-1', value: 'two' }] };
+    const edited = { ...doc, b: [{ key: 'B-1', value: 'changed' }] };
+    const { sheets } = await parseXlsxWorkbook(buildXlsxWorkbook(buildSpecSheets(edited, spec)), { inflateRaw: (p) => inflateRawSync(p) });
+    const [requirements, ...tables] = sheets;
+    const merged = mergeSheetRecords(doc, spec, { rows: requirements.records, tables });
+    assert.deepEqual(merged.doc, edited);
+});
