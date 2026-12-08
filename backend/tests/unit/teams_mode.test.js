@@ -21,6 +21,7 @@ const mockPrisma = {
         deleteMany: jest.fn()
     },
     teamInvite: {
+        updateMany: jest.fn(),
         findMany: jest.fn(),
         findFirst: jest.fn(),
         create: jest.fn(),
@@ -118,7 +119,7 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
             }
         });
         expect(await resolveProjectAccess('p-team', 'creator-gone')).toBeNull();
-        expect(projectAccessWhere('creator-gone').OR[0]).toEqual({ userId: 'creator-gone', teamId: null });
+        expect(projectAccessWhere('creator-gone').OR[0]).toEqual({ userId: 'creator-gone', teamId: null, organizationId: null });
 
         // Team ADMIN can finalize & moderate comments, CANNOT delete project or share externally
         mockPrisma.project.findUnique.mockResolvedValue({

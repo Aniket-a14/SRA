@@ -158,6 +158,28 @@ function formatTableCell(raw: string): string {
 const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{4pt}";
 
 /**
+ * Data tables (test scripts, inventories, the matrix) must wrap and break across pages:
+ * `l` columns run long cells off the right edge and `tabularx` cannot split, so a long
+ * protocol silently lost everything past the first page. The `{}` before each row stops a
+ * cell starting with "[" being read as the optional argument of the previous "\\\\".
+ */
+function longTable(headers: string[], rows: string[][]): string[] {
+    const column = `>{\\raggedright\\arraybackslash}p{\\dimexpr\\linewidth/${headers.length}-2\\tabcolsep\\relax}`;
+    return [
+        `\\begin{longtable}{@{} ${headers.map(() => column).join(" ")} @{}}`,
+        "\\toprule",
+        `${headers.map((h) => `\\textbf{${escapeLatex(h)}}`).join(" & ")} \\\\`,
+        "\\midrule",
+        "\\endhead",
+        "\\bottomrule",
+        "\\endfoot",
+        ...rows.map((cells) => `{}${cells.map(formatTableCell).join(" & ")} \\\\`),
+        "\\end{longtable}",
+        "",
+    ];
+}
+
+/**
  * Extract genuine executive purpose prose across any SRS format without falling back
  * to synthetic filler when the field is an object or omitted.
  */
@@ -474,39 +496,18 @@ class LatexRenderer implements SectionRenderer {
             ? section.columns.map((c) => ({ id: c.id, label: c.label }))
             : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
         if (cols.length === 0) return this.emptyNote();
-        const colSpec = cols.map((_, idx) => (idx === cols.length - 1 ? "X" : "l")).join(" ");
-        return [
-            `\\begin{tabularx}{\\linewidth}{@{} ${colSpec} @{}}`,
-            "\\toprule",
-            `${cols.map((c) => `\\textbf{${escapeLatex(c.label)}}`).join(" & ")} \\\\`,
-            "\\midrule",
-            ...rows.map((row) => `${cols.map((c) => formatLatexText(safeField(row[c.id]))).join(" & ")} \\\\`),
-            "\\bottomrule",
-            "\\end{tabularx}",
-            "\\vspace{6pt}",
-            "",
-        ];
+        return longTable(
+            cols.map((c) => c.label),
+            rows.map((row) => cols.map((c) => safeField(row[c.id]))),
+        );
     }
 
     traceabilityMatrixBlock(_section: FormatSection, rows: AnyData[]): string[] {
         if (rows.length === 0) return this.emptyNote();
-        return [
-            "\\begin{tabularx}{\\linewidth}{@{} l l l l X @{}}",
-            "\\toprule",
-            "\\textbf{Source ID} & \\textbf{Target ID} & \\textbf{Verification} & \\textbf{Status} & \\textbf{Notes} \\\\",
-            "\\midrule",
-            ...rows.map((r) => [
-                escapeLatex(safeField(r.sourceReqId)),
-                escapeLatex(safeField(r.targetReqId)),
-                escapeLatex(safeField(r.verificationId)),
-                escapeLatex(safeField(r.coverageStatus)),
-                formatLatexText(safeField(r.notes)),
-            ].join(" & ") + " \\\\"),
-            "\\bottomrule",
-            "\\end{tabularx}",
-            "\\vspace{6pt}",
-            "",
-        ];
+        return longTable(
+            ["Source ID", "Target ID", "Verification", "Status", "Notes"],
+            rows.map((r) => [r.sourceReqId, r.targetReqId, r.verificationId, r.coverageStatus, r.notes].map(safeField)),
+        );
     }
 }
 
@@ -713,6 +714,11 @@ export function exportSrsToLatex(
     });
 
     lines.push("\\end{document}");
+
+    // Only documents with data tables load longtable, so the others come out unchanged.
+    if (lines.some((line) => line.startsWith("\\begin{longtable}"))) {
+        lines.splice(lines.indexOf("\\usepackage{tabularx}") + 1, 0, "\\usepackage{longtable}");
+    }
 
     const tex = lines.join("\n");
     const filename = `${safeTitle.replace(/\s+/g, "_")}_${spec.id.toUpperCase()}.tex`;

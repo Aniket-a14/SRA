@@ -16,8 +16,11 @@ import {
 } from '../utils/ownership.js';
 import { resolveProviderKey } from './providers/providerKeyService.js';
 import { getAdapter, DEFAULT_MODELS, normalizeProvider } from './providers/index.js';
-import { validateFormatSpecV2 } from '../formats/index.js';
-import { extractCanonicalRequirements } from '../contracts/requirements.js';
+import { validateFormatSpecV2, isValidFormatId, getFormatSpec } from '../formats/index.js';
+import { extractCanonicalRequirements, extractEmbeddedReqId } from '../contracts/requirements.js';
+import { buildRequirementSheet, mergeSheetRecords, reqIfToRecords, MATRIX_SHEET_NAME, ROW_KEY_HEADER } from '../contracts/sheet.js';
+import { sanitizeSheetName } from '../contracts/xlsx.js';
+import { clampOutputTokens, resolveOutputTokenLimits } from '../utils/llmGenerationConfig.js';
 
 const REQ_ID_CAPTURE_RE = /\b([A-Z]{2,10}-\d+(?:\.\d+)*)\b/g;
 
@@ -39,18 +42,9 @@ function extractSourceIdsFromText(text = '') {
 }
 
 function buildIdPreservationReport(sourceIds = [], resultJson, spec) {
-    const extracted = extractCanonicalRequirements(resultJson, spec);
-    const preservedSet = new Set(extracted.map((r) => r.reqId));
-
-    // Also include table row IDs & traceability IDs
-    for (const sec of spec?.sections || []) {
-        if (sec.kind === 'table' && Array.isArray(resultJson?.[sec.id])) {
-            for (const row of resultJson[sec.id]) {
-                const candidate = row?.id || row?.stepId || row?.tcId || row?.reqId;
-                if (candidate) preservedSet.add(String(candidate));
-            }
-        }
-    }
+    // Requirement IDs and table row keys, exactly as an export of the result would list them.
+    const preservedSet = new Set(buildRequirementSheet(resultJson, spec).rows.map((r) => r.reqId));
+    for (const r of extractCanonicalRequirements(resultJson, spec)) preservedSet.add(r.reqId);
 
     const uniqueSource = [...new Set(sourceIds.filter(Boolean))];
     const preservedIds = uniqueSource.filter((id) => preservedSet.has(id));
@@ -65,6 +59,68 @@ function buildIdPreservationReport(sourceIds = [], resultJson, spec) {
     };
 }
 
+const badRequest = (message, code) => Object.assign(new Error(message), { statusCode: 400, ...(code ? { code } : {}) });
+
+/**
+ * The format a file says it was written with: a JSON/YAML snapshot, or the workbook's
+ * `_sra_meta` tab. Returns null when the file says nothing.
+ */
+function specFromFile(sd) {
+    let candidate = null;
+    let formatId = null;
+    if (sd?.kind === 'json' || sd?.kind === 'yaml') {
+        candidate = sd.parsed?.formatSpecSnapshot || null;
+        formatId = sd.parsed?.formatId || null;
+    } else if (sd?.kind === 'xlsx') {
+        const meta = (sd.sheets || []).find((s) => s.name === '_sra_meta');
+        const value = (key) => meta?.records?.find((r) => r.key === key)?.value || null;
+        formatId = value('formatId');
+        try {
+            candidate = JSON.parse(value('specSnapshotJson'));
+        } catch {
+            candidate = null;
+        }
+    }
+    const id = candidate?.id || formatId;
+    if (!id) return null;
+
+    if (isValidFormatId(id)) {
+        const builtin = getFormatSpec(id);
+        const sameSections = !Array.isArray(candidate?.sections)
+            || candidate.sections.map((s) => s.id).join() === builtin.sections.map((s) => s.id).join();
+        if (sameSections) return builtin;
+    }
+    const check = candidate ? validateFormatSpecV2(candidate) : null;
+    if (check?.valid) return { ...check.normalizedSpec, custom: true };
+    throw badRequest(`This file was written with the format "${id}", which could not be read from it. Choose a format or template for the import.`, 'UNKNOWN_FILE_FORMAT');
+}
+
+/** Split a parsed spreadsheet into requirement rows and table tabs, as the shared contract expects. */
+function sheetInput(sd, spec) {
+    if (sd.kind === 'csv' || sd.kind === 'tsv') return { rows: sd.records || [], tables: [] };
+    if (sd.kind === 'reqif') return { rows: reqIfToRecords(sd), tables: [] };
+
+    const sheets = (sd.sheets || []).filter((s) => !s.hidden && s.name !== '_sra_meta' && !/^document control$/i.test(s.name));
+    const tableNames = new Set((spec.sections || [])
+        .filter((s) => s.kind === 'table' || s.kind === 'traceability-matrix')
+        .map((s) => sanitizeSheetName(s.title, new Set()).toLowerCase()));
+    tableNames.add(MATRIX_SHEET_NAME.toLowerCase());
+    const isTable = (s) => tableNames.has(s.name.toLowerCase());
+    const requirements = sheets.find((s) => /^requirements$/i.test(s.name) && !isTable(s))
+        || (sheets.some(isTable) ? null : sheets[0]);
+
+    return {
+        rows: requirements?.records || [],
+        tables: sheets.filter((s) => s !== requirements).map((s) => ({ name: s.name, records: s.records }))
+    };
+}
+
+function unappliedWarnings(unapplied) {
+    if (unapplied.length === 0) return [];
+    const shown = unapplied.slice(0, 10).map((u) => `${u.reqId || 'new row'} ${u.field}: ${u.reason}`);
+    return [`${unapplied.length} value(s) could not be stored. ${shown.join('; ')}${unapplied.length > shown.length ? '; …' : ''}`];
+}
+
 function normalizeColId(header, idx) {
     const camel = String(header || `col_${idx + 1}`)
         .replace(/[^a-zA-Z0-9]+(.)/g, (_, chr) => chr.toUpperCase())
@@ -77,7 +133,9 @@ function inferSpecFromStructured(filename, structuredData) {
     const id = baseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'imported-spec';
 
     if (structuredData?.kind === 'xlsx') {
-        const sheets = (structuredData.sheets || []).filter((s) => !s.hidden && s.headers.length > 0);
+        const sheets = (structuredData.sheets || [])
+            .filter((s) => !s.hidden && s.headers.length > 0)
+            .map((s) => ({ ...s, headers: s.headers.filter((h) => h !== ROW_KEY_HEADER) }));
         const sections = [
             { id: 'overview', number: '1', title: 'Document Overview', kind: 'prose' }
         ];
@@ -142,23 +200,13 @@ function inferSpecFromStructured(filename, structuredData) {
     }).normalizedSpec;
 }
 
-function pickRecordField(rec, candidates = []) {
-    if (!rec || typeof rec !== 'object') return '';
-    const entryByLower = new Map(Object.entries(rec).map(([k, v]) => [k.trim().toLowerCase(), v]));
-    for (const c of candidates) {
-        const val = entryByLower.get(c.toLowerCase());
-        if (val !== undefined && val !== null && String(val).trim() !== '') {
-            return String(val).trim();
-        }
-    }
-    return '';
-}
+const COVERAGE_STATUSES = ['Covered', 'Partial', 'Pending', 'Suspect'];
 
-function hydrateStructuredRowsIntoSpec(records, spec, baseTitle) {
-    const out = {
+function newImportDocument(spec, projectTitle) {
+    return {
         formatId: spec.id,
         formatName: spec.name,
-        projectTitle: baseTitle,
+        projectTitle,
         revisionHistory: [{
             version: '1.0',
             date: new Date().toISOString().split('T')[0],
@@ -166,95 +214,6 @@ function hydrateStructuredRowsIntoSpec(records, spec, baseTitle) {
             author: 'Import'
         }]
     };
-
-    const tableSection = spec.sections.find((s) => s.kind === 'table');
-    const reqGroupSection = spec.sections.find((s) => s.kind === 'requirement-group');
-    const featSection = spec.sections.find((s) => s.kind === 'feature-list');
-    const storiesSection = spec.sections.find((s) => s.kind === 'user-stories');
-
-    if (tableSection && (!reqGroupSection && !featSection)) {
-        const cols = tableSection.columns || [];
-        out[tableSection.id] = records.map((rec) => {
-            const row = {};
-            for (const col of cols) {
-                const val = rec[col.label] ?? rec[col.id] ?? '';
-                row[col.id] = val;
-            }
-            return row;
-        });
-        return out;
-    }
-
-    const customAttrIds = (spec.customAttributes || []).map((a) => a.id);
-    const items = records.map((rec, idx) => {
-        const reqId = pickRecordField(rec, ['Requirement ID', 'Req ID', 'ID', 'reqId']) || `${spec.idPrefix || 'REQ'}-${idx + 1}`;
-        const description = pickRecordField(rec, ['Description', 'Requirement', 'Statement', 'Title', 'Summary', 'Text']);
-        const rationale = pickRecordField(rec, ['Rationale', 'Reason', 'Business Justification']);
-        const verificationMethod = pickRecordField(rec, ['Verification Method', 'Verification', 'Method']);
-        const fitCriterion = pickRecordField(rec, ['Fit Criterion', 'Acceptance Criteria']);
-        const priority = pickRecordField(rec, ['Priority', 'Criticality']);
-        const source = pickRecordField(rec, ['Source', 'Origin']);
-        const sectionLabel = pickRecordField(rec, ['Section / Feature', 'Section', 'Feature', 'Category']) || 'Imported Requirements';
-
-        const customAttributes = {};
-        for (const attr of [...(spec.customAttributes || []), ...((reqGroupSection || featSection)?.customAttributes || [])]) {
-            const val = pickRecordField(rec, [attr.label || '', attr.id]);
-            if (val) customAttributes[attr.id] = val;
-        }
-
-        return {
-            reqId,
-            sectionLabel,
-            item: spec.requirementModel === 'ieee' && !reqGroupSection && customAttrIds.length === 0
-                ? `${reqId}: ${description}`
-                : {
-                    id: reqId,
-                    description: description || `${reqId} specification item`,
-                    ...(rationale ? { rationale } : {}),
-                    ...(verificationMethod ? { verificationMethod } : {}),
-                    ...(fitCriterion ? { fitCriterion } : {}),
-                    ...(priority ? { priority } : {}),
-                    ...(source ? { source } : {}),
-                    ...(Object.keys(customAttributes).length > 0 ? { customAttributes } : {})
-                }
-        };
-    });
-
-    if (reqGroupSection) {
-        out[reqGroupSection.id] = items.map((x) => (typeof x.item === 'string' ? { id: x.reqId, description: x.item } : x.item));
-        return out;
-    }
-
-    if (featSection) {
-        const grouped = new Map();
-        for (const entry of items) {
-            const groupName = entry.sectionLabel.includes(' / ')
-                ? entry.sectionLabel.split(' / ').slice(1).join(' / ')
-                : entry.sectionLabel;
-            if (!grouped.has(groupName)) grouped.set(groupName, []);
-            grouped.get(groupName).push(entry.item);
-        }
-        out[featSection.id] = [...grouped.entries()].map(([name, functionalRequirements]) => ({
-            name,
-            description: `Imported requirement group: ${name}`,
-            stimulusResponseSequences: [],
-            functionalRequirements
-        }));
-        return out;
-    }
-
-    if (storiesSection) {
-        out[storiesSection.id] = items.map((x) => ({
-            id: x.reqId,
-            role: 'User',
-            action: typeof x.item === 'string' ? x.item : x.item.description,
-            benefit: 'Satisfy imported requirement',
-            acceptanceCriteria: []
-        }));
-        return out;
-    }
-
-    return out;
 }
 
 function hydrateTextLinesIntoSpec(rawText, spec, baseTitle) {
@@ -292,17 +251,7 @@ function hydrateTextLinesIntoSpec(rawText, spec, baseTitle) {
     }
     if (currentGroup.reqs.length > 0) groups.push(currentGroup);
 
-    const out = {
-        formatId: spec.id,
-        formatName: spec.name,
-        projectTitle: baseTitle,
-        revisionHistory: [{
-            version: '1.0',
-            date: new Date().toISOString().split('T')[0],
-            description: 'Imported from existing specification',
-            author: 'Import'
-        }]
-    };
+    const out = newImportDocument(spec, baseTitle);
 
     const proseSec = spec.sections.find((s) => s.kind === 'prose' || s.kind === 'group');
     if (proseSec?.kind === 'prose') {
@@ -382,17 +331,30 @@ export async function importExistingSrs({
     const baseTitle = (title && String(title).trim())
         || String(filename || 'Imported Specification').replace(/\.[^.]+$/, '');
 
-    let effectiveTemplate = null;
-    let inferredSpec = null;
+    const sd = ingested.structuredData;
+    if (formatId && !templateId && !isValidFormatId(formatId)) {
+        throw badRequest(`Unknown format "${formatId}"`, 'UNKNOWN_FORMAT');
+    }
 
-    if (inferCustomTemplate && !templateId) {
-        inferredSpec = inferSpecFromStructured(filename, ingested.structuredData);
+    let effectiveTemplate;
+    const inferring = inferCustomTemplate && !templateId;
+    const declared = !templateId && !formatId && !inferring ? specFromFile(sd) : null;
+    if (inferring) {
+        const inferred = inferSpecFromStructured(filename, sd);
         effectiveTemplate = {
-            spec: { ...inferredSpec, custom: true },
+            spec: { ...inferred, custom: true },
             templateId: null,
             templateVersion: 1,
-            documentCategory: inferredSpec.category || 'CUSTOM',
+            documentCategory: inferred.category || 'CUSTOM',
             isCustom: true
+        };
+    } else if (declared) {
+        effectiveTemplate = {
+            spec: declared,
+            templateId: null,
+            templateVersion: 1,
+            documentCategory: declared.category || 'SRS',
+            isCustom: Boolean(declared.custom)
         };
     } else {
         effectiveTemplate = await resolveEffectiveFormatSpec({
@@ -402,116 +364,56 @@ export async function importExistingSrs({
         });
     }
 
-    const spec = effectiveTemplate.spec;
-    let resultJson = null;
-    let sourceIds = [];
-    const sd = ingested.structuredData;
+    const finalSpec = effectiveTemplate.spec;
+    const warnings = [...(ingested.warnings || [])];
+    let resultJson;
+    let sourceIds;
 
     if (sd?.kind === 'json' || sd?.kind === 'yaml') {
         const parsed = sd.parsed;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            if (parsed.formatSpecSnapshot && !templateId && !formatId) {
-                const check = validateFormatSpecV2(parsed.formatSpecSnapshot);
-                if (check.valid) {
-                    inferredSpec = check.normalizedSpec;
-                }
-            }
-            const activeSpec = inferredSpec || spec;
-            resultJson = {
-                ...parsed,
-                formatId: activeSpec.id,
-                formatName: activeSpec.name,
-                projectTitle: parsed.projectTitle || baseTitle,
-                ...(inferredSpec ? { formatSpecSnapshot: inferredSpec } : {})
-            };
-            sourceIds = extractCanonicalRequirements(resultJson, activeSpec).map((r) => r.reqId);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw badRequest('The file must contain a single specification object');
         }
-    } else if (sd?.kind === 'xlsx') {
-        const sheets = sd.sheets || [];
-        const metaSheet = sheets.find((s) => s.name === '_sra_meta');
-        if (metaSheet) {
-            const snapRow = metaSheet.records?.find((r) => r.key === 'specSnapshotJson');
-            if (snapRow?.value && !templateId && !formatId && !inferCustomTemplate) {
-                try {
-                    const parsedSnap = JSON.parse(snapRow.value);
-                    const check = validateFormatSpecV2(parsedSnap);
-                    if (check.valid) inferredSpec = check.normalizedSpec;
-                } catch { /* ignore */ }
-            }
-        }
-        const activeSpec = inferredSpec || spec;
-        const reqSheet = sheets.find((s) => /^requirements$/i.test(s.name))
-            || sheets.find((s) => !s.hidden && !/^document control$/i.test(s.name) && !/^traceability/i.test(s.name));
-        const rows = reqSheet?.records || [];
-        sourceIds = extractSourceIdsFromRows(rows);
-        resultJson = hydrateStructuredRowsIntoSpec(rows, activeSpec, baseTitle);
+        const { formatSpecSnapshot: _replaced, ...content } = parsed;
+        resultJson = {
+            ...content,
+            formatId: finalSpec.id,
+            formatName: finalSpec.name,
+            projectTitle: parsed.projectTitle || baseTitle
+        };
+        sourceIds = extractCanonicalRequirements(resultJson, finalSpec).map((r) => r.reqId);
+    } else if (['xlsx', 'csv', 'tsv', 'reqif'].includes(sd?.kind)) {
+        const input = sheetInput(sd, finalSpec);
+        sourceIds = extractSourceIdsFromRows(input.rows);
+        const built = mergeSheetRecords(
+            newImportDocument(finalSpec, sd.title || baseTitle),
+            finalSpec,
+            { ...input, append: true }
+        );
+        resultJson = built.doc;
+        warnings.push(...unappliedWarnings(built.unapplied));
 
-        // Also copy Document Control prose + table sheets + Traceability Matrix sheet
-        const controlSheet = sheets.find((s) => /^document control$/i.test(s.name));
-        if (controlSheet) {
-            const docCtrlMap = new Map(controlSheet.records.map((r) => [String(r.Field || r.field || ''), String(r.Value || r.value || '')]));
-            if (docCtrlMap.get('Project Title')) resultJson.projectTitle = docCtrlMap.get('Project Title');
-        }
-        const traceSheet = sheets.find((s) => /^traceability matrix$/i.test(s.name));
-        const rtmSec = activeSpec.sections.find((s) => s.kind === 'traceability-matrix');
-        if (traceSheet && rtmSec) {
-            resultJson[rtmSec.id] = traceSheet.records.map((r) => ({
-                sourceReqId: r['Source Req ID'] || r.sourceReqId || '',
-                targetReqId: r['Target Req ID'] || r.targetReqId || '',
-                verificationId: r['Verification ID'] || r.verificationId || '',
-                coverageStatus: r['Coverage Status'] || r.coverageStatus || 'Pending',
-                notes: r.Notes || r.notes || ''
-            }));
-        }
-        for (const sec of activeSpec.sections) {
-            if (sec.kind === 'table') {
-                const matchSheet = sheets.find((s) => s.name.toLowerCase() === sec.title.toLowerCase());
-                if (matchSheet) {
-                    const cols = sec.columns || [];
-                    resultJson[sec.id] = matchSheet.records.map((r) => {
-                        const row = {};
-                        for (const c of cols) {
-                            row[c.id] = r[c.label] ?? r[c.id] ?? '';
-                        }
-                        return row;
-                    });
-                }
-            }
-        }
-    } else if (sd?.kind === 'csv' || sd?.kind === 'tsv') {
-        const rows = sd.records || [];
-        sourceIds = extractSourceIdsFromRows(rows);
-        resultJson = hydrateStructuredRowsIntoSpec(rows, spec, baseTitle);
-    } else if (sd?.kind === 'reqif') {
-        const reqs = sd.requirements || [];
-        sourceIds = reqs.map((r) => r.reqId).filter(Boolean);
-        const rows = reqs.map((r) => ({
-            reqId: r.reqId,
-            section: r.sectionTitle,
-            description: r.description,
-            rationale: r.rationale,
-            verificationMethod: r.verificationMethod,
-            fitCriterion: r.fitCriterion,
-            priority: r.priority,
-            source: r.source,
-            ...r.attributes
-        }));
-        resultJson = hydrateStructuredRowsIntoSpec(rows, spec, sd.title || baseTitle);
-        const rtmSec = spec.sections.find((s) => s.kind === 'traceability-matrix');
-        if (rtmSec && Array.isArray(sd.relations) && sd.relations.length > 0) {
-            resultJson[rtmSec.id] = sd.relations.map((rel) => ({
+        const controlSheet = (sd.sheets || []).find((s) => /^document control$/i.test(s.name));
+        const titleRow = controlSheet?.records.find((r) => String(r.Field || r.field || '') === 'Project Title');
+        if (titleRow && !title) resultJson.projectTitle = String(titleRow.Value || titleRow.value || '') || resultJson.projectTitle;
+
+        // A ReqIF file from another tool carries links as relations rather than as matrix rows.
+        const matrix = finalSpec.sections.find((s) => s.kind === 'traceability-matrix');
+        if (matrix && sd.relations?.length > 0 && !(resultJson[matrix.id]?.length > 0)) {
+            resultJson[matrix.id] = sd.relations.map((rel) => ({
                 sourceReqId: rel.sourceReqId,
                 targetReqId: rel.targetReqId,
-                coverageStatus: rel.relationType || 'Covered'
+                verificationId: '',
+                coverageStatus: COVERAGE_STATUSES.find((v) => v.toLowerCase() === String(rel.relationType).toLowerCase()) || 'Pending',
+                notes: rel.relationType || ''
             }));
         }
     } else {
         sourceIds = extractSourceIdsFromText(ingested.extractedText);
-        resultJson = hydrateTextLinesIntoSpec(ingested.extractedText, spec, baseTitle);
+        resultJson = hydrateTextLinesIntoSpec(ingested.extractedText, finalSpec, baseTitle);
     }
 
-    const finalSpec = inferredSpec || spec;
-    if (finalSpec.custom || effectiveTemplate.templateId || inferCustomTemplate) {
+    if (finalSpec.custom || effectiveTemplate.templateId) {
         resultJson.formatSpecSnapshot = finalSpec;
     }
     resultJson = normalizeFormatDoc(resultJson, finalSpec);
@@ -524,7 +426,7 @@ export async function importExistingSrs({
             inferredCustomTemplate: Boolean(inferCustomTemplate),
             resultJson,
             idPreservationReport,
-            warnings: ingested.warnings || [],
+            warnings,
             artifactId: ingested.artifactId
         };
     }
@@ -594,119 +496,35 @@ export async function importExistingSrs({
         analysis: created,
         spec: finalSpec,
         idPreservationReport,
-        warnings: ingested.warnings || []
+        warnings
     };
 }
 
-function applyRowUpdatesToResultJson(baseResultJson, spec, incomingRows) {
-    const updated = structuredClone(baseResultJson || {});
-    const byReqId = new Map();
-    for (const rec of incomingRows) {
-        const rid = pickRecordField(rec, ['Requirement ID', 'Req ID', 'ID', 'reqId']);
-        if (rid) byReqId.set(rid, rec);
-    }
+/** Merge a spreadsheet into a document and describe exactly what that does. */
+function mergeIntoDocument(baseResultJson, spec, input) {
+    const merged = mergeSheetRecords(baseResultJson, spec, input);
+    const mergedResultJson = normalizeFormatDoc(merged.doc, spec);
 
-    const added = [];
-    const modified = [];
-    const touchedIds = new Set();
+    // Normalisation can replace a typed verification method with TBD; say so instead of
+    // reporting the typed value as saved.
+    const stored = new Map(extractCanonicalRequirements(mergedResultJson, spec).map((r) => [r.reqId, r.verificationMethod]));
+    const unapplied = [...merged.unapplied];
+    const modified = merged.modified.map((change) => {
+        if (change.field !== 'verificationMethod') return change;
+        const value = stored.get(change.reqId);
+        if (!value || value.toLowerCase() === String(change.after).toLowerCase()) return change;
+        unapplied.push({ reqId: change.reqId, field: change.field, reason: `"${change.after}" is not a verification method, stored as ${value}` });
+        return { ...change, after: value };
+    }).filter((change) => change.before !== change.after);
 
-    const applyFields = (targetObj, incomingRec, rid) => {
-        const desc = pickRecordField(incomingRec, ['Description', 'Requirement', 'Statement']);
-        const rationale = pickRecordField(incomingRec, ['Rationale']);
-        const verificationMethod = pickRecordField(incomingRec, ['Verification Method', 'Verification']);
-        const fitCriterion = pickRecordField(incomingRec, ['Fit Criterion']);
-        const priority = pickRecordField(incomingRec, ['Priority']);
-        const source = pickRecordField(incomingRec, ['Source']);
-
-        const updates = [
-            ['description', desc],
-            ['rationale', rationale],
-            ['verificationMethod', verificationMethod],
-            ['fitCriterion', fitCriterion],
-            ['priority', priority],
-            ['source', source]
-        ];
-        for (const [key, nextVal] of updates) {
-            if (nextVal && String(targetObj[key] || '') !== nextVal) {
-                modified.push({ reqId: rid, field: key, before: targetObj[key] || '', after: nextVal });
-                targetObj[key] = nextVal;
-            }
-        }
-    };
-
-    for (const sec of spec.sections || []) {
-        if (sec.kind === 'feature-list' && Array.isArray(updated[sec.id])) {
-            for (const feat of updated[sec.id]) {
-                if (!Array.isArray(feat.functionalRequirements)) continue;
-                feat.functionalRequirements.forEach((req, idx) => {
-                    if (typeof req === 'object' && req !== null && req.id && byReqId.has(req.id)) {
-                        touchedIds.add(req.id);
-                        applyFields(req, byReqId.get(req.id), req.id);
-                    } else if (typeof req === 'string') {
-                        const m = /^([A-Z]{2,10}-\d+(?:\.\d+)*)\s*[:-]\s*(.+)$/.exec(req);
-                        if (m && byReqId.has(m[1])) {
-                            const incomingDesc = pickRecordField(byReqId.get(m[1]), ['Description', 'Requirement']);
-                            touchedIds.add(m[1]);
-                            if (incomingDesc && incomingDesc !== m[2].trim()) {
-                                modified.push({ reqId: m[1], field: 'description', before: m[2].trim(), after: incomingDesc });
-                                feat.functionalRequirements[idx] = `${m[1]}: ${incomingDesc}`;
-                            }
-                        }
-                    }
-                });
-            }
-        } else if (sec.kind === 'requirement-group' && Array.isArray(updated[sec.id])) {
-            for (const req of updated[sec.id]) {
-                if (req && typeof req === 'object' && req.id && byReqId.has(req.id)) {
-                    touchedIds.add(req.id);
-                    applyFields(req, byReqId.get(req.id), req.id);
-                }
-            }
-        }
-    }
-
-    // Append genuinely new IDs not yet present in document
-    const appendTarget = spec.sections.find((s) => s.kind === 'requirement-group')
-        || spec.sections.find((s) => s.kind === 'feature-list');
-    for (const [rid, rec] of byReqId.entries()) {
-        if (touchedIds.has(rid)) continue;
-        const desc = pickRecordField(rec, ['Description', 'Requirement', 'Statement']);
-        if (!desc) continue;
-        const newItem = {
-            id: rid,
-            description: desc,
-            rationale: pickRecordField(rec, ['Rationale']) || undefined,
-            verificationMethod: pickRecordField(rec, ['Verification Method', 'Verification']) || undefined,
-            fitCriterion: pickRecordField(rec, ['Fit Criterion']) || undefined,
-            priority: pickRecordField(rec, ['Priority']) || undefined,
-            source: pickRecordField(rec, ['Source']) || undefined
-        };
-        if (appendTarget?.kind === 'requirement-group') {
-            updated[appendTarget.id] = [...(Array.isArray(updated[appendTarget.id]) ? updated[appendTarget.id] : []), newItem];
-            added.push({ reqId: rid, description: desc });
-        } else if (appendTarget?.kind === 'feature-list') {
-            const list = Array.isArray(updated[appendTarget.id]) ? updated[appendTarget.id] : [];
-            if (list.length === 0) {
-                list.push({ name: 'Added Requirements', description: 'Merged via spreadsheet import', stimulusResponseSequences: [], functionalRequirements: [newItem] });
-            } else {
-                list[list.length - 1].functionalRequirements = [
-                    ...(list[list.length - 1].functionalRequirements || []),
-                    newItem
-                ];
-            }
-            updated[appendTarget.id] = list;
-            added.push({ reqId: rid, description: desc });
-        }
-    }
-
-    const totalBefore = extractCanonicalRequirements(baseResultJson, spec).length;
-    const touchedUnique = new Set(modified.map((m) => m.reqId));
+    const touched = new Set(modified.map((m) => m.reqId));
     return {
-        mergedResultJson: normalizeFormatDoc(updated, spec),
+        mergedResultJson,
         diffSummary: {
-            added,
+            added: merged.added,
             modified,
-            unchangedCount: Math.max(0, totalBefore - touchedUnique.size)
+            unchangedCount: Math.max(0, buildRequirementSheet(baseResultJson, spec).rows.length - touched.size),
+            unapplied
         }
     };
 }
@@ -741,26 +559,8 @@ export async function importMergeAnalysis({
     });
 
     const sd = ingested.structuredData;
-    let incomingRows;
-    if (sd?.kind === 'xlsx') {
-        const reqSheet = (sd.sheets || []).find((s) => /^requirements$/i.test(s.name))
-            || (sd.sheets || []).find((s) => !s.hidden && !/^document control$/i.test(s.name));
-        incomingRows = reqSheet?.records || [];
-    } else if (sd?.kind === 'csv' || sd?.kind === 'tsv') {
-        incomingRows = sd.records || [];
-    } else if (sd?.kind === 'reqif') {
-        incomingRows = (sd.requirements || []).map((r) => ({
-            reqId: r.reqId,
-            description: r.description,
-            rationale: r.rationale,
-            verificationMethod: r.verificationMethod,
-            fitCriterion: r.fitCriterion,
-            priority: r.priority
-        }));
-    } else {
-        const err = new Error('import-merge requires an .xlsx, .csv, .tsv, or .reqif structured file');
-        err.statusCode = 400;
-        throw err;
+    if (!['xlsx', 'csv', 'tsv', 'reqif'].includes(sd?.kind)) {
+        throw badRequest('import-merge requires an .xlsx, .csv, .tsv, or .reqif structured file');
     }
 
     const effective = await resolveEffectiveFormatSpec({
@@ -770,14 +570,19 @@ export async function importMergeAnalysis({
         userId
     });
 
-    const { mergedResultJson, diffSummary } = applyRowUpdatesToResultJson(
+    const { mergedResultJson, diffSummary } = mergeIntoDocument(
         analysis.resultJson || {},
         effective.spec,
-        incomingRows
+        sheetInput(sd, effective.spec)
     );
+    const unchanged = diffSummary.added.length === 0 && diffSummary.modified.length === 0;
 
     if (dryRun) {
-        return { preview: true, diffSummary, mergedResultJson };
+        return { preview: true, unchanged, diffSummary, mergedResultJson };
+    }
+    // Nothing to save: an identical version would only bury the history.
+    if (unchanged) {
+        return { preview: false, unchanged: true, analysis, diffSummary };
     }
 
     const saved = await prisma.$transaction(async (tx) => {
@@ -817,18 +622,6 @@ export async function importMergeAnalysis({
         return created;
     });
 
-    if (diffSummary.modified.length > 0 && analysis.suiteId && typeof prisma.crossDocRequirementTrace?.updateMany === 'function') {
-        const modifiedIds = [...new Set(diffSummary.modified.map((m) => m.reqId))];
-        await prisma.crossDocRequirementTrace.updateMany({
-            where: {
-                suiteId: analysis.suiteId,
-                upstreamAnalysisId: analysis.id,
-                upstreamReqId: { in: modifiedIds }
-            },
-            data: { isSuspect: true, suspectReason: `Modified via import-merge (${filename})` }
-        }).catch(() => {});
-    }
-
     await invalidateProjectMembersCaches(analysis.projectId, userId);
     await publishRoomEvent(analysisId, {
         type: inPlace ? 'epoch_reset' : 'head_changed',
@@ -855,49 +648,34 @@ export async function evolveAnalysis({
     });
 
     const baseDoc = structuredClone(analysis.resultJson || {});
-    const beforeReqs = extractCanonicalRequirements(baseDoc, effective.spec);
-    let updatedDoc = baseDoc;
+    // MOCK_AI is the only case that edits without a model. A failed model call is an error:
+    // pasting the instruction into the document as a requirement is not an answer to it.
+    const proposed = process.env.MOCK_AI === 'true'
+        ? applyDeterministicDelta(baseDoc, effective.spec, changeRequest)
+        : await requestEvolvedDocument({ userId, analysis, spec: effective.spec, baseDoc, changeRequest });
+    const updatedDoc = normalizeFormatDoc(proposed, effective.spec);
 
-    if (process.env.MOCK_AI !== 'true') {
-        try {
-            const settings = analysis.metadata?.promptSettings || {};
-            const cfg = await resolveProviderKey(userId, settings.modelProvider, settings.modelName, {
-                organizationId: analysis.project?.organizationId || analysis.project?.team?.organizationId || analysis.organizationId || null
-            });
-            const provider = normalizeProvider(cfg.provider);
-            const adapter = getAdapter(provider, cfg.apiKey);
-            const rawReply = await adapter.generateContent({
-                prompt: `Apply this change request to the JSON specification while keeping ALL untouched requirement IDs verbatim:\n\nCHANGE REQUEST:\n${changeRequest}\n\nCURRENT SPEC:\n${JSON.stringify(baseDoc).slice(0, 32000)}`,
-                systemInstruction: 'Return valid JSON matching the exact input schema. Never renumber or drop untouched requirements.',
-                modelName: cfg.modelName || DEFAULT_MODELS[provider],
-                maxOutputTokens: 8192
-            });
-            const cleaned = String(rawReply || '').replace(/^```json\s*|\s*```$/g, '').trim();
-            const parsed = JSON.parse(cleaned);
-            if (parsed && typeof parsed === 'object') {
-                updatedDoc = { ...baseDoc, ...parsed };
-            }
-        } catch {
-            // Deterministic structured fallback below preserves existing doc and appends delta requirement.
-            updatedDoc = applyDeterministicDelta(baseDoc, effective.spec, changeRequest);
-        }
-    } else {
-        updatedDoc = applyDeterministicDelta(baseDoc, effective.spec, changeRequest);
-    }
-
-    updatedDoc = normalizeFormatDoc(updatedDoc, effective.spec);
     const idPreservationReport = buildIdPreservationReport(
-        beforeReqs.map((r) => r.reqId),
+        storedIds(baseDoc, effective.spec),
         updatedDoc,
         effective.spec
     );
+    const lost = idPreservationReport.missingIds.filter((id) => !mentions(changeRequest, id));
+    if (lost.length > 0) {
+        const err = new Error(`The proposed change drops ${lost.length} item(s) the request did not mention: ${lost.slice(0, 10).join(', ')}. Nothing was saved. To remove them, name their IDs in the request.`);
+        err.statusCode = 422;
+        err.code = 'REQUIREMENT_IDS_LOST';
+        err.missingIds = lost;
+        throw err;
+    }
 
     if (dryRun) {
         return { preview: true, resultJson: updatedDoc, idPreservationReport };
     }
 
     const rootId = analysis.rootId || analysis.id;
-    const nextAnalysis = await createNextVersion(prisma, rootId, (nextVersion) => ({
+    // createNextVersion takes an advisory lock and savepoints, which need a transaction.
+    const nextAnalysis = await prisma.$transaction((tx) => createNextVersion(tx, rootId, (nextVersion) => ({
         userId,
         inputText: `${analysis.inputText}\n\n[Change Request v${nextVersion}]\n${changeRequest}`,
         resultJson: updatedDoc,
@@ -917,14 +695,7 @@ export async function evolveAnalysis({
             changeRequest,
             idPreservationReport
         }
-    }));
-
-    if (analysis.suiteId && typeof prisma.crossDocRequirementTrace?.updateMany === 'function') {
-        await prisma.crossDocRequirementTrace.updateMany({
-            where: { suiteId: analysis.suiteId, upstreamAnalysisId: analysis.id },
-            data: { isSuspect: true, suspectReason: 'Upstream requirement specification evolved' }
-        }).catch(() => {});
-    }
+    })));
 
     await invalidateProjectMembersCaches(analysis.projectId, userId);
     await publishRoomEvent(analysisId, {
@@ -935,6 +706,74 @@ export async function evolveAnalysis({
     });
 
     return { preview: false, analysis: nextAnalysis, idPreservationReport };
+}
+
+/** IDs the document states itself (not ones derived from wording, which a rewrite changes). */
+function storedIds(doc, spec) {
+    const ids = extractCanonicalRequirements(doc, spec, { withRefs: true })
+        .filter(({ ref }) => {
+            const item = ref.container[ref.index];
+            return typeof item === 'string' ? Boolean(extractEmbeddedReqId(item)) : Boolean(item?.id || item?.reqId);
+        })
+        .map((r) => r.reqId);
+    for (const section of spec.sections || []) {
+        if (section.kind !== 'table' || !Array.isArray(doc?.[section.id])) continue;
+        const key = section.columns?.[0]?.id;
+        for (const row of doc[section.id]) {
+            const value = String(row?.[key] ?? '').trim();
+            if (/^[A-Z]{1,10}(?:-[A-Z]{1,10})*-?\d+(?:\.\d+)*$/.test(value)) ids.push(value);
+        }
+    }
+    return ids;
+}
+
+/** Whether `text` names `id` itself, so that REQ-1 is not read out of REQ-12. */
+function mentions(text, id) {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![A-Za-z0-9-])${escaped}(?![A-Za-z0-9-]|\\.\\d)`, 'i').test(String(text));
+}
+
+const CHARS_PER_TOKEN = 3;
+
+async function requestEvolvedDocument({ userId, analysis, spec, baseDoc, changeRequest }) {
+    const settings = analysis.metadata?.promptSettings || {};
+    const cfg = await resolveProviderKey(userId, settings.modelProvider, settings.modelName, {
+        organizationId: analysis.project?.organizationId || analysis.project?.team?.organizationId || analysis.organizationId || null
+    });
+    const provider = normalizeProvider(cfg.provider);
+    const adapter = getAdapter(provider, cfg.apiKey);
+
+    const { formatSpecSnapshot: _snapshot, diff: _diff, qualityAudit: _audit, ...content } = baseDoc;
+    const prompt = `Apply this change request to the specification below.\n\nCHANGE REQUEST:\n${changeRequest}\n\nCURRENT SPECIFICATION (JSON):\n${JSON.stringify(content)}`;
+    if (cfg.inputTokenLimit && prompt.length / CHARS_PER_TOKEN > cfg.inputTokenLimit) {
+        const err = new Error('This specification is too large for the selected model to read in full. Choose a model with a larger context window.');
+        err.statusCode = 422;
+        err.code = 'DOCUMENT_TOO_LARGE';
+        throw err;
+    }
+
+    const reply = await adapter.generateContent({
+        prompt,
+        systemInstruction: 'Return a JSON object holding only the top-level keys you changed, each with its complete new value in the same shape. Never renumber or drop requirements the request does not name.',
+        modelName: cfg.modelName || DEFAULT_MODELS[provider],
+        maxOutputTokens: clampOutputTokens(resolveOutputTokenLimits(cfg.outputTokenLimit).srsRequirements, cfg.outputTokenLimit),
+        jsonMode: true
+    });
+
+    const invalid = (message) => Object.assign(new Error(`${message} Nothing was saved.`), { statusCode: 422, code: 'EVOLVE_INVALID_RESPONSE' });
+    let parsed;
+    try {
+        parsed = JSON.parse(String(reply || '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
+    } catch {
+        throw invalid('The model did not return valid JSON.');
+    }
+    const editable = new Set([...(spec.sections || []).map((s) => s.id), ...Object.keys(content), 'projectTitle']);
+    editable.delete('formatId');
+    editable.delete('formatName');
+    const changes = Object.entries(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {})
+        .filter(([key]) => editable.has(key));
+    if (changes.length === 0) throw invalid('The model returned no section of this specification.');
+    return { ...baseDoc, ...Object.fromEntries(changes) };
 }
 
 function applyDeterministicDelta(baseDoc, spec, changeRequest) {

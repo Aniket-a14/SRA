@@ -1,12 +1,17 @@
 // AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.
 import { normalizeImportedCell, sanitizeSpreadsheetCell } from './spreadsheet.js';
+import { scanElements, scanOpenTags, xmlEscape, xmlUnescape } from './xml.js';
 
 const XLSX_LIMITS = Object.freeze({
     MAX_ARCHIVE_BYTES: 20 * 1024 * 1024,
     MAX_ENTRIES: 256,
     MAX_ENTRY_UNCOMPRESSED_BYTES: 10 * 1024 * 1024,
     MAX_TOTAL_UNCOMPRESSED_BYTES: 40 * 1024 * 1024,
-    MAX_COMPRESSION_RATIO: 100
+    MAX_COMPRESSION_RATIO: 100,
+    // Excel's own last column is XFD. A cell reference is attacker-controlled and sizes
+    // the row array, so anything past it is rejected before allocation.
+    MAX_COLUMNS: 16384,
+    MAX_CELLS: 500_000
 });
 
 const textEncoder = new TextEncoder();
@@ -32,42 +37,6 @@ function crc32(bytes) {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
-function stripInvalidXmlChars(raw) {
-    const str = String(raw ?? '');
-    let out = '';
-    for (let i = 0; i < str.length; i++) {
-        const c = str.codePointAt(i);
-        if (c > 0xffff) i++;
-        if (
-            c === 0x09 || c === 0x0a || c === 0x0d ||
-            (c >= 0x20 && c <= 0xd7ff) ||
-            (c >= 0xe000 && c <= 0xfffd) ||
-            (c >= 0x10000 && c <= 0x10ffff)
-        ) {
-            out += String.fromCodePoint(c);
-        }
-    }
-    return out;
-}
-
-const xmlEscape = (value) => stripInvalidXmlChars(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-
-const safeCodePoint = (cp) => (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '');
-
-const xmlUnescape = (value) => String(value ?? '')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, dec) => safeCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => safeCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&amp;/g, '&');
-
 export function colIndexToLetter(zeroBasedIndex) {
     let n = zeroBasedIndex + 1;
     let out = '';
@@ -83,6 +52,7 @@ export function cellRefToColIndex(ref) {
     const match = /^([A-Z]+)\d+$/i.exec(String(ref || '').trim());
     if (!match) return -1;
     const letters = match[1].toUpperCase();
+    if (letters.length > 3) return XLSX_LIMITS.MAX_COLUMNS;
     let idx = 0;
     for (let i = 0; i < letters.length; i++) {
         idx = idx * 26 + (letters.charCodeAt(i) - 64);
@@ -90,7 +60,7 @@ export function cellRefToColIndex(ref) {
     return idx - 1;
 }
 
-function sanitizeSheetName(name, usedNames) {
+export function sanitizeSheetName(name, usedNames) {
     let base = String(name || 'Sheet')
         .replace(/[\\/*?:[\]]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -502,52 +472,47 @@ async function decodeEntryBytes(entry, inflateRaw = null) {
     throw Object.assign(new Error(`Unsupported XLSX ZIP compression method ${entry.method}`), { statusCode: 400 });
 }
 
+const badWorkbook = (message) => Object.assign(new Error(message), { statusCode: 400 });
+
+const textRuns = (inner) => [...scanElements(inner, 't')].map((t) => xmlUnescape(t.inner)).join('');
+
 function parseSharedStrings(xmlText) {
     if (!xmlText) return [];
-    const items = [];
-    const siRegex = /<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/gi;
-    let m;
-    while ((m = siRegex.exec(xmlText)) !== null) {
-        const inner = m[1];
-        const parts = [];
-        const tRegex = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/gi;
-        let tm;
-        while ((tm = tRegex.exec(inner)) !== null) {
-            parts.push(xmlUnescape(tm[1]));
-        }
-        items.push(parts.join(''));
-    }
-    return items;
+    return [...scanElements(xmlText, 'si')].map((si) => textRuns(si.inner));
 }
 
-function parseWorksheetRows(xmlText, sharedStrings = []) {
+function parseWorksheetRows(xmlText, sharedStrings, budget) {
+    const spend = (cells) => {
+        budget.cells += cells;
+        if (budget.cells > XLSX_LIMITS.MAX_CELLS) {
+            throw badWorkbook(`XLSX workbook exceeds the ${XLSX_LIMITS.MAX_CELLS} cell limit`);
+        }
+    };
+
     const rows = [];
-    const rowRegex = /<row\b([^>]*)>([\s\S]*?)<\/row>/gi;
-    let rm;
-    while ((rm = rowRegex.exec(xmlText)) !== null) {
-        const rowBody = rm[2];
+    for (const row of scanElements(xmlText, 'row')) {
         const rowCells = [];
-        const cellRegex = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi;
-        let cm;
         let fallbackColIdx = 0;
-        while ((cm = cellRegex.exec(rowBody)) !== null) {
-            const attrs = cm[1] || '';
-            const inner = cm[2] || '';
+        for (const cell of scanElements(row.inner, 'c')) {
+            const attrs = cell.attrs;
+            const inner = cell.inner;
             const refMatch = /\br="([^"]+)"/i.exec(attrs);
             const typeMatch = /\bt="([^"]+)"/i.exec(attrs);
             const cellType = typeMatch ? typeMatch[1] : 'n';
 
             const explicitCol = refMatch ? cellRefToColIndex(refMatch[1]) : -1;
             const colIdx = explicitCol >= 0 ? explicitCol : fallbackColIdx;
+            if (colIdx >= XLSX_LIMITS.MAX_COLUMNS) {
+                throw badWorkbook(`XLSX cell reference is past the last supported column (XFD)`);
+            }
             fallbackColIdx = colIdx + 1;
 
             let value;
             if (cellType === 'inlineStr') {
-                const tMatches = [...inner.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/gi)];
-                value = tMatches.map((m) => xmlUnescape(m[1])).join('');
+                value = textRuns(inner);
             } else {
-                const vMatch = /<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/i.exec(inner);
-                const rawV = vMatch ? xmlUnescape(vMatch[1]) : '';
+                const v = scanElements(inner, 'v').next().value;
+                const rawV = v ? xmlUnescape(v.inner) : '';
                 if (cellType === 's') {
                     const ssIdx = Number.parseInt(rawV, 10);
                     value = Number.isInteger(ssIdx) && sharedStrings[ssIdx] !== undefined ? sharedStrings[ssIdx] : '';
@@ -558,16 +523,18 @@ function parseWorksheetRows(xmlText, sharedStrings = []) {
                 }
             }
 
+            if (colIdx >= rowCells.length) spend(colIdx + 1 - rowCells.length);
             while (rowCells.length <= colIdx) rowCells.push('');
             rowCells[colIdx] = normalizeImportedCell(value);
         }
-        rows.push(rowCells);
+        if (rowCells.length > 0) rows.push(rowCells);
     }
 
     if (rows.length === 0) return { headers: [], records: [], rawRows: [] };
 
     const headers = rows[0].map((h, idx) => String(h || '').trim() || `Column ${idx + 1}`);
     const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
+    spend(Math.max(0, rows.length - 1) * headers.length);
     const records = [];
     for (let r = 1; r < rows.length; r++) {
         const vals = rows[r];
@@ -612,13 +579,11 @@ export async function parseXlsxWorkbook(buffer, { inflateRaw = null } = {}) {
     const workbookXml = getText('xl/workbook.xml');
     const relsXml = getText('xl/_rels/workbook.xml.rels');
 
+    const budget = { cells: 0 };
     const relTargets = new Map();
-    const relRegex = /<Relationship\b([^>]*?)\/?>/gi;
-    let relM;
-    while ((relM = relRegex.exec(relsXml)) !== null) {
-        const attrs = relM[1];
-        const id = /\bId="([^"]+)"/i.exec(attrs)?.[1];
-        const target = /\bTarget="([^"]+)"/i.exec(attrs)?.[1];
+    for (const rel of scanOpenTags(relsXml, 'Relationship')) {
+        const id = /\bId="([^"]+)"/i.exec(rel.attrs)?.[1];
+        const target = /\bTarget="([^"]+)"/i.exec(rel.attrs)?.[1];
         if (id && target) {
             const normalizedTarget = target.startsWith('/') ? target.slice(1) : (target.startsWith('xl/') ? target : `xl/${target}`);
             relTargets.set(id, normalizedTarget);
@@ -626,17 +591,19 @@ export async function parseXlsxWorkbook(buffer, { inflateRaw = null } = {}) {
     }
 
     const sheets = [];
-    const sheetRegex = /<sheet\b([^>]*?)\/?>/gi;
-    let sm;
-    while ((sm = sheetRegex.exec(workbookXml)) !== null) {
-        const attrs = sm[1];
+    const parsedTargets = new Set();
+    for (const sheet of scanOpenTags(workbookXml, 'sheet')) {
+        const attrs = sheet.attrs;
         const name = xmlUnescape(/\bname="([^"]+)"/i.exec(attrs)?.[1] || 'Sheet');
         const state = /\bstate="([^"]+)"/i.exec(attrs)?.[1] || 'visible';
         const rId = /\br:id="([^"]+)"/i.exec(attrs)?.[1];
         const targetPath = relTargets.get(rId) || `xl/worksheets/sheet${sheets.length + 1}.xml`;
+        // Many <sheet> entries aliasing one part would re-parse it once per entry.
+        if (parsedTargets.has(targetPath)) continue;
+        parsedTargets.add(targetPath);
         const sheetXml = getText(targetPath);
         if (!sheetXml) continue;
-        const parsed = parseWorksheetRows(sheetXml, sharedStrings);
+        const parsed = parseWorksheetRows(sheetXml, sharedStrings, budget);
         sheets.push({
             name,
             hidden: state === 'hidden' || state === 'veryHidden',
@@ -648,7 +615,7 @@ export async function parseXlsxWorkbook(buffer, { inflateRaw = null } = {}) {
     if (sheets.length === 0) {
         for (const [entryPath, bytes] of byPath.entries()) {
             if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(entryPath)) {
-                const parsed = parseWorksheetRows(textDecoder.decode(bytes), sharedStrings);
+                const parsed = parseWorksheetRows(textDecoder.decode(bytes), sharedStrings, budget);
                 sheets.push({
                     name: entryPath.split('/').pop().replace(/\.xml$/i, ''),
                     hidden: false,

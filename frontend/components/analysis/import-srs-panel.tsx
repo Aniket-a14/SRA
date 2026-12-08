@@ -53,7 +53,7 @@ export function ImportSrsPanel({
     const [pastedText, setPastedText] = useState("");
     const [title, setTitle] = useState("");
     const [templates, setTemplates] = useState<DocumentTemplateRecord[]>([]);
-    const [selectedTemplate, setSelectedTemplate] = useState<string>("ieee830");
+    const [selectedTemplate, setSelectedTemplate] = useState<string>("");
     const [inferCustom, setInferCustom] = useState(false);
     const [preview, setPreview] = useState<PreviewResult | null>(null);
     const [busy, setBusy] = useState(false);
@@ -98,7 +98,7 @@ export function ImportSrsPanel({
                 dryRun,
             };
 
-            if (!inferCustom) {
+            if (!inferCustom && selectedTemplate) {
                 const picked = templates.find((t) => t.id === selectedTemplate);
                 if (picked && !picked.isSystem) {
                     payload.templateId = picked.id;
@@ -143,11 +143,13 @@ export function ImportSrsPanel({
                 <div className="space-y-1">
                     <span className="text-xs font-medium">Target Schema / Company Template</span>
                     <select
+                        aria-label="Target Schema / Company Template"
                         disabled={inferCustom}
                         value={selectedTemplate}
                         onChange={(e) => setSelectedTemplate(e.target.value)}
                         className="w-full px-3 py-2 text-xs rounded border border-foreground/15 bg-background disabled:opacity-50"
                     >
+                        <option value="">Auto-detect from file</option>
                         {templates.length > 0 ? (
                             templates.map((t) => (
                                 <option key={t.id} value={t.id}>

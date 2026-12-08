@@ -82,6 +82,8 @@ function prefixForSection(sectionId, kind) {
  *
  * @param {object|null|undefined} doc - SRS `resultJson`
  * @param {object|null|undefined} formatSpec - Format descriptor from `@sra/contracts`
+ * @param {{ withRefs?: boolean }} [options] - `withRefs` adds `ref: { container, index }`, the
+ *   array slot each requirement was read from, so a merge can write back to it.
  * @returns {Array<{
  *   reqId: string,
  *   sectionId: string,
@@ -99,7 +101,7 @@ function prefixForSection(sectionId, kind) {
  *   priority: string|null
  * }>}
  */
-export function extractCanonicalRequirements(doc, formatSpec = null) {
+export function extractCanonicalRequirements(doc, formatSpec = null, { withRefs = false } = {}) {
     if (!doc || typeof doc !== 'object') return [];
 
     const results = [];
@@ -137,7 +139,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
         return registerId(base);
     };
 
-    const pushItem = (item, meta) => {
+    const pushItem = (item, meta, index, container) => {
         const text = requirementToText(item);
         if (!text) return;
         const obj = (item && typeof item === 'object') ? item : {};
@@ -156,7 +158,8 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
             fitCriterion: obj.fitCriterion ? String(obj.fitCriterion) : null,
             verificationMethod: obj.verificationMethod ? String(obj.verificationMethod) : null,
             acceptanceCriteria: asArray(obj.acceptanceCriteria).map((c) => String(c)).filter(Boolean),
-            priority: obj.priority ? String(obj.priority) : meta.defaultPriority || null
+            priority: obj.priority ? String(obj.priority) : meta.defaultPriority || null,
+            ...(withRefs ? { ref: { container, index } } : {})
         });
     };
 
@@ -173,7 +176,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                     const groupName = group.name || group.title || `${section.title} ${groupIndex + 1}`;
                     const groupId = group.id || deterministicReqId('FEAT', groupName, section.id);
                     const reqs = asArray(group.functionalRequirements ?? group.requirements);
-                    reqs.forEach((item) => {
+                    reqs.forEach((item, index, container) => {
                         pushItem(item, {
                             prefix: prefixForSection(section.id, section.kind),
                             sectionId: section.id,
@@ -184,7 +187,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                             kind: section.kind,
                             category: 'functional',
                             defaultPriority: group.priority || null
-                        });
+                        }, index, container);
                     });
                 });
                 continue;
@@ -192,7 +195,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
 
             const isNfrList = section.kind === 'list' && /nonFunctional|systemAttributes/i.test(section.id);
             if (section.kind === 'user-stories' || section.kind === 'requirement-group' || section.kind === 'shell-list' || isNfrList) {
-                asArray(value).forEach((item) => {
+                asArray(value).forEach((item, index, container) => {
                     pushItem(item, {
                         prefix: prefixForSection(section.id, section.kind),
                         sectionId: section.id,
@@ -202,7 +205,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                         groupIndex: null,
                         kind: section.kind,
                         category: (section.kind === 'shell-list' || isNfrList) ? 'non-functional' : 'functional'
-                    });
+                    }, index, container);
                 });
                 continue;
             }
@@ -214,7 +217,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                     const isNfr = /nonFunctional|systemAttributes/i.test(section.id);
                     const isShell = field.kind === 'shell-list';
                     if (!isNfr && !isShell) continue;
-                    list.forEach((item) => {
+                    list.forEach((item, index, container) => {
                         pushItem(item, {
                             prefix: 'NFR',
                             sectionId: `${section.id}.${field.id}`,
@@ -224,7 +227,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                             groupIndex: null,
                             kind: field.kind,
                             category: 'non-functional'
-                        });
+                        }, index, container);
                     });
                 }
             }
@@ -240,7 +243,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
             if (!group || typeof group !== 'object') return;
             const groupName = group.name || group.title || `Feature ${groupIndex + 1}`;
             const groupId = group.id || deterministicReqId('FEAT', groupName, key);
-            asArray(group.functionalRequirements ?? group.requirements).forEach((item) => {
+            asArray(group.functionalRequirements ?? group.requirements).forEach((item, index, container) => {
                 pushItem(item, {
                     prefix: 'FR',
                     sectionId: key,
@@ -251,13 +254,13 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                     kind: 'feature-list',
                     category: 'functional',
                     defaultPriority: group.priority || null
-                });
+                }, index, container);
             });
         });
     }
 
     if (Array.isArray(doc.userStories)) {
-        doc.userStories.forEach((item) => {
+        doc.userStories.forEach((item, index, container) => {
             pushItem(item, {
                 prefix: 'US',
                 sectionId: 'userStories',
@@ -267,12 +270,12 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                 groupIndex: null,
                 kind: 'user-stories',
                 category: 'functional'
-            });
+            }, index, container);
         });
     }
 
     if (Array.isArray(doc.functionalRequirements)) {
-        doc.functionalRequirements.forEach((item) => {
+        doc.functionalRequirements.forEach((item, index, container) => {
             pushItem(item, {
                 prefix: 'FR',
                 sectionId: 'functionalRequirements',
@@ -282,7 +285,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null) {
                 groupIndex: null,
                 kind: 'requirement-group',
                 category: 'functional'
-            });
+            }, index, container);
         });
     }
 

@@ -9,6 +9,13 @@ import { extractCanonicalRequirements } from '../contracts/requirements.js';
 import { normalizeFormatDoc } from '../formats/normalize.js';
 import { resolveEffectiveFormatSpec } from './templateService.js';
 import { resetCollabEpochTx } from './collabService.js';
+import { createNextVersion } from './versioning.js';
+import {
+    currentFingerprint,
+    latestBySlot,
+    refreshSuspectTraces,
+    requirementFingerprints
+} from './suiteTraceService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import {
     assertOrgAccess,
@@ -80,15 +87,19 @@ async function assertSuiteAccess(suiteId, userId, minAction = 'view') {
         include: {
             project: { select: { id: true, name: true, userId: true, teamId: true, organizationId: true } },
             analyses: {
-                orderBy: { version: 'desc' },
+                orderBy: [{ createdAt: 'desc' }, { version: 'desc' }],
                 select: {
                     id: true,
+                    rootId: true,
+                    createdAt: true,
                     title: true,
                     version: true,
                     status: true,
                     documentCategory: true,
                     suiteSlotKey: true,
                     templateId: true,
+                    resultQuality: true,
+                    metadata: true,
                     resultJson: true,
                     updatedAt: true
                 }
@@ -110,9 +121,10 @@ async function assertSuiteAccess(suiteId, userId, minAction = 'view') {
         } else {
             await assertOrgAccess(suite.organizationId, userId, 'AUDITOR');
         }
-        return suite;
     }
 
+    // A suite's documents live in its project: organization membership alone does not open
+    // a team-restricted project.
     await assertProjectAccess(suite.projectId, userId, minAction === 'create' ? 'EDITOR' : 'VIEWER');
     return suite;
 }
@@ -259,12 +271,7 @@ export async function createSuite(userId, {
 export async function getSuite(userId, suiteId) {
     const suite = await assertSuiteAccess(suiteId, userId, 'view');
     const docsList = suite.analyses || suite.documents || [];
-    const docsBySlot = new Map();
-    for (const doc of docsList) {
-        if (doc.suiteSlotKey && !docsBySlot.has(doc.suiteSlotKey)) {
-            docsBySlot.set(doc.suiteSlotKey, doc);
-        }
-    }
+    const docsBySlot = latestBySlot(docsList);
 
     const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
     const slots = (snapshot.slots || []).map((slot) => {
@@ -278,10 +285,12 @@ export async function getSuite(userId, suiteId) {
         };
     });
 
-    const suspectCount = (suite.traces || []).filter((t) => t.isSuspect).length;
+    const traces = await refreshSuspectTraces(suite);
+    const suspectCount = traces.filter((t) => t.isSuspect).length;
 
     return {
         ...suite,
+        traces,
         documents: docsList,
         nodesJson: snapshot,
         slots,
@@ -289,7 +298,40 @@ export async function getSuite(userId, suiteId) {
     };
 }
 
-function buildSyntheticNodeDocument({ suiteName, slot, spec, upstreamReqs = [], systemBrief = '' }) {
+const SCAFFOLD_NOTE = 'Draft scaffold: not reviewed or verified';
+const RECORDED_COLUMN_RE = /observed|actual|result|status|pass|fail|evidence|resolution|disposition|severity|signature|approv/i;
+const REFERENCE_COLUMN_RE = /ref|linked|requirement|\breq\b/i;
+
+/**
+ * A table row per upstream requirement, for tables that point back at requirements. Anything a
+ * person records while executing a document (results, observed values, evidence) stays empty.
+ */
+function scaffoldTableRows(section, seeds) {
+    const columns = section.columns || [];
+    const describes = (c) => `${c.id} ${c.label || ''}`;
+    const isReference = (c, index) => index > 0 && REFERENCE_COLUMN_RE.test(describes(c)) && !/evidence/i.test(describes(c));
+    if (!columns.some(isReference)) return [];
+
+    return seeds.filter((seed) => seed.sourceId).map((seed) => {
+        let described = false;
+        return Object.fromEntries(columns.map((column, index) => {
+            if (index === 0) return [column.id, seed.id];
+            if (isReference(column, index)) return [column.id, seed.sourceId];
+            if (RECORDED_COLUMN_RE.test(describes(column))) {
+                return [column.id, column.enumValues?.find((v) => /pending|not run|open|tbd/i.test(v)) || ''];
+            }
+            if (described || column.type === 'enum') return [column.id, ''];
+            described = true;
+            return [column.id, seed.description];
+        }));
+    });
+}
+
+/**
+ * Lay out a document for a suite slot without a model: upstream requirements are carried over
+ * with trace links, and nothing is claimed as written, covered or passed.
+ */
+function buildScaffoldDocument({ suiteName, slot, spec, upstreamReqs = [], systemBrief = '' }) {
     const prefix = spec.idPrefix || slot.category || 'REQ';
     const doc = {
         formatId: spec.id,
@@ -297,80 +339,64 @@ function buildSyntheticNodeDocument({ suiteName, slot, spec, upstreamReqs = [], 
         projectTitle: `${suiteName} — ${slot.label}`,
         documentCategory: slot.category,
         revisionHistory: [{
-            version: '1.0',
+            version: '0.1',
             date: new Date().toISOString().split('T')[0],
-            description: `Generated suite deliverable (${slot.label})`,
-            author: 'Suite Orchestrator'
+            description: `${SCAFFOLD_NOTE} (${slot.label})`,
+            author: 'Suite scaffold'
         }]
     };
 
-    const derivedSeeds = upstreamReqs.length > 0
-        ? upstreamReqs.slice(0, 25).map((u, idx) => ({
+    const seeds = upstreamReqs.length > 0
+        ? upstreamReqs.map((u, idx) => ({
             id: `${prefix}-${idx + 1}`,
             sourceId: u.reqId,
             description: slot.category === 'RTM'
                 ? `${u.reqId}: ${u.text}`
                 : `[Derived from ${u.reqId}] ${u.text}`,
-            rationale: `Satisfies upstream ${u.reqId} within ${suiteName}`,
-            verificationMethod: u.verificationMethod || 'Test',
+            rationale: `Carried over from ${u.reqId}. ${SCAFFOLD_NOTE}.`,
+            verificationMethod: u.verificationMethod || 'TBD',
             source: u.reqId,
-            priority: u.priority || 'Must'
+            ...(u.priority ? { priority: u.priority } : {})
         }))
-        : [
-            {
-                id: `${prefix}-1`,
-                description: `${slot.label}: The system shall satisfy baseline requirements from ${suiteName}${systemBrief ? ` (${systemBrief.slice(0, 80)})` : ''}.`,
-                rationale: 'Core suite baseline objective',
-                verificationMethod: 'Test',
-                priority: 'Must'
-            }
-        ];
+        : [{
+            id: `${prefix}-1`,
+            description: `[Placeholder] Replace with the first ${slot.label} requirement${systemBrief ? ` for: ${systemBrief.slice(0, 80)}` : ''}.`,
+            rationale: SCAFFOLD_NOTE,
+            verificationMethod: 'TBD'
+        }];
 
     for (const sec of spec.sections || []) {
         if (sec.kind === 'prose') {
-            doc[sec.id] = `${slot.label} for ${suiteName}.${systemBrief ? ` Scope: ${systemBrief}` : ''}`;
+            doc[sec.id] = `${SCAFFOLD_NOTE}.${systemBrief ? ` Scope: ${systemBrief}` : ''}`;
         } else if (sec.kind === 'group') {
-            const grp = {};
-            for (const f of sec.fields || []) {
-                if (f.kind === 'prose') grp[f.id] = `${f.label} for ${suiteName}`;
-                else if (f.kind === 'list') grp[f.id] = ['FDA 21 CFR Part 11 / GAMP 5', 'ISO/IEC/IEEE 29148'];
-                else if (f.kind === 'shell-list') grp[f.id] = derivedSeeds.slice(0, 3);
-                else grp[f.id] = [];
-            }
-            doc[sec.id] = grp;
+            doc[sec.id] = Object.fromEntries((sec.fields || []).map((f) => {
+                if (f.kind === 'prose') return [f.id, `${SCAFFOLD_NOTE}.`];
+                return [f.id, f.kind === 'shell-list' ? seeds : []];
+            }));
         } else if (sec.kind === 'requirement-group') {
-            doc[sec.id] = derivedSeeds;
+            doc[sec.id] = seeds;
         } else if (sec.kind === 'feature-list') {
             doc[sec.id] = [{
-                name: `${slot.label} Core Module`,
-                description: `Derived deliverables aligned to upstream baseline.`,
+                name: `${slot.label} (draft)`,
+                description: `${SCAFFOLD_NOTE}.`,
                 stimulusResponseSequences: [],
-                functionalRequirements: derivedSeeds
+                functionalRequirements: seeds
             }];
         } else if (sec.kind === 'table') {
-            doc[sec.id] = derivedSeeds.map((item, idx) => {
-                const row = {};
-                (sec.columns || []).forEach((c, cIdx) => {
-                    if (cIdx === 0) row[c.id] = item.id || `${prefix}-${idx + 1}`;
-                    else if (/req/i.test(c.id)) row[c.id] = item.sourceId || item.id;
-                    else if (/result|status/i.test(c.id)) row[c.id] = c.enumValues?.[0] || 'Pending';
-                    else row[c.id] = item.description;
-                });
-                return row;
-            });
+            doc[sec.id] = scaffoldTableRows(sec, seeds);
         } else if (sec.kind === 'traceability-matrix') {
-            doc[sec.id] = derivedSeeds.map((item) => ({
-                sourceReqId: item.sourceId || item.id,
-                targetReqId: item.id,
-                verificationId: `${slot.category}-TC-1`,
-                coverageStatus: 'Covered',
-                notes: `${slot.traceRelation || 'DERIVES'} verified cleanly`
+            doc[sec.id] = seeds.filter((seed) => seed.sourceId).map((seed) => ({
+                sourceReqId: seed.sourceId,
+                targetReqId: seed.id,
+                verificationId: '',
+                coverageStatus: 'Pending',
+                notes: SCAFFOLD_NOTE
             }));
         }
     }
 
     if (spec.custom) doc.formatSpecSnapshot = spec;
-    return { doc: normalizeFormatDoc(doc, spec), derivedSeeds };
+    return { doc: normalizeFormatDoc(doc, spec), seeds };
 }
 
 export async function generateSuiteNode(userId, suiteId, slotKey, {
@@ -396,10 +422,7 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
     const spec = effective.spec;
 
     // Collect upstream requirements from generated upstream suite slots
-    const docsBySlot = new Map();
-    for (const d of (suite.analyses || suite.documents || [])) {
-        if (d.suiteSlotKey && !docsBySlot.has(d.suiteSlotKey)) docsBySlot.set(d.suiteSlotKey, d);
-    }
+    const docsBySlot = latestBySlot(suite.analyses || suite.documents || []);
 
     const upstreamSources = [];
     for (const upKey of slot.upstreamSlots || []) {
@@ -413,7 +436,7 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
     }
 
     const brief = systemBriefOverride || snapshot.systemBrief || suite.description || '';
-    const { doc: resultJson, derivedSeeds } = buildSyntheticNodeDocument({
+    const { doc: resultJson, seeds } = buildScaffoldDocument({
         suiteName: suite.name,
         slot,
         spec,
@@ -421,33 +444,40 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
         systemBrief: brief
     });
 
+    // Generating a slot again adds a version to the same document rather than a second v1.
+    const previous = docsBySlot.get(slot.slotKey) || null;
+
     const createdAnalysis = await prisma.$transaction(async (tx) => {
         const analysisId = crypto.randomUUID();
-        const analysis = await tx.analysis.create({
-            data: {
-                id: analysisId,
-                userId,
-                projectId: suite.projectId,
-                templateId: effective.templateId || null,
-                templateVersion: effective.templateVersion || 1,
-                documentCategory: slot.category || effective.documentCategory || 'SRS',
+        const rootId = previous ? previous.rootId || previous.id : analysisId;
+        const buildData = (version) => ({
+            id: analysisId,
+            userId,
+            projectId: suite.projectId,
+            templateId: effective.templateId || null,
+            templateVersion: effective.templateVersion || 1,
+            documentCategory: slot.category || effective.documentCategory || 'SRS',
+            suiteId: suite.id,
+            suiteSlotKey: slot.slotKey,
+            inputText: brief || `${suite.name} (${slot.label})`,
+            resultJson,
+            version,
+            rootId,
+            ...(previous ? { parentId: previous.id } : {}),
+            title: resultJson.projectTitle,
+            status: 'COMPLETED',
+            resultQuality: 'PARTIAL',
+            metadata: {
+                trigger: 'suite_node',
+                source: 'suite_scaffold',
+                scaffold: true,
                 suiteId: suite.id,
-                suiteSlotKey: slot.slotKey,
-                inputText: brief || `${suite.name} (${slot.label})`,
-                resultJson,
-                version: 1,
-                rootId: analysisId,
-                title: resultJson.projectTitle,
-                status: 'COMPLETED',
-                resultQuality: 'FULL',
-                metadata: {
-                    trigger: 'suite_node',
-                    source: 'suite_orchestrator',
-                    suiteId: suite.id,
-                    suiteSlotKey: slot.slotKey
-                }
+                suiteSlotKey: slot.slotKey
             }
         });
+        const analysis = previous
+            ? await createNextVersion(tx, rootId, buildData)
+            : await tx.analysis.create({ data: buildData(1) });
 
         await resetCollabEpochTx(tx, analysis.id, resultJson, userId);
 
@@ -470,7 +500,11 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
         // Create CrossDocRequirementTrace links for every derived downstream requirement
         if (upstreamSources.length > 0 && typeof tx.crossDocRequirementTrace?.createMany === 'function') {
             const upById = new Map(upstreamSources.map((u) => [u.reqId, u]));
-            const traceData = derivedSeeds
+            const fingerprints = new Map(
+                [...new Set(upstreamSources.map((u) => u.upstreamSlotKey))]
+                    .map((key) => [key, requirementFingerprints(docsBySlot.get(key).resultJson)])
+            );
+            const traceData = seeds
                 .filter((seed) => seed.sourceId && upById.has(seed.sourceId))
                 .map((seed) => {
                     const up = upById.get(seed.sourceId);
@@ -481,7 +515,8 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
                         downstreamAnalysisId: analysis.id,
                         downstreamReqId: seed.id,
                         relationType: slot.traceRelation || 'DERIVES',
-                        isSuspect: false
+                        isSuspect: false,
+                        upstreamFingerprint: fingerprints.get(up.upstreamSlotKey).get(seed.sourceId) || null
                     };
                 });
             if (traceData.length > 0) {
@@ -507,13 +542,14 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
     return {
         analysis: createdAnalysis,
         slotKey,
-        specId: spec.id
+        specId: spec.id,
+        scaffold: true
     };
 }
 
 export async function listSuiteTraces(userId, suiteId) {
     const suite = await assertSuiteAccess(suiteId, userId, 'view');
-    return suite.traces || [];
+    return refreshSuspectTraces(suite);
 }
 
 export async function resolveSuiteTrace(userId, suiteId, traceId, { isSuspect = false } = {}) {
@@ -526,9 +562,15 @@ export async function resolveSuiteTrace(userId, suiteId, traceId, { isSuspect = 
         err.statusCode = 404;
         throw err;
     }
+    // Clearing a flag accepts the upstream as it reads now, so it is not raised again.
+    const accepted = isSuspect ? null : currentFingerprint(suite.analyses || suite.documents || [], trace);
     const updated = await prisma.crossDocRequirementTrace.update({
         where: { id: trace.id },
-        data: { isSuspect: Boolean(isSuspect) }
+        data: {
+            isSuspect: Boolean(isSuspect),
+            ...(isSuspect ? {} : { suspectReason: null }),
+            ...(accepted ? { upstreamFingerprint: accepted } : {})
+        }
     });
     if (suite.organizationId) {
         await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_TRACE_RESOLVED', {

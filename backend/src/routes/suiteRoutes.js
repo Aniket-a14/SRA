@@ -1,5 +1,5 @@
 import express from 'express';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import {
     createSuiteSchema,
@@ -19,11 +19,11 @@ const router = express.Router();
 
 router.use(authenticate);
 
-router.get('/', getSuites);
-router.post('/', validate(createSuiteSchema), postSuite);
-router.get('/:id', getSuiteDetail);
-router.post('/:id/nodes/:slotKey/generate', validate(generateSuiteNodeSchema), postGenerateSuiteNode);
-router.get('/:id/traces', getSuiteTraces);
-router.post('/:id/traces/:traceId/resolve', validate(resolveSuiteTraceSchema), postResolveSuiteTrace);
+router.get('/', requireScope('read'), getSuites);
+router.post('/', requireScope('write'), validate(createSuiteSchema), postSuite);
+router.get('/:id', requireScope('read'), getSuiteDetail);
+router.post('/:id/nodes/:slotKey/generate', requireScope('write'), validate(generateSuiteNodeSchema), postGenerateSuiteNode);
+router.get('/:id/traces', requireScope('read'), getSuiteTraces);
+router.post('/:id/traces/:traceId/resolve', requireScope('write'), validate(resolveSuiteTraceSchema), postResolveSuiteTrace);
 
 export default router;

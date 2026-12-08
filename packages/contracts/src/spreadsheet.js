@@ -76,6 +76,18 @@ export function serializeDelimitedTable(headers = [], rows = [], options = {}) {
     return includeBom ? `\uFEFF${body}` : body;
 }
 
+/** Pick the separator that occurs most often outside quotes on the header line. */
+function detectDelimiter(raw) {
+    const counts = { ',': 0, '\t': 0, ';': 0 };
+    let inQuotes = false;
+    for (const ch of raw) {
+        if (ch === '"') inQuotes = !inQuotes;
+        else if (!inQuotes && (ch === '\n' || ch === '\r')) break;
+        else if (!inQuotes && ch in counts) counts[ch] += 1;
+    }
+    return Object.keys(counts).reduce((best, ch) => (counts[ch] > counts[best] ? ch : best), ',');
+}
+
 /**
  * Streaming-safe RFC-4180 CSV/TSV parser supporting quoted newlines, escaped quotes,
  * and optional UTF-8 BOM stripping. Auto-detects tab vs comma when delimiter is omitted.
@@ -84,10 +96,7 @@ export function parseDelimitedTable(text, options = {}) {
     const raw = String(text ?? '').replace(/^\uFEFF/, '');
     if (!raw.trim()) return { headers: [], rows: [], records: [] };
 
-    const firstLine = raw.split(/\r?\n/, 1)[0] || '';
-    const delimiter = options.delimiter || (
-        (firstLine.match(/\t/g) || []).length > (firstLine.match(/,/g) || []).length ? '\t' : ','
-    );
+    const delimiter = options.delimiter || detectDelimiter(raw);
 
     const parsedRows = [];
     let currentRow = [];
@@ -110,8 +119,10 @@ export function parseDelimitedTable(text, options = {}) {
             continue;
         }
 
-        if (ch === '"') {
+        if (ch === '"' && currentCell.trim() === '') {
+            // A quote opens a quoted field only at its start; mid-field it is text (12" bracket).
             inQuotes = true;
+            currentCell = '';
         } else if (ch === delimiter) {
             currentRow.push(normalizeImportedCell(currentCell));
             currentCell = '';
@@ -129,6 +140,12 @@ export function parseDelimitedTable(text, options = {}) {
         } else {
             currentCell += ch;
         }
+    }
+
+    if (inQuotes) {
+        const error = new Error('Malformed CSV/TSV: a quoted field is never closed');
+        error.statusCode = 400;
+        throw error;
     }
 
     currentRow.push(normalizeImportedCell(currentCell));

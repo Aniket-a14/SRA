@@ -1,5 +1,5 @@
 import { load as loadYaml } from 'js-yaml';
-import { getFormat, resolveFormatId } from '../../formats/index.js';
+import { resolveFormatSpec } from '../../formats/index.js';
 import { generateContractsBundle } from '../../contracts/codegen.js';
 import { extractCanonicalRequirements } from '../../contracts/requirements.js';
 
@@ -24,8 +24,8 @@ export const ALLOWED_CONTRACT_TYPES = Object.freeze([
  */
 export function buildContractsForAnalysis(analysis, type = 'all') {
     const doc = analysis?.resultJson || {};
-    const formatId = resolveFormatId(doc);
-    const formatSpec = getFormat(formatId);
+    const formatSpec = resolveFormatSpec(doc);
+    const formatId = formatSpec.id;
     const types = Array.isArray(type)
         ? type
         : String(type || 'all').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);

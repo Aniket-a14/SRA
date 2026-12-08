@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
-import { Copy, Trash2, UserPlus, Users } from "lucide-react";
+import { AlertTriangle, Copy, Trash2, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { useAuth } from "@/lib/auth-context";
@@ -28,11 +28,20 @@ export default function OrgMembersPage() {
     const [inviteEmail, setInviteEmail] = useState("");
     const [inviteRole, setInviteRole] = useState<OrgRole>("MEMBER");
     const [lastInviteUrl, setLastInviteUrl] = useState<string | null>(null);
+    const [transferTargetUserId, setTransferTargetUserId] = useState("");
+    const [confirmingTransfer, setConfirmingTransfer] = useState(false);
     const [busy, setBusy] = useState(false);
+
+    const emailRequired = inviteRole !== "MEMBER";
 
     const handleInvite = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!organization) return;
+        const trimmedEmail = inviteEmail.trim().toLowerCase();
+        if (inviteRole !== "MEMBER" && !trimmedEmail) {
+            toast.error(`An email address is required to invite a ${inviteRole}.`);
+            return;
+        }
         setBusy(true);
         try {
             const res = await authFetch(ORG_ENDPOINTS.invites(organization.slug), {
@@ -40,7 +49,7 @@ export default function OrgMembersPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     role: inviteRole,
-                    ...(inviteEmail.trim() ? { email: inviteEmail.trim().toLowerCase() } : {}),
+                    ...(trimmedEmail ? { email: trimmedEmail } : {}),
                 }),
             });
             const data = await readApiJson<{ inviteUrl: string }>(res);
@@ -50,6 +59,27 @@ export default function OrgMembersPage() {
             await refresh();
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not create invite");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleTransferOwnership = async () => {
+        if (!organization || !transferTargetUserId) return;
+        setBusy(true);
+        try {
+            const res = await authFetch(ORG_ENDPOINTS.transferOwnership(organization.id), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ userId: transferTargetUserId }),
+            });
+            await readApiJson(res);
+            toast.success("Organization ownership transferred");
+            setTransferTargetUserId("");
+            setConfirmingTransfer(false);
+            await refresh();
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to transfer ownership");
         } finally {
             setBusy(false);
         }
@@ -106,6 +136,13 @@ export default function OrgMembersPage() {
 
     const members = organization?.members || [];
     const invites = organization?.invites || [];
+    const isCurrentOwner = Boolean(
+        organization && (organization.myRole === "OWNER" || (user?.id && organization.ownerId === user.id))
+    );
+    const transferCandidates = members.filter(
+        (m) => m.userId !== organization?.ownerId && m.role !== "OWNER"
+    );
+    const selectedTransferMember = transferCandidates.find((m) => m.userId === transferTargetUserId) || null;
 
     return (
         <OrgPortalShell
@@ -124,30 +161,44 @@ export default function OrgMembersPage() {
                                 <UserPlus className="w-3.5 h-3.5 text-[var(--org-accent)]" />
                                 Issue Organization Invitation
                             </h2>
-                            <form onSubmit={handleInvite} className="flex flex-wrap gap-2">
-                                <input
-                                    type="email"
-                                    value={inviteEmail}
-                                    onChange={(e) => setInviteEmail(e.target.value)}
-                                    placeholder="Restrict to email (optional)"
-                                    className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded border border-[var(--org-border)]"
-                                />
-                                <select
-                                    value={inviteRole}
-                                    onChange={(e) => setInviteRole(e.target.value as OrgRole)}
-                                    className="px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
-                                >
-                                    {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((role) => (
-                                        <option key={role} value={role}>{role}</option>
-                                    ))}
-                                </select>
-                                <button
-                                    type="submit"
-                                    disabled={busy}
-                                    className="px-4 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
-                                >
-                                    Generate Invite Link
-                                </button>
+                            <form onSubmit={handleInvite} className="space-y-2">
+                                <div className="flex flex-wrap gap-2">
+                                    <input
+                                        type="email"
+                                        aria-label="Invitee email"
+                                        required={emailRequired}
+                                        value={inviteEmail}
+                                        onChange={(e) => setInviteEmail(e.target.value)}
+                                        placeholder={
+                                            emailRequired
+                                                ? `Invitee email (required for ${inviteRole})`
+                                                : "Restrict to email (optional for MEMBER)"
+                                        }
+                                        className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded border border-[var(--org-border)]"
+                                    />
+                                    <select
+                                        aria-label="Invite role"
+                                        value={inviteRole}
+                                        onChange={(e) => setInviteRole(e.target.value as OrgRole)}
+                                        className="px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                    >
+                                        {ASSIGNABLE_ROLES.filter((r) => r !== "ADMIN" || organization.capabilities?.canManageAdmins).map((role) => (
+                                            <option key={role} value={role}>{role}</option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="submit"
+                                        disabled={busy || (emailRequired && !inviteEmail.trim())}
+                                        className="px-4 py-1.5 rounded text-xs font-semibold bg-[var(--org-accent)] text-white disabled:opacity-50"
+                                    >
+                                        Generate Invite Link
+                                    </button>
+                                </div>
+                                <p className="text-[11px] text-[var(--org-ink-muted)]">
+                                    {emailRequired
+                                        ? `Email is required to invite ${inviteRole}. Open invite links are only permitted for MEMBER.`
+                                        : "Optional for MEMBER: leave blank to generate an open invite link, or enter an email to lock the invite."}
+                                </p>
                             </form>
 
                             {lastInviteUrl && (
@@ -250,6 +301,83 @@ export default function OrgMembersPage() {
                                     </div>
                                 ))}
                             </div>
+                        </div>
+                    )}
+
+                    {isCurrentOwner && (
+                        <div className="org-card p-4 space-y-3 border-amber-300/70">
+                            <h2 className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5 text-amber-800">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Transfer Organization Ownership
+                            </h2>
+                            <p className="text-xs text-[var(--org-ink-muted)]">
+                                Transfer ownership of {organization.name} to another active member. You will be demoted to ADMIN and any pending ADMIN invites you issued will be revoked.
+                            </p>
+                            {transferCandidates.length === 0 ? (
+                                <p className="text-xs text-[var(--org-ink-muted)]">
+                                    Add at least one other member to transfer organization ownership.
+                                </p>
+                            ) : (
+                                <div className="space-y-3">
+                                    <div className="flex flex-wrap gap-2">
+                                        <select
+                                            aria-label="New organization owner"
+                                            value={transferTargetUserId}
+                                            disabled={busy}
+                                            onChange={(e) => {
+                                                setTransferTargetUserId(e.target.value);
+                                                setConfirmingTransfer(false);
+                                            }}
+                                            className="flex-1 min-w-[220px] px-3 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                        >
+                                            <option value="">Select a member to become OWNER...</option>
+                                            {transferCandidates.map((m) => (
+                                                <option key={m.userId} value={m.userId}>
+                                                    {m.user?.name ? `${m.user.name} (${m.user.email})` : m.user?.email} — {m.role}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            type="button"
+                                            disabled={busy || !transferTargetUserId}
+                                            onClick={() => setConfirmingTransfer(true)}
+                                            className="px-4 py-1.5 rounded text-xs font-semibold bg-amber-700 text-white disabled:opacity-50"
+                                        >
+                                            Transfer Ownership
+                                        </button>
+                                    </div>
+
+                                    {confirmingTransfer && selectedTransferMember && (
+                                        <div className="p-3 rounded border border-amber-300 bg-amber-50/70 space-y-2 text-xs">
+                                            <p className="font-medium text-amber-900">
+                                                Confirm ownership transfer of &ldquo;{organization.name}&rdquo; to{" "}
+                                                <span className="font-mono">
+                                                    {selectedTransferMember.user?.name || selectedTransferMember.user?.email}
+                                                </span>
+                                                ? You will become an ADMIN and lose owner-only privileges.
+                                            </p>
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={handleTransferOwnership}
+                                                    className="px-3 py-1.5 rounded text-xs font-semibold bg-red-700 text-white disabled:opacity-50"
+                                                >
+                                                    Confirm Transfer
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={() => setConfirmingTransfer(false)}
+                                                    className="px-3 py-1.5 rounded text-xs font-medium border border-[var(--org-border)] bg-[var(--org-surface)]"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>

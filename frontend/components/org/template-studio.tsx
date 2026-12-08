@@ -43,7 +43,82 @@ function toSlugId(raw: string, fallback: string): string {
     return cleaned[0].toLowerCase() + cleaned.slice(1);
 }
 
-function renumberSections(list: FormatSection[]): FormatSection[] {
+interface EditorTableColumn extends TableColumnSpec {
+    _key: string;
+    _enumText?: string;
+}
+
+interface EditorFormatField extends FormatField {
+    _key: string;
+}
+
+interface EditorFormatSection extends Omit<FormatSection, "columns" | "fields"> {
+    _key: string;
+    columns?: EditorTableColumn[];
+    fields?: EditorFormatField[];
+}
+
+let editorRowKeySeq = 0;
+function createRowKey(prefix: string): string {
+    editorRowKeySeq += 1;
+    return `${prefix}-${editorRowKeySeq}`;
+}
+
+function parseEnumValues(raw: string): string[] {
+    return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+function toEditorColumn(col: TableColumnSpec): EditorTableColumn {
+    return { ...col, _key: createRowKey("col") };
+}
+
+function toEditorField(field: FormatField): EditorFormatField {
+    return { ...field, _key: createRowKey("fld") };
+}
+
+function toEditorSection(sec: FormatSection): EditorFormatSection {
+    const { columns, fields, ...rest } = sec;
+    return {
+        ...rest,
+        _key: createRowKey("sec"),
+        ...(columns ? { columns: columns.map(toEditorColumn) } : {}),
+        ...(fields ? { fields: fields.map(toEditorField) } : {}),
+    };
+}
+
+function serializeColumn(col: EditorTableColumn): TableColumnSpec {
+    const { _key, _enumText, ...rest } = col;
+    void _key;
+    if (rest.type === "enum") {
+        return {
+            ...rest,
+            enumValues: _enumText !== undefined ? parseEnumValues(_enumText) : (rest.enumValues || []),
+        };
+    }
+    return rest;
+}
+
+function serializeField(field: EditorFormatField): FormatField {
+    const { _key, ...rest } = field;
+    void _key;
+    return rest;
+}
+
+function serializeSection(sec: EditorFormatSection, idx: number): FormatSection {
+    const { _key, columns, fields, ...rest } = sec;
+    void _key;
+    return {
+        ...rest,
+        number: String(idx + 1),
+        ...(columns ? { columns: columns.map(serializeColumn) } : {}),
+        ...(fields ? { fields: fields.map(serializeField) } : {}),
+    };
+}
+
+function renumberSections(list: EditorFormatSection[]): EditorFormatSection[] {
     return list.map((sec, idx) => ({ ...sec, number: String(idx + 1) }));
 }
 
@@ -83,28 +158,32 @@ export function TemplateStudio({
     const [tier, setTier] = useState<"light" | "detailed">("detailed");
     const [isDefault, setIsDefault] = useState(false);
 
-    const [sections, setSections] = useState<FormatSection[]>([
-        { id: "purpose", number: "1", title: "Purpose & Intended Use", kind: "prose" },
-        { id: "userRequirements", number: "2", title: "User Requirements", kind: "requirement-group", requirementModel: "iso-29148" },
-        {
-            id: "verificationSchedule",
-            number: "3",
-            title: "Verification Table",
-            kind: "table",
-            columns: [
-                { id: "reqId", label: "Requirement ID", type: "req-ref", required: true },
-                { id: "acceptanceCriteria", label: "Acceptance Criteria", type: "text" },
-                { id: "verificationMethod", label: "Method", type: "enum", enumValues: ["Test", "Inspection", "Analysis", "Demonstration"] },
-                { id: "status", label: "Status", type: "enum", enumValues: ["Draft", "Approved", "Verified"] },
-            ],
-        },
-        { id: "traceabilityMatrix", number: "4", title: "Traceability Matrix", kind: "traceability-matrix" },
-    ]);
+    const [sections, setSections] = useState<EditorFormatSection[]>(() =>
+        [
+            { id: "purpose", number: "1", title: "Purpose & Intended Use", kind: "prose" as const },
+            { id: "userRequirements", number: "2", title: "User Requirements", kind: "requirement-group" as const, requirementModel: "iso-29148" as const },
+            {
+                id: "verificationSchedule",
+                number: "3",
+                title: "Verification Table",
+                kind: "table" as const,
+                columns: [
+                    { id: "reqId", label: "Requirement ID", type: "req-ref" as const, required: true },
+                    { id: "acceptanceCriteria", label: "Acceptance Criteria", type: "text" as const },
+                    { id: "verificationMethod", label: "Method", type: "enum" as const, enumValues: ["Test", "Inspection", "Analysis", "Demonstration"] },
+                    { id: "status", label: "Status", type: "enum" as const, enumValues: ["Draft", "Approved", "Verified"] },
+                ],
+            },
+            { id: "traceabilityMatrix", number: "4", title: "Traceability Matrix", kind: "traceability-matrix" as const },
+        ].map(toEditorSection)
+    );
 
-    const [customAttributes, setCustomAttributes] = useState<TableColumnSpec[]>([
-        { id: "gampCategory", label: "GAMP Category", type: "enum", enumValues: ["Cat 1", "Cat 3", "Cat 4", "Cat 5"] },
-        { id: "criticality", label: "GxP Criticality", type: "enum", enumValues: ["Direct Impact", "Indirect Impact", "No Impact"] },
-    ]);
+    const [customAttributes, setCustomAttributes] = useState<EditorTableColumn[]>(() =>
+        [
+            { id: "gampCategory", label: "GAMP Category", type: "enum" as const, enumValues: ["Cat 1", "Cat 3", "Cat 4", "Cat 5"] },
+            { id: "criticality", label: "GxP Criticality", type: "enum" as const, enumValues: ["Direct Impact", "Indirect Impact", "No Impact"] },
+        ].map(toEditorColumn)
+    );
 
     const [exportProfile, setExportProfile] = useState<Record<string, unknown>>({
         includeDocumentControlSheet: true,
@@ -118,18 +197,21 @@ export function TemplateStudio({
     const [warnings, setWarnings] = useState<string[]>([]);
     const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-    const formatSpecPreview = useMemo(() => ({
-        id: toSlugId(name, "custom-template").toLowerCase(),
-        name: name.trim() || "Custom Template",
-        description: description.trim(),
-        category,
-        idPrefix: (idPrefix || category || "REQ").trim().toUpperCase(),
-        tier,
-        coverSubtitle: `${category} Specification`,
-        requirementModel: "iso-29148" as const,
-        ...(customAttributes.length > 0 ? { customAttributes } : {}),
-        sections: renumberSections(sections),
-    }), [name, description, category, idPrefix, tier, customAttributes, sections]);
+    const formatSpecPreview = useMemo(() => {
+        const cleanCustomAttributes = customAttributes.map(serializeColumn);
+        return {
+            id: toSlugId(name, "custom-template").toLowerCase(),
+            name: name.trim() || "Custom Template",
+            description: description.trim(),
+            category,
+            idPrefix: (idPrefix || category || "REQ").trim().toUpperCase(),
+            tier,
+            coverSubtitle: `${category} Specification`,
+            requirementModel: "iso-29148" as const,
+            ...(cleanCustomAttributes.length > 0 ? { customAttributes: cleanCustomAttributes } : {}),
+            sections: sections.map(serializeSection),
+        };
+    }, [name, description, category, idPrefix, tier, customAttributes, sections]);
 
     const handleUploadCompile = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -178,10 +260,10 @@ export function TemplateStudio({
             if (cand.formatSpecJson?.idPrefix) setIdPrefix(cand.formatSpecJson.idPrefix);
             if (cand.formatSpecJson?.tier) setTier(cand.formatSpecJson.tier);
             if (Array.isArray(cand.formatSpecJson?.sections) && cand.formatSpecJson.sections.length > 0) {
-                setSections(renumberSections(cand.formatSpecJson.sections));
+                setSections(renumberSections(cand.formatSpecJson.sections.map(toEditorSection)));
             }
             if (Array.isArray(cand.formatSpecJson?.customAttributes)) {
-                setCustomAttributes(cand.formatSpecJson.customAttributes);
+                setCustomAttributes(cand.formatSpecJson.customAttributes.map(toEditorColumn));
             }
             if (cand.exportProfileJson) setExportProfile(cand.exportProfileJson);
             setWarnings(data.warnings || []);
@@ -196,7 +278,7 @@ export function TemplateStudio({
 
     const addSection = (kind: SectionKind = "prose") => {
         const idx = sections.length + 1;
-        const base: FormatSection = {
+        const base: EditorFormatSection = toEditorSection({
             id: `section_${idx}`,
             number: String(idx),
             title: kind === "table" ? "Verification Table" : kind === "traceability-matrix" ? "Traceability Matrix" : `Section ${idx}`,
@@ -216,11 +298,11 @@ export function TemplateStudio({
                     fields: [{ id: "overview", label: "Overview", kind: "prose" }],
                 }
                 : {}),
-        };
+        });
         setSections(renumberSections([...sections, base]));
     };
 
-    const updateSection = (idx: number, patch: Partial<FormatSection>) => {
+    const updateSection = (idx: number, patch: Partial<EditorFormatSection>) => {
         setSections((prev) => renumberSections(prev.map((s, i) => (i === idx ? { ...s, ...patch } : s))));
     };
 
@@ -238,7 +320,7 @@ export function TemplateStudio({
         setSections((prev) => renumberSections(prev.filter((_, i) => i !== idx)));
     };
 
-    const updateTableColumn = (secIdx: number, colIdx: number, patch: Partial<TableColumnSpec>) => {
+    const updateTableColumn = (secIdx: number, colIdx: number, patch: Partial<EditorTableColumn>) => {
         const cols = [...(sections[secIdx].columns || [])];
         cols[colIdx] = { ...cols[colIdx], ...patch };
         updateSection(secIdx, { columns: cols });
@@ -246,11 +328,11 @@ export function TemplateStudio({
 
     const addTableColumn = (secIdx: number) => {
         const cols = [...(sections[secIdx].columns || [])];
-        cols.push({
+        cols.push(toEditorColumn({
             id: `col_${cols.length + 1}`,
             label: `Column ${cols.length + 1}`,
             type: "text",
-        });
+        }));
         updateSection(secIdx, { columns: cols });
     };
 
@@ -260,16 +342,16 @@ export function TemplateStudio({
     };
 
     const addGroupField = (secIdx: number) => {
-        const fields: FormatField[] = [...(sections[secIdx].fields || [])];
-        fields.push({
+        const fields: EditorFormatField[] = [...(sections[secIdx].fields || [])];
+        fields.push(toEditorField({
             id: `field_${fields.length + 1}`,
             label: `Field ${fields.length + 1}`,
             kind: "prose",
-        });
+        }));
         updateSection(secIdx, { fields });
     };
 
-    const updateGroupField = (secIdx: number, fIdx: number, patch: Partial<FormatField>) => {
+    const updateGroupField = (secIdx: number, fIdx: number, patch: Partial<EditorFormatField>) => {
         const fields = [...(sections[secIdx].fields || [])];
         fields[fIdx] = { ...fields[fIdx], ...patch };
         updateSection(secIdx, { fields });
@@ -283,11 +365,11 @@ export function TemplateStudio({
     const addCustomAttr = () => {
         setCustomAttributes((prev) => [
             ...prev,
-            { id: `attr_${prev.length + 1}`, label: `Custom Attribute ${prev.length + 1}`, type: "text" },
+            toEditorColumn({ id: `attr_${prev.length + 1}`, label: `Custom Attribute ${prev.length + 1}`, type: "text" }),
         ]);
     };
 
-    const updateCustomAttr = (idx: number, patch: Partial<TableColumnSpec>) => {
+    const updateCustomAttr = (idx: number, patch: Partial<EditorTableColumn>) => {
         setCustomAttributes((prev) => prev.map((a, i) => (i === idx ? { ...a, ...patch } : a)));
     };
 
@@ -500,7 +582,7 @@ export function TemplateStudio({
 
                 <div className="space-y-3">
                     {sections.map((sec, idx) => (
-                        <div key={`${sec.id}-${idx}`} className="p-4 rounded border border-[var(--org-border)] bg-[var(--org-surface)] space-y-3">
+                        <div key={sec._key} className="p-4 rounded border border-[var(--org-border)] bg-[var(--org-surface)] space-y-3">
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
                                 <div className="md:col-span-1 text-xs font-mono font-semibold text-[var(--org-ink-muted)]">
                                     §{idx + 1}
@@ -534,10 +616,15 @@ export function TemplateStudio({
                                         updateSection(idx, {
                                             kind: nextKind,
                                             ...(nextKind === "table" && !sec.columns?.length
-                                                ? { columns: [{ id: "reqId", label: "ID", type: "text", required: true }, { id: "description", label: "Description", type: "text" }] }
+                                                ? {
+                                                    columns: [
+                                                        toEditorColumn({ id: "reqId", label: "ID", type: "text", required: true }),
+                                                        toEditorColumn({ id: "description", label: "Description", type: "text" }),
+                                                    ],
+                                                }
                                                 : {}),
                                             ...(nextKind === "group" && !sec.fields?.length
-                                                ? { fields: [{ id: "summary", label: "Summary", kind: "prose" }] }
+                                                ? { fields: [toEditorField({ id: "summary", label: "Summary", kind: "prose" })] }
                                                 : {}),
                                         });
                                     }}
@@ -592,7 +679,7 @@ export function TemplateStudio({
                                         </button>
                                     </div>
                                     {(sec.columns || []).map((col, cIdx) => (
-                                        <div key={`${col.id}-${cIdx}`} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                                        <div key={col._key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                                             <input
                                                 type="text"
                                                 value={col.label}
@@ -602,7 +689,7 @@ export function TemplateStudio({
                                             />
                                             <select
                                                 value={col.type}
-                                                onChange={(e) => updateTableColumn(idx, cIdx, { type: e.target.value as TableColumnType })}
+                                                onChange={(e) => updateTableColumn(idx, cIdx, { type: e.target.value as TableColumnType, _enumText: undefined })}
                                                 className="md:col-span-3 px-2 py-1 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                                             >
                                                 {COLUMN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -610,10 +697,16 @@ export function TemplateStudio({
                                             {col.type === "enum" ? (
                                                 <input
                                                     type="text"
-                                                    value={(col.enumValues || []).join(", ")}
+                                                    value={col._enumText ?? (col.enumValues || []).join(", ")}
                                                     onChange={(e) =>
                                                         updateTableColumn(idx, cIdx, {
-                                                            enumValues: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                                                            _enumText: e.target.value,
+                                                        })
+                                                    }
+                                                    onBlur={(e) =>
+                                                        updateTableColumn(idx, cIdx, {
+                                                            enumValues: parseEnumValues(e.target.value),
+                                                            _enumText: undefined,
                                                         })
                                                     }
                                                     placeholder="Comma-separated enum values"
@@ -648,7 +741,7 @@ export function TemplateStudio({
                                         </button>
                                     </div>
                                     {(sec.fields || []).map((field, fIdx) => (
-                                        <div key={`${field.id}-${fIdx}`} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                                        <div key={field._key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                                             <input
                                                 type="text"
                                                 value={field.label}
@@ -704,7 +797,7 @@ export function TemplateStudio({
                 </div>
 
                 {customAttributes.map((attr, idx) => (
-                    <div key={`${attr.id}-${idx}`} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                    <div key={attr._key} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                         <input
                             type="text"
                             value={attr.label}
@@ -714,7 +807,7 @@ export function TemplateStudio({
                         />
                         <select
                             value={attr.type}
-                            onChange={(e) => updateCustomAttr(idx, { type: e.target.value as TableColumnType })}
+                            onChange={(e) => updateCustomAttr(idx, { type: e.target.value as TableColumnType, _enumText: undefined })}
                             className="md:col-span-3 px-2.5 py-1.5 text-xs rounded border border-[var(--org-border)] bg-[var(--org-surface)]"
                         >
                             {COLUMN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -722,10 +815,16 @@ export function TemplateStudio({
                         {attr.type === "enum" ? (
                             <input
                                 type="text"
-                                value={(attr.enumValues || []).join(", ")}
+                                value={attr._enumText ?? (attr.enumValues || []).join(", ")}
                                 onChange={(e) =>
                                     updateCustomAttr(idx, {
-                                        enumValues: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                                        _enumText: e.target.value,
+                                    })
+                                }
+                                onBlur={(e) =>
+                                    updateCustomAttr(idx, {
+                                        enumValues: parseEnumValues(e.target.value),
+                                        _enumText: undefined,
                                     })
                                 }
                                 placeholder="Enum options (comma-separated)"

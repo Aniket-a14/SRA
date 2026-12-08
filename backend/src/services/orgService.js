@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
+import { publishProjectRoomSignal } from './projectMemberService.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -9,11 +10,55 @@ import {
     invalidateProjectMembersCaches,
     invalidateTeamMembersCaches,
     ORG_ROLE_RANK,
-    organizationAccessWhere
+    organizationAccessWhere,
+    projectAccessWhere,
+    resolveOrgAccess
 } from '../utils/ownership.js';
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+const httpError = (statusCode, message, code = null) =>
+    Object.assign(new Error(message), { statusCode, ...(code ? { code } : {}) });
+
+/** Every project the organization governs, whether linked directly or through its team. */
+const orgProjectsWhere = (organizationId) => ({
+    OR: [{ organizationId }, { team: { organizationId } }]
+});
+
+/** The subset of those projects the caller may open. Every org list and count goes through this. */
+const visibleOrgProjectsWhere = (organizationId, userId) => ({
+    AND: [orgProjectsWhere(organizationId), projectAccessWhere(userId)]
+});
+
+async function countOrgDocuments(organizationId, userId) {
+    if (typeof prisma.analysis?.count !== 'function') return 0;
+    return prisma.analysis.count({
+        where: { status: { not: 'DRAFT' }, project: visibleOrgProjectsWhere(organizationId, userId) }
+    });
+}
+
+async function listOrgUserIds(organizationId) {
+    if (typeof prisma.organizationMember?.findMany !== 'function') return [];
+    const members = await prisma.organizationMember.findMany({ where: { organizationId }, select: { userId: true } });
+    return (members || []).map((m) => m.userId);
+}
+
+/** Row lock serializing ownership changes against removals and deletion; returns the live owner. */
+async function lockOrganizationOwner(tx, organization) {
+    if (typeof tx.$queryRaw !== 'function') return organization.ownerId;
+    const rows = await tx.$queryRaw`SELECT "ownerId" FROM "organizations" WHERE id = ${organization.id} FOR UPDATE`;
+    return rows?.[0]?.ownerId || organization.ownerId;
+}
+
+/** Revoke every unused org, team and project invite a user issued inside this organization. */
+async function revokePendingInvitesBy(tx, organizationId, inviterId) {
+    const where = { invitedById: inviterId, acceptedAt: null, revokedAt: null };
+    const data = { revokedAt: new Date() };
+    await tx.organizationInvite.updateMany({ where: { ...where, organizationId }, data });
+    await tx.teamInvite.updateMany({ where: { ...where, team: { organizationId } }, data });
+    await tx.projectInvite.updateMany({ where: { ...where, project: orgProjectsWhere(organizationId) }, data });
+}
 
 function baseSlugFromName(name) {
     const cleaned = String(name || '')
@@ -49,15 +94,16 @@ export async function listOrganizations(userId) {
         }
     });
 
-    return orgs.map(({ members, brandingJson, ...org }) => {
+    return Promise.all(orgs.map(async ({ members, brandingJson, ...org }) => {
         const myRole = org.ownerId === userId ? 'OWNER' : (members?.[0]?.role || 'AUDITOR');
         return {
             ...org,
+            _count: { ...(org._count || {}), analyses: await countOrgDocuments(org.id, userId) },
             branding: brandingJson ?? null,
             myRole,
             capabilities: computeOrgCapabilities(myRole)
         };
-    });
+    }));
 }
 
 export async function createOrganization(userId, { name, slug = null, domain = null, branding = null, policies = null }) {
@@ -152,7 +198,7 @@ export async function getOrganization(userId, orgIdOrSlug) {
             },
             invites: capabilities.canManageMembers
                 ? {
-                    where: { acceptedAt: null, expiresAt: { gt: new Date() } },
+                    where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
                     orderBy: { createdAt: 'desc' },
                     select: {
                         id: true,
@@ -176,19 +222,7 @@ export async function getOrganization(userId, orgIdOrSlug) {
         }
     });
 
-    const analysesCount = typeof prisma.analysis?.count === 'function'
-        ? await prisma.analysis.count({
-            where: {
-                status: { not: 'DRAFT' },
-                project: {
-                    OR: [
-                        { organizationId: organization.id },
-                        { team: { organizationId: organization.id } }
-                    ]
-                }
-            }
-        })
-        : 0;
+    const analysesCount = await countOrgDocuments(organization.id, userId);
 
     const { brandingJson, ...fullRest } = full;
     return {
@@ -230,8 +264,19 @@ export async function deleteOrganization(userId, orgIdOrSlug) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER');
 
     await auditOrgAction(userId, organization.id, 'ORG_DELETED', { name: organization.name });
+    const memberIds = await listOrgUserIds(organization.id);
 
     await prisma.$transaction(async (tx) => {
+        const ownerId = await lockOrganizationOwner(tx, organization);
+        // The FK sets organizationId to NULL on delete, which would turn each non-team org project
+        // into the personal project of whoever created it. Custody goes to the org owner first.
+        const rootProjects = { organizationId: organization.id, teamId: null };
+        await tx.knowledgeChunk?.updateMany({
+            where: { userId: { not: null }, sourceAnalysis: { project: rootProjects } },
+            data: { userId: ownerId }
+        });
+        await tx.analysis.updateMany({ where: { project: rootProjects }, data: { userId: ownerId } });
+        await tx.project.updateMany({ where: rootProjects, data: { userId: ownerId } });
         // Detach teams cleanly instead of deleting them — standalone teams survive org deletion.
         await tx.team.updateMany({
             where: { organizationId: organization.id },
@@ -240,19 +285,60 @@ export async function deleteOrganization(userId, orgIdOrSlug) {
         await tx.organization.delete({ where: { id: organization.id } });
     });
 
+    await invalidateProjectMembersCaches(null, [userId, ...memberIds]);
     return { deleted: true, id: organization.id };
+}
+
+export async function transferOrgOwnership(userId, orgIdOrSlug, { userId: targetUserId }) {
+    const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER');
+    if (organization.ownerId !== userId) {
+        throw httpError(403, 'Only the organization owner can transfer ownership', 'FORBIDDEN');
+    }
+    if (targetUserId === userId) {
+        throw httpError(400, 'You already own this organization');
+    }
+
+    const target = await prisma.organizationMember.findUnique({
+        where: { organizationId_userId: { organizationId: organization.id, userId: targetUserId } },
+        include: { user: { select: { deletedAt: true } } }
+    });
+    if (!target) {
+        throw httpError(404, 'The new owner must already be a member of this organization');
+    }
+    if (target.user?.deletedAt) {
+        throw httpError(409, 'That account is scheduled for deletion and cannot own an organization');
+    }
+
+    await prisma.$transaction(async (tx) => {
+        if (await lockOrganizationOwner(tx, organization) !== userId) {
+            throw httpError(409, 'Organization ownership changed concurrently');
+        }
+        await tx.organization.update({ where: { id: organization.id }, data: { ownerId: targetUserId } });
+        const promoted = await tx.organizationMember.updateMany({ where: { id: target.id }, data: { role: 'OWNER' } });
+        if (promoted.count === 0) {
+            throw httpError(409, 'The new owner left the organization concurrently');
+        }
+        await tx.organizationMember.upsert({
+            where: { organizationId_userId: { organizationId: organization.id, userId } },
+            create: { organizationId: organization.id, userId, role: 'ADMIN' },
+            update: { role: 'ADMIN' }
+        });
+        // Only an owner may invite ADMINs, so the ones issued by the previous owner lapse.
+        await tx.organizationInvite.updateMany({
+            where: { organizationId: organization.id, invitedById: userId, role: 'ADMIN', acceptedAt: null, revokedAt: null },
+            data: { revokedAt: new Date() }
+        });
+    });
+
+    await invalidateProjectMembersCaches(null, [userId, targetUserId]);
+    await auditOrgAction(userId, organization.id, 'ORG_OWNERSHIP_TRANSFERRED', { previousOwnerId: userId, newOwnerId: targetUserId });
+    return { transferred: true, organizationId: organization.id, ownerId: targetUserId };
 }
 
 export async function listAttachableTeams(userId, orgIdOrSlug) {
     await assertOrgCapability(orgIdOrSlug, userId, 'canManageTeams');
     return prisma.team.findMany({
-        where: {
-            organizationId: null,
-            OR: [
-                { ownerId: userId },
-                { members: { some: { userId, role: { in: ['OWNER', 'ADMIN'] } } } }
-            ]
-        },
+        where: { organizationId: null, ownerId: userId },
         orderBy: { updatedAt: 'desc' },
         select: {
             id: true,
@@ -297,6 +383,10 @@ export async function createOrgTeam(userId, orgIdOrSlug, { name, description = n
 export async function attachTeamToOrg(userId, orgIdOrSlug, { teamId }) {
     const { organization } = await assertOrgCapability(orgIdOrSlug, userId, 'canManageTeams');
     const { team } = await assertTeamAccess(teamId, userId, 'ADMIN');
+    // Attaching hands the organization OWNER-level authority over the team, so only its owner may consent.
+    if (team.ownerId !== userId) {
+        throw httpError(403, 'Only the team owner can attach a team to an organization', 'FORBIDDEN');
+    }
 
     if (team.organizationId && team.organizationId !== organization.id) {
         const conflict = new Error('This team is already attached to another organization');
@@ -320,46 +410,54 @@ export async function attachTeamToOrg(userId, orgIdOrSlug, { teamId }) {
 }
 
 export async function detachTeamFromOrg(userId, orgIdOrSlug, teamId) {
-    const { organization, role } = await assertOrgAccess(orgIdOrSlug, userId, 'MEMBER');
-    const teamAccess = await assertTeamAccess(teamId, userId, 'OWNER').catch(() => null);
-    const canDetachViaOrg = ORG_ROLE_RANK[role] >= ORG_ROLE_RANK.ADMIN;
-    if (!canDetachViaOrg && !teamAccess) {
-        const err = new Error('Only an Organization Admin/Owner or Team Owner can detach a team');
-        err.statusCode = 403;
-        err.code = 'FORBIDDEN';
-        throw err;
-    }
-
+    const access = await resolveOrgAccess(orgIdOrSlug, userId);
+    // The real team owner can always take their team back, member of the organization or not.
+    const organizationId = access?.organization.id ?? (await prisma.organization.findFirst({
+        where: { OR: [{ id: orgIdOrSlug }, { slug: orgIdOrSlug }] },
+        select: { id: true }
+    }))?.id;
     const team = await prisma.team.findUnique({ where: { id: teamId } });
-    if (!team || team.organizationId !== organization.id) {
-        const err = new Error('Team is not attached to this organization');
-        err.statusCode = 404;
-        throw err;
+    const attached = Boolean(team && organizationId && team.organizationId === organizationId);
+    const isTeamOwner = attached && team.ownerId === userId;
+
+    if (!isTeamOwner) {
+        if (!access) throw httpError(404, 'Organization not found');
+        if (!access.capabilities.canManageTeams) {
+            throw httpError(403, 'Only an Organization Admin/Owner or Team Owner can detach a team', 'FORBIDDEN');
+        }
+        if (!attached) throw httpError(404, 'Team is not attached to this organization');
     }
 
-    const updated = await prisma.team.update({
-        where: { id: teamId },
-        data: { organizationId: null }
+    const updated = await prisma.$transaction(async (tx) => {
+        // organizationId on a project or suite grants org access by itself, so it goes with the team.
+        await tx.project.updateMany({ where: { teamId, organizationId }, data: { organizationId: null } });
+        await tx.analysisSuite.updateMany({
+            where: { organizationId, OR: [{ teamId }, { project: { teamId } }] },
+            data: { organizationId: null }
+        });
+        return tx.team.update({ where: { id: teamId }, data: { organizationId: null } });
     });
 
     await invalidateTeamMembersCaches(teamId, [userId]);
-    await auditOrgAction(userId, organization.id, 'ORG_TEAM_DETACHED', { teamId, teamName: team.name }, 'team', teamId);
+    await invalidateProjectMembersCaches(null, await listOrgUserIds(organizationId));
+    await auditOrgAction(userId, organizationId, 'ORG_TEAM_DETACHED', { teamId, teamName: team.name }, 'team', teamId);
     return updated;
 }
 
 export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', email = null, expiresInDays = 7 }) {
-    const { organization, role: actorRole, capabilities } = await assertOrgCapability(orgIdOrSlug, userId, 'canManageMembers');
+    const { organization, capabilities } = await assertOrgCapability(orgIdOrSlug, userId, 'canManageMembers');
 
     if (role === 'ADMIN' && !capabilities.canManageAdmins) {
-        const err = new Error('Only the organization OWNER can invite ADMIN members');
-        err.statusCode = 403;
-        err.code = 'FORBIDDEN';
-        throw err;
+        throw httpError(403, 'Only the organization OWNER can invite ADMIN members', 'FORBIDDEN');
     }
-    if (role === 'OWNER' && actorRole !== 'OWNER') {
-        const err = new Error('Cannot invite OWNER');
-        err.statusCode = 403;
-        throw err;
+    if (role === 'OWNER') {
+        throw httpError(400, 'Ownership cannot be invited. Use transfer-ownership instead.');
+    }
+    const normalizedEmail = email ? String(email).trim().toLowerCase() : null;
+    // An open link is a bearer credential. Only MEMBER may be handed out that way: every other
+    // role, read-only AUDITOR included, can read team-restricted projects and the audit log.
+    if (role !== 'MEMBER' && !normalizedEmail) {
+        throw httpError(400, `An email address is required to invite a ${role}`, 'INVITE_EMAIL_REQUIRED');
     }
 
     const rawToken = crypto.randomBytes(24).toString('base64url');
@@ -370,7 +468,7 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
         data: {
             organizationId: organization.id,
             invitedById: userId,
-            email: email ? String(email).trim().toLowerCase() : null,
+            email: normalizedEmail,
             role,
             tokenHash,
             expiresAt
@@ -415,7 +513,7 @@ export async function acceptOrgInvite(userId, rawToken) {
         where: { tokenHash },
         include: { organization: { select: { id: true, name: true, slug: true } } }
     });
-    if (!invite) {
+    if (!invite || invite.revokedAt) {
         const err = new Error('Invalid or expired organization invite');
         err.statusCode = 404;
         throw err;
@@ -441,10 +539,18 @@ export async function acceptOrgInvite(userId, rawToken) {
         err.code = 'EMAIL_MISMATCH';
         throw err;
     }
+    // An invite is only as good as the authority of whoever issued it, as of now.
+    const inviter = invite.invitedById ? await resolveOrgAccess(invite.organizationId, invite.invitedById) : null;
+    const inviterStillMay = invite.role === 'ADMIN'
+        ? inviter?.capabilities.canManageAdmins
+        : inviter?.capabilities.canManageMembers;
+    if (!inviterStillMay || invite.role === 'OWNER' || (!invite.email && invite.role !== 'MEMBER')) {
+        throw httpError(403, 'This organization invite is no longer valid. Ask an administrator for a new one.', 'INVITE_NO_LONGER_VALID');
+    }
 
     const membership = await prisma.$transaction(async (tx) => {
         const claimed = await tx.organizationInvite.updateMany({
-            where: { id: invite.id, acceptedAt: null },
+            where: { id: invite.id, acceptedAt: null, revokedAt: null },
             data: { acceptedAt: new Date() }
         });
         if (claimed.count === 0) {
@@ -511,11 +617,18 @@ export async function updateOrgMemberRole(userId, orgIdOrSlug, targetUserId, nex
         throw err;
     }
 
-    const updated = await prisma.organizationMember.update({
-        where: { id: existing.id },
-        data: { role: nextRole }
+    const updated = await prisma.$transaction(async (tx) => {
+        const member = await tx.organizationMember.update({
+            where: { id: existing.id },
+            data: { role: nextRole }
+        });
+        if (!computeOrgCapabilities(nextRole).canManageMembers) {
+            await revokePendingInvitesBy(tx, organization.id, targetUserId);
+        }
+        return member;
     });
 
+    await invalidateProjectMembersCaches(null, [targetUserId]);
     await auditOrgAction(userId, organization.id, 'ORG_MEMBER_ROLE_UPDATED', {
         targetUserId,
         previousRole: existing.role,
@@ -555,23 +668,62 @@ export async function removeOrgMember(userId, orgIdOrSlug, targetUserId) {
         throw err;
     }
 
-    const affectedProjectIds = await prisma.$transaction(async (tx) => {
+    const projectsWhere = orgProjectsWhere(organization.id);
+    const { ownerId, projectIds, teamIds } = await prisma.$transaction(async (tx) => {
+        const ownerId = await lockOrganizationOwner(tx, organization);
+        if (ownerId === targetUserId) {
+            throw httpError(409, 'Organization ownership changed concurrently');
+        }
+
+        const projects = await tx.project.findMany({ where: projectsWhere, select: { id: true } });
         const authoredProjects = await tx.project.findMany({
-            where: { organizationId: organization.id, userId: targetUserId },
+            where: { ...projectsWhere, userId: targetUserId },
             select: { id: true }
         });
         if (authoredProjects.length > 0) {
             // Transfer solo Project.userId custody to organization owner so departing member never retains ghost access.
             await tx.project.updateMany({
                 where: { id: { in: authoredProjects.map((p) => p.id) } },
-                data: { userId: organization.ownerId }
+                data: { userId: ownerId }
             });
         }
+        await tx.knowledgeChunk?.updateMany({
+            where: { userId: targetUserId, sourceAnalysis: { project: projectsWhere } },
+            data: { userId: ownerId }
+        });
+        await tx.analysis.updateMany({
+            where: { userId: targetUserId, project: projectsWhere },
+            data: { userId: ownerId }
+        });
+
+        const ownedTeams = await tx.team.findMany({
+            where: { organizationId: organization.id, ownerId: targetUserId },
+            select: { id: true }
+        });
+        for (const { id: teamId } of ownedTeams) {
+            await tx.team.update({ where: { id: teamId }, data: { ownerId } });
+            await tx.teamMember.upsert({
+                where: { teamId_userId: { teamId, userId: ownerId } },
+                create: { teamId, userId: ownerId, role: 'OWNER' },
+                update: { role: 'OWNER' }
+            });
+        }
+        await tx.teamMember.deleteMany({
+            where: { userId: targetUserId, team: { organizationId: organization.id } }
+        });
+        await tx.projectMember.deleteMany({ where: { userId: targetUserId, project: projectsWhere } });
+        await revokePendingInvitesBy(tx, organization.id, targetUserId);
         await tx.organizationMember.delete({ where: { id: existing.id } });
-        return authoredProjects.map((p) => p.id);
+
+        return { ownerId, projectIds: projects.map((p) => p.id), teamIds: ownedTeams.map((t) => t.id) };
     });
 
-    await Promise.all(affectedProjectIds.map((pid) => invalidateProjectMembersCaches(pid, [userId, targetUserId])));
+    await invalidateProjectMembersCaches(null, [userId, targetUserId, ownerId]);
+    await Promise.all(teamIds.map((teamId) => invalidateTeamMembersCaches(teamId, [targetUserId, ownerId])));
+    await Promise.all(projectIds.map(async (projectId) => {
+        await invalidateProjectMembersCaches(projectId, [targetUserId]);
+        await publishProjectRoomSignal(projectId, { type: 'access_revoked', userId: targetUserId });
+    }));
     await auditOrgAction(userId, organization.id, isSelfLeave ? 'ORG_MEMBER_LEFT' : 'ORG_MEMBER_REMOVED', { targetUserId });
     return { removed: true, userId: targetUserId };
 }
@@ -579,12 +731,7 @@ export async function removeOrgMember(userId, orgIdOrSlug, targetUserId) {
 export async function listOrgProjects(userId, orgIdOrSlug) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'AUDITOR');
     return prisma.project.findMany({
-        where: {
-            OR: [
-                { organizationId: organization.id },
-                { team: { organizationId: organization.id } }
-            ]
-        },
+        where: visibleOrgProjectsWhere(organization.id, userId),
         orderBy: { updatedAt: 'desc' },
         include: {
             team: { select: { id: true, name: true, slug: true } },
@@ -627,12 +774,7 @@ export async function listOrgDocuments(userId, orgIdOrSlug, { category = null, s
             status: { not: 'DRAFT' },
             ...(category ? { documentCategory: category } : {}),
             ...(suiteId ? { suiteId } : {}),
-            project: {
-                OR: [
-                    { organizationId: organization.id },
-                    { team: { organizationId: organization.id } }
-                ]
-            }
+            project: visibleOrgProjectsWhere(organization.id, userId)
         },
         orderBy: { updatedAt: 'desc' },
         take,

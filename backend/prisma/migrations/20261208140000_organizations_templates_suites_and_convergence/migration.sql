@@ -1,5 +1,13 @@
 -- Organizations Mode, Custom FormatSpecV2 Document Templates, Multi-Document Suites, and Cross-Doc Traceability
 
+-- Locking: Prisma sends this file as a single query, which Postgres runs as one transaction
+-- unless told otherwise. The COMMITs release each lock on a populated table (teams, Project,
+-- AuditLog, Analysis) as soon as its step is done, and let VALIDATE CONSTRAINT run without
+-- blocking writes. Every statement is idempotent, so after a failure (including a lock timeout):
+--   prisma migrate resolve --rolled-back 20261208140000_organizations_templates_suites_and_convergence
+--   prisma migrate deploy
+SET lock_timeout = '5s';
+
 -- 1. Enums (idempotent)
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'OrgRole') THEN
@@ -167,16 +175,21 @@ CREATE INDEX IF NOT EXISTS "cross_doc_requirement_traces_suiteId_isSuspect_idx" 
 CREATE INDEX IF NOT EXISTS "cross_doc_requirement_traces_upstreamAnalysisId_upstreamReqId_idx" ON "cross_doc_requirement_traces"("upstreamAnalysisId", "upstreamReqId");
 CREATE INDEX IF NOT EXISTS "cross_doc_requirement_traces_downstreamAnalysisId_downstreamReqId_idx" ON "cross_doc_requirement_traces"("downstreamAnalysisId", "downstreamReqId");
 
+COMMIT;
+
 -- 4. Existing table columns & indexes
 ALTER TABLE "teams" ADD COLUMN IF NOT EXISTS "organizationId" TEXT;
 CREATE INDEX IF NOT EXISTS "teams_organizationId_idx" ON "teams"("organizationId");
+COMMIT;
 
 ALTER TABLE "Project" ADD COLUMN IF NOT EXISTS "organizationId" TEXT;
 CREATE INDEX IF NOT EXISTS "Project_organizationId_idx" ON "Project"("organizationId");
 CREATE INDEX IF NOT EXISTS "Project_organizationId_updatedAt_idx" ON "Project"("organizationId", "updatedAt" DESC);
+COMMIT;
 
 ALTER TABLE "AuditLog" ADD COLUMN IF NOT EXISTS "organizationId" TEXT;
 CREATE INDEX IF NOT EXISTS "AuditLog_organizationId_createdAt_idx" ON "AuditLog"("organizationId", "createdAt");
+COMMIT;
 
 ALTER TABLE "Analysis"
     ADD COLUMN IF NOT EXISTS "templateId" TEXT,
@@ -186,6 +199,7 @@ ALTER TABLE "Analysis"
     ADD COLUMN IF NOT EXISTS "suiteSlotKey" TEXT;
 CREATE INDEX IF NOT EXISTS "Analysis_templateId_idx" ON "Analysis"("templateId");
 CREATE INDEX IF NOT EXISTS "Analysis_suiteId_idx" ON "Analysis"("suiteId");
+COMMIT;
 
 -- 5. Foreign keys (safe if absent)
 DO $$ BEGIN
@@ -210,13 +224,13 @@ DO $$ BEGIN
     ALTER TABLE "org_provider_keys" ADD CONSTRAINT "org_provider_keys_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-    ALTER TABLE "teams" ADD CONSTRAINT "teams_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    ALTER TABLE "teams" ADD CONSTRAINT "teams_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-    ALTER TABLE "Project" ADD CONSTRAINT "Project_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    ALTER TABLE "Project" ADD CONSTRAINT "Project_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-    ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    ALTER TABLE "AuditLog" ADD CONSTRAINT "AuditLog_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
     ALTER TABLE "document_templates" ADD CONSTRAINT "document_templates_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -252,10 +266,10 @@ DO $$ BEGIN
     ALTER TABLE "analysis_suites" ADD CONSTRAINT "analysis_suites_blueprintId_fkey" FOREIGN KEY ("blueprintId") REFERENCES "document_suite_blueprints"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-    ALTER TABLE "Analysis" ADD CONSTRAINT "Analysis_templateId_fkey" FOREIGN KEY ("templateId") REFERENCES "document_templates"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    ALTER TABLE "Analysis" ADD CONSTRAINT "Analysis_templateId_fkey" FOREIGN KEY ("templateId") REFERENCES "document_templates"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-    ALTER TABLE "Analysis" ADD CONSTRAINT "Analysis_suiteId_fkey" FOREIGN KEY ("suiteId") REFERENCES "analysis_suites"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    ALTER TABLE "Analysis" ADD CONSTRAINT "Analysis_suiteId_fkey" FOREIGN KEY ("suiteId") REFERENCES "analysis_suites"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
     ALTER TABLE "cross_doc_requirement_traces" ADD CONSTRAINT "cross_doc_requirement_traces_suiteId_fkey" FOREIGN KEY ("suiteId") REFERENCES "analysis_suites"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -266,3 +280,18 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
     ALTER TABLE "cross_doc_requirement_traces" ADD CONSTRAINT "cross_doc_requirement_traces_downstreamAnalysisId_fkey" FOREIGN KEY ("downstreamAnalysisId") REFERENCES "Analysis"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- 6. Validate the keys on populated tables, one transaction each
+COMMIT;
+ALTER TABLE "teams" VALIDATE CONSTRAINT "teams_organizationId_fkey";
+COMMIT;
+ALTER TABLE "Project" VALIDATE CONSTRAINT "Project_organizationId_fkey";
+COMMIT;
+ALTER TABLE "AuditLog" VALIDATE CONSTRAINT "AuditLog_organizationId_fkey";
+COMMIT;
+ALTER TABLE "Analysis" VALIDATE CONSTRAINT "Analysis_templateId_fkey";
+COMMIT;
+ALTER TABLE "Analysis" VALIDATE CONSTRAINT "Analysis_suiteId_fkey";
+COMMIT;
+
+RESET lock_timeout;

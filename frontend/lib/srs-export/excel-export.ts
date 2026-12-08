@@ -1,122 +1,35 @@
 import type { AnalysisResult } from "@/types/analysis";
 import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
-import type { FormatSpec, CustomAttributeSpec } from "@/lib/formats/types";
-import { buildXlsxWorkbook, parseXlsxWorkbook, type XlsxSheetInput, type XlsxColumn } from "@/lib/contracts/xlsx";
-import { extractCanonicalRequirements } from "@/lib/contracts/requirements";
+import type { FormatSpec } from "@/lib/formats/types";
+import { buildXlsxWorkbook, parseXlsxWorkbook, type XlsxSheetInput } from "@/lib/contracts/xlsx";
+import { buildSpecSheets } from "@/lib/contracts/sheet";
 
 type AnyData = Record<string, unknown>;
 
 const asArray = (v: unknown): AnyData[] => (Array.isArray(v) ? (v as AnyData[]) : []);
 
-function collectAllCustomAttributes(spec: FormatSpec): CustomAttributeSpec[] {
-    const byId = new Map<string, CustomAttributeSpec>();
-    for (const attr of spec.customAttributes || []) {
-        if (attr?.id) byId.set(attr.id, attr);
-    }
-    for (const sec of spec.sections || []) {
-        for (const attr of sec.customAttributes || []) {
-            if (attr?.id) byId.set(attr.id, attr);
-        }
-    }
-    return [...byId.values()];
-}
-
-export function extractRequirementsSheetRows(data: AnalysisResult, spec: FormatSpec) {
-    const anyData = data as unknown as AnyData;
-    const customAttrs = collectAllCustomAttributes(spec);
-    const baseReqs = extractCanonicalRequirements(data, spec);
-
-    // Enrich with source + custom attributes stored directly inside section items
-    const metaById = new Map<string, { priority?: string; source?: string; customAttributes?: Record<string, unknown> }>();
-    for (const sec of spec.sections || []) {
-        if (sec.kind === "feature-list") {
-            for (const feat of asArray(anyData[sec.id])) {
-                for (const fr of asArray(feat.functionalRequirements)) {
-                    const id = String(fr?.id || "").trim();
-                    if (id) {
-                        metaById.set(id, {
-                            priority: typeof fr.priority === "string" ? fr.priority : undefined,
-                            source: typeof fr.source === "string" ? fr.source : undefined,
-                            customAttributes: (fr.customAttributes as Record<string, unknown>) || (fr as Record<string, unknown>),
-                        });
-                    }
-                }
-            }
-        } else if (sec.kind === "requirement-group") {
-            for (const item of asArray(anyData[sec.id])) {
-                const id = String(item?.id || "").trim();
-                if (id) {
-                    metaById.set(id, {
-                        priority: typeof item.priority === "string" ? item.priority : undefined,
-                        source: typeof item.source === "string" ? item.source : undefined,
-                        customAttributes: (item.customAttributes as Record<string, unknown>) || (item as Record<string, unknown>),
-                    });
-                }
-            }
-        }
-    }
-
-    const priorityAttr = customAttrs.find((a) => a.id === "priority");
-    const extraAttrs = customAttrs.filter((a) =>
-        !["reqId", "section", "description", "rationale", "verificationMethod", "fitCriterion", "priority", "source"].includes(a.id)
-    );
-
-    const columns: XlsxColumn[] = [
-        { key: "reqId", header: "Requirement ID", width: 16 },
-        { key: "section", header: "Section / Feature", width: 28 },
-        { key: "description", header: "Description", width: 52 },
-        { key: "rationale", header: "Rationale", width: 32 },
-        { key: "verificationMethod", header: "Verification Method", width: 20, enumValues: ["Inspection", "Analysis", "Demonstration", "Test"] },
-        { key: "fitCriterion", header: "Fit Criterion", width: 30 },
-        {
-            key: "priority",
-            header: "Priority",
-            width: 14,
-            enumValues: priorityAttr?.enumValues?.length ? priorityAttr.enumValues : ["Critical", "High", "Medium", "Low"],
-        },
-        { key: "source", header: "Source", width: 26 },
-        ...extraAttrs.map((a) => ({
-            key: `attr:${a.id}`,
-            header: a.label || a.id,
-            width: 22,
-            ...(a.type === "enum" && a.enumValues?.length ? { enumValues: a.enumValues } : {}),
-        })),
-    ];
-
-    const rows = baseReqs.map((r) => {
-        const extra = metaById.get(r.reqId);
-        const row: Record<string, unknown> = {
-            reqId: r.reqId,
-            section: r.groupName && r.groupName !== r.sectionTitle ? `${r.sectionTitle} / ${r.groupName}` : r.sectionTitle,
-            description: r.text,
-            rationale: r.rationale || "",
-            verificationMethod: r.verificationMethod || "",
-            fitCriterion: r.fitCriterion || "",
-            priority: extra?.priority || r.priority || "",
-            source: extra?.source || "",
-        };
-        for (const attr of extraAttrs) {
-            const val = extra?.customAttributes?.[attr.id] ?? "";
-            row[`attr:${attr.id}`] = val;
-        }
-        return row;
+/** The format spec every spreadsheet exporter builds from: a matching template snapshot wins. */
+export function resolveExportSpec(data: AnalysisResult, formatId?: string): FormatSpec {
+    const resolvedId = formatId || resolveFormatId(data);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    return resolveFormatSpec({
+        formatId: resolvedId,
+        formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined,
     });
-
-    return { columns, rows, customAttrs: extraAttrs };
 }
 
+/**
+ * Requirement, table and matrix tabs come from the shared contract (`buildSpecSheets`) so the
+ * merge reads back exactly what was written. Document Control, Glossary, User Stories and
+ * `_sra_meta` are additions of the web export that the merge ignores.
+ */
 export function buildWorkbookSheets(
     data: AnalysisResult,
     title: string,
     formatId?: string,
     generatedAt: Date = new Date(),
 ): { spec: FormatSpec; safeTitle: string; sheets: XlsxSheetInput[] } {
-    const resolvedId = formatId || resolveFormatId(data);
-    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
-    const spec = resolveFormatSpec({
-        formatId: resolvedId,
-        formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined,
-    });
+    const spec = resolveExportSpec(data, formatId);
     const safeTitle = (title || data.projectTitle || "SRS").trim();
     const anyData = data as unknown as AnyData;
 
@@ -140,8 +53,6 @@ export function buildWorkbookSheets(
         }
     }
 
-    const { columns: reqCols, rows: reqRows } = extractRequirementsSheetRows(data, spec);
-
     const sheets: XlsxSheetInput[] = [
         {
             name: "Document Control",
@@ -151,38 +62,11 @@ export function buildWorkbookSheets(
             ],
             rows: controlRows,
         },
-        {
-            name: "Requirements",
-            columns: reqCols,
-            rows: reqRows,
-        },
+        ...buildSpecSheets(data, spec),
     ];
 
-    // Add dedicated sheets for every `table`, `traceability-matrix`, `glossary`, `user-stories`, `issues` section
-    const traceRows: Record<string, unknown>[] = [];
     for (const sec of spec.sections) {
-        if (sec.kind === "table") {
-            const items = asArray(anyData[sec.id]);
-            const cols: XlsxColumn[] = Array.isArray(sec.columns) && sec.columns.length > 0
-                ? sec.columns.map((c) => ({
-                    key: c.id,
-                    header: c.label || c.id,
-                    width: 26,
-                    ...(c.type === "enum" && c.enumValues?.length ? { enumValues: c.enumValues } : {}),
-                }))
-                : Object.keys(items[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ key: k, header: k, width: 24 }));
-            sheets.push({ name: sec.title, columns: cols, rows: items });
-        } else if (sec.kind === "traceability-matrix") {
-            for (const row of asArray(anyData[sec.id])) {
-                traceRows.push({
-                    sourceReqId: row.sourceReqId || "",
-                    targetReqId: row.targetReqId || "",
-                    verificationId: row.verificationId || "",
-                    coverageStatus: row.coverageStatus || "",
-                    notes: row.notes || "",
-                });
-            }
-        } else if (sec.kind === "glossary" && asArray(anyData[sec.id]).length > 0) {
+        if (sec.kind === "glossary" && asArray(anyData[sec.id]).length > 0) {
             sheets.push({
                 name: sec.title || "Glossary",
                 columns: [
@@ -210,20 +94,6 @@ export function buildWorkbookSheets(
                 })),
             });
         }
-    }
-
-    if (traceRows.length > 0) {
-        sheets.push({
-            name: "Traceability Matrix",
-            columns: [
-                { key: "sourceReqId", header: "Source Req ID", width: 18 },
-                { key: "targetReqId", header: "Target Req ID", width: 18 },
-                { key: "verificationId", header: "Verification ID", width: 18 },
-                { key: "coverageStatus", header: "Coverage Status", width: 18, enumValues: ["Covered", "Partial", "Pending", "Suspect"] },
-                { key: "notes", header: "Notes", width: 45 },
-            ],
-            rows: traceRows,
-        });
     }
 
     // Hidden reconciliation metadata sheet for lossless re-import & merge

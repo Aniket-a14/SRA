@@ -9,6 +9,7 @@ import {
     evaluateProjectAccess,
     invalidateProjectMembersCaches,
     invalidateTeamMembersCaches,
+    resolveOrgAccess,
     TEAM_ROLE_RANK
 } from '../utils/ownership.js';
 import {
@@ -20,6 +21,14 @@ import {
 } from '../utils/userCache.js';
 
 const inFlightTeamLoads = new Map();
+
+/** Unused invites must not outlive the authority of whoever issued them. */
+async function revokeTeamInvitesBy(tx, teamId, inviterId) {
+    await tx.teamInvite.updateMany({
+        where: { teamId, invitedById: inviterId, acceptedAt: null, revokedAt: null },
+        data: { revokedAt: new Date() }
+    });
+}
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -503,10 +512,16 @@ export async function updateTeamMemberRole(teamId, memberId, actorUserId, nextRo
         throw err;
     }
 
-    const updated = await prisma.teamMember.update({
-        where: { id: member.id },
-        data: { role: nextRole },
-        include: { user: { select: { id: true, name: true, email: true, image: true } } }
+    const updated = await prisma.$transaction(async (tx) => {
+        const next = await tx.teamMember.update({
+            where: { id: member.id },
+            data: { role: nextRole },
+            include: { user: { select: { id: true, name: true, email: true, image: true } } }
+        });
+        if (member.role === 'ADMIN' && nextRole !== 'ADMIN') {
+            await revokeTeamInvitesBy(tx, teamId, member.userId);
+        }
+        return next;
     });
 
     await invalidateTeamMembersCaches(teamId, member.userId);
@@ -532,6 +547,7 @@ async function detachTeamMembershipTx(tx, team, targetUserId) {
     await tx.teamMember.deleteMany({
         where: { teamId: team.id, userId: targetUserId }
     });
+    await revokeTeamInvitesBy(tx, team.id, targetUserId);
 }
 
 async function notifyUserAfterTeamLoss(teamId, targetUserId) {
@@ -636,8 +652,10 @@ export async function revokeTeamInvite(teamId, inviteId, actorUserId) {
  */
 export async function moveProjectWorkspace({ projectId, actorUserId, nextTeamId = null, expectedTeamId }) {
     const normalizedNextTeamId = nextTeamId || null;
+    let nextOrganizationId = null;
     if (normalizedNextTeamId) {
-        await assertTeamAccess(normalizedNextTeamId, actorUserId, 'EDITOR');
+        const { team } = await assertTeamAccess(normalizedNextTeamId, actorUserId, 'EDITOR');
+        nextOrganizationId = team.organizationId || null;
     }
 
     const access = await assertProjectCapability(projectId, actorUserId, 'canMoveProject');
@@ -654,6 +672,20 @@ export async function moveProjectWorkspace({ projectId, actorUserId, nextTeamId 
         throw err;
     }
 
+    // Project.organizationId grants org access by itself, so a move out of the organization has
+    // to clear it. That takes the same authority as detaching the whole team.
+    const currentOrganizationId = access.project.organizationId || null;
+    const leavingOrganizationId = currentOrganizationId !== nextOrganizationId ? currentOrganizationId : null;
+    if (leavingOrganizationId && access.project.team?.ownerId !== actorUserId) {
+        const organization = await resolveOrgAccess(leavingOrganizationId, actorUserId);
+        if (!organization?.capabilities.canManageTeams) {
+            const err = new Error('Only an organization admin or the team owner can move this project out of the organization');
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN';
+            throw err;
+        }
+    }
+
     // Snapshot all affected users BEFORE the move completes so detached team users are invalidated.
     const preAffectedIds = new Set([actorUserId, access.project.userId]);
     if (sourceTeamId) {
@@ -663,6 +695,13 @@ export async function moveProjectWorkspace({ projectId, actorUserId, nextTeamId 
         });
         if (srcTeam?.ownerId) preAffectedIds.add(srcTeam.ownerId);
         for (const m of srcTeam?.members || []) preAffectedIds.add(m.userId);
+    }
+    if (leavingOrganizationId && typeof prisma.organizationMember?.findMany === 'function') {
+        const orgMembers = await prisma.organizationMember.findMany({
+            where: { organizationId: leavingOrganizationId },
+            select: { userId: true }
+        });
+        for (const m of orgMembers) preAffectedIds.add(m.userId);
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -688,11 +727,19 @@ export async function moveProjectWorkspace({ projectId, actorUserId, nextTeamId 
             ? actorUserId
             : access.project.userId;
 
+        if (leavingOrganizationId) {
+            await tx.analysisSuite.updateMany({
+                where: { projectId, organizationId: leavingOrganizationId },
+                data: { organizationId: null, teamId: normalizedNextTeamId }
+            });
+        }
+
         return await tx.project.update({
             where: { id: projectId },
             data: {
                 teamId: normalizedNextTeamId,
-                userId: nextOwnerUserId
+                userId: nextOwnerUserId,
+                ...(leavingOrganizationId ? { organizationId: null } : {})
             },
             include: {
                 team: { select: { id: true, name: true, slug: true } },

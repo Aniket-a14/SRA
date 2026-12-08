@@ -702,13 +702,23 @@ export const orgParamSchema = z.object({
     params: z.object({ id: z.string().trim().min(1) })
 });
 
+// The two policies the server enforces are type-checked on the way in; "false" as a string
+// would otherwise read as on, and a misspelt format would silently never apply.
+const orgPoliciesSchema = z.object({
+    defaultFormatId: z.string().refine(
+        (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
+        { message: 'Unsupported format identifier' }
+    ).optional(),
+    requireOrgProviderKeys: z.boolean().optional()
+}).passthrough();
+
 export const createOrgSchema = z.object({
     body: z.object({
         name: z.string().trim().min(2, "Organization name must be at least 2 characters").max(120),
         slug: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Slug must be lowercase alphanumeric/dashes").optional(),
         domain: z.string().trim().max(120).nullable().optional(),
         branding: z.record(z.string(), z.any()).nullable().optional(),
-        policies: z.record(z.string(), z.any()).nullable().optional()
+        policies: orgPoliciesSchema.nullable().optional()
     })
 });
 
@@ -718,7 +728,7 @@ export const updateOrgSchema = z.object({
         name: z.string().trim().min(2).max(120).optional(),
         domain: z.string().trim().max(120).nullable().optional(),
         branding: z.record(z.string(), z.any()).nullable().optional(),
-        policies: z.record(z.string(), z.any()).nullable().optional()
+        policies: orgPoliciesSchema.nullable().optional()
     }).refine((b) => Object.keys(b).length > 0, { message: 'Provide at least one field to update' })
 });
 

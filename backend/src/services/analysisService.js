@@ -41,7 +41,8 @@ import {
     assertAnalysisAccess,
     assertAnalysisCapability,
     invalidateProjectMembersCaches,
-    resolveAnalysisAccess
+    resolveAnalysisAccess,
+    resolveOrgAccess
 } from '../utils/ownership.js';
 
 // Gemini free-tier rate limits (requests/minute) are the reason for these — not
@@ -294,6 +295,11 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             : await resolveProviderKey(userId, settings.modelProvider, settings.modelName, {
                 organizationId: settings?.organizationId || null
             });
+        const organizationId = settings?.organizationId || null;
+        // See modelFallbackService: the candidate list is what carries the scope through BaseAgent.
+        const fallbackModels = organizationId
+            ? settings?.fallbackModels?.map((candidate) => ({ ...candidate, organizationId }))
+            : settings?.fallbackModels;
         // userId rides along so every agent call can be attributed to the key it spends —
         // quota is tracked per user per model, which is what lets the picker say *which*
         // model is out and lets a failed run be resumed on a different one.
@@ -304,7 +310,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             projectId: projectId || null,
             ...(executionSignal ? { signal: executionSignal } : {}),
             allowModelFallback: settings?.allowModelFallback === true,
-            fallbackModels: settings?.fallbackModels,
+            fallbackModels,
             onModelFallback: ({ provider: nextProvider, modelName: nextModel, agent }) =>
                 emitProgress('model_fallback', `Using ${nextModel} for ${agent} after the selected model became unavailable.`, {
                     modelProvider: nextProvider, modelName: nextModel, fallback: true
@@ -324,7 +330,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         const parallelAudit = !isFreeTierGemini;
 
         // Optional BYOK per-role model overrides (e.g., independent generator vs reviewer/critic).
-        // Each unique override resolves and bills strictly to the caller's stored provider key.
+        // Each unique override resolves under the same key rules as the primary model.
         const roleConfigs = {
             architect: providerConfig,
             developer: providerConfig,
@@ -342,7 +348,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     roleConfigs[role] = roleKeyCache.get(cacheKey);
                     continue;
                 }
-                const resolvedRoleKey = await resolveProviderKey(userId, override.modelProvider, override.modelName);
+                const resolvedRoleKey = await resolveProviderKey(userId, override.modelProvider, override.modelName, { organizationId });
                 const roleCfg = {
                     _shared: false,
                     provider: resolvedRoleKey.provider,
@@ -355,7 +361,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     projectId: projectId || null,
                     ...(executionSignal ? { signal: executionSignal } : {}),
                     allowModelFallback: settings?.allowModelFallback === true,
-                    fallbackModels: settings?.fallbackModels,
+                    fallbackModels,
                     onModelFallback: providerConfig.onModelFallback
                 };
                 roleKeyCache.set(cacheKey, roleCfg);
@@ -1032,6 +1038,13 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         }
     }
 
+    // A project the worker has to create belongs to the organization the run was made for,
+    // provided the author may still create documents there.
+    const orgAccess = !projectId && settings?.organizationId
+        ? await resolveOrgAccess(settings.organizationId, userId)
+        : null;
+    const deferredOrganizationId = orgAccess?.capabilities?.canCreateDocuments ? settings.organizationId : null;
+
     // Atomic Creation with Transaction
     const transactionResult = await prisma.$transaction(async (tx) => {
         // 1. Defer Project Creation if missing and successful
@@ -1047,7 +1060,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     description: (typeof resultJson.introduction?.purpose === 'string'
                         ? resultJson.introduction.purpose
                         : (resultJson.introduction?.purpose?.content || "Auto-created from analysis")).slice(0, 100),
-                    userId: userId
+                    userId: userId,
+                    ...(deferredOrganizationId ? { organizationId: deferredOrganizationId } : {})
                 }
             });
             finalProjectId = newProject.id;

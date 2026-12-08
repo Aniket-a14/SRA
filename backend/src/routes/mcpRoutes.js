@@ -6,10 +6,11 @@ import { projectAccessWhere, assertAnalysisAccess, assertProjectAccess } from '.
 import { getBaselineForAnalysis } from '../services/baselineService.js';
 import { analyzeChangeImpact } from '../services/impactService.js';
 import { buildContractsForAnalysis } from '../services/codegen/index.js';
-import { getFormat, resolveFormatId, resolveFormatSpec } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
 import { serializeDelimitedTable } from '../contracts/spreadsheet.js';
 import { buildXlsxWorkbook } from '../contracts/xlsx.js';
+import { buildReqIfPayload, buildRequirementSheet, buildSpecSheets } from '../contracts/sheet.js';
 import { serializeReqIf } from '../contracts/reqif.js';
 import { listTemplates } from '../services/templateService.js';
 import { getSuite } from '../services/suiteService.js';
@@ -40,8 +41,8 @@ export function buildBackendMcpHandlers(userId) {
         async getSpec({ analysisId }) {
             const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
             const doc = analysis.resultJson || {};
-            const formatId = resolveFormatId(doc);
-            const formatSpec = getFormat(formatId);
+            const formatSpec = resolveFormatSpec(doc);
+            const formatId = formatSpec.id;
             const baseline = await getBaselineForAnalysis({ analysisId, userId });
             return {
                 analysisId: analysis.id,
@@ -157,44 +158,36 @@ export function buildBackendMcpHandlers(userId) {
             };
         },
 
+        // The same builders as the web and CLI exports, so any of these files merges back.
         async exportTable({ analysisId, format = 'csv' }) {
             const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
             const doc = analysis.resultJson || {};
             const spec = resolveFormatSpec(doc);
-            const reqs = extractCanonicalRequirements(doc, spec);
-            const columns = [
-                { key: 'reqId', header: 'Requirement ID' },
-                { key: 'sectionTitle', header: 'Section' },
-                { key: 'text', header: 'Description' },
-                { key: 'priority', header: 'Priority' },
-                { key: 'verificationMethod', header: 'Verification' }
-            ];
+            const flat = buildRequirementSheet(doc, spec);
             if (format === 'reqif') {
+                const payload = buildReqIfPayload(doc, spec);
                 const xml = serializeReqIf({
                     identifier: analysisId,
                     projectTitle: doc.projectTitle || 'Untitled Specification',
                     formatName: spec.name || spec.id,
-                    requirements: reqs,
-                    customAttributeKeys: (spec.customAttributes || []).map((a) => a.label || a.id)
+                    ...payload
                 });
-                return { analysisId, format, contentType: 'application/xml', content: xml, rowCount: reqs.length };
+                return { analysisId, format, contentType: 'application/xml', content: xml, rowCount: payload.requirements.length };
             }
             if (format === 'xlsx') {
-                const bytes = buildXlsxWorkbook([
-                    { name: spec.idPrefix || 'Requirements', columns, rows: reqs }
-                ]);
+                const bytes = buildXlsxWorkbook(buildSpecSheets(doc, spec));
                 return {
                     analysisId,
                     format,
                     contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     base64: Buffer.from(bytes).toString('base64'),
-                    rowCount: reqs.length
+                    rowCount: flat.rows.length
                 };
             }
             const delimiter = format === 'tsv' ? '\t' : ',';
             const text = serializeDelimitedTable(
-                columns.map((c) => c.header),
-                reqs.map((r) => columns.map((c) => r[c.key] ?? '')),
+                flat.columns.map((c) => c.header),
+                flat.rows.map((r) => flat.columns.map((c) => r[c.key] ?? '')),
                 { delimiter }
             );
             return {
@@ -202,7 +195,7 @@ export function buildBackendMcpHandlers(userId) {
                 format,
                 contentType: format === 'tsv' ? 'text/tab-separated-values' : 'text/csv',
                 content: text,
-                rowCount: reqs.length
+                rowCount: flat.rows.length
             };
         },
 

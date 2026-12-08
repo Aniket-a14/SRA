@@ -28,6 +28,8 @@ export const ORG_ENDPOINTS = {
     member: (idOrSlug: string, memberId: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/members/${encodeURIComponent(memberId)}`),
     leave: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/leave`),
+    transferOwnership: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/transfer-ownership`),
     attachableTeams: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/attachable-teams`),
     teams: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/teams`),
     attachTeam: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/teams/attach`),

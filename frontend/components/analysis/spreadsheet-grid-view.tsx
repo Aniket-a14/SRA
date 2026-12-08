@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import type { AnalysisResult } from "@/types/analysis";
 import type { FormatSection, FormatSpec } from "@/lib/formats/types";
 import { resolveFormatSpec } from "@/lib/formats";
-import { extractRequirementsSheetRows } from "@/lib/srs-export/excel-export";
+import { buildRequirementSheet } from "@/lib/contracts/sheet";
+import { deterministicReqId, extractEmbeddedReqId } from "@/lib/contracts/requirements";
 import { parseDelimitedTable } from "@/lib/contracts/spreadsheet";
 import { COLLAB_LOCAL_ORIGIN } from "@/lib/collab/use-collab-document";
 import {
@@ -38,19 +39,67 @@ function useLiveCollabTick(doc?: Y.Doc | null) {
     return tick;
 }
 
-function findRequirementYRecord(doc: Y.Doc, spec: FormatSpec, reqId: string, descFallback: string) {
+const TRACEABILITY_MATRIX_COLS: Array<{
+    id: string;
+    label: string;
+    type: "text" | "enum";
+    enumValues?: string[];
+    aliases?: string[];
+}> = [
+    { id: "sourceReqId", label: "Source ID", type: "text", aliases: ["Source Req ID"] },
+    { id: "targetReqId", label: "Target ID", type: "text", aliases: ["Target Req ID"] },
+    { id: "verificationId", label: "Verification ID", type: "text" },
+    { id: "coverageStatus", label: "Coverage Status", type: "enum", enumValues: ["Covered", "Partial", "Pending", "Suspect"] },
+    { id: "notes", label: "Notes", type: "text" },
+];
+
+function readYString(record: Y.Map<unknown>, key: string): string {
+    const val = record.get(key);
+    if (typeof val === "string") return val;
+    if (val && typeof (val as Y.Text).toString === "function") return (val as Y.Text).toString();
+    return "";
+}
+
+/**
+ * Number records the way `extractCanonicalRequirements` numbers the rows on screen (stored,
+ * embedded or text-derived ID, with -2, -3 for repeats), so an edit reaches the row shown.
+ * Records must be offered in the same order the extractor reads them.
+ */
+function requirementMatcher(targetReqId: string) {
+    const used = new Set<string>();
+    return (record: Y.Map<unknown>, fallbackPrefix: string, scopeKey: string): boolean => {
+        const description = readYString(record, "description").trim();
+        const stored = readYString(record, "reqId").trim();
+        if (!stored && !description) return false;
+        const raw = stored || extractEmbeddedReqId(description) || "";
+        let clean = raw.slice(0, 128).replace(/[^A-Za-z0-9._-]+/g, "-");
+        while (clean.startsWith("-")) clean = clean.slice(1);
+        while (clean.endsWith("-")) clean = clean.slice(0, -1);
+        const base = clean.slice(0, 64) || deterministicReqId(fallbackPrefix, description, scopeKey);
+        let id = base;
+        for (let n = 2; used.has(id); n += 1) id = `${base}-${n}`;
+        used.add(id);
+        return id === targetReqId;
+    };
+}
+
+function findRequirementYRecord(doc: Y.Doc, spec: FormatSpec, reqId: string) {
+    const targetReqId = String(reqId || "").trim();
+    if (!targetReqId) return null;
+    const matches = requirementMatcher(targetReqId);
     const srs = doc.getMap("srs");
     for (const sec of spec.sections) {
         if (sec.kind === "feature-list") {
             const featMap = srs.get(sec.id) as Y.Map<unknown> | undefined;
             if (!featMap) continue;
-            for (const fEntry of sortCollectionEntries(featMap)) {
+            const feats = sortCollectionEntries(featMap);
+            for (let fIdx = 0; fIdx < feats.length; fIdx += 1) {
+                const fEntry = feats[fIdx];
+                const groupName = readYString(fEntry.record, "name").trim() || `${sec.title} ${fIdx + 1}`;
                 const frMap = fEntry.record.get("functionalRequirements") as Y.Map<unknown> | undefined;
                 if (!frMap) continue;
                 for (const rEntry of sortCollectionEntries(frMap)) {
-                    const idVal = rEntry.record.get("id");
-                    const dVal = rEntry.record.get("description")?.toString?.() || "";
-                    if ((reqId && idVal === reqId) || (descFallback && dVal === descFallback)) {
+                    if (matches(rEntry.record, "FR", `${sec.id}:${groupName}`)) {
                         return { sectionId: sec.id, collectionMap: frMap, entry: rEntry };
                     }
                 }
@@ -59,15 +108,53 @@ function findRequirementYRecord(doc: Y.Doc, spec: FormatSpec, reqId: string, des
             const reqMap = srs.get(sec.id) as Y.Map<unknown> | undefined;
             if (!reqMap) continue;
             for (const rEntry of sortCollectionEntries(reqMap)) {
-                const idVal = rEntry.record.get("id");
-                const dVal = rEntry.record.get("description")?.toString?.() || "";
-                if ((reqId && idVal === reqId) || (descFallback && dVal === descFallback)) {
+                if (matches(rEntry.record, "FR", `${sec.id}:${sec.title}`)) {
                     return { sectionId: sec.id, collectionMap: reqMap, entry: rEntry };
+                }
+            }
+        } else if (sec.kind === "group") {
+            const grpMap = srs.get(sec.id) as Y.Map<unknown> | undefined;
+            if (!grpMap) continue;
+            for (const field of sec.fields || []) {
+                if (field.kind !== "shell-list") continue;
+                const shellMap = grpMap.get(field.id) as Y.Map<unknown> | undefined;
+                if (!shellMap) continue;
+                const scopeKey = `${sec.id}.${field.id}:${field.label || field.id}`;
+                for (const rEntry of sortCollectionEntries(shellMap)) {
+                    if (matches(rEntry.record, "NFR", scopeKey)) {
+                        return { sectionId: `${sec.id}.${field.id}`, collectionMap: shellMap, entry: rEntry };
+                    }
                 }
             }
         }
     }
     return null;
+}
+
+function mapPastedRecordToColumns(
+    record: Record<string, string>,
+    columns: Array<{ id: string; label?: string; aliases?: string[] }>,
+): Record<string, string> {
+    if (columns.length === 0) return record;
+    const byLowerHeader = new Map<string, string>();
+    for (const [k, v] of Object.entries(record)) {
+        byLowerHeader.set(k.trim().toLowerCase(), v);
+    }
+    const mapped: Record<string, string> = {};
+    for (const col of columns) {
+        const candidates = [col.id, col.label || "", ...(col.aliases || [])]
+            .map((c) => c.trim().toLowerCase())
+            .filter(Boolean);
+        let value = "";
+        for (const candidate of candidates) {
+            if (byLowerHeader.has(candidate)) {
+                value = byLowerHeader.get(candidate) ?? "";
+                break;
+            }
+        }
+        mapped[col.id] = value;
+    }
+    return mapped;
 }
 
 export function SpreadsheetGridView({
@@ -110,7 +197,7 @@ export function SpreadsheetGridView({
     const anyData = analysis as unknown as Record<string, unknown>;
 
     const reqModel = useMemo(
-        () => extractRequirementsSheetRows(analysis, spec),
+        () => buildRequirementSheet(analysis, spec, { includeTables: false }),
         [analysis, spec],
     );
 
@@ -143,8 +230,11 @@ export function SpreadsheetGridView({
 
     const updateRequirementCell = (row: Record<string, unknown>, colKey: string, nextVal: string) => {
         if (!collabDoc || !canEdit) return;
-        const found = findRequirementYRecord(collabDoc, spec, String(row.reqId || ""), String(row.description || ""));
-        if (!found) return;
+        const found = findRequirementYRecord(collabDoc, spec, String(row.reqId || ""));
+        if (!found) {
+            toast.error(`${String(row.reqId || "This row")} cannot be edited here. Edit it in the document view.`);
+            return;
+        }
         const { record } = found.entry;
 
         if (colKey.startsWith("attr:")) {
@@ -282,8 +372,12 @@ export function SpreadsheetGridView({
             e.preventDefault();
             const map = collabDoc.getMap("srs").get(activeTab.section.id) as Y.Map<unknown> | undefined;
             if (!map) return;
+            const cols = activeTab.kind === "traceability-matrix"
+                ? TRACEABILITY_MATRIX_COLS
+                : (activeTab.section.columns || []);
             for (const rec of parsed.records.slice(0, 50)) {
-                addCollectionRecord(collabDoc, map, activeTab.kind, rec, COLLAB_LOCAL_ORIGIN);
+                const mapped = mapPastedRecordToColumns(rec, cols);
+                addCollectionRecord(collabDoc, map, activeTab.kind, mapped, COLLAB_LOCAL_ORIGIN);
             }
             toast.success(`Imported ${Math.min(parsed.records.length, 50)} pasted rows`);
         }
@@ -470,24 +564,20 @@ export function SpreadsheetGridView({
                     {(() => {
                         const sec = activeTab?.section;
                         const cols = activeTab?.kind === "traceability-matrix"
-                            ? [
-                                { id: "sourceReqId", label: "Source ID", type: "text" as const },
-                                { id: "targetReqId", label: "Target ID", type: "text" as const },
-                                { id: "verificationId", label: "Verification ID", type: "text" as const },
-                                { id: "coverageStatus", label: "Coverage Status", type: "enum" as const, enumValues: ["Covered", "Partial", "Pending", "Suspect"] },
-                                { id: "notes", label: "Notes", type: "text" as const },
-                            ]
+                            ? TRACEABILITY_MATRIX_COLS
                             : (sec?.columns || []);
 
                         if (cols.length === 0) {
                             return <div className="p-8 text-center text-xs text-muted-foreground">No structured columns defined for this section.</div>;
                         }
 
-                        const filtered = structuredRows.filter((row) => {
-                            const q = searchQuery.trim().toLowerCase();
-                            if (!q) return true;
-                            return Object.values(row).some((v) => String(v ?? "").toLowerCase().includes(q));
-                        });
+                        const filtered = structuredRows
+                            .map((row, sourceIdx) => ({ row, sourceIdx }))
+                            .filter(({ row }) => {
+                                const q = searchQuery.trim().toLowerCase();
+                                if (!q) return true;
+                                return Object.values(row).some((v) => String(v ?? "").toLowerCase().includes(q));
+                            });
 
                         return (
                             <table className="w-full text-left text-xs border-collapse">
@@ -509,9 +599,9 @@ export function SpreadsheetGridView({
                                             </td>
                                         </tr>
                                     ) : (
-                                        filtered.map((row, rIdx) => (
-                                            <tr key={rIdx} className="hover:bg-muted/15 align-top">
-                                                <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">{rIdx + 1}</td>
+                                        filtered.map(({ row, sourceIdx }, displayIdx) => (
+                                            <tr key={sourceIdx} className="hover:bg-muted/15 align-top">
+                                                <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">{displayIdx + 1}</td>
                                                 {cols.map((col) => {
                                                     const val = String(row[col.id] ?? "");
                                                     if (!canEdit || !collabDoc || !sec) {
@@ -525,8 +615,9 @@ export function SpreadsheetGridView({
                                                         return (
                                                             <td key={col.id} className="px-2 py-1.5 border-l border-foreground/10">
                                                                 <select
+                                                                    aria-label={`${sec.title} row ${sourceIdx + 1} ${col.label}`}
                                                                     value={val}
-                                                                    onChange={(e) => updateStructuredCell(sec.id, rIdx, col.id, e.target.value)}
+                                                                    onChange={(e) => updateStructuredCell(sec.id, sourceIdx, col.id, e.target.value)}
                                                                     className="w-full px-2 py-1 rounded border border-foreground/15 bg-background text-xs"
                                                                 >
                                                                     <option value="">—</option>
@@ -540,8 +631,9 @@ export function SpreadsheetGridView({
                                                     return (
                                                         <td key={col.id} className="px-2 py-1.5 border-l border-foreground/10 min-w-[140px]">
                                                             <input
+                                                                aria-label={`${sec.title} row ${sourceIdx + 1} ${col.label}`}
                                                                 value={val}
-                                                                onChange={(e) => updateStructuredCell(sec.id, rIdx, col.id, e.target.value)}
+                                                                onChange={(e) => updateStructuredCell(sec.id, sourceIdx, col.id, e.target.value)}
                                                                 className="w-full px-2 py-1 rounded border border-transparent hover:border-foreground/15 focus:border-primary focus:outline-none bg-transparent text-xs"
                                                             />
                                                         </td>

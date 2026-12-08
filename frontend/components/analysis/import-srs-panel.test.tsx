@@ -71,4 +71,44 @@ describe("ImportSrsPanel", () => {
         expect(body.inferCustomTemplate).toBe(true);
         expect(body.dryRun).toBe(true);
     });
+
+    it("defaults to Auto-detect from file and omits formatId and templateId unless explicitly selected", async () => {
+        const onImported = vi.fn();
+        render(<ImportSrsPanel organizationId="org-1" onImported={onImported} />);
+
+        const select = (await screen.findByLabelText(/Target Schema \/ Company Template/i)) as HTMLSelectElement;
+        expect(select.value).toBe("");
+        expect(screen.getByRole("option", { name: "Auto-detect from file" })).toBeInTheDocument();
+
+        const textbox = screen.getByPlaceholderText(/or paste Markdown/i);
+        fireEvent.change(textbox, { target: { value: "URS-1: Maintain sterile pressure." } });
+
+        mockAuthFetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+                data: {
+                    preview: false,
+                    analysis: { id: "ana-auto-1" },
+                    spec: { id: "urs", name: "URS", sections: [] },
+                    idPreservationReport: {
+                        sourceCount: 1,
+                        preservedCount: 1,
+                        preservedIds: ["URS-1"],
+                        missingIds: [],
+                        preservedRatio: 1,
+                    },
+                },
+            }),
+        });
+
+        fireEvent.click(screen.getByText(/Import & Open Document/i));
+
+        await waitFor(() => expect(onImported).toHaveBeenCalledWith("ana-auto-1"));
+
+        const importCall = mockAuthFetch.mock.calls.find(([url]) => String(url).endsWith("/api/v1/analyze/import"));
+        const body = JSON.parse(String(importCall?.[1]?.body || "{}"));
+        expect(body.formatId).toBeUndefined();
+        expect(body.templateId).toBeUndefined();
+        expect(body.inferCustomTemplate).toBe(false);
+    });
 });

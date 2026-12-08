@@ -1,8 +1,7 @@
 import type { AnalysisResult } from "@/types/analysis";
-import { resolveFormatId, resolveFormatSpec } from "@/lib/formats";
-import type { FormatSpec } from "@/lib/formats/types";
 import { serializeDelimitedTable } from "@/lib/contracts/spreadsheet";
-import { extractRequirementsSheetRows } from "./excel-export";
+import { buildRequirementSheet } from "@/lib/contracts/sheet";
+import { resolveExportSpec } from "./excel-export";
 
 export function exportSrsToCsv(
     data: AnalysisResult,
@@ -10,14 +9,9 @@ export function exportSrsToCsv(
     formatId?: string,
     options: { delimiter?: "," | "\t" } = {},
 ): { text: string; filename: string } {
-    const resolvedId = formatId || resolveFormatId(data);
-    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
-    const spec = resolveFormatSpec({
-        formatId: resolvedId,
-        formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined,
-    });
+    const spec = resolveExportSpec(data, formatId);
     const safeTitle = (title || data.projectTitle || "SRS").trim();
-    const { columns, rows } = extractRequirementsSheetRows(data, spec);
+    const { columns, rows } = buildRequirementSheet(data, spec);
 
     const delimiter = options.delimiter === "\t" ? "\t" : ",";
     const headers = columns.map((c) => c.header || c.key);

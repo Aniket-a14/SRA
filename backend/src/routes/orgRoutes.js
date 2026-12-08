@@ -1,5 +1,5 @@
 import express from 'express';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { authLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import {
@@ -14,6 +14,7 @@ import {
     updateOrgMemberRoleSchema,
     updateOrgSchema
 } from '../utils/validationSchemas.js';
+import { transferOrgOwnershipSchema } from '../utils/orgOwnershipSchemas.js';
 import {
     deleteDetachTeam,
     deleteOrgInvite,
@@ -35,6 +36,7 @@ import {
     postOrgInvite,
     postOrgProject,
     postOrgTeam,
+    postTransferOwnership,
     putOrg,
     putOrgKey
 } from '../controllers/orgController.js';
@@ -43,32 +45,35 @@ const router = express.Router();
 
 router.use(authenticate);
 
-router.post('/invites/accept', authLimiter, validate(acceptOrgInviteSchema), postAcceptOrgInvite);
+// API-key scopes follow teamRoutes.js: reads need `read`, ordinary work `write`, and anything
+// that grants, revokes or destroys access (or handles provider credentials) needs `admin`.
+router.post('/invites/accept', authLimiter, requireScope('write'), validate(acceptOrgInviteSchema), postAcceptOrgInvite);
 
-router.get('/', getOrgs);
-router.post('/', validate(createOrgSchema), postOrg);
-router.get('/:id', validate(orgParamSchema), getOrg);
-router.put('/:id', validate(updateOrgSchema), putOrg);
-router.delete('/:id', validate(orgParamSchema), destroyOrg);
+router.get('/', requireScope('read'), getOrgs);
+router.post('/', requireScope('write'), validate(createOrgSchema), postOrg);
+router.get('/:id', requireScope('read'), validate(orgParamSchema), getOrg);
+router.put('/:id', requireScope('admin'), validate(updateOrgSchema), putOrg);
+router.delete('/:id', requireScope('admin'), validate(orgParamSchema), destroyOrg);
 
-router.post('/:id/leave', validate(orgParamSchema), postLeaveOrg);
-router.post('/:id/invites', validate(createOrgInviteSchema), postOrgInvite);
-router.delete('/:id/invites/:inviteId', deleteOrgInvite);
-router.patch('/:id/members/:memberId', validate(updateOrgMemberRoleSchema), patchOrgMember);
-router.delete('/:id/members/:memberId', deleteOrgMember);
+router.post('/:id/leave', requireScope('write'), validate(orgParamSchema), postLeaveOrg);
+router.post('/:id/transfer-ownership', requireScope('admin'), validate(transferOrgOwnershipSchema), postTransferOwnership);
+router.post('/:id/invites', requireScope('admin'), validate(createOrgInviteSchema), postOrgInvite);
+router.delete('/:id/invites/:inviteId', requireScope('admin'), deleteOrgInvite);
+router.patch('/:id/members/:memberId', requireScope('admin'), validate(updateOrgMemberRoleSchema), patchOrgMember);
+router.delete('/:id/members/:memberId', requireScope('admin'), deleteOrgMember);
 
-router.get('/:id/attachable-teams', validate(orgParamSchema), getAttachableTeams);
-router.post('/:id/teams', validate(createOrgTeamSchema), postOrgTeam);
-router.post('/:id/teams/attach', validate(attachTeamOrgSchema), postAttachTeam);
-router.delete('/:id/teams/:teamId', deleteDetachTeam);
+router.get('/:id/attachable-teams', requireScope('read'), validate(orgParamSchema), getAttachableTeams);
+router.post('/:id/teams', requireScope('write'), validate(createOrgTeamSchema), postOrgTeam);
+router.post('/:id/teams/attach', requireScope('admin'), validate(attachTeamOrgSchema), postAttachTeam);
+router.delete('/:id/teams/:teamId', requireScope('admin'), deleteDetachTeam);
 
-router.get('/:id/projects', validate(orgParamSchema), getOrgProjects);
-router.post('/:id/projects', validate(createOrgProjectSchema), postOrgProject);
-router.get('/:id/documents', validate(orgParamSchema), getOrgDocuments);
-router.get('/:id/audit-logs', validate(orgParamSchema), getOrgAuditLogs);
+router.get('/:id/projects', requireScope('read'), validate(orgParamSchema), getOrgProjects);
+router.post('/:id/projects', requireScope('write'), validate(createOrgProjectSchema), postOrgProject);
+router.get('/:id/documents', requireScope('read'), validate(orgParamSchema), getOrgDocuments);
+router.get('/:id/audit-logs', requireScope('read'), validate(orgParamSchema), getOrgAuditLogs);
 
-router.get('/:id/keys', validate(orgParamSchema), getOrgKeys);
-router.put('/:id/keys', validate(orgProviderKeySchema), putOrgKey);
-router.delete('/:id/keys/:provider', deleteOrgKey);
+router.get('/:id/keys', requireScope('admin'), validate(orgParamSchema), getOrgKeys);
+router.put('/:id/keys', requireScope('admin'), validate(orgProviderKeySchema), putOrgKey);
+router.delete('/:id/keys/:provider', requireScope('admin'), deleteOrgKey);
 
 export default router;

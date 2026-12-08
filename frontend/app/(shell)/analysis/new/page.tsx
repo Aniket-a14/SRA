@@ -25,16 +25,18 @@ import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 import { extractErrorMessage } from "@/lib/api-response"
 
-// No model id is hardcoded here — the picker fills modelName in from the models the
-// user's own provider keys expose (see buildModelOptions + NEXT_PUBLIC_GEMINI_MODELS).
+// No model id or format is hardcoded here — the picker fills modelName in from the models
+// the user's own provider keys expose, and leaving format unset lets the organization's
+// default format policy apply on the backend.
 const DEFAULT_SETTINGS: PromptSettings = {
     profile: "default",
     depth: 3,
     strictness: 3,
     modelProvider: "google",
     modelName: "",
-    format: "ieee830",
 }
+
+const AUTO_FORMAT_VALUE = "__default__"
 
 const FORMAT_OPTIONS = listFormatSpecs()
 
@@ -146,7 +148,7 @@ function NewAnalysisContent() {
     })
     const [settings, setSettings] = useState<PromptSettings>(() => ({
         ...DEFAULT_SETTINGS,
-        format: initialFormat || DEFAULT_SETTINGS.format
+        ...(initialFormat ? { format: initialFormat } : {}),
     }))
     const [providerKeys, setProviderKeys] = useState<ProviderKeyLite[]>([])
     const [keysLoaded, setKeysLoaded] = useState(false)
@@ -396,6 +398,7 @@ function NewAnalysisContent() {
         void requestNotificationPermission()
 
         try {
+            const { format: selectedFormat, ...restSettings } = settings
             const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, {
                 method: "POST",
                 credentials: "include",
@@ -419,7 +422,8 @@ function NewAnalysisContent() {
                     teamId: snapshotTeamId || undefined,
                     ...(attachedArtifactIds.length > 0 ? { artifactIds: attachedArtifactIds } : {}),
                     settings: {
-                        ...settings,
+                        ...restSettings,
+                        ...(selectedFormat ? { format: selectedFormat } : {}),
                         modelName: selectedModel.value,
                         modelProvider: settingsProviders[selectedModel.provider],
                         // Project settings can contain a fallback that was later made primary,
@@ -691,13 +695,21 @@ function NewAnalysisContent() {
                                         <div className="space-y-1.5">
                                             <Label>Output format</Label>
                                             <Select
-                                                value={settings.format || "ieee830"}
-                                                onValueChange={(val) => setSettings(prev => ({ ...prev, format: val }))}
+                                                value={settings.format || AUTO_FORMAT_VALUE}
+                                                onValueChange={(val) =>
+                                                    setSettings(prev => ({
+                                                        ...prev,
+                                                        format: val === AUTO_FORMAT_VALUE ? undefined : val,
+                                                    }))
+                                                }
                                             >
                                                 <SelectTrigger className="h-8 text-xs">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
+                                                    <SelectItem value={AUTO_FORMAT_VALUE} className="text-xs">
+                                                        Workspace / Organization Default
+                                                    </SelectItem>
                                                     {FORMAT_OPTIONS.map(f => (
                                                         <SelectItem key={f.id} value={f.id} className="text-xs">
                                                             {f.name}
@@ -706,7 +718,9 @@ function NewAnalysisContent() {
                                                 </SelectContent>
                                             </Select>
                                             <p className="text-[11px] text-muted-foreground">
-                                                {FORMAT_OPTIONS.find(f => f.id === (settings.format || "ieee830"))?.description}
+                                                {settings.format
+                                                    ? FORMAT_OPTIONS.find(f => f.id === settings.format)?.description
+                                                    : "Uses your organization's default format policy (or IEEE 830 if unset)."}
                                             </p>
                                         </div>
 

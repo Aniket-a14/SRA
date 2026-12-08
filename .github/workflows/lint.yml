@@ -98,6 +98,8 @@ jobs:
         with:
           node-version: '26'
       - run: pnpm run contracts:check
+      - run: pnpm install --frozen-lockfile --filter @sra/contracts
+      - run: pnpm --filter @sra/contracts test
 
   lint-pdf-renderer:
     name: Lint & Test PDF Renderer

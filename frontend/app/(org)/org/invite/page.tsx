@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, ShieldAlert } from "lucide-react";
@@ -18,6 +18,15 @@ function AcceptOrgInviteInner() {
     const [status, setStatus] = useState<"idle" | "accepting" | "success" | "error">("idle");
     const [message, setMessage] = useState<string>("");
     const [joinedSlug, setJoinedSlug] = useState<string | null>(null);
+    const mountedRef = useRef(true);
+    const attemptedTokenRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
     useEffect(() => {
         if (authLoading) return;
@@ -26,9 +35,9 @@ function AcceptOrgInviteInner() {
             router.push(`/auth/login?next=${encodeURIComponent(nextUrl)}`);
             return;
         }
-        if (!tokenParam || status !== "idle") return;
+        if (!tokenParam || attemptedTokenRef.current === tokenParam) return;
+        attemptedTokenRef.current = tokenParam;
 
-        let cancelled = false;
         (async () => {
             setStatus("accepting");
             try {
@@ -38,21 +47,17 @@ function AcceptOrgInviteInner() {
                     body: JSON.stringify({ token: tokenParam }),
                 });
                 const data = await readApiJson<{ organization: { name: string; slug: string }; membership: { role: string } }>(res);
-                if (cancelled) return;
+                if (!mountedRef.current) return;
                 setStatus("success");
                 setJoinedSlug(data.organization.slug);
                 setMessage(`Joined ${data.organization.name} with role ${data.membership.role}.`);
             } catch (err) {
-                if (cancelled) return;
+                if (!mountedRef.current) return;
                 setStatus("error");
                 setMessage(err instanceof Error ? err.message : "Could not accept organization invite");
             }
         })();
-
-        return () => {
-            cancelled = true;
-        };
-    }, [authLoading, authToken, tokenParam, status, router, authFetch]);
+    }, [authLoading, authToken, tokenParam, router, authFetch]);
 
     return (
         <OrgPortalShell title="Organization Invitation" subtitle="Verify and accept your enterprise access grant">

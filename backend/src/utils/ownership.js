@@ -48,10 +48,19 @@ export function orgRoleToProjectRole(orgRole, { hasTeam = false } = {}) {
     return null;
 }
 
+// Derived from the evaluator's own role mappings so list and search filters cannot drift from it.
+const ORG_ROLES_SEEING_TEAM_PROJECTS = Object.freeze(
+    Object.keys(ORG_ROLE_RANK).filter((role) => orgRoleToProjectRole(role, { hasTeam: true }))
+);
+const ORG_ROLES_INHERITING_TEAM_ACCESS = Object.freeze(
+    Object.keys(ORG_ROLE_RANK).filter((role) => orgRoleToTeamRole(role))
+);
+
 export function computeOrgCapabilities(orgRole) {
     return {
         canView: Boolean(orgRole),
-        canViewAuditLogs: hasMinimumOrgRole(orgRole, 'AUDITOR'),
+        // The audit trail names every project (team-restricted ones too) and invitee emails.
+        canViewAuditLogs: ORG_ROLES_SEEING_TEAM_PROJECTS.includes(orgRole),
         canCreateDocuments: hasMinimumOrgRole(orgRole, 'MEMBER') && orgRole !== 'AUDITOR',
         canApproveBaselines: orgRole === 'APPROVER' || hasMinimumOrgRole(orgRole, 'ADMIN'),
         canManageTemplates: orgRole === 'STANDARDS_ARCHITECT' || hasMinimumOrgRole(orgRole, 'ADMIN'),
@@ -71,10 +80,10 @@ export const organizationAccessWhere = (userId) => ({
     ]
 });
 
-export const organizationGovernanceWhere = (userId) => ({
+const organizationRoleWhere = (userId, roles) => ({
     OR: [
         { ownerId: userId },
-        { members: { some: { userId, role: { in: ['OWNER', 'ADMIN'] } } } }
+        { members: { some: { userId, role: { in: [...roles] } } } }
     ]
 });
 
@@ -127,16 +136,20 @@ export function computeProjectCapabilities({ effectiveRole, teamRole = null, gra
 }
 
 /**
- * Prisma filter matching any Project visible to `userId`.
- * Attached team projects (`teamId != null`) are governed by Team + direct ProjectMember grants
- * so a former contributor who authored a team project cannot retain solo ghost ownership via `Project.userId`.
+ * Prisma filter matching any Project visible to `userId`. Must agree with `evaluateProjectAccess`.
+ * `Project.userId` grants access only to a purely personal project, so a former contributor cannot
+ * retain ghost ownership of a team or organization project. A plain org MEMBER sees the
+ * organization's non-team projects, never a team's unless they are on that team.
  */
 export const projectAccessWhere = (userId) => ({
     OR: [
-        { userId, teamId: null },
+        { userId, teamId: null, organizationId: null },
         { members: { some: { userId } } },
-        { team: { OR: [{ ownerId: userId }, { members: { some: { userId } } }, { organization: organizationGovernanceWhere(userId) }] } },
-        { organization: organizationAccessWhere(userId) }
+        { team: { OR: [{ ownerId: userId }, { members: { some: { userId } } }, { organization: organizationRoleWhere(userId, ORG_ROLES_INHERITING_TEAM_ACCESS) }] } },
+        { organization: organizationRoleWhere(userId, ORG_ROLES_SEEING_TEAM_PROJECTS) },
+        { teamId: null, organization: organizationAccessWhere(userId) },
+        // Linked to an organization only through the team (AUDITOR reads these without a team role).
+        { organizationId: null, team: { organization: organizationRoleWhere(userId, ORG_ROLES_SEEING_TEAM_PROJECTS) } }
     ]
 });
 
@@ -144,7 +157,7 @@ export const teamAccessWhere = (userId) => ({
     OR: [
         { ownerId: userId },
         { members: { some: { userId } } },
-        { organization: organizationGovernanceWhere(userId) }
+        { organization: organizationRoleWhere(userId, ORG_ROLES_INHERITING_TEAM_ACCESS) }
     ]
 });
 
@@ -176,12 +189,15 @@ export const analysisVisibilitySql = (userId, projectId = null) => Prisma.sql`
                 SELECT "projectId" FROM "project_members" WHERE "userId" = ${userId}
                 UNION
                 SELECT op.id FROM "Project" op
-                INNER JOIN "organizations" o ON op."organizationId" = o.id
+                LEFT JOIN "teams" t ON op."teamId" = t.id
+                INNER JOIN "organizations" o ON o.id = COALESCE(op."organizationId", t."organizationId")
                 WHERE o."ownerId" = ${userId}
                 UNION
                 SELECT op.id FROM "Project" op
-                INNER JOIN "organization_members" om ON op."organizationId" = om."organizationId"
+                LEFT JOIN "teams" t ON op."teamId" = t.id
+                INNER JOIN "organization_members" om ON om."organizationId" = COALESCE(op."organizationId", t."organizationId")
                 WHERE om."userId" = ${userId}
+                    AND (om.role::text IN (${Prisma.join([...ORG_ROLES_SEEING_TEAM_PROJECTS])}) OR op."teamId" IS NULL)
                 UNION
                 SELECT tp.id FROM "Project" tp
                 INNER JOIN "teams" t ON tp."teamId" = t.id
@@ -193,8 +209,10 @@ export const analysisVisibilitySql = (userId, projectId = null) => Prisma.sql`
                 UNION
                 SELECT tp.id FROM "Project" tp
                 INNER JOIN "teams" t ON tp."teamId" = t.id
-                INNER JOIN "organization_members" om ON t."organizationId" = om."organizationId"
-                WHERE om."userId" = ${userId} AND om.role IN ('OWNER', 'ADMIN')
+                INNER JOIN "organizations" o ON t."organizationId" = o.id
+                LEFT JOIN "organization_members" om ON om."organizationId" = o.id AND om."userId" = ${userId}
+                WHERE o."ownerId" = ${userId}
+                    OR om.role::text IN (${Prisma.join([...ORG_ROLES_INHERITING_TEAM_ACCESS])})
             )
         )
     )

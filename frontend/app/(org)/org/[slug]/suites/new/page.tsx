@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, GitFork, Loader2 } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { useAuthFetch } from "@/lib/hooks";
@@ -25,10 +25,12 @@ interface BlueprintItem {
     documentsJson?: BlueprintNode[];
 }
 
-export default function OrgNewSuitePage() {
+function OrgNewSuiteInner() {
     const params = useParams<{ slug: string }>();
     const slug = params?.slug;
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const initialProjectId = searchParams.get("projectId") || "";
     const authFetch = useAuthFetch();
     const { organization, organizations, loading } = useOrganizationDetail(slug);
 
@@ -36,7 +38,7 @@ export default function OrgNewSuitePage() {
     const [projects, setProjects] = useState<OrgProjectSummary[]>([]);
     const [blueprintId, setBlueprintId] = useState("gamp5-validation");
     const [name, setName] = useState("");
-    const [projectId, setProjectId] = useState("");
+    const [projectId, setProjectId] = useState(initialProjectId);
     const [teamId, setTeamId] = useState("");
     const [systemBrief, setSystemBrief] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -231,5 +233,13 @@ export default function OrgNewSuitePage() {
                 </form>
             )}
         </OrgPortalShell>
+    );
+}
+
+export default function OrgNewSuitePage() {
+    return (
+        <Suspense fallback={<div className="p-8 text-xs text-[var(--org-ink-muted)]">Loading suite builder...</div>}>
+            <OrgNewSuiteInner />
+        </Suspense>
     );
 }

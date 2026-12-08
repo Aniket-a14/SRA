@@ -1,6 +1,7 @@
 import { Prisma } from '../../generated/prisma/index.js';
 import prisma from '../../config/prisma.js';
 import { encryptData, decryptData, maskSensitiveData } from '../../utils/dataEncryption.js';
+import { resolveOrgAccess } from '../../utils/ownership.js';
 import { normalizeProvider, DEFAULT_MODELS } from './index.js';
 
 /**
@@ -14,17 +15,31 @@ import { normalizeProvider, DEFAULT_MODELS } from './index.js';
  * alignment checks, surgical refinement, feature expansion, diagram repair and graph
  * extraction all run on the user's own key.
  *
+ * With `organizationId` the organization's shared key is also eligible, but only for a caller
+ * who is, right now, a member allowed to create documents. The id arrives from analyses and
+ * stored settings that outlive project shares and memberships, so it is never proof of either.
+ * When the organization sets `policies.requireOrgProviderKeys`, personal keys are not used at
+ * all for its work.
+ *
  * @returns {Promise<{ apiKey: string, modelName: string, provider: string }>}
- * @throws {Error} (statusCode 400) if the user has no active key for the chosen provider
+ * @throws {Error} (statusCode 400) if there is no usable active key for the chosen provider
+ * @throws {Error} (statusCode 403) if the organization requires its keys and the caller may not use them
  */
 export async function resolveProviderKey(userId, provider, requestedModelName = null, { organizationId = null } = {}) {
     const normalized = normalizeProvider(provider);
 
-    let record = await prisma.userProviderKey.findUnique({
+    const orgScope = await resolveOrgKeyScope(userId, organizationId);
+    if (orgScope.required && !orgScope.allowed) {
+        const error = new Error('This organization requires its own provider keys, and only members who can create documents may use them.');
+        error.statusCode = 403;
+        throw error;
+    }
+
+    let record = orgScope.required ? null : await prisma.userProviderKey.findUnique({
         where: { userId_provider: { userId, provider: normalized } }
     });
 
-    if ((!record || !record.isActive) && organizationId && typeof prisma.orgProviderKey?.findUnique === 'function') {
+    if ((!record || !record.isActive) && orgScope.allowed && typeof prisma.orgProviderKey?.findUnique === 'function') {
         const orgKey = await prisma.orgProviderKey.findUnique({
             where: { organizationId_provider: { organizationId, provider: normalized } }
         });
@@ -64,11 +79,26 @@ export async function resolveProviderKey(userId, provider, requestedModelName = 
         };
     }
 
-    const error = new Error(`No ${normalized} API key configured. Add your own ${normalized} key in Settings — the platform key funds embeddings only.`);
+    const error = new Error(orgScope.required
+        ? `Your organization requires its own provider keys and has no active ${normalized} key. Ask an organization admin to add one, or pick another provider.`
+        : `No ${normalized} API key configured. Add your own ${normalized} key in Settings — the platform key funds embeddings only.`);
     // A missing user key is a client-fixable condition, not a server fault; without this
     // it surfaces as an opaque 500 instead of a message the UI can act on.
     error.statusCode = 400;
     throw error;
+}
+
+/** Whether `userId` may spend the organization's key, and whether its policy demands that key. */
+async function resolveOrgKeyScope(userId, organizationId) {
+    if (!organizationId) return { allowed: false, required: false };
+    const access = await resolveOrgAccess(organizationId, userId);
+    // Non-members have no access record, but the policy still binds the organization's work.
+    const organization = access?.organization
+        ?? await prisma.organization?.findUnique?.({ where: { id: organizationId }, select: { policies: true } });
+    return {
+        allowed: access?.capabilities?.canCreateDocuments === true,
+        required: organization?.policies?.requireOrgProviderKeys === true
+    };
 }
 
 /**
@@ -114,12 +144,26 @@ export function asAiSettings(providerConfig = {}) {
     };
 }
 
-export async function listProviderKeys(userId) {
+/**
+ * The user's stored keys. With `organizationId`, the keys `resolveProviderKey` would actually
+ * use for that organization's work, so model fallback sees the same set.
+ */
+export async function listProviderKeys(userId, { organizationId = null } = {}) {
+    const orgScope = await resolveOrgKeyScope(userId, organizationId);
+    const sharedKeys = async () => (orgScope.allowed
+        ? (await listOrgProviderKeys(organizationId)).filter((key) => key.isActive)
+        : []);
+    if (orgScope.required) return sharedKeys();
+
     const records = await prisma.userProviderKey.findMany({
         where: { userId },
         select: { id: true, provider: true, maskedKey: true, label: true, availableModels: true, isActive: true, createdAt: true, updatedAt: true }
     });
-    return records;
+    if (!orgScope.allowed) return records;
+
+    const own = records.filter((key) => key.isActive);
+    const covered = new Set(own.map((key) => key.provider));
+    return [...own, ...(await sharedKeys()).filter((key) => !covered.has(key.provider))];
 }
 
 export async function upsertProviderKey(userId, provider, rawKey, label = null, availableModels = null) {

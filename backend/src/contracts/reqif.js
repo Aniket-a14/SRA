@@ -1,41 +1,16 @@
 // AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.
+import { firstElement, scanElements, scanOpenTags, xmlEscape, xmlEscapeAttribute, xmlUnescape } from './xml.js';
+
 const MAX_REQIF_BYTES = 10 * 1024 * 1024;
 
-function stripInvalidXmlChars(raw) {
-    const str = String(raw ?? '');
-    let out = '';
-    for (let i = 0; i < str.length; i++) {
-        const c = str.codePointAt(i);
-        if (c > 0xffff) i++;
-        if (
-            c === 0x09 || c === 0x0a || c === 0x0d ||
-            (c >= 0x20 && c <= 0xd7ff) ||
-            (c >= 0xe000 && c <= 0xfffd) ||
-            (c >= 0x10000 && c <= 0x10ffff)
-        ) {
-            out += String.fromCodePoint(c);
-        }
-    }
-    return out;
+/** XHTML content to plain text: block ends become newlines, markup goes, THEN entities decode. */
+function xhtmlToText(markup) {
+    const flowed = String(markup)
+        .replace(/[ \t\r\n]+/g, ' ')
+        .replace(/<(?:[A-Za-z0-9]+:)?br\s*\/?>|<\/(?:[A-Za-z0-9]+:)?(?:p|div|li|tr|h[1-6])\s*>/gi, '\n')
+        .replace(/<[^<>]*>/g, '');
+    return xmlUnescape(flowed).split('\n').map((line) => line.trim()).filter(Boolean).join('\n');
 }
-
-const xmlEscape = (value) => stripInvalidXmlChars(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-
-const safeCodePoint = (cp) => (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '');
-
-const xmlUnescape = (value) => String(value ?? '')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, dec) => safeCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => safeCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&amp;/g, '&');
 
 /**
  * Serialize normalized requirements and trace links into an OMG ReqIF 1.2 XML document.
@@ -76,7 +51,7 @@ export function serializeReqIf({
         const valuesXml = Object.entries(attrVals)
             .filter(([key, val]) => attrDefIdByKey.has(key) && val !== undefined && val !== null && String(val) !== '')
             .map(([key, val]) =>
-                `<ATTRIBUTE-VALUE-STRING THE-VALUE="${xmlEscape(String(val))}">` +
+                `<ATTRIBUTE-VALUE-STRING THE-VALUE="${xmlEscapeAttribute(String(val))}">` +
                 `<DEFINITION><ATTRIBUTE-DEFINITION-STRING-REF>${attrDefIdByKey.get(key)}</ATTRIBUTE-DEFINITION-STRING-REF></DEFINITION>` +
                 `</ATTRIBUTE-VALUE-STRING>`
             ).join('');
@@ -143,42 +118,40 @@ export function parseReqIf(xmlInput) {
         throw err;
     }
 
-    const titleMatch = /<TITLE[^>]*>([\s\S]*?)<\/TITLE>/i.exec(xml);
-    const title = titleMatch ? xmlUnescape(titleMatch[1]).trim() : 'Imported ReqIF Specification';
+    const titleElement = firstElement(xml, 'TITLE');
+    const title = titleElement ? xmlUnescape(titleElement.inner).trim() : 'Imported ReqIF Specification';
+
+    const attribute = (attrs, name) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`, 'i').exec(attrs)?.[1];
 
     // Map ATTRIBUTE-DEFINITION-* IDENTIFIER -> LONG-NAME
     const attrNameById = new Map();
-    const attrDefRegex = /<ATTRIBUTE-DEFINITION-[A-Z0-9-]+\s+([^>]*?)>/gi;
-    let adm;
-    while ((adm = attrDefRegex.exec(xml)) !== null) {
-        const attrs = adm[1];
-        const id = /\bIDENTIFIER="([^"]+)"/i.exec(attrs)?.[1];
-        const longName = /\bLONG-NAME="([^"]+)"/i.exec(attrs)?.[1];
+    for (const tag of scanOpenTags(xml, 'ATTRIBUTE-DEFINITION-[A-Z0-9-]+')) {
+        const id = attribute(tag.attrs, 'IDENTIFIER');
+        const longName = attribute(tag.attrs, 'LONG-NAME');
         if (id && longName) attrNameById.set(id, xmlUnescape(longName));
     }
 
     const requirements = [];
     const byObjId = new Map();
-    const specObjRegex = /<SPEC-OBJECT\s+([^>]*)>([\s\S]*?)<\/SPEC-OBJECT>/gi;
-    let som;
-    while ((som = specObjRegex.exec(xml)) !== null) {
-        const objAttrs = som[1];
-        const inner = som[2];
-        const internalId = /\bIDENTIFIER="([^"]+)"/i.exec(objAttrs)?.[1] || '';
-        const longName = /\bLONG-NAME="([^"]+)"/i.exec(objAttrs)?.[1];
+    for (const object of scanElements(xml, 'SPEC-OBJECT')) {
+        const internalId = attribute(object.attrs, 'IDENTIFIER') || '';
+        const longName = attribute(object.attrs, 'LONG-NAME');
 
         const values = {};
-        const valRegex = /<ATTRIBUTE-VALUE-(?:STRING|INTEGER|REAL|BOOLEAN|ENUMERATION|XHTML)\s+([^>]*?)>([\s\S]*?)<\/ATTRIBUTE-VALUE-(?:STRING|INTEGER|REAL|BOOLEAN|ENUMERATION|XHTML)>/gi;
-        let vm;
-        while ((vm = valRegex.exec(inner)) !== null) {
-            const vAttrs = vm[1];
-            const vInner = vm[2];
-            const theValue = /\bTHE-VALUE="([^"]*)"/i.exec(vAttrs)?.[1]
-                ?? /<THE-VALUE[^>]*>([\s\S]*?)<\/THE-VALUE>/i.exec(vInner)?.[1]
-                ?? '';
-            const defRefMatch = /<ATTRIBUTE-DEFINITION-[A-Z0-9-]+-REF[^>]*>([^<]+)<\/ATTRIBUTE-DEFINITION-[A-Z0-9-]+-REF>/i.exec(vInner);
-            const attrKey = (defRefMatch && attrNameById.get(defRefMatch[1].trim())) || defRefMatch?.[1]?.trim() || 'text';
-            values[attrKey] = xmlUnescape(theValue).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const valuePattern = 'ATTRIBUTE-VALUE-(?:STRING|INTEGER|REAL|BOOLEAN|ENUMERATION|XHTML)';
+        for (const value of scanElements(object.inner, valuePattern)) {
+            const fromAttribute = attribute(value.attrs, 'THE-VALUE');
+            let text;
+            if (fromAttribute !== undefined) {
+                // Attribute values cannot hold markup, so every "<" here is the author's own text.
+                text = xmlUnescape(fromAttribute);
+            } else {
+                const inner = firstElement(value.inner, 'THE-VALUE')?.inner ?? '';
+                text = /XHTML$/i.test(value.name) ? xhtmlToText(inner) : xmlUnescape(inner);
+            }
+            const ref = firstElement(value.inner, 'ATTRIBUTE-DEFINITION-[A-Z0-9-]+-REF')?.inner.trim();
+            const attrKey = (ref && attrNameById.get(ref)) || ref || 'text';
+            values[attrKey] = text.trim();
         }
 
         const foreignId = values['ReqIF.ForeignID'] || (longName ? xmlUnescape(longName) : '') || internalId;
@@ -202,14 +175,14 @@ export function parseReqIf(xmlInput) {
     }
 
     const relations = [];
-    const relRegex = /<SPEC-RELATION\s+([^>]*)>([\s\S]*?)<\/SPEC-RELATION>/gi;
-    let srm;
-    while ((srm = relRegex.exec(xml)) !== null) {
-        const relAttrs = srm[1];
-        const inner = srm[2];
-        const label = /\bLONG-NAME="([^"]+)"/i.exec(relAttrs)?.[1] || 'TRACES';
-        const srcInternal = /<SOURCE>[\s\S]*?<SPEC-OBJECT-REF[^>]*>([^<]+)<\/SPEC-OBJECT-REF>[\s\S]*?<\/SOURCE>/i.exec(inner)?.[1]?.trim();
-        const dstInternal = /<TARGET>[\s\S]*?<SPEC-OBJECT-REF[^>]*>([^<]+)<\/SPEC-OBJECT-REF>[\s\S]*?<\/TARGET>/i.exec(inner)?.[1]?.trim();
+    const endpoint = (inner, side) => {
+        const element = firstElement(inner, side);
+        return element ? firstElement(element.inner, 'SPEC-OBJECT-REF')?.inner.trim() : undefined;
+    };
+    for (const relation of scanElements(xml, 'SPEC-RELATION')) {
+        const label = attribute(relation.attrs, 'LONG-NAME') || 'TRACES';
+        const srcInternal = endpoint(relation.inner, 'SOURCE');
+        const dstInternal = endpoint(relation.inner, 'TARGET');
         if (srcInternal && dstInternal) {
             relations.push({
                 sourceReqId: byObjId.get(srcInternal) || srcInternal,

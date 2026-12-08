@@ -1,5 +1,6 @@
 import express from 'express';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireScope } from '../middleware/authMiddleware.js';
+import { aiLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import {
     compileTemplateUploadSchema,
@@ -22,13 +23,14 @@ const router = express.Router();
 
 router.use(authenticate);
 
-router.get('/', getTemplates);
-router.post('/', validate(createTemplateSchema), postTemplate);
-router.post('/compile-upload', validate(compileTemplateUploadSchema), postCompileTemplateUpload);
-router.get('/blueprints', getBlueprints);
-router.post('/blueprints', validate(createBlueprintSchema), postBlueprint);
-router.get('/:id', getTemplate);
-router.put('/:id', validate(updateTemplateSchema), putTemplate);
-router.delete('/:id', deleteTemplate);
+router.get('/', requireScope('read'), getTemplates);
+router.post('/', requireScope('write'), validate(createTemplateSchema), postTemplate);
+// Parses an uploaded document, so it carries the same limiter as POST /analyze/ingest.
+router.post('/compile-upload', aiLimiter, requireScope('write'), validate(compileTemplateUploadSchema), postCompileTemplateUpload);
+router.get('/blueprints', requireScope('read'), getBlueprints);
+router.post('/blueprints', requireScope('write'), validate(createBlueprintSchema), postBlueprint);
+router.get('/:id', requireScope('read'), getTemplate);
+router.put('/:id', requireScope('write'), validate(updateTemplateSchema), putTemplate);
+router.delete('/:id', requireScope('admin'), deleteTemplate);
 
 export default router;

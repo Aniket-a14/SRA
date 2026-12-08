@@ -34,7 +34,7 @@ export const ensureProjectExists = async (userId, projectId, srsData, text, team
     const existingProject = await prisma.project.findFirst({
         where: normalizedTeamId
             ? { teamId: normalizedTeamId, name: projectName }
-            : { userId, teamId: null, name: projectName }
+            : { userId, teamId: null, organizationId: null, name: projectName }
     });
 
     if (existingProject) {

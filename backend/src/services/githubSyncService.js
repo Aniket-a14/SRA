@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import prisma from '../config/prisma.js';
-import { getFormat, resolveFormatId } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 import { extractCanonicalRequirements } from '../contracts/requirements.js';
 import { assertAnalysisAccess } from '../utils/ownership.js';
 
@@ -133,8 +133,9 @@ export const escapeCsv = (val) => {
 export async function exportPortableWorkItems({ analysisId, userId, format = 'markdown' }) {
     const { analysis } = await assertAnalysisAccess(analysisId, userId, 'VIEWER');
     const doc = analysis.resultJson || {};
-    const formatId = resolveFormatId(doc);
-    const reqs = extractCanonicalRequirements(doc, getFormat(formatId));
+    const spec = resolveFormatSpec(doc);
+    const formatId = spec.id;
+    const reqs = extractCanonicalRequirements(doc, spec);
     const title = analysis.title || doc.projectTitle || 'Specification';
 
     const items = reqs.map((req) => ({

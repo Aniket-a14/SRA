@@ -3,6 +3,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseXlsxWorkbook } from '../src/lib/contracts/xlsx.js';
+import { parseDelimitedTable } from '../src/lib/contracts/spreadsheet.js';
+import { parseReqIf } from '../src/lib/contracts/reqif.js';
+import { mergeSheetRecords, reqIfToRecords, ROW_KEY_HEADER } from '../src/lib/contracts/sheet.js';
+import { getFallbackFormatSpec } from '../src/lib/formats.js';
+import { logger } from '../src/utils/logger.js';
 
 const mockGet = jest.fn();
 const mockPut = jest.fn();
@@ -141,6 +146,140 @@ describe('Phase 5 CLI & MCP: Export, Import, Templates & Suite Traceability', ()
             const server = createSraMcpServer({ handlers, scopes: ['read', 'write'] });
             expect(server).toBeDefined();
         } finally {
+            await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test('exportSpec uses shared sheet builders for table docs, writes _sra_meta specSnapshotJson, and refuses overwrite without --force', async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-cli-export-table-'));
+        try {
+            const iqDoc = {
+                formatId: 'iq',
+                projectTitle: 'Skid IQ',
+                hardwareSoftwareInventory: [
+                    { component: 'PLC', expectedVersion: '4.1', actualVersion: '4.1', status: 'Pass' }
+                ],
+                testScripts: [
+                    { testId: 'IQ-1', upstreamReqId: 'DS-1', action: 'Check 24V supply', expectedResult: '24V', passFail: 'Pass', evidenceRef: 'EV-1' }
+                ],
+                discrepancyLog: []
+            };
+            const iqSpec = getFallbackFormatSpec('iq');
+            mockGet.mockResolvedValue({ data: { id: 'ana-iq', resultJson: iqDoc } });
+
+            // XLSX: includes Document Control, table tabs with ROW_KEY_HEADER, and hidden _sra_meta with key/value + specSnapshotJson
+            const xlsxOut = path.join(tmpDir, 'skid-iq.xlsx');
+            await exportSpec({ analysis: 'ana-iq', format: 'xlsx', out: xlsxOut, json: true });
+            const parsed = await parseXlsxWorkbook(new Uint8Array(await fs.readFile(xlsxOut)));
+            expect(parsed.sheets.some((s) => s.name === 'Document Control')).toBe(true);
+            const metaSheet = parsed.sheets.find((s) => s.name === '_sra_meta');
+            expect(metaSheet?.hidden).toBe(true);
+            const snapRow = metaSheet?.records.find((r) => r.key === 'specSnapshotJson');
+            expect(snapRow?.value).toBeTruthy();
+            expect(JSON.parse(snapRow.value).id).toBe('iq');
+
+            const testSheet = parsed.sheets.find((s) => s.headers.includes('Verification Step'));
+            expect(testSheet?.headers).toContain(ROW_KEY_HEADER);
+            const reqSheet = parsed.sheets.find((s) => s.name === 'Requirements');
+            const xlsxMerged = mergeSheetRecords(iqDoc, iqSpec, {
+                rows: reqSheet?.records || [],
+                tables: parsed.sheets.filter((s) => s !== reqSheet && !s.hidden)
+            });
+            expect(xlsxMerged.added).toEqual([]);
+            expect(xlsxMerged.modified).toEqual([]);
+
+            // CSV: carries table rows and merges back cleanly
+            const csvOut = path.join(tmpDir, 'skid-iq.csv');
+            await exportSpec({ analysis: 'ana-iq', format: 'csv', out: csvOut, json: true });
+            const csvText = await fs.readFile(csvOut, 'utf8');
+            expect(csvText).toContain('Check 24V supply');
+            const csvMerged = mergeSheetRecords(iqDoc, iqSpec, { rows: parseDelimitedTable(csvText).records });
+            expect(csvMerged.added).toEqual([]);
+            expect(csvMerged.modified).toEqual([]);
+
+            // ReqIF: carries table rows and merges back cleanly
+            const reqifOut = path.join(tmpDir, 'skid-iq.reqif');
+            await exportSpec({ analysis: 'ana-iq', format: 'reqif', out: reqifOut, json: true });
+            const parsedReqIf = parseReqIf(await fs.readFile(reqifOut, 'utf8'));
+            const reqifMerged = mergeSheetRecords(iqDoc, iqSpec, { rows: reqIfToRecords(parsedReqIf) });
+            expect(reqifMerged.added).toEqual([]);
+            expect(reqifMerged.modified).toEqual([]);
+
+            // Refuse to overwrite existing file without --force
+            await fs.writeFile(csvOut, 'SENTINEL', 'utf8');
+            process.exitCode = undefined;
+            const errSpy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+            try {
+                await exportSpec({ analysis: 'ana-iq', format: 'csv', out: csvOut, json: true });
+                expect(process.exitCode).toBe(1);
+                expect(await fs.readFile(csvOut, 'utf8')).toBe('SENTINEL');
+
+                // Overwrite succeeds when --force is passed
+                process.exitCode = undefined;
+                await exportSpec({ analysis: 'ana-iq', format: 'csv', out: csvOut, force: true, json: true });
+                expect(process.exitCode).toBeUndefined();
+                expect(await fs.readFile(csvOut, 'utf8')).toContain('Check 24V supply');
+            } finally {
+                errSpy.mockRestore();
+            }
+        } finally {
+            await fs.rm(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test('importArtifact only links config with --link (identically with/without --json), reports unchanged merges and unapplied entries, and CLI help drops gamp5-urs', async () => {
+        const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-cli-import-link-'));
+        const infoSpy = jest.spyOn(logger, 'info').mockImplementation(() => {});
+        const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+        const successSpy = jest.spyOn(logger, 'success').mockImplementation(() => {});
+        const jsonSpy = jest.spyOn(logger, 'json').mockImplementation(() => {});
+        try {
+            const filePath = path.join(tmpDir, 'urs.csv');
+            await fs.writeFile(filePath, 'Requirement ID,Description\nURS-1,Support SSO\n', 'utf8');
+
+            // Without --link: never saves sra.config.json (both non-json and --json)
+            mockPost.mockResolvedValueOnce({ data: { analysis: { id: 'ana-no-link-1' } } });
+            await importArtifact(filePath, { json: false });
+            mockPost.mockResolvedValueOnce({ data: { analysis: { id: 'ana-no-link-2' } } });
+            await importArtifact(filePath, { json: true });
+            expect(mockConfigSave).not.toHaveBeenCalled();
+
+            // With --link: saves sra.config.json in BOTH non-json and --json modes
+            mockPost.mockResolvedValueOnce({ data: { analysis: { id: 'ana-link-1' } } });
+            await importArtifact(filePath, { link: true, json: false });
+            mockPost.mockResolvedValueOnce({ data: { analysis: { id: 'ana-link-2' } } });
+            await importArtifact(filePath, { link: true, json: true });
+            expect(mockConfigSave).toHaveBeenNthCalledWith(1, { analysisId: 'ana-link-1' });
+            expect(mockConfigSave).toHaveBeenNthCalledWith(2, { analysisId: 'ana-link-2' });
+
+            // Merge returning { unchanged: true } with unapplied entries
+            mockPost.mockResolvedValueOnce({
+                data: {
+                    unchanged: true,
+                    diffSummary: {
+                        added: [],
+                        modified: [],
+                        unchangedCount: 3,
+                        unapplied: [{ reqId: 'FR-1', field: 'priority', reason: 'plain text only' }]
+                    }
+                }
+            });
+            await importArtifact(filePath, { merge: true, analysis: 'ana-1', json: false });
+            expect(infoSpy).toHaveBeenCalledWith(expect.stringMatching(/Nothing changed/i));
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('FR-1'));
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('priority'));
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('plain text only'));
+
+            // Verify CLI entry point options and help text
+            const binSource = await fs.readFile(new URL('../bin/sra.js', import.meta.url), 'utf8');
+            expect(binSource).not.toContain('gamp5-urs');
+            expect(binSource).toContain("'--link'");
+            expect(binSource).toContain("'--force'");
+        } finally {
+            infoSpy.mockRestore();
+            warnSpy.mockRestore();
+            successSpy.mockRestore();
+            jsonSpy.mockRestore();
             await fs.rm(tmpDir, { recursive: true, force: true });
         }
     });

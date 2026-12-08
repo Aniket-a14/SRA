@@ -124,7 +124,7 @@ describe("Multi-format Convergence: Excel, CSV/TSV, ReqIF & Custom Tables", () =
         expect(reqif.filename).toBe("Bioreactor_PLC_PHARMA-IQ.reqif");
         const parsed = parseReqIf(reqif.xml);
         expect(parsed.requirements[0].reqId).toBe("IQ-1");
-        expect(parsed.requirements[0].attributes.gampCategory).toBe("Cat 4");
+        expect(parsed.requirements[0].attributes["GAMP Category"]).toBe("Cat 4"); // keyed by label, which merge reads back
 
         const md = exportSrsToMarkdown(sampleCustomDoc, "Bioreactor PLC");
         expect(md.text).toContain("| Step ID | Result |");

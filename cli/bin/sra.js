@@ -227,6 +227,7 @@ program
     .option('-a, --analysis <id>', 'target analysis id')
     .option('-f, --format <fmt>', 'output format (xlsx | csv | tsv | reqif)', 'xlsx')
     .option('-o, --out <path>', 'output file path')
+    .option('--force', 'overwrite an existing output file')
     .option('--offline', 'export from local sra.spec.json without API calls')
     .option('--json', 'machine-readable output')
     .action(exportSpec);
@@ -237,8 +238,9 @@ program
     .option('-p, --project <id>', 'target project id')
     .option('--org <id>', 'organization id scope')
     .option('-t, --template <id>', 'template id or slug to enforce')
-    .option('-f, --format <id>', 'built-in format id (ieee830, gamp5-urs, etc.)')
+    .option('-f, --format <id>', 'built-in format id (ieee830, iso29148, volere, agile-prd, urs, frs, ds, iq, oq, pq, rtm)')
     .option('--infer', 'infer a custom FormatSpecV2 schema from the uploaded artifact')
+    .option('--link', 'link the newly imported analysis in sra.config.json')
     .option('--merge', 'run 3-way spreadsheet/ReqIF merge update against an existing analysis')
     .option('-a, --analysis <id>', 'target analysis id when using --merge')
     .option('--in-place', 'apply merge in place instead of creating a new version')

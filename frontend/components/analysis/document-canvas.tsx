@@ -300,6 +300,7 @@ export function DocumentCanvas({
                             <UpdateFromSourceForm
                                 analysisId={analysisId}
                                 authFetch={authFetch}
+                                onFlushCollab={collab.flushNow}
                                 onUpdated={(nextId) => {
                                     onRefresh?.();
                                     if (nextId !== analysisId) onNavigate(nextId);
@@ -775,23 +776,31 @@ export function DocumentCanvas({
     )
 }
 
+interface MergeDiffSummary {
+    added: Array<{ reqId: string; description?: string; sectionId?: string }>;
+    modified: Array<{ reqId: string; field: string; before: string; after: string; sectionId?: string }>;
+    unchangedCount: number;
+    unapplied?: Array<{ reqId: string; field: string; reason: string }>;
+}
+
 function UpdateFromSourceForm({
     analysisId,
     authFetch,
+    onFlushCollab,
     onUpdated,
 }: {
     analysisId: string;
     authFetch: (url: string, init?: RequestInit) => Promise<Response>;
+    onFlushCollab?: () => Promise<unknown>;
     onUpdated: (nextId: string) => void;
 }) {
     const [tab, setTab] = React.useState<"merge" | "evolve">("merge");
     const [file, setFile] = React.useState<File | null>(null);
     const [changeRequest, setChangeRequest] = React.useState("");
-    const [previewDiff, setPreviewDiff] = React.useState<{
-        added: Array<{ reqId: string; description: string }>;
-        modified: Array<{ reqId: string; field: string; before: string; after: string }>;
-        unchangedCount: number;
-    } | null>(null);
+    const [previewDiff, setPreviewDiff] = React.useState<MergeDiffSummary | null>(null);
+    const [mergeNotice, setMergeNotice] = React.useState<string | null>(null);
+    const [mergeError, setMergeError] = React.useState<string | null>(null);
+    const [evolveError, setEvolveError] = React.useState<string | null>(null);
     const [busy, setBusy] = React.useState(false);
 
     const readBase64 = (f: File) =>
@@ -812,7 +821,10 @@ function UpdateFromSourceForm({
             return;
         }
         setBusy(true);
+        setMergeNotice(null);
+        setMergeError(null);
         try {
+            await onFlushCollab?.();
             const res = await authFetch(apiUrl(`/api/v1/analyze/${encodeURIComponent(analysisId)}/import-merge`), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -823,16 +835,38 @@ function UpdateFromSourceForm({
                     dryRun,
                 }),
             });
-            const data = await readApiJson<{ diffSummary: NonNullable<typeof previewDiff>; analysis?: { id: string } }>(res);
+            const data = await readApiJson<{
+                preview?: boolean;
+                unchanged?: boolean;
+                diffSummary: MergeDiffSummary;
+                analysis?: { id: string };
+            }>(res);
+            setPreviewDiff(data.diffSummary || null);
             if (dryRun) {
-                setPreviewDiff(data.diffSummary);
-                toast.success("Diff preview calculated");
+                if (data.unchanged) {
+                    const msg = "No changes detected in uploaded file.";
+                    setMergeNotice(msg);
+                    toast.info(msg);
+                } else {
+                    toast.success("Diff preview calculated");
+                }
+            } else if (data.unchanged) {
+                const msg = "No changes detected — no new version was created.";
+                setMergeNotice(msg);
+                toast.info(msg);
             } else if (data.analysis?.id) {
-                toast.success("Merged spreadsheet edits into new version");
+                const unappliedCount = data.diffSummary?.unapplied?.length || 0;
+                toast.success(
+                    unappliedCount > 0
+                        ? `Merged spreadsheet edits into new version (${unappliedCount} unapplied)`
+                        : "Merged spreadsheet edits into new version"
+                );
                 onUpdated(data.analysis.id);
             }
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Spreadsheet merge failed");
+            const msg = err instanceof Error ? err.message : "Spreadsheet merge failed";
+            setMergeError(msg);
+            toast.error(msg);
         } finally {
             setBusy(false);
         }
@@ -844,7 +878,9 @@ function UpdateFromSourceForm({
             return;
         }
         setBusy(true);
+        setEvolveError(null);
         try {
+            await onFlushCollab?.();
             const res = await authFetch(apiUrl(`/api/v1/analyze/${encodeURIComponent(analysisId)}/evolve`), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -854,7 +890,9 @@ function UpdateFromSourceForm({
             toast.success("Created evolved specification version");
             onUpdated(data.analysis.id);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Change request evolution failed");
+            const msg = err instanceof Error ? err.message : "Change request evolution failed";
+            setEvolveError(msg);
+            toast.error(msg);
         } finally {
             setBusy(false);
         }
@@ -886,10 +924,13 @@ function UpdateFromSourceForm({
                     </p>
                     <input
                         type="file"
+                        aria-label="Upload file to merge"
                         accept=".xlsx,.csv,.tsv,.reqif"
                         onChange={(e) => {
                             setFile(e.target.files?.[0] || null);
                             setPreviewDiff(null);
+                            setMergeNotice(null);
+                            setMergeError(null);
                         }}
                         className="block w-full text-xs text-muted-foreground file:mr-2 file:py-1.5 file:px-3 file:rounded file:border file:border-foreground/15 file:text-xs"
                     />
@@ -901,6 +942,16 @@ function UpdateFromSourceForm({
                             Merge as New Version
                         </Button>
                     </div>
+                    {mergeError && (
+                        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700">
+                            {mergeError}
+                        </div>
+                    )}
+                    {mergeNotice && (
+                        <div role="status" className="rounded-lg border border-foreground/15 bg-muted/30 p-3 text-xs text-muted-foreground">
+                            {mergeNotice}
+                        </div>
+                    )}
                     {previewDiff && (
                         <div className="rounded-lg border border-foreground/15 p-3 text-xs space-y-1.5 bg-muted/20">
                             <div className="font-semibold">
@@ -908,9 +959,21 @@ function UpdateFromSourceForm({
                             </div>
                             {previewDiff.modified.slice(0, 5).map((m, idx) => (
                                 <div key={idx} className="font-mono text-[11px] text-muted-foreground">
-                                    {m.reqId} ({m.field}): &ldquo;{m.before.slice(0, 35)}&rdquo; → &ldquo;{m.after.slice(0, 35)}&rdquo;
+                                    {m.reqId} ({m.field}): &ldquo;{String(m.before ?? "").slice(0, 35)}&rdquo; → &ldquo;{String(m.after ?? "").slice(0, 35)}&rdquo;
                                 </div>
                             ))}
+                            {Array.isArray(previewDiff.unapplied) && previewDiff.unapplied.length > 0 && (
+                                <div className="pt-1.5 border-t border-foreground/10 space-y-1">
+                                    <div className="font-semibold text-amber-700 dark:text-amber-400">
+                                        Unapplied ({previewDiff.unapplied.length})
+                                    </div>
+                                    {previewDiff.unapplied.map((u, idx) => (
+                                        <div key={idx} className="font-mono text-[11px] text-amber-700 dark:text-amber-400">
+                                            {u.reqId || "(unknown)"}{u.field ? ` (${u.field})` : ""}: {u.reason}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
@@ -922,10 +985,18 @@ function UpdateFromSourceForm({
                     <textarea
                         rows={5}
                         value={changeRequest}
-                        onChange={(e) => setChangeRequest(e.target.value)}
+                        onChange={(e) => {
+                            setChangeRequest(e.target.value);
+                            if (evolveError) setEvolveError(null);
+                        }}
                         placeholder="e.g. Add URS-12 requiring SSO SAML login and update URS-3 timeout from 30s to 15s."
                         className="w-full px-3 py-2 text-xs rounded border border-foreground/15 bg-background"
                     />
+                    {evolveError && (
+                        <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700">
+                            {evolveError}
+                        </div>
+                    )}
                     <Button type="button" size="sm" disabled={busy || !changeRequest.trim()} onClick={handleEvolve}>
                         Apply Change Request (v+1)
                     </Button>

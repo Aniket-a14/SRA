@@ -1,4 +1,4 @@
-import { getFormat } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 
 const cleanTruncate = (value, maxChars = 1200) => {
     if (value === null || value === undefined) return value;
@@ -155,13 +155,13 @@ const extractRagReferenceHeaders = (ragContext = '') => {
 /**
  * Creates a comprehensive snapshot of original requirements & draft for Critic 6Cs audits.
  * Format-aware: preserves IEEE-830 fields cleanly and derives sections dynamically from
- * `getFormat(srsContent.formatId)` for ISO 29148, Volere, and Agile PRD.
+ * the document's format (its template snapshot when it has one).
  * Optionally attaches raw stakeholder excerpt and retrieved RAG reference headers so
  * reviewers can verify provenance beyond the PO summary.
  */
 export const createReviewSnapshot = (originalRequirements, srsContent, evidence = null) => {
     const origFeatures = originalRequirements?.features || originalRequirements?.systemFeatures || [];
-    const spec = getFormat(srsContent?.formatId);
+    const spec = resolveFormatSpec(srsContent);
     const provenance = evidence && (evidence.rawInput || evidence.ragContext || Array.isArray(evidence.retrievedRefs))
         ? {
             ...(evidence.rawInput ? { rawInputExcerpt: cleanTruncate(evidence.rawInput, 1600) } : {}),
@@ -238,10 +238,10 @@ export const createReviewSnapshot = (originalRequirements, srsContent, evidence 
 
 /**
  * Creates a compact snapshot of the SRS optimised for chat prompt injection.
- * Preserves format-specific top-level sections via `getFormat(srsContent?.formatId)`.
+ * Preserves the top-level sections of the document's own format.
  */
 export const createChatSnapshot = (srsContent) => {
-    const spec = getFormat(srsContent?.formatId);
+    const spec = resolveFormatSpec(srsContent);
     if (!spec.legacyPipeline) {
         return compactFormatSections(srsContent, spec, 1.5);
     }

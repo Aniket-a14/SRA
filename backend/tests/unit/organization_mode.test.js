@@ -37,7 +37,24 @@ const mockPrisma = {
     },
     analysis: {
         findUnique: jest.fn(),
-        findMany: jest.fn()
+        findMany: jest.fn(),
+        updateMany: jest.fn()
+    },
+    analysisSuite: {
+        updateMany: jest.fn()
+    },
+    teamMember: {
+        deleteMany: jest.fn(),
+        upsert: jest.fn()
+    },
+    projectMember: {
+        deleteMany: jest.fn()
+    },
+    teamInvite: {
+        updateMany: jest.fn()
+    },
+    projectInvite: {
+        updateMany: jest.fn()
     },
     analysisBaseline: {
         findUnique: jest.fn(),
@@ -148,11 +165,6 @@ describe('Organization Mode RBAC, Hybrid Team Attachment & Governance', () => {
             organizationId: 'org-1',
             members: []
         });
-        mockPrisma.team.findUnique.mockResolvedValueOnce({
-            id: 'team-1',
-            name: 'Validation QA',
-            organizationId: 'org-1'
-        });
         mockPrisma.team.update.mockResolvedValueOnce({
             id: 'team-1',
             name: 'Validation QA',
@@ -209,6 +221,7 @@ describe('Organization Mode RBAC, Hybrid Team Attachment & Governance', () => {
             role: 'MEMBER'
         });
         mockPrisma.project.findMany.mockResolvedValue([{ id: 'proj-org' }]);
+        mockPrisma.team.findMany.mockResolvedValue([]);
         mockPrisma.project.updateMany.mockResolvedValue({ count: 1 });
         mockPrisma.organizationMember.delete.mockResolvedValue({ id: 'om-dep' });
 
@@ -253,6 +266,7 @@ describe('Organization Mode RBAC, Hybrid Team Attachment & Governance', () => {
             organizationId: 'org-1',
             role: 'APPROVER',
             email: 'qa@acme.com',
+            invitedById: 'org-admin',
             acceptedAt: null,
             expiresAt: new Date(Date.now() + 60_000),
             organization: { id: 'org-1', name: 'Acme', slug: 'acme' }

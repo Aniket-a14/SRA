@@ -15,6 +15,7 @@ import {
     listOrgProjects,
     removeOrgMember,
     revokeOrgInvite,
+    transferOrgOwnership,
     updateOrganization,
     updateOrgMemberRole
 } from '../services/orgService.js';
@@ -67,6 +68,15 @@ export const destroyOrg = async (req, res, next) => {
     try {
         const result = await deleteOrganization(req.user.userId, req.params.id);
         return successResponse(res, result, 'Organization deleted');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postTransferOwnership = async (req, res, next) => {
+    try {
+        const result = await transferOrgOwnership(req.user.userId, req.params.id, req.body);
+        return successResponse(res, result, 'Organization ownership transferred');
     } catch (error) {
         next(error);
     }

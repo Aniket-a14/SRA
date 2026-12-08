@@ -267,7 +267,8 @@ model Project {
   sourceArtifacts  AnalysisSourceArtifact[]
   externalWorkItems ExternalWorkItemLink[]
   suites         AnalysisSuite[]
-  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Restrict: a shared project must be reassigned, never cascaded away with its author.
+  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict)
   team           Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
   organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
@@ -996,7 +997,7 @@ model Organization {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  owner        User                     @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  owner        User                     @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   members      OrganizationMember[]
   invites      OrganizationInvite[]
   teams        Team[]
@@ -1135,7 +1136,7 @@ model AnalysisSuite {
   projectId         String?
   organizationId    String?
   teamId            String?
-  createdById       String
+  createdById       String?
   blueprintId       String?
   blueprintSnapshot Json?
   status            String   @default("ACTIVE")
@@ -1145,7 +1146,7 @@ model AnalysisSuite {
   project      Project?                @relation(fields: [projectId], references: [id], onDelete: SetNull)
   organization Organization?           @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   team         Team?                   @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  createdBy    User                    @relation("SuiteCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdBy    User?                   @relation("SuiteCreator", fields: [createdById], references: [id], onDelete: SetNull)
   blueprint    DocumentSuiteBlueprint? @relation(fields: [blueprintId], references: [id], onDelete: SetNull)
   analyses     Analysis[]
   traces       CrossDocRequirementTrace[]
@@ -1167,6 +1168,7 @@ model CrossDocRequirementTrace {
   relationType         SuiteTraceRelation @default(DERIVES)
   isSuspect            Boolean            @default(false)
   suspectReason        String?
+  upstreamFingerprint  String?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
 

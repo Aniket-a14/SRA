@@ -1,6 +1,7 @@
 import type { FormatSection, FormatField } from "@/lib/formats/types";
 import type { RequirementShell } from "@/lib/formats/types";
 import { resolveAnalysisModels } from "../mermaid-config";
+import { extractEmbeddedReqId, requirementToText } from "../contracts/requirements";
 import { normalizeDfdLevels, type DFDInput } from "../dfd-mermaid";
 
 export type AnyData = Record<string, unknown>;
@@ -91,6 +92,24 @@ export const normalizeRequirement = (req: unknown, bareFallbackId: string): Norm
 };
 
 /**
+ * A `requirement-group` item. Unlike the older kinds these arrive from imports and custom
+ * templates, so the statement may sit under `requirement`/`text`, or the ID may be embedded in
+ * a plain string ("URS-3: ..."). A stored or embedded ID always wins over the positional one.
+ */
+const normalizeGroupRequirement = (req: unknown, bareFallbackId: string): NormalizedRequirement | null => {
+    if (typeof req === "string") {
+        const embedded = extractEmbeddedReqId(req);
+        const plainText = embedded
+            ? req.slice(req.indexOf(embedded) + embedded.length).replace(/^\]?\s*[:-]?\s*/, "")
+            : req;
+        return { explicitId: embedded, bareFallbackId, shell: null, plainText };
+    }
+    const description = requirementToText(req);
+    if (!description) return null;
+    return normalizeRequirement({ ...(req as object), description }, bareFallbackId);
+};
+
+/**
  * Leaf renderer: every method returns the lines for ONE piece of content in that format's
  * own syntax. The walker below owns all data extraction, iteration, and id-numbering (which
  * was byte-identical across markdown/latex/typst); only the leaf syntax differs per format,
@@ -172,12 +191,6 @@ export interface SectionRenderer {
  * statements previously duplicated across markdown-export.ts, latex-export.ts, and
  * typst-export.ts — this is the data-extraction/iteration logic that WAS byte-identical
  * across all three; only `r`'s methods vary per output format.
- *
- * `requirement-group` is a valid SectionKind (see lib/formats/types.ts and specDoc.ts, which
- * does handle it for DOCX) but no current FormatSpec uses it as a top-level section kind, and
- * none of the three pre-refactor string renderers had a case for it either — only a bare
- * heading was ever emitted for that kind here. Preserved as-is rather than newly implemented,
- * since adding real behavior for it now would be a scope change, not a refactor.
  */
 export function walkSection(section: FormatSection, data: AnyData, r: SectionRenderer): string[] {
     const lines: string[] = [...r.sectionHeading(section)];
@@ -221,10 +234,19 @@ export function walkSection(section: FormatSection, data: AnyData, r: SectionRen
             break;
         }
 
-        case "requirement-group":
-            // No pre-refactor string renderer had a case for this kind — only the section
-            // heading (already pushed above) was ever emitted. See this function's doc.
+        case "requirement-group": {
+            const prefix = section.idPrefix || "REQ";
+            const items = (Array.isArray(value) ? value : [])
+                .map((req, i) => normalizeGroupRequirement(req, `${prefix}-${i + 1}`))
+                .filter((req): req is NormalizedRequirement => req !== null);
+            if (items.length === 0) {
+                lines.push(...r.emptyNote());
+                break;
+            }
+            items.forEach((req) => lines.push(...r.requirementItem(req, section.title, "group")));
+            lines.push(...r.afterRequirementList());
             break;
+        }
 
         case "feature-list": {
             const feats = asArray(value);

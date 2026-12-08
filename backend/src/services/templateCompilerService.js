@@ -8,12 +8,14 @@ function slugify(value) {
         .toLowerCase()
         .trim()
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
+        .replace(/^-|-$/g, '')
         .slice(0, 60) || 'custom-template';
 }
 
 function toCamelKey(raw, fallback) {
+    // Headers come from uploaded files; bounding them keeps this regex cheap.
     const cleaned = String(raw || '')
+        .slice(0, 200)
         .replace(/[^a-zA-Z0-9]+(.)/g, (_, c) => c.toUpperCase())
         .replace(/[^a-zA-Z0-9_]/g, '');
     if (!cleaned) return fallback;

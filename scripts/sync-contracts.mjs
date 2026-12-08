@@ -115,6 +115,9 @@ const xlsxContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/sr
 const xlsxContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${xlsxContractRaw}`;
 const reqifContractRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/reqif.js'), 'utf8');
 const reqifContractSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${reqifContractRaw}`;
+const generatedFrom = async (name) => `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${await fs.readFile(path.join(ROOT, `packages/contracts/src/${name}`), 'utf8')}`;
+const xmlContractSource = await generatedFrom('xml.js');
+const sheetContractSource = await generatedFrom('sheet.js');
 const formatsRaw = await fs.readFile(path.join(ROOT, 'packages/contracts/src/formats.js'), 'utf8');
 const backendContractsFormatsSource = `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\n${formatsRaw}`;
 
@@ -226,6 +229,10 @@ const TARGETS = [
         file: path.join(ROOT, 'cli/src/lib/contracts/spreadsheet.js'),
         content: spreadsheetContractSource
     },
+    ...['backend/src/contracts', 'frontend/lib/contracts', 'cli/src/lib/contracts'].flatMap((dir) => [
+        { file: path.join(ROOT, dir, 'xml.js'), content: xmlContractSource },
+        { file: path.join(ROOT, dir, 'sheet.js'), content: sheetContractSource }
+    ]),
     {
         file: path.join(ROOT, 'backend/src/contracts/xlsx.js'),
         content: xlsxContractSource

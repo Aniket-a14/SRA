@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FileCode2, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { useAuthFetch } from "@/lib/hooks";
 import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
@@ -16,6 +17,8 @@ export default function OrgTemplatesListPage() {
     const authFetch = useAuthFetch();
     const { organization, organizations, loading } = useOrganizationDetail(slug);
     const [templates, setTemplates] = useState<DocumentTemplateRecord[]>([]);
+    const [archivingId, setArchivingId] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!organization?.id) return;
@@ -33,6 +36,23 @@ export default function OrgTemplatesListPage() {
             cancelled = true;
         };
     }, [organization?.id, authFetch]);
+
+    const handleArchiveTemplate = async (templateId: string) => {
+        setError(null);
+        setArchivingId(templateId);
+        try {
+            const res = await authFetch(TEMPLATE_ENDPOINTS.detail(templateId), { method: "DELETE" });
+            await readApiJson(res);
+            setTemplates((prev) => prev.filter((item) => item.id !== templateId));
+            toast.success("Template archived");
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : "Failed to archive template.";
+            setError(msg);
+            toast.error(msg);
+        } finally {
+            setArchivingId(null);
+        }
+    };
 
     const orgTemplates = templates.filter((t) => !t.isSystem);
     const systemTemplates = templates.filter((t) => t.isSystem);
@@ -58,6 +78,11 @@ export default function OrgTemplatesListPage() {
                 <div className="org-card p-6 text-xs text-[var(--org-ink-muted)]">Loading templates...</div>
             ) : (
                 <div className="space-y-6">
+                    {error && (
+                        <div role="alert" className="p-3 rounded border border-red-300 bg-red-50 text-xs text-red-700">
+                            {error}
+                        </div>
+                    )}
                     <div className="org-card overflow-hidden">
                         <div className="px-4 py-3 border-b border-[var(--org-border)] bg-[var(--org-surface-muted)]">
                             <h2 className="text-xs font-semibold uppercase tracking-wide">
@@ -89,17 +114,11 @@ export default function OrgTemplatesListPage() {
                                             <div className="pt-1 flex justify-end">
                                                 <button
                                                     type="button"
-                                                    onClick={async () => {
-                                                        try {
-                                                            await authFetch(TEMPLATE_ENDPOINTS.detail(tpl.id), { method: "DELETE" });
-                                                            setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
-                                                        } catch {
-                                                            // ignore
-                                                        }
-                                                    }}
-                                                    className="text-[11px] text-red-700 hover:underline"
+                                                    disabled={archivingId === tpl.id}
+                                                    onClick={() => handleArchiveTemplate(tpl.id)}
+                                                    className="text-[11px] text-red-700 hover:underline disabled:opacity-50"
                                                 >
-                                                    Archive
+                                                    {archivingId === tpl.id ? "Archiving..." : "Archive"}
                                                 </button>
                                             </div>
                                         )}

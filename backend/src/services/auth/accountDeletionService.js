@@ -14,6 +14,17 @@ import logger from '../../config/logger.js';
 /** How long a deleted account can still be recovered before the data is actually gone. */
 export const DELETION_GRACE_DAYS = 30;
 
+const ORG_SUCCESSOR_ORDER = ['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER', 'AUDITOR'];
+
+/**
+ * Who inherits an organization whose owner is being erased: live accounts before ones that are
+ * themselves awaiting deletion, then by role, then by tenure (`members` arrives oldest first).
+ */
+export function pickOrgSuccessor(members) {
+    const rank = (m) => (m.user?.deletedAt ? 100 : 0) + ORG_SUCCESSOR_ORDER.indexOf(m.role);
+    return [...members].sort((a, b) => rank(a) - rank(b))[0] || null;
+}
+
 /**
  * Step one: mark the account deleted and end every session immediately.
  *
@@ -38,6 +49,24 @@ export async function requestAccountDeletion(userId) {
     if (user.deletedAt) {
         const error = new Error('This account is already scheduled for deletion.');
         error.statusCode = 409;
+        throw error;
+    }
+
+    // An organization other people work in cannot be left ownerless, and must not be taken
+    // down with one account.
+    const shared = typeof prisma.organization?.findMany === 'function'
+        ? await prisma.organization.findMany({
+            where: { ownerId: userId, members: { some: { userId: { not: userId } } } },
+            select: { id: true, name: true }
+        })
+        : [];
+    if (shared.length > 0) {
+        const error = new Error(
+            `You own ${shared.map((o) => `"${o.name}"`).join(', ')}, which still has other members. `
+            + 'Transfer ownership or delete the organization before deleting your account.'
+        );
+        error.statusCode = 409;
+        error.code = 'ORG_OWNERSHIP_TRANSFER_REQUIRED';
         throw error;
     }
 
@@ -83,7 +112,110 @@ export async function cancelAccountDeletion(userId) {
 }
 
 /**
+ * Settle every organization the departing user owns, before anything is deleted. One with
+ * other members changes hands (the request is refused in that case, but a member can join or
+ * ownership can move during the grace window). One with no other member is the user's own
+ * data and goes with them; teams attached to it survive on their own.
+ */
+async function settleOwnedOrganizations(tx, userId) {
+    if (typeof tx.organization?.findMany !== 'function') return;
+
+    // Hold the rows so an invite accepted mid-purge cannot join an organization being deleted.
+    if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT "id" FROM "organizations" WHERE "ownerId" = ${userId} FOR UPDATE`;
+    }
+
+    const owned = await tx.organization.findMany({
+        where: { ownerId: userId },
+        select: {
+            id: true,
+            members: {
+                where: { userId: { not: userId } },
+                orderBy: { createdAt: 'asc' },
+                select: { id: true, userId: true, role: true, user: { select: { deletedAt: true } } }
+            }
+        }
+    });
+
+    for (const org of owned) {
+        const successor = pickOrgSuccessor(org.members);
+        if (successor) {
+            await tx.organization.update({
+                where: { id: org.id },
+                data: { ownerId: successor.userId, authVersion: { increment: 1 } }
+            });
+            await tx.organizationMember.update({ where: { id: successor.id }, data: { role: 'OWNER' } });
+            logger.warn({ msg: 'Organization ownership transferred during account purge', organizationId: org.id, newOwnerId: successor.userId });
+        } else {
+            await tx.analysisSuite.deleteMany({ where: { organizationId: org.id } });
+            await tx.team.updateMany({ where: { organizationId: org.id }, data: { organizationId: null } });
+            await tx.organization.delete({ where: { id: org.id } });
+        }
+    }
+}
+
+/**
+ * Hand everything the departing user holds inside an organization to its owner: projects
+ * (their own or an organization team's), analyses, the knowledge chunks and source files
+ * behind them, and suites. Runs after `settleOwnedOrganizations`, so no remaining
+ * organization is owned by `userId`.
+ */
+async function reassignOrganizationContent(tx, userId) {
+    if (typeof tx.organization?.findMany !== 'function') return;
+
+    const holds = {
+        OR: [
+            { userId },
+            { sourceArtifacts: { some: { userId } } },
+            { analyses: { some: { OR: [{ userId }, { knowledgeChunks: { some: { userId } } }, { sourceArtifacts: { some: { userId } } }] } } }
+        ]
+    };
+    const organizations = await tx.organization.findMany({
+        where: {
+            OR: [
+                { projects: { some: holds } },
+                { teams: { some: { projects: { some: holds } } } },
+                { suites: { some: { createdById: userId } } }
+            ]
+        },
+        select: { id: true, ownerId: true }
+    });
+
+    for (const org of organizations) {
+        const inOrg = { OR: [{ organizationId: org.id }, { team: { organizationId: org.id } }] };
+        const heir = { userId: org.ownerId };
+        await tx.knowledgeChunk.updateMany({ where: { userId, sourceAnalysis: { project: inOrg } }, data: heir });
+        await tx.analysisSourceArtifact.updateMany({
+            where: { userId, OR: [{ project: inOrg }, { analysis: { project: inOrg } }] },
+            data: heir
+        });
+        await tx.analysis.updateMany({ where: { userId, project: inOrg }, data: heir });
+        await tx.analysisSuite.updateMany({
+            where: { createdById: userId, OR: [{ organizationId: org.id }, { project: inOrg }] },
+            data: { createdById: org.ownerId }
+        });
+        await tx.project.updateMany({ where: { userId, ...inOrg }, data: heir });
+    }
+}
+
+/** Suites outside any organization follow their team or project if it survives, else are erased. */
+async function settleRemainingSuites(tx, userId) {
+    if (typeof tx.analysisSuite?.findMany !== 'function') return;
+    const suites = await tx.analysisSuite.findMany({
+        where: { createdById: userId },
+        select: { id: true, team: { select: { ownerId: true } }, project: { select: { userId: true } } }
+    });
+    for (const suite of suites) {
+        const heir = [suite.team?.ownerId, suite.project?.userId].find((id) => id && id !== userId);
+        if (heir) await tx.analysisSuite.update({ where: { id: suite.id }, data: { createdById: heir } });
+        else await tx.analysisSuite.delete({ where: { id: suite.id } });
+    }
+}
+
+/**
  * Step two: irreversibly remove the user and everything belonging to them.
+ *
+ * Shared organization and team work is not theirs to erase: it is reassigned first.
  *
  * The order is dictated by the foreign keys, not by preference:
  *
@@ -91,7 +223,10 @@ export async function cancelAccountDeletion(userId) {
  *   Analysis(parent/root/self)  self-references, so the whole set is deleted in one
  *                               statement and Postgres resolves it within the transaction
  *   Analysis → User             is RESTRICT, so analyses go before the user
- *   ChatMessage, GraphNode/Edge, Session, ApiKey, UserProviderKey, Project all cascade
+ *   Project → User              is RESTRICT, so projects go before the user
+ *   Organization → owner        is RESTRICT, so owned organizations are settled first
+ *   ChatMessage, Session, ApiKey, UserProviderKey cascade from the user;
+ *   GraphNode/Edge cascade from the project
  *
  * AuditLog is deliberately NOT deleted: its FK is ON DELETE SET NULL, so the rows survive
  * with the subject detached. The record that something happened is retained for security
@@ -100,12 +235,17 @@ export async function cancelAccountDeletion(userId) {
  */
 export async function hardDeleteUser(userId) {
     return prisma.$transaction(async (tx) => {
+        await settleOwnedOrganizations(tx, userId);
+
         // 1. Preserve shared teams if other members exist by transferring ownership to the
         // longest-tenured ADMIN (or EDITOR if no ADMIN exists).
         if (typeof tx.team?.findMany === 'function') {
             const ownedTeams = await tx.team.findMany({
                 where: { ownerId: userId },
                 include: {
+                    ...(typeof tx.organization?.findMany === 'function'
+                        ? { organization: { select: { ownerId: true } } }
+                        : {}),
                     members: {
                         where: { userId: { not: userId } },
                         orderBy: { createdAt: 'asc' },
@@ -127,9 +267,20 @@ export async function hardDeleteUser(userId) {
                         where: { id: successor.id },
                         data: { role: 'OWNER' }
                     });
+                } else if (team.organization) {
+                    // An organization's team outlives its last member.
+                    const ownerId = team.organization.ownerId;
+                    await tx.team.update({ where: { id: team.id }, data: { ownerId } });
+                    await tx.teamMember.upsert({
+                        where: { teamId_userId: { teamId: team.id, userId: ownerId } },
+                        create: { teamId: team.id, userId: ownerId, role: 'OWNER' },
+                        update: { role: 'OWNER' }
+                    });
                 }
             }
         }
+
+        await reassignOrganizationContent(tx, userId);
 
         // 2. Reassign shared team projects and analyses authored by the departing user to the
         // surviving team owner so GDPR erasure of one contributor never wipes shared team work.
@@ -167,6 +318,8 @@ export async function hardDeleteUser(userId) {
                 }
             }
         }
+
+        await settleRemainingSuites(tx, userId);
 
         const analyses = await tx.analysis.findMany({
             where: { userId },

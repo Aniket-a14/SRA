@@ -7,7 +7,7 @@ import { DEFAULT_MODELS } from './providers/index.js';
 import { sanitizePromptBlock } from '../utils/promptSanitizer.js';
 import { analysisAccessWhere, assertAnalysisAccess, invalidateProjectMembersCaches } from '../utils/ownership.js';
 import { publishRoomEvent } from './collabService.js';
-import { getFormat } from '../formats/index.js';
+import { resolveFormatSpec } from '../formats/index.js';
 import { toLayer3Status } from '../utils/layer3Status.js';
 import logger from '../config/logger.js';
 
@@ -19,11 +19,19 @@ import logger from '../config/logger.js';
 async function resolveChatProvider(userId, currentAnalysis) {
     if (process.env.MOCK_AI === 'true') return {};
     const settings = currentAnalysis?.metadata?.promptSettings || {};
-    const resolved = await resolveProviderKey(userId, settings.modelProvider, settings.modelName);
+    // The project says where the document lives now; stored settings cover project-less rows.
+    const organizationId = currentAnalysis?.project?.organizationId
+        || currentAnalysis?.project?.team?.organizationId
+        || settings.organizationId
+        || null;
+    const resolved = await resolveProviderKey(userId, settings.modelProvider, settings.modelName, { organizationId });
+    const fallbackModels = organizationId
+        ? settings.fallbackModels?.map((candidate) => ({ ...candidate, organizationId }))
+        : settings.fallbackModels;
     // userId/allowModelFallback/fallbackModels were previously dropped here, which silently
     // broke quota attribution (recordUsage/recordExhausted no-op on a falsy userId) and made
     // fallback impossible for chat calls (selectNextFallbackModel requires userId).
-    return { ...resolved, userId, allowModelFallback: settings.allowModelFallback === true, fallbackModels: settings.fallbackModels };
+    return { ...resolved, userId, allowModelFallback: settings.allowModelFallback === true, fallbackModels };
 }
 
 // Same heuristic-keyword-branching philosophy already used in analysisService.js's
@@ -235,7 +243,7 @@ async function finalizeChatTurn(userId, currentAnalysis, userMessage, clientMess
             ? currentAnalysis.resultJson
             : {};
         if (prevResult.formatId || prevResult.qualityAudit || prevResult.layer3Status || prevResult.alignmentResult) {
-            const docSpec = getFormat(mergedResult.formatId);
+            const docSpec = resolveFormatSpec(mergedResult);
             if (docSpec.legacyPipeline) {
                 try {
                     const { lintRequirements } = await import('./qualityService.js');

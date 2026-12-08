@@ -58,7 +58,12 @@ export const selectNextFallbackModel = async (userId, settings = {}, attempted =
     );
     if (currentModel) attemptedKeys.add(candidateKey(currentProvider, currentModel));
 
-    const providerKeys = await listProviderKeys(userId);
+    // BaseAgent rebuilds these settings from its own fields and passes only the candidate
+    // list through, so organization callers also stamp the scope on each candidate.
+    const organizationId = settings.organizationId
+        || settings.fallbackModels.find((candidate) => candidate?.organizationId)?.organizationId
+        || null;
+    const providerKeys = await listProviderKeys(userId, { organizationId });
 
     for (const candidate of candidates) {
         const key = candidateKey(candidate.provider, candidate.modelName);
@@ -81,7 +86,7 @@ export const selectNextFallbackModel = async (userId, settings = {}, attempted =
         if (await isModelExhausted(userId, candidate.provider, candidate.modelName)) continue;
 
         try {
-            const resolved = await resolveProviderKey(userId, candidate.provider, candidate.modelName);
+            const resolved = await resolveProviderKey(userId, candidate.provider, candidate.modelName, { organizationId });
             return {
                 provider: resolved.provider,
                 modelName: resolved.modelName,

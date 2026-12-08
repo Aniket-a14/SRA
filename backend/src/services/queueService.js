@@ -182,7 +182,7 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                 organizationId: settings?.organizationId || null
             });
         } catch (keyErr) {
-            keyErr.statusCode = 400;
+            keyErr.statusCode ||= 400;
             throw keyErr;
         }
     }
@@ -542,8 +542,14 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     // selected model's daily quota ran out partway through. The checkpoint is provider-
     // agnostic — it holds finished stage *output*, not anything model-specific — so the
     // remaining stages can be completed by a different model without redoing the earlier ones.
+    // Written back into promptSettings below, because the worker resolves keys from those.
+    const organizationId = analysis.project?.organizationId
+        || analysis.project?.team?.organizationId
+        || stored.organizationId
+        || null;
     const settings = {
         ...stored,
+        ...(organizationId ? { organizationId } : {}),
         ...(modelOverride.modelProvider ? { modelProvider: modelOverride.modelProvider } : {}),
         ...(modelOverride.modelName ? { modelName: modelOverride.modelName } : {})
     };
@@ -551,9 +557,9 @@ export const resumeAnalysisJob = async (userId, analysisId, modelOverride = {}) 
     // BYOK pre-flight (same rule as a fresh submit) — the platform key funds embeddings only.
     if (process.env.MOCK_AI !== 'true') {
         try {
-            await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName);
+            await resolveProviderKey(userId, settings?.modelProvider, settings?.modelName, { organizationId });
         } catch (keyErr) {
-            keyErr.statusCode = 400; throw keyErr;
+            keyErr.statusCode ||= 400; throw keyErr;
         }
 
         // Refuse a model we already know is spent, rather than letting the run restart, burn
