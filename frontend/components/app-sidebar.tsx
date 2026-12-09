@@ -126,12 +126,16 @@ export function AppSidebar({
         if (!token) return null
         return [`${process.env.NEXT_PUBLIC_BACKEND_URL}/projects`, token] as const
     }, [token])
-    const { data: projectsData } = useSWR<ProjectSummary[]>(projectsSwrKey, swrFetcher, swrOptions)
+    const sidebarListSwrOptions = useMemo(
+        () => ({ ...swrOptions, keepPreviousData: true, dedupingInterval: 10_000 }),
+        []
+    )
+    const { data: projectsData } = useSWR<ProjectSummary[]>(projectsSwrKey, swrFetcher, sidebarListSwrOptions)
     const allProjects = useMemo(() => (Array.isArray(projectsData) ? projectsData : []), [projectsData])
     const { data: orgsPayload } = useSWR<{ data?: { organizations?: OrganizationRecord[] }; organizations?: OrganizationRecord[] }>(
         token && canSwitchToOrganizations(user?.capabilities) ? [ORG_ENDPOINTS.list(), token] : null,
         swrFetcher,
-        swrOptions
+        sidebarListSwrOptions
     )
 
     const organizations = useMemo(() => {

@@ -36,7 +36,7 @@ async function signIn(page: Page) {
  *  actual user, keeps the same in-memory session across the client-side route change.
  */
 async function goToNewAnalysis(page: Page) {
-    await page.getByRole("button", { name: "New analysis" }).first().click()
+    await page.getByRole("link", { name: "New analysis" }).first().click()
     await expect(page).toHaveURL(/\/analysis\/new$/)
 }
 
@@ -68,7 +68,7 @@ test.describe("starting an analysis", () => {
 
         await signIn(page)
         await page.getByRole("heading", { name: project.name }).click()
-        await page.getByRole("link", { name: "New analysis" }).click()
+        await page.locator(`a[href="/analysis/new?projectId=${project.id}"]`).click()
         await page.getByPlaceholder("Describe what the system should do…").fill("Inventory workers scan stock.")
         await expect(page.getByRole("combobox", { name: "AI model" })).toContainText("Gemini Current")
         await page.getByRole("button", { name: "Analysis settings" }).click()

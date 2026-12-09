@@ -106,7 +106,7 @@ describe("Editorial Mermaid Theme, Viewport Bounds & Dynamic Appendices Studio",
 
         const initArgs = mockInitialize.mock.calls[0][0]
         expect(initArgs.theme).toBe("base")
-        expect(screen.getByRole("button", { name: /Expand diagram/i })).toBeInTheDocument()
+        expect(await screen.findByRole("button", { name: /Expand diagram/i })).toBeInTheDocument()
         expect(screen.getByRole("button", { name: /Download PNG/i })).toBeInTheDocument()
 
         // Light mode viewport never relies on Tailwind OS dark:bg-[#191815] override

@@ -265,7 +265,7 @@ test.describe("v4.3 collaborative editing, RBAC & invites", () => {
 
         // Switch backend role to VIEWER and re-open project -> analysis to assert read-only locks
         currentRole = "VIEWER"
-        await page.getByRole("button", { name: "Telemetry Project" }).click()
+        await page.getByRole("link", { name: "Telemetry Project" }).click()
         await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`))
         await page.getByText(volereResult.projectTitle).first().click()
         await expect(page).toHaveURL(new RegExp(`/analysis/${analysisId}$`))
