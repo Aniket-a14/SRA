@@ -939,9 +939,14 @@ export async function createOrgProject(userId, orgIdOrSlug, { name, description 
             userId,
             organizationId: organization.id,
             ...(teamId ? { teamId } : {})
+        },
+        include: {
+            team: { select: { id: true, name: true, slug: true } },
+            _count: { select: { analyses: true, members: true } }
         }
     });
 
+    await invalidateProjectMembersCaches(project.id, await listOrgUserIds(organization.id));
     await auditOrgAction(userId, organization.id, 'ORG_PROJECT_CREATED', { projectId: project.id, name: project.name }, 'project', project.id);
     return project;
 }

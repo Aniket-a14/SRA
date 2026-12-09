@@ -11,6 +11,7 @@ const mockPrisma = {
     },
     organizationMember: {
         findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
         update: jest.fn(),
         delete: jest.fn()
@@ -88,6 +89,7 @@ const {
     detachTeamFromOrg,
     createOrgInvite,
     acceptOrgInvite,
+    createOrgProject,
     removeOrgMember
 } = await import('../../src/services/orgService.js');
 const { reviewBaseline } = await import('../../src/services/baselineService.js');
@@ -325,5 +327,38 @@ describe('Organization Mode RBAC, Hybrid Team Attachment & Governance', () => {
             statusCode: 403,
             code: 'ORG_APPROVAL_POLICY_DENIED'
         });
+    });
+
+    it('creates an organization project with team and count metadata and supports optional team assignment', async () => {
+        mockPrisma.organization.findFirst.mockResolvedValue({
+            id: 'org-1',
+            ownerId: 'org-owner',
+            members: [{ id: 'om-owner', userId: 'org-owner', role: 'OWNER' }]
+        });
+        mockPrisma.organizationMember.findMany.mockResolvedValue([{ userId: 'org-owner' }]);
+        mockPrisma.project.create.mockResolvedValue({
+            id: 'proj-org-new',
+            name: 'LIMS v3 Validation',
+            description: null,
+            userId: 'org-owner',
+            organizationId: 'org-1',
+            teamId: null,
+            team: null,
+            _count: { analyses: 0, members: 0 }
+        });
+
+        const project = await createOrgProject('org-owner', 'abc-1207', { name: '  LIMS v3 Validation  ' });
+        expect(project.id).toBe('proj-org-new');
+        expect(mockPrisma.project.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                name: 'LIMS v3 Validation',
+                userId: 'org-owner',
+                organizationId: 'org-1'
+            }),
+            include: {
+                team: { select: { id: true, name: true, slug: true } },
+                _count: { select: { analyses: true, members: true } }
+            }
+        }));
     });
 });

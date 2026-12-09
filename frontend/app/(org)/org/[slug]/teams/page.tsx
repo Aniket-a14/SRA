@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowUpRight, Link2, Plus, Unlink } from "lucide-react";
@@ -23,9 +23,14 @@ export default function OrgTeamsAndProjectsPage() {
     const [projects, setProjects] = useState<OrgProjectSummary[]>([]);
     const [selectedAttachTeamId, setSelectedAttachTeamId] = useState("");
     const [newTeamName, setNewTeamName] = useState("");
+    const [teamNameError, setTeamNameError] = useState<string | null>(null);
     const [newProjectName, setNewProjectName] = useState("");
+    const [projectNameError, setProjectNameError] = useState<string | null>(null);
     const [newProjectTeamId, setNewProjectTeamId] = useState("");
-    const [busy, setBusy] = useState(false);
+    const [busyAction, setBusyAction] = useState<"team" | "attach" | "detach" | "project" | null>(null);
+    const teamInputRef = useRef<HTMLInputElement>(null);
+    const projectInputRef = useRef<HTMLInputElement>(null);
+    const busy = busyAction !== null;
 
     const loadExtras = useCallback(async () => {
         if (!organization?.slug) return;
@@ -36,14 +41,14 @@ export default function OrgTeamsAndProjectsPage() {
                     ? authFetch(ORG_ENDPOINTS.attachableTeams(organization.slug))
                     : Promise.resolve(null),
             ]);
-            const projData = await readApiJson<{ projects: OrgProjectSummary[] }>(projRes).catch(() => ({ projects: [] }));
+            const projData = await readApiJson<{ projects: OrgProjectSummary[] }>(projRes);
             setProjects(projData.projects || []);
             if (attachRes) {
-                const attachData = await readApiJson<{ teams: AttachedTeamSummary[] }>(attachRes).catch(() => ({ teams: [] }));
-                setAttachableTeams(attachData.teams || []);
+                const attachData = await readApiJson<{ teams: AttachedTeamSummary[] }>(attachRes).catch(() => null);
+                if (attachData) setAttachableTeams(attachData.teams || []);
             }
         } catch {
-            // ignore
+            // ignore transient reload failures without wiping existing rows
         }
     }, [organization, authFetch]);
 
@@ -53,30 +58,41 @@ export default function OrgTeamsAndProjectsPage() {
 
     const handleCreateTeam = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!organization || !newTeamName.trim()) return;
-        setBusy(true);
+        if (!organization || busy) return;
+        const trimmed = newTeamName.trim();
+        if (trimmed.length < 2) {
+            const msg = "Enter a team name (at least 2 characters)";
+            setTeamNameError(msg);
+            toast.error(msg);
+            teamInputRef.current?.focus();
+            return;
+        }
+        setTeamNameError(null);
+        setBusyAction("team");
         try {
             const res = await authFetch(ORG_ENDPOINTS.teams(organization.slug), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: newTeamName.trim() }),
+                body: JSON.stringify({ name: trimmed }),
             });
             await readApiJson(res);
             toast.success("Team created inside organization");
             setNewTeamName("");
-            await refresh();
+            await refresh({ silent: true });
             await loadExtras();
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Could not create team");
+            const msg = err instanceof Error ? err.message : "Could not create team";
+            setTeamNameError(msg);
+            toast.error(msg);
         } finally {
-            setBusy(false);
+            setBusyAction(null);
         }
     };
 
     const handleAttachTeam = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!organization || !selectedAttachTeamId) return;
-        setBusy(true);
+        if (!organization || !selectedAttachTeamId || busy) return;
+        setBusyAction("attach");
         try {
             const res = await authFetch(ORG_ENDPOINTS.attachTeam(organization.slug), {
                 method: "POST",
@@ -86,54 +102,67 @@ export default function OrgTeamsAndProjectsPage() {
             await readApiJson(res);
             toast.success("Standalone team attached to organization");
             setSelectedAttachTeamId("");
-            await refresh();
+            await refresh({ silent: true });
             await loadExtras();
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not attach team");
         } finally {
-            setBusy(false);
+            setBusyAction(null);
         }
     };
 
     const handleDetachTeam = async (teamId: string, teamName: string) => {
-        if (!organization) return;
-        setBusy(true);
+        if (!organization || busy) return;
+        setBusyAction("detach");
         try {
             const res = await authFetch(ORG_ENDPOINTS.detachTeam(organization.slug, teamId), { method: "DELETE" });
             await readApiJson(res);
             toast.success(`Detached "${teamName}" back to standalone mode`);
-            await refresh();
+            await refresh({ silent: true });
             await loadExtras();
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not detach team");
         } finally {
-            setBusy(false);
+            setBusyAction(null);
         }
     };
 
     const handleCreateProject = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!organization || !newProjectName.trim()) return;
-        setBusy(true);
+        if (!organization || busy) return;
+        const trimmed = newProjectName.trim();
+        if (!trimmed) {
+            const msg = "Enter a project name first";
+            setProjectNameError(msg);
+            toast.error(msg);
+            projectInputRef.current?.focus();
+            return;
+        }
+        setProjectNameError(null);
+        setBusyAction("project");
         try {
             const res = await authFetch(ORG_ENDPOINTS.projects(organization.slug), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    name: newProjectName.trim(),
+                    name: trimmed,
                     ...(newProjectTeamId ? { teamId: newProjectTeamId } : {}),
                 }),
             });
-            await readApiJson(res);
+            const data = await readApiJson<{ project?: OrgProjectSummary }>(res);
+            if (data?.project) {
+                setProjects((prev) => [data.project!, ...prev.filter((item) => item.id !== data.project!.id)]);
+            }
             toast.success("Organization project created");
             setNewProjectName("");
             setNewProjectTeamId("");
-            await loadExtras();
-            await refresh();
+            await Promise.all([loadExtras(), refresh({ silent: true })]);
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Could not create project");
+            const msg = err instanceof Error ? err.message : "Could not create project";
+            setProjectNameError(msg);
+            toast.error(msg);
         } finally {
-            setBusy(false);
+            setBusyAction(null);
         }
     };
 
@@ -154,17 +183,25 @@ export default function OrgTeamsAndProjectsPage() {
                         <Section label="Add a team">
                             {organization.capabilities?.canManageTeams ? (
                                 <div className="space-y-3">
-                                    <form onSubmit={handleCreateTeam} className="flex gap-2">
-                                        <Input
-                                            aria-label="New team name"
-                                            value={newTeamName}
-                                            onChange={(e) => setNewTeamName(e.target.value)}
-                                            placeholder="New team name (e.g. Validation QA)"
-                                            className="flex-1"
-                                        />
-                                        <Button type="submit" disabled={busy || !newTeamName.trim()}>
-                                            <Plus className="h-4 w-4" /> Create
-                                        </Button>
+                                    <form onSubmit={handleCreateTeam} className="space-y-1.5" noValidate>
+                                        <div className="flex gap-2">
+                                            <Input
+                                                ref={teamInputRef}
+                                                aria-label="New team name"
+                                                aria-invalid={Boolean(teamNameError)}
+                                                value={newTeamName}
+                                                onChange={(e) => {
+                                                    setNewTeamName(e.target.value);
+                                                    if (teamNameError) setTeamNameError(null);
+                                                }}
+                                                placeholder="New team name (e.g. Validation QA)"
+                                                className="flex-1"
+                                            />
+                                            <Button type="submit" disabled={busy}>
+                                                <Plus className="h-4 w-4" /> {busyAction === "team" ? "Creating..." : "Create"}
+                                            </Button>
+                                        </div>
+                                        {teamNameError && <p className="text-xs text-destructive">{teamNameError}</p>}
                                     </form>
                                     {attachableTeams.length > 0 && (
                                         <form onSubmit={handleAttachTeam} className="flex gap-2 border-t border-border pt-3">
@@ -227,13 +264,21 @@ export default function OrgTeamsAndProjectsPage() {
                     <div className="space-y-8">
                         {organization.capabilities?.canCreateDocuments && (
                             <Section label="Add a project">
-                                <form onSubmit={handleCreateProject} className="space-y-3">
-                                    <Input
-                                        aria-label="New project name"
-                                        value={newProjectName}
-                                        onChange={(e) => setNewProjectName(e.target.value)}
-                                        placeholder="Project name (e.g. LIMS v3 Validation)"
-                                    />
+                                <form onSubmit={handleCreateProject} className="space-y-3" noValidate>
+                                    <div className="space-y-1.5">
+                                        <Input
+                                            ref={projectInputRef}
+                                            aria-label="New project name"
+                                            aria-invalid={Boolean(projectNameError)}
+                                            value={newProjectName}
+                                            onChange={(e) => {
+                                                setNewProjectName(e.target.value);
+                                                if (projectNameError) setProjectNameError(null);
+                                            }}
+                                            placeholder="Project name (e.g. LIMS v3 Validation)"
+                                        />
+                                        {projectNameError && <p className="text-xs text-destructive">{projectNameError}</p>}
+                                    </div>
                                     <div className="flex gap-2">
                                         <NativeSelect
                                             aria-label="Owning team"
@@ -246,8 +291,8 @@ export default function OrgTeamsAndProjectsPage() {
                                                 <option key={t.id} value={t.id}>{t.name}</option>
                                             ))}
                                         </NativeSelect>
-                                        <Button type="submit" disabled={busy || !newProjectName.trim()}>
-                                            <Plus className="h-4 w-4" /> Create
+                                        <Button type="submit" disabled={busy}>
+                                            <Plus className="h-4 w-4" /> {busyAction === "project" ? "Creating..." : "Create"}
                                         </Button>
                                     </div>
                                 </form>

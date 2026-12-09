@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
@@ -14,15 +14,19 @@ export function useOrganizationsList() {
     const [organizations, setOrganizations] = useState<OrganizationRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const hasLoadedRef = useRef(false);
 
-    const refresh = useCallback(async () => {
+    const refresh = useCallback(async (opts?: { silent?: boolean }) => {
         if (!token) return;
-        setLoading(true);
+        if (!opts?.silent && !hasLoadedRef.current) {
+            setLoading(true);
+        }
         setError(null);
         try {
             const res = await authFetch(ORG_ENDPOINTS.list());
             const data = await readApiJson<{ organizations: OrganizationRecord[] }>(res);
             setOrganizations(Array.isArray(data.organizations) ? data.organizations : []);
+            hasLoadedRef.current = true;
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to load organizations");
         } finally {
@@ -50,10 +54,14 @@ export function useOrganizationDetail(slug: string | undefined) {
     const [organizations, setOrganizations] = useState<OrganizationRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const loadedSlugRef = useRef<string | undefined>(undefined);
 
-    const refresh = useCallback(async () => {
+    const refresh = useCallback(async (opts?: { silent?: boolean }) => {
         if (!token || !slug) return;
-        setLoading(true);
+        // Avoid blanking out active forms/lists when silently refreshing the already-loaded org.
+        if (!opts?.silent && loadedSlugRef.current !== slug) {
+            setLoading(true);
+        }
         setError(null);
         try {
             const [detailRes, listRes] = await Promise.all([
@@ -64,6 +72,7 @@ export function useOrganizationDetail(slug: string | undefined) {
             const listData = await readApiJson<{ organizations: OrganizationRecord[] }>(listRes).catch(() => ({ organizations: [] }));
             setOrganization(detail.organization || null);
             setOrganizations(Array.isArray(listData.organizations) ? listData.organizations : []);
+            loadedSlugRef.current = slug;
         } catch (err) {
             setError(err instanceof Error ? err.message : "Organization could not be loaded");
         } finally {
