@@ -9,8 +9,10 @@ import {
     createOrgProjectSchema,
     createOrgSchema,
     createOrgTeamSchema,
+    orgOnboardingSchema,
     orgParamSchema,
     orgProviderKeySchema,
+    orgTestTeiSchema,
     updateOrgMemberRoleSchema,
     updateOrgSchema
 } from '../utils/validationSchemas.js';
@@ -26,6 +28,7 @@ import {
     getOrgAuditLogs,
     getOrgDocuments,
     getOrgKeys,
+    getOrgOnboarding,
     getOrgProjects,
     getOrgs,
     patchOrgMember,
@@ -34,8 +37,10 @@ import {
     postLeaveOrg,
     postOrg,
     postOrgInvite,
+    postOrgOnboarding,
     postOrgProject,
     postOrgTeam,
+    postOrgTestTei,
     postTransferOwnership,
     putOrg,
     putOrgKey
@@ -75,5 +80,9 @@ router.get('/:id/audit-logs', requireScope('read'), validate(orgParamSchema), ge
 router.get('/:id/keys', requireScope('admin'), validate(orgParamSchema), getOrgKeys);
 router.put('/:id/keys', requireScope('admin'), validate(orgProviderKeySchema), putOrgKey);
 router.delete('/:id/keys/:provider', requireScope('admin'), deleteOrgKey);
+
+router.get('/:id/onboarding', requireScope('read'), validate(orgParamSchema), getOrgOnboarding);
+router.post('/:id/onboarding', requireScope('admin'), validate(orgOnboardingSchema), postOrgOnboarding);
+router.post('/:id/servers/test-tei', requireScope('admin'), validate(orgTestTeiSchema), postOrgTestTei);
 
 export default router;

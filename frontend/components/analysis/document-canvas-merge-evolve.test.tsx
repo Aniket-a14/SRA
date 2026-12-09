@@ -89,6 +89,7 @@ vi.mock("@/components/analysis/sources-panel", () => ({ SourcesPanel: () => null
 vi.mock("@/components/analysis/cli-traceability-panel", () => ({ CliTraceabilityPanel: () => null }));
 vi.mock("@/components/analysis/task-inspector-dialog", () => ({ TaskInspectorDialog: () => null }));
 vi.mock("@/components/analysis/print-cover-page", () => ({ PrintCoverPage: () => null }));
+vi.mock("@/components/analysis/recycling-panel", () => ({ RecyclingPanel: () => null }));
 vi.mock("@/components/collab/review-comments-sheet", () => ({ ReviewCommentsSheet: () => null }));
 vi.mock("@/components/collab/collab-presence-bar", () => ({ CollabPresenceBar: () => null }));
 

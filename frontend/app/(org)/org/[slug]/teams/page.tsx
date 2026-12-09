@@ -313,7 +313,7 @@ export default function OrgTeamsAndProjectsPage() {
                                             <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">
                                                 {organization.capabilities?.canCreateDocuments && (
                                                     <Link href={`/analysis/new?projectId=${p.id}`} className={`${subtleLinkClass} flex items-center gap-1`}>
-                                                        New document <ArrowUpRight className="h-3.5 w-3.5" />
+                                                        New {(organization.policies?.defaultFormatId || "document").toUpperCase()} <ArrowUpRight className="h-3.5 w-3.5" />
                                                     </Link>
                                                 )}
                                                 <Link

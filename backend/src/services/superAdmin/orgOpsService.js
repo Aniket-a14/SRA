@@ -3,13 +3,14 @@ import prisma from '../../config/prisma.js';
 import { logAuditEvent } from '../../middleware/auditLogger.js';
 import { truncateOpaqueId } from './logScrubber.js';
 import { validateTeiUrl } from '../knowledge/embeddings/drivers.js';
+import { notifyCustomerOrgActivated } from './opsNotifier.js';
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://sra-xi.vercel.app').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 const VALID_PLAN_TIERS = new Set(['TRIAL', 'TEAM', 'ORGANIZATION', 'ENTERPRISE']);
 const VALID_BILLING_STATUSES = new Set(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'MANUAL']);
-const VALID_ONBOARDING_STATUSES = new Set(['NEEDS_SETUP', 'ACTIVE', 'SUSPENDED']);
+const VALID_ONBOARDING_STATUSES = new Set(['NEEDS_SETUP', 'IN_PROGRESS', 'ACTIVE', 'SUSPENDED']);
 
 function extractReadinessFromPolicies(policies) {
     const emb = policies && typeof policies === 'object' && policies.embeddings && typeof policies.embeddings === 'object'
@@ -45,6 +46,11 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                     currentPeriodEnd: true,
                     onboardingStatus: true,
                     opsNotes: true,
+                    opsContactEmail: true,
+                    intakeJson: true,
+                    intakeSubmittedAt: true,
+                    estimatedReadyAt: true,
+                    activatedAt: true,
                     updatedAt: true
                 }
             },
@@ -91,7 +97,18 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                         ? billing.currentPeriodEnd.toISOString()
                         : (billing.currentPeriodEnd || null),
                 onboardingStatus: billing.onboardingStatus,
-                opsNotes: billing.opsNotes || null
+                opsNotes: billing.opsNotes || null,
+                opsContactEmail: billing.opsContactEmail || null,
+                intakeSubmittedAt: billing.intakeSubmittedAt instanceof Date
+                    ? billing.intakeSubmittedAt.toISOString()
+                    : (billing.intakeSubmittedAt || null),
+                estimatedReadyAt: billing.estimatedReadyAt instanceof Date
+                    ? billing.estimatedReadyAt.toISOString()
+                    : (billing.estimatedReadyAt || null),
+                activatedAt: billing.activatedAt instanceof Date
+                    ? billing.activatedAt.toISOString()
+                    : (billing.activatedAt || null),
+                intake: billing.intakeJson || null
             },
             readiness: {
                 hasProviderKey,
@@ -107,6 +124,7 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
     const summary = {
         total: organizations.length,
         needsSetup: organizations.filter((o) => o.billing.onboardingStatus === 'NEEDS_SETUP').length,
+        inProgress: organizations.filter((o) => o.billing.onboardingStatus === 'IN_PROGRESS').length,
         paidActive: organizations.filter((o) => o.billing.status === 'ACTIVE').length,
         pastDue: organizations.filter((o) => o.billing.status === 'PAST_DUE').length,
         noProviderKeys: organizations.filter((o) => !o.readiness.hasProviderKey).length
@@ -132,13 +150,15 @@ export async function updateOrgBillingOps({
 }) {
     const org = await db.organization.findUnique({
         where: { id: orgId },
-        select: { id: true, slug: true }
+        select: { id: true, slug: true, policies: true, billing: { select: { onboardingStatus: true, opsContactEmail: true, intakeJson: true } } }
     });
     if (!org) {
         const err = new Error('Organization not found');
         err.statusCode = 404;
         throw err;
     }
+
+    const previousOnboardingStatus = org.billing?.onboardingStatus || 'NEEDS_SETUP';
 
     const updateData = {};
     if (patch.planTier !== undefined) {
@@ -184,6 +204,11 @@ export async function updateOrgBillingOps({
         updateData.opsNotes = patch.opsNotes ? String(patch.opsNotes).trim().slice(0, 240) : null;
     }
 
+    const isTransitioningToActive = updateData.onboardingStatus === 'ACTIVE' && previousOnboardingStatus !== 'ACTIVE';
+    if (isTransitioningToActive) {
+        updateData.activatedAt = new Date();
+    }
+
     const billing = await db.organizationBilling.upsert({
         where: { organizationId: org.id },
         create: {
@@ -193,10 +218,23 @@ export async function updateOrgBillingOps({
             seatLimit: updateData.seatLimit ?? 10,
             onboardingStatus: updateData.onboardingStatus || 'ACTIVE',
             billingCycle: updateData.billingCycle ?? null,
-            opsNotes: updateData.opsNotes ?? null
+            opsNotes: updateData.opsNotes ?? null,
+            ...(updateData.activatedAt ? { activatedAt: updateData.activatedAt } : {})
         },
         update: updateData
     });
+
+    if (isTransitioningToActive && billing?.opsContactEmail) {
+        const readiness = extractReadinessFromPolicies(org.policies);
+        void notifyCustomerOrgActivated({
+            toEmail: billing.opsContactEmail,
+            orgName: org.billing?.intakeJson?.organizationName || org.slug,
+            orgSlug: org.slug,
+            planTier: billing.planTier,
+            seatLimit: billing.seatLimit,
+            dedicatedTeiReady: readiness.hasOpsManagedTei || readiness.hasPrivateTei
+        });
+    }
 
     await logAuditEvent({
         userId: actorUserId,

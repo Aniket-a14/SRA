@@ -24,7 +24,6 @@ import {
     Plus,
     Settings,
     Shield,
-    ShieldCheck,
     UploadCloud,
     User as UserIcon,
     Users,
@@ -80,7 +79,7 @@ const navigationFor = (slug?: string) =>
                 items: [
                     { href: `/org/${slug}/teams`, label: "Teams & projects", icon: FolderKanban },
                     { href: `/org/${slug}/members`, label: "Members", icon: Users },
-                    { href: `/org/${slug}/policies`, label: "Policies & audit", icon: ShieldCheck },
+                    { href: `/org/${slug}/settings`, label: "Settings", icon: Settings },
                 ],
             },
         ]
@@ -216,9 +215,12 @@ function Sidebar({
                         <div className="space-y-1">
                             {group.items.map((item) => {
                                 const Icon = item.icon;
-                                const isActive = "exact" in item && item.exact
+                                const isSettingsAlias = item.href.endsWith("/settings") && (
+                                    pathname.includes("/settings") || pathname.includes("/onboarding") || pathname.includes("/policies")
+                                );
+                                const isActive = isSettingsAlias || ("exact" in item && item.exact
                                     ? pathname === item.href
-                                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                                    : pathname === item.href || pathname.startsWith(`${item.href}/`));
                                 return (
                                     <Link
                                         key={item.href}

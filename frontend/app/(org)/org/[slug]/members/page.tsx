@@ -37,7 +37,12 @@ export default function OrgMembersPage() {
     const [confirmingTransfer, setConfirmingTransfer] = useState(false);
     const [busy, setBusy] = useState(false);
 
-    const emailRequired = inviteRole !== "MEMBER";
+    const members = organization?.members || [];
+    const invites = organization?.invites || [];
+    const domainLocked = Boolean(organization?.policies?.security?.restrictInvitesToDomain && organization?.domain);
+    const seatLimit = organization?.billing?.seatLimit ?? 10;
+    const usedSeats = members.length + invites.length;
+    const emailRequired = inviteRole !== "MEMBER" || domainLocked;
 
     const handleInvite = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -45,6 +50,10 @@ export default function OrgMembersPage() {
         const trimmedEmail = inviteEmail.trim().toLowerCase();
         if (inviteRole !== "MEMBER" && !trimmedEmail) {
             toast.error(`An email address is required for the ${roleLabel(inviteRole)} role.`);
+            return;
+        }
+        if (domainLocked && organization.domain && trimmedEmail.split("@")[1] !== organization.domain.toLowerCase()) {
+            toast.error(`Invites are restricted to @${organization.domain} email addresses.`);
             return;
         }
         setBusy(true);
@@ -139,8 +148,6 @@ export default function OrgMembersPage() {
         }
     };
 
-    const members = organization?.members || [];
-    const invites = organization?.invites || [];
     const isCurrentOwner = Boolean(
         organization && (organization.myRole === "OWNER" || (user?.id && organization.ownerId === user.id))
     );
@@ -154,12 +161,17 @@ export default function OrgMembersPage() {
             organization={organization}
             organizations={organizations}
             title="Members"
-            subtitle="Who belongs to the organization and what each role can do."
+            subtitle={`Who belongs to the organization and what each role can do (${usedSeats} of ${seatLimit} seats used).`}
         >
             {loading || !organization ? (
                 <Loading label="Loading organization roster" />
             ) : (
                 <div className="space-y-8">
+                    {domainLocked && (
+                        <Notice>
+                            Security policy active: invites are restricted to verified @{organization.domain} email addresses.
+                        </Notice>
+                    )}
                     {organization.capabilities?.canManageMembers && (
                         <Section label="Invite someone">
                             <form onSubmit={handleInvite} className="space-y-2">

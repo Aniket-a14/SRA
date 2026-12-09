@@ -1277,6 +1277,7 @@ enum OrgBillingStatus {
 
 enum OrgOnboardingStatus {
   NEEDS_SETUP
+  IN_PROGRESS
   ACTIVE
   SUSPENDED
 }
@@ -1294,6 +1295,11 @@ model OrganizationBilling {
   currentPeriodEnd   DateTime?
   onboardingStatus   OrgOnboardingStatus @default(NEEDS_SETUP)
   opsNotes           String?
+  opsContactEmail    String?
+  intakeJson         Json?
+  intakeSubmittedAt  DateTime?
+  estimatedReadyAt   DateTime?
+  activatedAt        DateTime?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 

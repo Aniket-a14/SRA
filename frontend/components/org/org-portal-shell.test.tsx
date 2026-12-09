@@ -58,7 +58,7 @@ describe("OrgPortalShell", () => {
             ["Templates", "/org/acme-bio/templates"],
             ["Import", "/org/acme-bio/import"],
             ["Members", "/org/acme-bio/members"],
-            ["Policies & audit", "/org/acme-bio/policies"],
+            ["Settings", "/org/acme-bio/settings"],
         ]) {
             expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
         }

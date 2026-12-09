@@ -240,8 +240,13 @@ export interface AdminOrgRecord {
         billingCycle: string | null;
         seatLimit: number;
         currentPeriodEnd: string | null;
-        onboardingStatus: "NEEDS_SETUP" | "ACTIVE" | "SUSPENDED";
+        onboardingStatus: "NEEDS_SETUP" | "IN_PROGRESS" | "ACTIVE" | "SUSPENDED";
         opsNotes: string | null;
+        opsContactEmail?: string | null;
+        intakeSubmittedAt?: string | null;
+        estimatedReadyAt?: string | null;
+        activatedAt?: string | null;
+        intake?: import("@/types/organization").OrgOnboardingIntakeSummary | null;
     };
     readiness: {
         hasProviderKey: boolean;
@@ -262,6 +267,7 @@ export interface AdminOrgsOverview {
     summary: {
         total: number;
         needsSetup: number;
+        inProgress?: number;
         paidActive: number;
         pastDue: number;
         noProviderKeys: number;

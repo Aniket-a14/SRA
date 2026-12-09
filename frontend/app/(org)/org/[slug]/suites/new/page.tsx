@@ -72,7 +72,12 @@ function OrgNewSuiteInner() {
                     const bps = bpData.blueprints || [];
                     setBlueprints(bps);
                     if (bps.length > 0) {
-                        setBlueprintId((prev) => (bps.some((b) => b.id === prev) ? prev : bps[0].id));
+                        const orgDefaultBp = organization.policies?.defaultSuiteBlueprintId;
+                        setBlueprintId((prev) => (
+                            orgDefaultBp && bps.some((b) => b.id === orgDefaultBp)
+                                ? orgDefaultBp
+                                : (bps.some((b) => b.id === prev) ? prev : bps[0].id)
+                        ));
                     }
                     setProjects(projData.projects || []);
                 }
@@ -83,7 +88,7 @@ function OrgNewSuiteInner() {
         return () => {
             cancelled = true;
         };
-    }, [organization?.id, organization?.slug, authFetch]);
+    }, [organization?.id, organization?.slug, organization?.policies?.defaultSuiteBlueprintId, authFetch]);
 
     const activeBlueprint = blueprints.find((b) => b.id === blueprintId);
     const previewNodes = activeBlueprint?.nodes || activeBlueprint?.documentsJson || [];

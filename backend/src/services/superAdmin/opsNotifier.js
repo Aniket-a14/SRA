@@ -132,3 +132,67 @@ export async function notifyPlatformOps({
 
     return { sentWebhook, sentEmail };
 }
+
+/**
+ * Dispatches an activation notice via Resend to an organization's chosen ops contact email
+ * once a Super Admin marks their 24-48h setup as ACTIVE. Never throws if unconfigured.
+ */
+export async function notifyCustomerOrgActivated({
+    toEmail,
+    orgName,
+    orgSlug,
+    planTier = 'TRIAL',
+    seatLimit = 10,
+    dedicatedTeiReady = false,
+    fetchImpl = fetch
+} = {}) {
+    if (process.env.NODE_ENV === 'test' && !process.env.OPS_NOTIFIER_FORCE_TEST) {
+        return { sent: false, skippedTest: true };
+    }
+
+    const cleanTo = typeof toEmail === 'string' ? toEmail.trim() : '';
+    const resendKey = process.env.RESEND_API_KEY?.trim() || null;
+    if (!cleanTo || !resendKey) {
+        return { sent: false };
+    }
+
+    const fromEmail = process.env.ADMIN_ALERT_FROM_EMAIL?.trim() || 'ops@sra.internal';
+    const workspaceUrl = `${FRONTEND_URL()}/org/${encodeURIComponent(String(orgSlug || ''))}`;
+    const bodyLines = [
+        `Your SRA organization workspace (${orgName || orgSlug}) is now active.`,
+        '',
+        `Plan tier: ${planTier}`,
+        `Seat limit: ${seatLimit}`,
+        `Semantic indexing: ${dedicatedTeiReady ? 'Dedicated indexing server ready' : 'Configured per organization settings'}`,
+        '',
+        'Next steps:',
+        `1. Open your workspace: ${workspaceUrl}`,
+        `2. Add your shared AI provider keys under ${workspaceUrl}/settings/keys`,
+        `3. Manage servers, security, and templates under ${workspaceUrl}/settings`,
+    ].join('\n');
+
+    try {
+        const res = await fetchImpl('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${resendKey}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                from: fromEmail,
+                to: [cleanTo],
+                subject: `[SRA] Your ${orgName || orgSlug} organization workspace is ready`,
+                text: bodyLines
+            }),
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        });
+        if (!res.ok) {
+            logger.warn({ msg: 'Customer activation email returned non-2xx', status: res.status, orgSlug });
+            return { sent: false };
+        }
+        return { sent: true };
+    } catch (err) {
+        logger.warn({ msg: 'Customer activation email failed', error: err.message, orgSlug });
+        return { sent: false };
+    }
+}

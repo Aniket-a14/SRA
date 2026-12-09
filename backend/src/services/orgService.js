@@ -71,7 +71,7 @@ export function sanitizeOrgPolicies(policies) {
  * Validate, SSRF-guard, and encrypt incoming `policies.embeddings` updates while preserving
  * existing encrypted TEI credentials and platform-managed TEI URLs unless explicitly cleared.
  */
-async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingPolicies = {}) {
+export async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingPolicies = {}) {
     const base = (existingPolicies && typeof existingPolicies === 'object') ? existingPolicies : {};
     const prevEmb = (base.embeddings && typeof base.embeddings === 'object') ? base.embeddings : {};
     const nextRaw = (incomingPolicies && typeof incomingPolicies === 'object') ? incomingPolicies : {};
@@ -404,7 +404,12 @@ export async function getOrganization(userId, orgIdOrSlug) {
                             billingCycle: true,
                             seatLimit: true,
                             currentPeriodEnd: true,
-                            onboardingStatus: true
+                            onboardingStatus: true,
+                            opsContactEmail: capabilities.canManagePolicies,
+                            intakeJson: capabilities.canManagePolicies,
+                            intakeSubmittedAt: true,
+                            estimatedReadyAt: true,
+                            activatedAt: true
                         }
                     }
                 }
@@ -671,6 +676,13 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
         throw httpError(400, 'Ownership cannot be invited. Use transfer-ownership instead.');
     }
     const normalizedEmail = email ? String(email).trim().toLowerCase() : null;
+    if (organization.policies?.security?.restrictInvitesToDomain && organization.domain) {
+        const requiredDomain = String(organization.domain).trim().toLowerCase().replace(/^@/, '');
+        const emailDomain = normalizedEmail ? normalizedEmail.split('@')[1] : null;
+        if (!normalizedEmail || emailDomain !== requiredDomain) {
+            throw httpError(400, `Invites are restricted to verified @${requiredDomain} email addresses.`, 'INVITE_DOMAIN_RESTRICTED');
+        }
+    }
     // An open link is a bearer credential. Only MEMBER may be handed out that way: every other
     // role, read-only AUDITOR included, can read team-restricted projects and the audit log.
     if (role !== 'MEMBER' && !normalizedEmail) {

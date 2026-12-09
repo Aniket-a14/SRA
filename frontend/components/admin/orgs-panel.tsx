@@ -25,7 +25,7 @@ function billingTone(status: AdminOrgRecord["billing"]["status"]) {
 
 function onboardingTone(status: AdminOrgRecord["billing"]["onboardingStatus"]) {
     if (status === "ACTIVE") return "success";
-    if (status === "NEEDS_SETUP") return "warning";
+    if (status === "NEEDS_SETUP" || status === "IN_PROGRESS") return "warning";
     return "neutral";
 }
 
@@ -61,7 +61,8 @@ export function OrgsPanel({
     }
 
     const organizations = data?.organizations || [];
-    const summary = data?.summary || { total: 0, needsSetup: 0, paidActive: 0, pastDue: 0, noProviderKeys: 0 };
+    const summary = data?.summary || { total: 0, needsSetup: 0, inProgress: 0, paidActive: 0, pastDue: 0, noProviderKeys: 0 };
+    const inProgressCount = summary.inProgress ?? organizations.filter((o) => o.billing.onboardingStatus === "IN_PROGRESS").length;
     const selectedOrg = organizations.find((o) => o.id === selectedOrgId) || null;
 
     const openManage = (org: AdminOrgRecord) => {
@@ -114,6 +115,27 @@ export function OrgsPanel({
         }
     };
 
+    const handleQuickActivate = async () => {
+        if (!selectedOrg || !canMutate) return;
+        const parsedSeats = Number.parseInt(seatLimit, 10) || selectedOrg.billing.seatLimit;
+        setBusy(true);
+        try {
+            setOnboardingStatus("ACTIVE");
+            await onUpdateBilling(selectedOrg.id, {
+                planTier,
+                status: billingStatus,
+                onboardingStatus: "ACTIVE",
+                seatLimit: parsedSeats,
+                opsNotes: opsNotes.trim() || null,
+            });
+            toast.success("Organization setup marked ACTIVE");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not mark organization ACTIVE");
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const handleCreateInvite = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!selectedOrg || !canMutate || !inviteEmail.trim()) return;
@@ -138,13 +160,14 @@ export function OrgsPanel({
     return (
         <div className="space-y-8">
             <Notice tone="warning">
-                Zero-content onboarding view: shows only workspace slugs, billing tiers, seat counts, and readiness booleans. Customer documents, names, emails, chats, prompts, and API keys are never exposed here.
+                Setup &amp; billing operations view: displays workspace slugs, billing tiers, seat counts, readiness booleans, and submitted onboarding architecture selections. User documents, prompts, chats, and decrypted API key secrets are never exposed here.
             </Notice>
 
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-6">
                 {[
                     { label: "Total orgs", value: summary.total },
                     { label: "Needs setup", value: summary.needsSetup },
+                    { label: "In setup (24-48h)", value: inProgressCount },
                     { label: "Paid active", value: summary.paidActive },
                     { label: "Past due", value: summary.pastDue },
                     { label: "No AI key yet", value: summary.noProviderKeys },
@@ -190,6 +213,7 @@ export function OrgsPanel({
                             <span className="font-mono uppercase text-muted-foreground">Onboarding</span>
                             <NativeSelect aria-label="Onboarding status" value={onboardingStatus} onChange={(e) => setOnboardingStatus(e.target.value as AdminOrgRecord["billing"]["onboardingStatus"])}>
                                 <option value="NEEDS_SETUP">NEEDS_SETUP</option>
+                                <option value="IN_PROGRESS">IN_PROGRESS</option>
                                 <option value="ACTIVE">ACTIVE</option>
                                 <option value="SUSPENDED">SUSPENDED</option>
                             </NativeSelect>
@@ -202,12 +226,70 @@ export function OrgsPanel({
                             <span className="font-mono uppercase text-muted-foreground">Ops note (non-PII)</span>
                             <Input aria-label="Ops note" value={opsNotes} onChange={(e) => setOpsNotes(e.target.value)} placeholder="e.g. EU TEI ready" />
                         </label>
-                        <div className="flex justify-end md:col-span-5">
+                        <div className="flex flex-wrap justify-end gap-2 md:col-span-5">
+                            {selectedOrg.billing.onboardingStatus !== "ACTIVE" && (
+                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickActivate()}>
+                                    Mark Setup Active
+                                </Button>
+                            )}
                             <Button type="submit" size="sm" disabled={busy}>
-                                <Check className="h-3.5 w-3.5" /> Save plan & onboarding
+                                <Check className="h-3.5 w-3.5" /> Save plan &amp; onboarding
                             </Button>
                         </div>
                     </form>
+
+                    {(selectedOrg.billing.intake || selectedOrg.billing.opsContactEmail) && (
+                        <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">
+                                    Submitted Onboarding Setup Request (No API keys stored here)
+                                </span>
+                                {selectedOrg.billing.estimatedReadyAt && (
+                                    <StatusBadge tone={selectedOrg.billing.onboardingStatus === "ACTIVE" ? "success" : "warning"}>
+                                        48h SLA target: {new Date(selectedOrg.billing.estimatedReadyAt).toLocaleString()}
+                                    </StatusBadge>
+                                )}
+                            </div>
+                            <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
+                                <div>
+                                    <div className="font-mono text-[10px] uppercase text-muted-foreground">Contact &amp; Identity</div>
+                                    <div>Org: {selectedOrg.billing.intake?.organizationName || selectedOrg.slug}</div>
+                                    <div>Domain: {selectedOrg.billing.intake?.domain || "None"}</div>
+                                    <div>Ops Contact: {selectedOrg.billing.opsContactEmail || "Not provided"}</div>
+                                    <div>Region / Compliance: {selectedOrg.billing.intake?.region || "-"} / {selectedOrg.billing.intake?.complianceProfile || "-"}</div>
+                                </div>
+                                <div>
+                                    <div className="font-mono text-[10px] uppercase text-muted-foreground">AI Providers &amp; Servers</div>
+                                    <div>Providers: {(selectedOrg.billing.intake?.preferredProviders || []).join(", ") || "Any"}</div>
+                                    <div>Require Shared Keys: {selectedOrg.billing.intake?.requireOrgProviderKeys ? "Yes" : "No"}</div>
+                                    <div>Indexing Mode: {selectedOrg.billing.intake?.requestedIndexingMode || "lexical_only"}</div>
+                                    <div>Dedicated TEI Requested: {selectedOrg.billing.intake?.needsDedicatedTei ? "Yes" : "No"}</div>
+                                    {selectedOrg.billing.intake?.networkNotes && (
+                                        <div className="mt-0.5 text-muted-foreground">Notes: {selectedOrg.billing.intake.networkNotes}</div>
+                                    )}
+                                </div>
+                                <div>
+                                    <div className="font-mono text-[10px] uppercase text-muted-foreground">Templates &amp; Security</div>
+                                    <div>Pinned Standards: {(selectedOrg.billing.intake?.pinnedFormatIds || []).join(", ") || "Default"}</div>
+                                    <div>
+                                        Company Templates ({selectedOrg.billing.intake?.customTemplates?.length || 0}):{" "}
+                                        {(selectedOrg.billing.intake?.customTemplates || []).map((t) => `${t.name} (${t.category})`).join(", ") || "None uploaded"}
+                                    </div>
+                                    <div>
+                                        Security: {selectedOrg.billing.intake?.security?.restrictInvitesToDomain ? "Domain-locked invites" : "Open invites"}
+                                        {selectedOrg.billing.intake?.security?.watermarkExports ? " · Export watermark" : ""}
+                                        {selectedOrg.billing.intake?.security?.ssoRequested ? " · SSO requested" : ""}
+                                    </div>
+                                    {selectedOrg.billing.intake?.security?.ipAllowlistNotes && (
+                                        <div className="text-muted-foreground">IP Notes: {selectedOrg.billing.intake.security.ipAllowlistNotes}</div>
+                                    )}
+                                    {(selectedOrg.billing.intake?.starterTeams?.length || 0) > 0 && (
+                                        <div>Starter Teams: {selectedOrg.billing.intake?.starterTeams?.join(", ")}</div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     <div className="grid grid-cols-1 gap-6 border-t border-border pt-5 lg:grid-cols-2">
                         <form onSubmit={handleSaveTei} className="space-y-2">

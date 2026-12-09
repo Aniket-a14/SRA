@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
-import OrgPoliciesKeysAuditPage from "@/app/(org)/org/[slug]/policies/page"
+import OrgServersSettingsPage from "@/app/(org)/org/[slug]/settings/servers/page"
+import OrgSecuritySettingsPage from "@/app/(org)/org/[slug]/settings/security/page"
 
 const mockAuthFetch = vi.fn()
 const mockRefresh = vi.fn()
@@ -44,7 +45,10 @@ const fixtures = vi.hoisted(() => ({
     },
 }))
 
-vi.mock("next/navigation", () => ({ useParams: () => ({ slug: "acme-corp" }) }))
+vi.mock("next/navigation", () => ({
+    useParams: () => ({ slug: "acme-corp" }),
+    usePathname: () => "/org/acme-corp/settings/servers",
+}))
 vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => mockAuthFetch }))
 vi.mock("@/lib/use-org-portal", () => ({
     useOrganizationDetail: () => ({
@@ -65,7 +69,7 @@ vi.mock("sonner", () => ({
     toast: { success: vi.fn(), error: vi.fn() },
 }))
 
-describe("OrgPoliciesKeysAuditPage search indexing", () => {
+describe("OrgServersSettingsPage search indexing", () => {
     beforeEach(() => {
         mockAuthFetch.mockReset().mockResolvedValue(
             new Response(JSON.stringify({ keys: [], logs: [], organization: fixtures.org }), {
@@ -76,16 +80,8 @@ describe("OrgPoliciesKeysAuditPage search indexing", () => {
         mockRefresh.mockReset().mockResolvedValue(undefined)
     })
 
-    it("lists custom and built-in default template options cleanly", () => {
-        render(<OrgPoliciesKeysAuditPage />)
-        const select = screen.getByLabelText("Default format or template") as HTMLSelectElement
-        expect(select.value).toBe("ieee830")
-        expect(screen.getByRole("option", { name: /User Requirements Specification \(URS\)/ })).toBeInTheDocument()
-        expect(screen.getByRole("option", { name: /Requirements Traceability Matrix \(RTM\)/ })).toBeInTheDocument()
-    })
-
     it("explains a missing server in plain words and saves a private server", async () => {
-        render(<OrgPoliciesKeysAuditPage />)
+        render(<OrgServersSettingsPage />)
 
         expect(screen.getByText("Search indexing")).toBeInTheDocument()
         // A server status means nothing while search is keyword-only.
@@ -138,10 +134,8 @@ describe("OrgPoliciesKeysAuditPage search indexing", () => {
         }
 
         try {
-            render(<OrgPoliciesKeysAuditPage />)
-            expect(screen.getByRole("status")).toHaveTextContent("is paused")
-
-            fireEvent.click(screen.getByRole("button", { name: "Save policy" }))
+            const securityView = render(<OrgSecuritySettingsPage />)
+            fireEvent.click(screen.getByRole("button", { name: "Save security & standards" }))
             await waitFor(() => {
                 expect(mockAuthFetch).toHaveBeenCalledWith(
                     expect.stringContaining("/organizations/acme-corp"),
@@ -151,8 +145,11 @@ describe("OrgPoliciesKeysAuditPage search indexing", () => {
             const policyPut = mockAuthFetch.mock.calls.find((c) => c[1]?.method === "PUT")
             const policyPayload = JSON.parse(policyPut![1].body as string)
             expect(policyPayload.policies.embeddings).toBeUndefined()
+            securityView.unmount()
 
             mockAuthFetch.mockClear()
+            render(<OrgServersSettingsPage />)
+            expect(screen.getByRole("status")).toHaveTextContent("is paused")
             fireEvent.click(screen.getByLabelText("Remove the stored token"))
             fireEvent.click(screen.getByRole("button", { name: "Save indexing choice" }))
             await waitFor(() => {
@@ -173,7 +170,7 @@ describe("OrgPoliciesKeysAuditPage search indexing", () => {
         const origEmbeddings = fixtures.org.policies.embeddings
         fixtures.org.policies.embeddings = { ...origEmbeddings, mode: "platform_hybrid", provisioningStatus: "ACTIVE" }
         try {
-            render(<OrgPoliciesKeysAuditPage />)
+            render(<OrgServersSettingsPage />)
             fireEvent.click(screen.getByRole("radio", { name: /Private indexing server/ }))
             expect(screen.getByRole("status")).toHaveTextContent("No indexing server is set up yet")
         } finally {

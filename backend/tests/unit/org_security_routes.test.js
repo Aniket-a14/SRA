@@ -39,9 +39,9 @@ const stubs = (names) => Object.fromEntries(names.map((n) => [n, respond]));
 
 jest.unstable_mockModule('../../src/controllers/orgController.js', () => stubs([
     'deleteDetachTeam', 'deleteOrgInvite', 'deleteOrgKey', 'deleteOrgMember', 'destroyOrg', 'getAttachableTeams',
-    'getOrg', 'getOrgAuditLogs', 'getOrgDocuments', 'getOrgKeys', 'getOrgProjects', 'getOrgs', 'patchOrgMember',
-    'postAcceptOrgInvite', 'postAttachTeam', 'postLeaveOrg', 'postOrg', 'postOrgInvite', 'postOrgProject',
-    'postOrgTeam', 'postTransferOwnership', 'putOrg', 'putOrgKey'
+    'getOrg', 'getOrgAuditLogs', 'getOrgDocuments', 'getOrgKeys', 'getOrgOnboarding', 'getOrgProjects', 'getOrgs', 'patchOrgMember',
+    'postAcceptOrgInvite', 'postAttachTeam', 'postLeaveOrg', 'postOrg', 'postOrgInvite', 'postOrgOnboarding', 'postOrgProject',
+    'postOrgTeam', 'postOrgTestTei', 'postTransferOwnership', 'putOrg', 'putOrgKey'
 ]));
 jest.unstable_mockModule('../../src/controllers/suiteController.js', () => stubs([
     'getSuiteDetail', 'getSuites', 'getSuiteTraces', 'postGenerateSuiteNode', 'postResolveSuiteTrace', 'postSuite'
@@ -86,7 +86,10 @@ const EXPECTED = {
         'get /:id/audit-logs': 'read',
         'get /:id/keys': 'admin',
         'put /:id/keys': 'admin',
-        'delete /:id/keys/:provider': 'admin'
+        'delete /:id/keys/:provider': 'admin',
+        'get /:id/onboarding': 'read',
+        'post /:id/onboarding': 'admin',
+        'post /:id/servers/test-tei': 'admin'
     },
     suites: {
         'get /': 'read',

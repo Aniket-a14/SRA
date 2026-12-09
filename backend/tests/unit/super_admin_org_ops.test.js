@@ -98,6 +98,7 @@ describe('Super Admin Zero-Content Organization Onboarding Ops', () => {
         expect(overview.summary).toEqual({
             total: 1,
             needsSetup: 1,
+            inProgress: 0,
             paidActive: 1,
             pastDue: 0,
             noProviderKeys: 1

@@ -93,6 +93,30 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
         const orgProjects: Array<{ id: string; name: string; organizationId: string; team: null | { id: string; name: string; slug: string }; _count: { analyses: number; members: number } }> = []
         const orgInvites: Array<{ id: string; email: string | null; role: string; expiresAt: string }> = []
 
+        const billingState: {
+            planTier: string;
+            status: string;
+            seatLimit: number;
+            onboardingStatus: string;
+            opsContactEmail: string | null;
+            intake: Record<string, unknown> | null;
+            intakeSubmittedAt: string | null;
+            estimatedReadyAt: string | null;
+            activatedAt: string | null;
+            opsNotes: string | null;
+        } = {
+            planTier: "TRIAL",
+            status: "TRIALING",
+            seatLimit: 10,
+            onboardingStatus: "NEEDS_SETUP",
+            opsContactEmail: null,
+            intake: null,
+            intakeSubmittedAt: null,
+            estimatedReadyAt: null,
+            activatedAt: null,
+            opsNotes: null,
+        }
+
         const makeOrgPayload = () => ({
             id: orgId,
             name: "Acme Bio E2E",
@@ -102,10 +126,15 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
             myRole: "OWNER",
             policies: orgPolicies,
             billing: {
-                planTier: "TRIAL",
-                status: "TRIALING",
-                seatLimit: 10,
-                onboardingStatus: "NEEDS_SETUP",
+                planTier: billingState.planTier,
+                status: billingState.status,
+                seatLimit: billingState.seatLimit,
+                onboardingStatus: billingState.onboardingStatus,
+                opsContactEmail: billingState.opsContactEmail,
+                intakeJson: billingState.intake,
+                intakeSubmittedAt: billingState.intakeSubmittedAt,
+                estimatedReadyAt: billingState.estimatedReadyAt,
+                activatedAt: billingState.activatedAt,
             },
             capabilities: {
                 canView: true,
@@ -177,7 +206,88 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
             route.fulfill(json({ success: true, data: { documents: [] } }))
         )
         await page.route(`**/api/v1/organizations/${slug}/audit-logs*`, (route) =>
-            route.fulfill(json({ success: true, data: { logs: [] } }))
+            route.fulfill(json({
+                success: true,
+                data: {
+                    logs: [
+                        {
+                            id: "audit-1",
+                            action: "org.onboarding_submitted",
+                            resource: `org:${slug}`,
+                            createdAt: new Date().toISOString(),
+                            user: { name: MOCK_USER.name, email: MOCK_USER.email },
+                        },
+                    ],
+                },
+            }))
+        )
+        await page.route(`**/api/v1/organizations/${slug}/onboarding`, (route) => {
+            if (route.request().method() === "POST") {
+                const body = route.request().postDataJSON() || {}
+                const nowIso = new Date().toISOString()
+                const readyIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString()
+                billingState.onboardingStatus = "IN_PROGRESS"
+                billingState.opsContactEmail = body.opsContactEmail || "ops-lead@acme.test"
+                billingState.intakeSubmittedAt = nowIso
+                billingState.estimatedReadyAt = readyIso
+                billingState.intake = {
+                    organizationName: body.organizationName || "Acme Bio E2E",
+                    domain: body.domain || "acme.test",
+                    region: body.region || "US",
+                    complianceProfile: body.complianceProfile || "GxP / 21 CFR Part 11",
+                    preferredProviders: body.preferredProviders || ["GEMINI"],
+                    requireOrgProviderKeys: Boolean(body.requireOrgProviderKeys),
+                    requestedIndexingMode: body.indexingMode || "lexical_only",
+                    needsDedicatedTei: Boolean(body.needsDedicatedTei),
+                    pinnedFormatIds: body.pinnedFormatIds || ["ieee830", "urs"],
+                    customTemplates: [],
+                    security: {
+                        restrictInvitesToDomain: Boolean(body.restrictInvitesToDomain),
+                        watermarkExports: Boolean(body.watermarkExports),
+                        ssoRequested: Boolean(body.ssoRequested),
+                        ipAllowlistNotes: body.ipAllowlistNotes || null,
+                    },
+                    starterTeams: body.starterTeams || [],
+                }
+                Object.assign(orgPolicies, {
+                    region: body.region || "US",
+                    complianceProfile: body.complianceProfile || "GxP / 21 CFR Part 11",
+                    preferredProviders: body.preferredProviders || ["GEMINI"],
+                    pinnedFormatIds: body.pinnedFormatIds || ["ieee830", "urs"],
+                })
+                return route.fulfill(json({
+                    success: true,
+                    data: {
+                        onboarding: {
+                            status: billingState.onboardingStatus,
+                            opsContactEmail: billingState.opsContactEmail,
+                            intakeSubmittedAt: billingState.intakeSubmittedAt,
+                            estimatedReadyAt: billingState.estimatedReadyAt,
+                            activatedAt: null,
+                            intake: billingState.intake,
+                        },
+                    },
+                }))
+            }
+            return route.fulfill(json({
+                success: true,
+                data: {
+                    onboarding: {
+                        status: billingState.onboardingStatus,
+                        opsContactEmail: billingState.opsContactEmail,
+                        intakeSubmittedAt: billingState.intakeSubmittedAt,
+                        estimatedReadyAt: billingState.estimatedReadyAt,
+                        activatedAt: billingState.activatedAt,
+                        intake: billingState.intake,
+                    },
+                },
+            }))
+        })
+        await page.route(`**/api/v1/organizations/${slug}/servers/test-tei`, (route) =>
+            route.fulfill(json({
+                success: true,
+                data: { reachable: true, httpStatus: 200, latencyMs: 42, endpointHost: "tei.acme.test" },
+            }))
         )
         await page.route(`**/api/v1/organizations/${slug}/attachable-teams`, (route) =>
             route.fulfill(json({ success: true, data: { teams: [] } }))
@@ -305,19 +415,37 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
                 success: true,
                 data: {
                     callerRole: "FULL_ADMIN",
-                    summary: { total: 1, needsSetup: 1, paidActive: 0, pastDue: 0, noProviderKeys: orgKeys.length === 0 ? 1 : 0 },
+                    summary: {
+                        total: 1,
+                        needsSetup: billingState.onboardingStatus === "NEEDS_SETUP" ? 1 : 0,
+                        inProgress: billingState.onboardingStatus === "IN_PROGRESS" ? 1 : 0,
+                        paidActive: billingState.onboardingStatus === "ACTIVE" ? 1 : 0,
+                        pastDue: 0,
+                        noProviderKeys: orgKeys.length === 0 ? 1 : 0,
+                    },
                     organizations: [{
                         id: orgId,
                         orgRef: "org-e2e-",
                         slug,
                         createdAt: new Date().toISOString(),
-                        billing: { planTier: "TRIAL", status: "TRIALING", seatLimit: 10, onboardingStatus: "NEEDS_SETUP", opsNotes: null },
+                        billing: {
+                            planTier: billingState.planTier,
+                            status: billingState.status,
+                            seatLimit: billingState.seatLimit,
+                            onboardingStatus: billingState.onboardingStatus,
+                            opsContactEmail: billingState.opsContactEmail,
+                            intakeSubmittedAt: billingState.intakeSubmittedAt,
+                            estimatedReadyAt: billingState.estimatedReadyAt,
+                            activatedAt: billingState.activatedAt,
+                            intake: billingState.intake,
+                            opsNotes: billingState.opsNotes,
+                        },
                         readiness: {
                             hasProviderKey: orgKeys.length > 0,
-                            embeddingsMode: "lexical_only",
+                            embeddingsMode: (orgPolicies.embeddings as { mode?: string })?.mode || "lexical_only",
                             provisioningStatus: "PENDING_DEDICATED_TEI",
                             hasOpsManagedTei: false,
-                            hasPrivateTei: false,
+                            hasPrivateTei: Boolean((orgPolicies.embeddings as { privateTeiUrl?: string | null })?.privateTeiUrl),
                             membersCount: 1,
                             invitesCount: orgInvites.length,
                             teamsCount: orgTeams.length,
@@ -327,6 +455,28 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
                 },
             }))
         )
+        await page.route(`**/api/v1/admin/orgs/${orgId}/billing`, (route) => {
+            const body = route.request().postDataJSON() || {}
+            if (body.onboardingStatus) {
+                billingState.onboardingStatus = body.onboardingStatus
+                if (body.onboardingStatus === "ACTIVE") {
+                    billingState.activatedAt = new Date().toISOString()
+                }
+            }
+            if (body.planTier) billingState.planTier = body.planTier
+            if (body.status) billingState.status = body.status
+            return route.fulfill(json({
+                success: true,
+                data: {
+                    billing: {
+                        planTier: billingState.planTier,
+                        status: billingState.status,
+                        seatLimit: billingState.seatLimit,
+                        onboardingStatus: billingState.onboardingStatus,
+                    },
+                },
+            }))
+        })
         await page.route(`**/api/v1/admin/orgs/${orgId}/setup-invite`, (route) =>
             route.fulfill(json({
                 success: true,
@@ -341,21 +491,52 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
         await page.getByRole("button", { name: "Sign in", exact: true }).click()
         await expect(page).toHaveURL(/\/projects$/)
 
-        // 2. Open Org Overview and verify Workspace setup checklist is visible
+        // 2. Open Org Overview -> launch Onboarding Wizard -> submit setup request -> verify IN_PROGRESS banner
         await page.goto(`/org/${slug}`)
         await expect(page.getByText("Workspace setup")).toBeVisible()
+        await expect(page.getByRole("link", { name: /Start setup wizard/i })).toBeVisible()
+        await page.getByRole("link", { name: /Start setup wizard/i }).click()
+        await expect(page).toHaveURL(new RegExp(`/org/${slug}/onboarding`))
+
+        await page.getByPlaceholder("platform-team@acme-bio.com").fill("ops-lead@acme.test")
+        for (let stepIdx = 1; stepIdx < 6; stepIdx += 1) {
+            await page.getByRole("button", { name: "Continue", exact: true }).click()
+        }
+        const onboardingPost = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(`/api/v1/organizations/${slug}/onboarding`))
+        await page.getByRole("button", { name: /Submit setup request/i }).click()
+        const onboardingPayload = (await onboardingPost).postDataJSON()
+        expect(onboardingPayload.opsContactEmail).toBe("ops-lead@acme.test")
+        expect(onboardingPayload).not.toHaveProperty("apiKeys")
+        await expect(page.getByText(/Setup request received \(24-48h turnaround\)/i)).toBeVisible()
+
+        await page.goto(`/org/${slug}`)
+        await expect(page.getByText("Provisioning tailored environment")).toBeVisible()
         await expect(page.getByRole("link", { name: /Manage keys/i })).toBeVisible()
 
-        // 3. Navigate to Policies & store a Shared AI key + set Company Template as Org Default
+        // 3. Navigate via "Manage keys" to Settings -> AI Keys, store a Shared AI key, test Private TEI Server under Settings -> Servers, set Company Template as Org Default under Security & approvals, and inspect Audit log
         await page.getByRole("link", { name: /Manage keys/i }).click()
-        await expect(page).toHaveURL(new RegExp(`/org/${slug}/policies`))
+        await expect(page).toHaveURL(new RegExp(`/org/${slug}/settings/keys`))
         await page.getByLabel("Key label").fill("Org Gemini Key")
         await page.getByLabel("API key").fill("AIzaSyE2EMockKey12345")
         await page.getByRole("button", { name: "Store key" }).click()
         await expect(page.getByText("AIza...E2E9")).toBeVisible()
 
+        await page.getByRole("link", { name: "Servers & indexing" }).click()
+        await expect(page).toHaveURL(new RegExp(`/org/${slug}/settings/servers`))
+        await page.getByLabel(/Private indexing server/i).check()
+        await page.getByLabel("Server address").fill("https://tei.acme.test")
+        await page.getByRole("button", { name: "Test connection" }).click()
+        await expect(page.getByText(/Reachable at tei\.acme\.test/)).toBeVisible()
+
+        await page.getByRole("link", { name: "Security & approvals" }).click()
+        await expect(page).toHaveURL(new RegExp(`/org/${slug}/settings/security`))
         await page.getByLabel("Default format").selectOption(`tpl:${customTemplateId}`)
-        await page.getByRole("button", { name: "Save policy" }).click()
+        await page.getByRole("button", { name: /Save security/i }).click()
+
+        await page.getByRole("link", { name: "Audit log" }).click()
+        await expect(page).toHaveURL(new RegExp(`/org/${slug}/settings/audit`))
+        await expect(page.getByText("Org onboarding submitted")).toBeVisible()
+        await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled()
 
         // 4. Open Templates, test customizing a built-in standard, and launch "Use in document" from Company Template
         await page.goto(`/org/${slug}/templates`)
@@ -411,10 +592,13 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
         await page.goto("/org/invite#token=org-inv-e2e")
         await expect(page.getByText(/Joined Acme Bio E2E/i)).toBeVisible()
 
-        // 7. Super Admin Org setups portal + generate 48h setup link
+        // 7. Super Admin Org setups portal: inspect intake, mark active + generate 48h setup link
         await page.goto("/admin?tab=orgs")
         await expect(page.getByText(slug)).toBeVisible()
         await page.getByRole("button", { name: "Configure" }).click()
+        await expect(page.getByText(/Submitted Onboarding Setup Request/i)).toBeVisible()
+        await expect(page.getByText("ops-lead@acme.test")).toBeVisible()
+        await page.getByRole("button", { name: "Mark Setup Active" }).click()
         await page.getByLabel("Admin recipient email").fill("lead@acme.test")
         await page.getByRole("button", { name: "Generate link" }).click()
         await expect(page.getByText(/admin-setup-tok/)).toBeVisible()

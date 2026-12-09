@@ -90,13 +90,59 @@ export interface OrganizationEmbeddingPolicy {
     provisionedAt?: string | null;
 }
 
+export type OrgOnboardingStatus = 'NEEDS_SETUP' | 'IN_PROGRESS' | 'ACTIVE' | 'SUSPENDED';
+
+export interface OrganizationSecurityPolicy {
+    restrictInvitesToDomain?: boolean;
+    watermarkExports?: boolean;
+    confidentialityLabel?: string | null;
+    ssoRequested?: boolean;
+    ipAllowlistNotes?: string | null;
+}
+
 export interface OrganizationPolicies {
     defaultFormatId?: string;
     defaultTemplateId?: string | null;
+    defaultSuiteBlueprintId?: string | null;
+    complianceProfile?: string | null;
+    region?: 'US' | 'EU' | 'INDIA' | 'APAC' | null;
+    idPrefix?: string | null;
+    preferredProviders?: string[];
+    pinnedFormatIds?: string[];
     requireOrgProviderKeys?: boolean;
     baselineRulesByCategory?: Record<string, { requiredApproverRole?: OrgRole }>;
+    security?: OrganizationSecurityPolicy;
     embeddings?: OrganizationEmbeddingPolicy;
     [key: string]: unknown;
+}
+
+export interface OrgOnboardingIntakeSummary {
+    organizationName?: string;
+    domain?: string | null;
+    complianceProfile?: string;
+    region?: string;
+    preferredProviders?: string[];
+    requireOrgProviderKeys?: boolean;
+    requestedIndexingMode?: string;
+    needsDedicatedTei?: boolean;
+    hasPrivateTeiUrl?: boolean;
+    networkNotes?: string | null;
+    pinnedFormatIds?: string[];
+    defaultFormatId?: string;
+    defaultTemplateId?: string | null;
+    defaultSuiteBlueprintId?: string | null;
+    customTemplates?: Array<{
+        id: string;
+        name: string;
+        slug: string;
+        category: string;
+        version: number;
+        sectionCount?: number;
+        formatSpecJson?: Record<string, unknown> | null;
+    }>;
+    security?: OrganizationSecurityPolicy;
+    starterTeams?: string[];
+    submittedByRole?: string;
 }
 
 export interface OrganizationBillingSummary {
@@ -105,7 +151,36 @@ export interface OrganizationBillingSummary {
     billingCycle?: string | null;
     seatLimit: number;
     currentPeriodEnd?: string | null;
-    onboardingStatus: 'NEEDS_SETUP' | 'ACTIVE' | 'SUSPENDED';
+    onboardingStatus: OrgOnboardingStatus;
+    opsContactEmail?: string | null;
+    intakeSubmittedAt?: string | null;
+    estimatedReadyAt?: string | null;
+    activatedAt?: string | null;
+    intakeJson?: OrgOnboardingIntakeSummary | null;
+}
+
+export interface OrgOnboardingState {
+    organizationId: string;
+    slug: string;
+    onboardingStatus: OrgOnboardingStatus;
+    planTier: OrganizationBillingSummary['planTier'];
+    billingStatus: OrganizationBillingSummary['status'];
+    seatLimit: number;
+    intakeSubmittedAt: string | null;
+    estimatedReadyAt: string | null;
+    activatedAt: string | null;
+    opsContactEmail?: string | null;
+    intake?: OrgOnboardingIntakeSummary | null;
+    customTemplates?: Array<{ id: string; name: string; category: string; version: number; slug: string }>;
+    readiness: {
+        hasSharedKey: boolean;
+        sharedKeysCount: number;
+        embeddingsMode: string;
+        teiProvisioned: boolean;
+        templatesCount: number;
+        teamsCount: number;
+        domainLocked: boolean;
+    };
 }
 
 export interface OrganizationRecord {

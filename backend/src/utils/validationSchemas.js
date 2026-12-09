@@ -740,6 +740,14 @@ const orgEmbeddingPolicySchema = z.object({
     openaiModel: z.string().trim().max(120).optional()
 }).passthrough();
 
+const orgSecurityPolicySchema = z.object({
+    restrictInvitesToDomain: z.boolean().optional(),
+    watermarkExports: z.boolean().optional(),
+    confidentialityLabel: z.string().trim().max(120).nullable().optional(),
+    ssoRequested: z.boolean().optional(),
+    ipAllowlistNotes: z.string().trim().max(400).nullable().optional()
+}).passthrough();
+
 // Policies enforced server-side are type-checked on the way in; "false" as a string
 // would otherwise read as on, and a misspelt format or embedding mode would silently fail.
 const orgPoliciesSchema = z.object({
@@ -748,9 +756,82 @@ const orgPoliciesSchema = z.object({
         { message: 'Unsupported format identifier' }
     ).optional(),
     defaultTemplateId: z.string().trim().min(1).max(120).nullable().optional(),
+    defaultSuiteBlueprintId: z.string().trim().min(1).max(120).nullable().optional(),
+    complianceProfile: z.string().trim().max(80).nullable().optional(),
+    region: z.enum(['US', 'EU', 'INDIA', 'APAC']).nullable().optional(),
+    preferredProviders: z.array(z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'])).max(5).optional(),
+    pinnedFormatIds: z.array(
+        z.string().refine(
+            (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
+            { message: 'Unsupported format identifier in pinnedFormatIds' }
+        )
+    ).max(15).optional(),
     requireOrgProviderKeys: z.boolean().optional(),
+    security: orgSecurityPolicySchema.optional(),
     embeddings: orgEmbeddingPolicySchema.optional()
 }).passthrough();
+
+const FORBIDDEN_ONBOARDING_KEY_FIELDS = ['apiKey', 'apiKeys', 'rawKey', 'secret', 'providerKeys', 'keys'];
+
+export const orgOnboardingSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        organizationName: z.string().trim().min(2).max(120).optional(),
+        domain: z.string().trim().max(120).nullable().optional(),
+        opsContactEmail: z.string().trim().email('Valid technical contact email is required'),
+        complianceProfile: z.string().trim().min(1).max(80),
+        region: z.enum(['US', 'EU', 'INDIA', 'APAC']),
+        idPrefix: z.string().trim().max(16).optional(),
+        preferredProviders: z.array(z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'])).min(1, 'Select at least one AI provider').max(5),
+        requireOrgProviderKeys: z.boolean().default(false),
+        indexingMode: z.enum(['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'platform_hybrid']),
+        needsDedicatedTei: z.boolean().default(false),
+        privateTeiUrl: z.string().trim().max(512).nullable().optional(),
+        privateTeiToken: z.string().trim().max(512).nullable().optional(),
+        clearPrivateTeiToken: z.boolean().optional(),
+        networkNotes: z.string().trim().max(500).nullable().optional(),
+        pinnedFormatIds: z.array(
+            z.string().refine(
+                (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
+                { message: 'Unsupported built-in standard identifier' }
+            )
+        ).min(1, 'Select at least one standard').max(15),
+        defaultFormatId: z.string().refine(
+            (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
+            { message: 'Unsupported default format identifier' }
+        ).optional(),
+        defaultTemplateId: z.string().trim().min(1).max(120).nullable().optional(),
+        defaultSuiteBlueprintId: z.string().trim().min(1).max(120).nullable().optional(),
+        baselineRulesByCategory: z.record(
+            z.string(),
+            z.object({ requiredApproverRole: z.enum(['APPROVER', 'STANDARDS_ARCHITECT', 'ADMIN', 'OWNER']) })
+        ).optional(),
+        restrictInvitesToDomain: z.boolean().default(false),
+        watermarkExports: z.boolean().default(false),
+        confidentialityLabel: z.string().trim().max(120).nullable().optional(),
+        ssoRequested: z.boolean().default(false),
+        ipAllowlistNotes: z.string().trim().max(400).nullable().optional(),
+        starterTeams: z.array(z.string().trim().min(2).max(80)).max(20).optional()
+    }).passthrough().superRefine((val, ctx) => {
+        for (const field of FORBIDDEN_ONBOARDING_KEY_FIELDS) {
+            if (Object.prototype.hasOwnProperty.call(val, field) && val[field] !== undefined) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [field],
+                    message: 'API keys cannot be submitted during onboarding; select providers only and add keys under Settings after provisioning.'
+                });
+            }
+        }
+    })
+});
+
+export const orgTestTeiSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        url: z.string().trim().max(512).nullable().optional(),
+        token: z.string().trim().max(512).nullable().optional()
+    }).optional()
+});
 
 export const createOrgSchema = z.object({
     body: z.object({

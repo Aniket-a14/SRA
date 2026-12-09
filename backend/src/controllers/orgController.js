@@ -25,6 +25,7 @@ import {
     saveOrgProviderKey
 } from '../services/providers/providerKeyService.js';
 import { discoverModels, ModelDiscoveryError } from '../services/providers/modelDiscovery.js';
+import { getOrgOnboardingState, submitOrgOnboarding, testOrgTeiConnection } from '../services/orgOnboardingService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import { assertOrgCapability } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
@@ -262,6 +263,33 @@ export const deleteOrgKey = async (req, res, next) => {
         await deleteOrgProviderKey(organization.id, req.params.provider);
         await auditOrgAction(req.user.userId, organization.id, 'ORG_PROVIDER_KEY_DELETED', { provider: req.params.provider });
         return successResponse(res, { deleted: true, provider: req.params.provider });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getOrgOnboarding = async (req, res, next) => {
+    try {
+        const onboarding = await getOrgOnboardingState(req.user.userId, req.params.id);
+        return successResponse(res, { onboarding });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgOnboarding = async (req, res, next) => {
+    try {
+        const onboarding = await submitOrgOnboarding(req.user.userId, req.params.id, req.body);
+        return successResponse(res, { onboarding }, 'Organization setup request submitted', 201);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgTestTei = async (req, res, next) => {
+    try {
+        const result = await testOrgTeiConnection(req.user.userId, req.params.id, req.body || {});
+        return successResponse(res, result, result.reachable ? 'Indexing server reachable' : 'Indexing server unreachable');
     } catch (error) {
         next(error);
     }

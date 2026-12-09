@@ -83,6 +83,63 @@ export default function OrgTemplatesListPage() {
 
     const orgTemplates = templates.filter((t) => !t.isSystem);
     const systemTemplates = templates.filter((t) => t.isSystem);
+    const configuredPinnedIds = Array.isArray(organization?.policies?.pinnedFormatIds)
+        ? organization.policies.pinnedFormatIds
+        : [];
+    const hasCustomPinned = configuredPinnedIds.length > 0;
+    const pinnedSystemTemplates = hasCustomPinned
+        ? systemTemplates.filter((t) => configuredPinnedIds.includes(t.id))
+        : [];
+    const otherSystemTemplates = hasCustomPinned
+        ? systemTemplates.filter((t) => !configuredPinnedIds.includes(t.id))
+        : systemTemplates;
+
+    const renderSystemCard = (tpl: DocumentTemplateRecord) => {
+        if (!organization) return null;
+        const activeDefault = isDefaultTemplate(tpl);
+        return (
+            <div key={tpl.id} className={`${panelClass} flex flex-col p-4`}>
+                <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-medium">{tpl.name}</h3>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                        {activeDefault && <StatusBadge tone="success">Default</StatusBadge>}
+                        <StatusBadge className="font-mono">{tpl.category}</StatusBadge>
+                    </div>
+                </div>
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                    {tpl.id} · {Array.isArray(tpl.formatSpecJson?.sections) ? tpl.formatSpecJson.sections.length : 0} sections
+                </p>
+                <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{tpl.description}</p>
+                <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+                    {organization.capabilities?.canCreateDocuments && (
+                        <Button asChild size="sm" variant="outline">
+                            <Link href={`/analysis/new?organizationId=${encodeURIComponent(organization.id)}&format=${encodeURIComponent(tpl.id)}`}>
+                                Use in document <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                        </Button>
+                    )}
+                    {organization.capabilities?.canManageTemplates && (
+                        <Button asChild size="sm" variant="ghost">
+                            <Link href={`/org/${organization.slug}/templates/new?from=${encodeURIComponent(tpl.id)}&category=${encodeURIComponent(tpl.category)}`}>
+                                <CopyPlus className="h-3.5 w-3.5" /> Customize
+                            </Link>
+                        </Button>
+                    )}
+                    {organization.capabilities?.canManagePolicies && !activeDefault && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={settingDefaultId === tpl.id}
+                            onClick={() => handleSetDefault(tpl)}
+                        >
+                            {settingDefaultId === tpl.id ? "Saving..." : "Set default"}
+                        </Button>
+                    )}
+                </div>
+            </div>
+        );
+    };
 
     return (
         <OrgPortalShell
@@ -175,6 +232,23 @@ export default function OrgTemplatesListPage() {
                         )}
                     </section>
 
+                    {hasCustomPinned && pinnedSystemTemplates.length > 0 && (
+                        <section>
+                            <SectionLabel
+                                action={
+                                    <Link href={`/org/${organization.slug}/settings/security`} className="text-xs text-muted-foreground hover:text-foreground">
+                                        Configure pinned standards
+                                    </Link>
+                                }
+                            >
+                                Pinned standards for {organization.name} ({pinnedSystemTemplates.length})
+                            </SectionLabel>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                {pinnedSystemTemplates.map(renderSystemCard)}
+                            </div>
+                        </section>
+                    )}
+
                     <section>
                         <SectionLabel
                             action={
@@ -183,54 +257,10 @@ export default function OrgTemplatesListPage() {
                                 </p>
                             }
                         >
-                            Built-in standards ({systemTemplates.length})
+                            {hasCustomPinned ? `Other built-in standards (${otherSystemTemplates.length})` : `Built-in standards (${systemTemplates.length})`}
                         </SectionLabel>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                            {systemTemplates.map((tpl) => {
-                                const activeDefault = isDefaultTemplate(tpl);
-                                return (
-                                    <div key={tpl.id} className={`${panelClass} flex flex-col p-4`}>
-                                        <div className="flex items-start justify-between gap-2">
-                                            <h3 className="text-sm font-medium">{tpl.name}</h3>
-                                            <div className="flex shrink-0 items-center gap-1.5">
-                                                {activeDefault && <StatusBadge tone="success">Default</StatusBadge>}
-                                                <StatusBadge className="font-mono">{tpl.category}</StatusBadge>
-                                            </div>
-                                        </div>
-                                        <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-                                            {tpl.id} · {Array.isArray(tpl.formatSpecJson?.sections) ? tpl.formatSpecJson.sections.length : 0} sections
-                                        </p>
-                                        <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{tpl.description}</p>
-                                        <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-                                            {organization.capabilities?.canCreateDocuments && (
-                                                <Button asChild size="sm" variant="outline">
-                                                    <Link href={`/analysis/new?organizationId=${encodeURIComponent(organization.id)}&format=${encodeURIComponent(tpl.id)}`}>
-                                                        Use in document <ArrowUpRight className="h-3.5 w-3.5" />
-                                                    </Link>
-                                                </Button>
-                                            )}
-                                            {organization.capabilities?.canManageTemplates && (
-                                                <Button asChild size="sm" variant="ghost">
-                                                    <Link href={`/org/${organization.slug}/templates/new?from=${encodeURIComponent(tpl.id)}&category=${encodeURIComponent(tpl.category)}`}>
-                                                        <CopyPlus className="h-3.5 w-3.5" /> Customize
-                                                    </Link>
-                                                </Button>
-                                            )}
-                                            {organization.capabilities?.canManagePolicies && !activeDefault && (
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="ghost"
-                                                    disabled={settingDefaultId === tpl.id}
-                                                    onClick={() => handleSetDefault(tpl)}
-                                                >
-                                                    {settingDefaultId === tpl.id ? "Saving..." : "Set default"}
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })}
+                            {otherSystemTemplates.map(renderSystemCard)}
                         </div>
                     </section>
                 </div>

@@ -43,6 +43,10 @@ export const ORG_ENDPOINTS = {
     keys: (idOrSlug: string) => apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/keys`),
     deleteKey: (idOrSlug: string, provider: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/keys/${encodeURIComponent(provider)}`),
+    onboarding: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/onboarding`),
+    testTei: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/servers/test-tei`),
 };
 
 export const TEMPLATE_ENDPOINTS = {
