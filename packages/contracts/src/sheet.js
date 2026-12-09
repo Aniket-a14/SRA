@@ -583,11 +583,13 @@ export function mergeSheetRecords(doc, spec, { rows = [], tables = [], append = 
     const sheetNames = views.filter((v) => v.section.kind === 'table').map((v) => ({
         view: v,
         exported: sanitizeSheetName(v.section.title, used).toLowerCase(),
-        plain: sanitizeSheetName(v.section.title, new Set()).toLowerCase()
+        plain: sanitizeSheetName(v.section.title, new Set()).toLowerCase(),
+        raw: String(v.section.title || '').slice(0, 31).toLowerCase()
     }));
     const matrixViews = views.filter((v) => v.section.kind === 'traceability-matrix');
     for (const table of tables) {
         const name = String(table.name || '').toLowerCase();
+        const sanitizedIncoming = sanitizeSheetName(table.name || '', new Set()).toLowerCase();
         for (const record of asArray(table.records)) {
             const rowKey = picker(record)(ROW_KEY_HEADER);
             if (name === MATRIX_SHEET_NAME.toLowerCase()) {
@@ -596,7 +598,9 @@ export function mergeSheetRecords(doc, spec, { rows = [], tables = [], append = 
                 else if (matrixViews[0]) mergeTableRow(matrixViews[0], record, rowKey);
                 continue;
             }
-            const match = sheetNames.find((s) => s.exported === name) || sheetNames.find((s) => s.plain === name);
+            const match = sheetNames.find((s) => s.exported === name)
+                || sheetNames.find((s) => s.plain === sanitizedIncoming)
+                || sheetNames.find((s) => s.raw === name);
             if (match) mergeTableRow(match.view, record, rowKey);
         }
     }
