@@ -1,6 +1,7 @@
 import { listProviderKeys, upsertProviderKey, deleteProviderKey, refreshProviderModels } from '../services/providers/providerKeyService.js';
 import { discoverModels, ModelDiscoveryError } from '../services/providers/modelDiscovery.js';
 import { listQuotaStates } from '../services/providers/modelQuotaService.js';
+import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 
 /**
@@ -19,7 +20,21 @@ export const getModelQuota = async (req, res, next) => {
 
 export const getProviderKeys = async (req, res, next) => {
     try {
-        const keys = await listProviderKeys(req.user.userId);
+        let organizationId = typeof req.query?.organizationId === 'string' && req.query.organizationId.trim()
+            ? req.query.organizationId.trim()
+            : null;
+        const projectId = typeof req.query?.projectId === 'string' && req.query.projectId.trim()
+            ? req.query.projectId.trim()
+            : null;
+
+        if (!organizationId && projectId) {
+            const resolved = await assertProjectAccess(projectId, req.user.userId, 'VIEWER');
+            organizationId = resolved?.project?.organizationId || resolved?.project?.team?.organizationId || null;
+        }
+
+        const keys = organizationId
+            ? await listProviderKeys(req.user.userId, { organizationId })
+            : await listProviderKeys(req.user.userId);
         return successResponse(res, keys);
     } catch (error) {
         next(error);

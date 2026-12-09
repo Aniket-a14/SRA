@@ -92,6 +92,7 @@ export interface OrganizationEmbeddingPolicy {
 
 export interface OrganizationPolicies {
     defaultFormatId?: string;
+    defaultTemplateId?: string | null;
     requireOrgProviderKeys?: boolean;
     baselineRulesByCategory?: Record<string, { requiredApproverRole?: OrgRole }>;
     embeddings?: OrganizationEmbeddingPolicy;

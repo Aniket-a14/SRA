@@ -28,12 +28,14 @@ export function SectionLabel({ children, action }: { children: React.ReactNode; 
 }
 
 export function Section({
+    id,
     label,
     action,
     children,
     className,
     bodyClassName = "p-5",
 }: {
+    id?: string;
     label: React.ReactNode;
     action?: React.ReactNode;
     children: React.ReactNode;
@@ -42,7 +44,7 @@ export function Section({
     bodyClassName?: string;
 }) {
     return (
-        <section className={className}>
+        <section id={id} className={className}>
             <SectionLabel action={action}>{label}</SectionLabel>
             <div className={cn(panelClass, "overflow-hidden", bodyClassName)}>{children}</div>
         </section>

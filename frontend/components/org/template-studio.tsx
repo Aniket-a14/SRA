@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Code2, FileUp, Loader2, Plus, Save, Trash2 } from "
 import { Field, NativeSelect, Notice, primaryActionClass, secondaryActionClass, Section } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getFormatSpec, listFormatSpecs } from "@/lib/formats";
 import { useAuthFetch } from "@/lib/hooks";
 import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import type { FormatField, FormatSection, SectionKind, TableColumnSpec, TableColumnType } from "@/lib/formats/types";
@@ -142,6 +143,7 @@ export interface TemplateStudioProps {
     organizationId?: string | null;
     teamId?: string | null;
     scope?: "ORGANIZATION" | "TEAM" | "PERSONAL";
+    initialFormatId?: string | null;
     onCreated?: (template: DocumentTemplateRecord) => void;
 }
 
@@ -149,43 +151,61 @@ export function TemplateStudio({
     organizationId = null,
     teamId = null,
     scope = "ORGANIZATION",
+    initialFormatId = null,
     onCreated,
 }: TemplateStudioProps) {
     const authFetch = useAuthFetch();
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    const [name, setName] = useState("Company GAMP 5 URS");
-    const [category, setCategory] = useState<DocumentCategory>("URS");
-    const [idPrefix, setIdPrefix] = useState("URS");
-    const [description, setDescription] = useState("Organization-standard requirements specification format.");
-    const [tier, setTier] = useState<"light" | "detailed">("detailed");
+    const starterSpec = useMemo(() => {
+        if (!initialFormatId) return null;
+        const known = listFormatSpecs(true).some((f) => f.id === initialFormatId);
+        return known ? getFormatSpec(initialFormatId) : null;
+    }, [initialFormatId]);
+
+    const starterCategory: DocumentCategory = useMemo(() => {
+        const candidate = starterSpec?.category as DocumentCategory | undefined;
+        return candidate && DOCUMENT_CATEGORIES.includes(candidate) ? candidate : (starterSpec ? "SRS" : "URS");
+    }, [starterSpec]);
+
+    const [name, setName] = useState(() => (starterSpec ? `${starterSpec.name} (Company)` : "Company GAMP 5 URS"));
+    const [category, setCategory] = useState<DocumentCategory>(() => starterCategory);
+    const [idPrefix, setIdPrefix] = useState(() => starterSpec?.idPrefix || (starterSpec ? starterCategory : "URS"));
+    const [description, setDescription] = useState(() =>
+        starterSpec?.description || "Organization-standard requirements specification format."
+    );
+    const [tier, setTier] = useState<"light" | "detailed">(() => starterSpec?.tier || "detailed");
     const [isDefault, setIsDefault] = useState(false);
 
     const [sections, setSections] = useState<EditorFormatSection[]>(() =>
-        [
-            { id: "purpose", number: "1", title: "Purpose & Intended Use", kind: "prose" as const },
-            { id: "userRequirements", number: "2", title: "User Requirements", kind: "requirement-group" as const, requirementModel: "iso-29148" as const },
-            {
-                id: "verificationSchedule",
-                number: "3",
-                title: "Verification Table",
-                kind: "table" as const,
-                columns: [
-                    { id: "reqId", label: "Requirement ID", type: "req-ref" as const, required: true },
-                    { id: "acceptanceCriteria", label: "Acceptance Criteria", type: "text" as const },
-                    { id: "verificationMethod", label: "Method", type: "enum" as const, enumValues: ["Test", "Inspection", "Analysis", "Demonstration"] },
-                    { id: "status", label: "Status", type: "enum" as const, enumValues: ["Draft", "Approved", "Verified"] },
-                ],
-            },
-            { id: "traceabilityMatrix", number: "4", title: "Traceability Matrix", kind: "traceability-matrix" as const },
-        ].map(toEditorSection)
+        starterSpec && Array.isArray(starterSpec.sections) && starterSpec.sections.length > 0
+            ? starterSpec.sections.map(toEditorSection)
+            : [
+                { id: "purpose", number: "1", title: "Purpose & Intended Use", kind: "prose" as const },
+                { id: "userRequirements", number: "2", title: "User Requirements", kind: "requirement-group" as const, requirementModel: "iso-29148" as const },
+                {
+                    id: "verificationSchedule",
+                    number: "3",
+                    title: "Verification Table",
+                    kind: "table" as const,
+                    columns: [
+                        { id: "reqId", label: "Requirement ID", type: "req-ref" as const, required: true },
+                        { id: "acceptanceCriteria", label: "Acceptance Criteria", type: "text" as const },
+                        { id: "verificationMethod", label: "Method", type: "enum" as const, enumValues: ["Test", "Inspection", "Analysis", "Demonstration"] },
+                        { id: "status", label: "Status", type: "enum" as const, enumValues: ["Draft", "Approved", "Verified"] },
+                    ],
+                },
+                { id: "traceabilityMatrix", number: "4", title: "Traceability Matrix", kind: "traceability-matrix" as const },
+            ].map(toEditorSection)
     );
 
     const [customAttributes, setCustomAttributes] = useState<EditorTableColumn[]>(() =>
-        [
-            { id: "gampCategory", label: "GAMP Category", type: "enum" as const, enumValues: ["Cat 1", "Cat 3", "Cat 4", "Cat 5"] },
-            { id: "criticality", label: "GxP Criticality", type: "enum" as const, enumValues: ["Direct Impact", "Indirect Impact", "No Impact"] },
-        ].map(toEditorColumn)
+        starterSpec
+            ? (starterSpec.customAttributes || []).map(toEditorColumn)
+            : [
+                { id: "gampCategory", label: "GAMP Category", type: "enum" as const, enumValues: ["Cat 1", "Cat 3", "Cat 4", "Cat 5"] },
+                { id: "criticality", label: "GxP Criticality", type: "enum" as const, enumValues: ["Direct Impact", "Indirect Impact", "No Impact"] },
+            ].map(toEditorColumn)
     );
 
     const [exportProfile, setExportProfile] = useState<Record<string, unknown>>({

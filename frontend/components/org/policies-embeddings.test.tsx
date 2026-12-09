@@ -53,6 +53,10 @@ vi.mock("@/lib/use-org-portal", () => ({
         loading: false,
         refresh: mockRefresh,
     }),
+    useOrgQuery: () => ({
+        data: undefined,
+        mutate: vi.fn(),
+    }),
 }))
 vi.mock("@/components/org/org-portal-shell", () => ({
     OrgPortalShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -70,6 +74,14 @@ describe("OrgPoliciesKeysAuditPage search indexing", () => {
             })
         )
         mockRefresh.mockReset().mockResolvedValue(undefined)
+    })
+
+    it("lists custom and built-in default template options cleanly", () => {
+        render(<OrgPoliciesKeysAuditPage />)
+        const select = screen.getByLabelText("Default format or template") as HTMLSelectElement
+        expect(select.value).toBe("ieee830")
+        expect(screen.getByRole("option", { name: /User Requirements Specification \(URS\)/ })).toBeInTheDocument()
+        expect(screen.getByRole("option", { name: /Requirements Traceability Matrix \(RTM\)/ })).toBeInTheDocument()
     })
 
     it("explains a missing server in plain words and saves a private server", async () => {

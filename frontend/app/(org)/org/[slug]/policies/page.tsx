@@ -11,9 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuthFetch } from "@/lib/hooks";
-import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
-import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { listFormatSpecs } from "@/lib/formats";
+import { ORG_ENDPOINTS, readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
+import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import type {
+    DocumentTemplateRecord,
     OrgAuditLogEntry,
     OrgEmbeddingMode,
     OrganizationRecord,
@@ -90,13 +92,24 @@ function OrgPoliciesForms({
 }) {
     const authFetch = useAuthFetch();
 
-    const [draftFormatId, setDefaultFormatId] = useState<string | null>(null);
+    const [draftDefaultChoice, setDraftDefaultChoice] = useState<string | null>(null);
     const [draftRequireOrgKeys, setRequireOrgKeys] = useState<boolean | null>(null);
     const [draftCategoryApprovers, setCategoryApprovers] = useState<Record<string, OrgRole>>({});
     const [keys, setKeys] = useState<OrgProviderKeySummary[]>([]);
     const [auditLogs, setAuditLogs] = useState<OrgAuditLogEntry[]>([]);
 
-    const defaultFormatId = draftFormatId ?? String(organization?.policies?.defaultFormatId || "ieee830");
+    const { data: templatesData } = useOrgQuery<{ templates: DocumentTemplateRecord[] }>(
+        organization?.id
+            ? TEMPLATE_ENDPOINTS.list(`?organizationId=${encodeURIComponent(organization.id)}&includeSystem=true`)
+            : null
+    );
+    const allTemplates = templatesData?.templates || [];
+    const orgTemplates = allTemplates.filter((t) => !t.isSystem);
+    const builtinFormats = listFormatSpecs(true);
+
+    const savedDefaultTemplateId = organization?.policies?.defaultTemplateId || null;
+    const savedDefaultFormatId = String(organization?.policies?.defaultFormatId || "ieee830");
+    const defaultChoice = draftDefaultChoice ?? (savedDefaultTemplateId ? `tpl:${savedDefaultTemplateId}` : savedDefaultFormatId);
     const requireOrgKeys = draftRequireOrgKeys ?? Boolean(organization?.policies?.requireOrgProviderKeys);
     const categoryApprovers: Record<string, OrgRole> = {
         ...Object.fromEntries(
@@ -157,12 +170,16 @@ function OrgPoliciesForms({
                     baselineRulesByCategory[cat] = { requiredApproverRole: categoryApprovers[cat] };
                 }
             }
+            const isTemplateChoice = defaultChoice.startsWith("tpl:");
+            const nextDefaultTemplateId = isTemplateChoice ? defaultChoice.slice(4) : null;
+            const nextDefaultFormatId = isTemplateChoice ? savedDefaultFormatId : defaultChoice;
             const res = await authFetch(ORG_ENDPOINTS.detail(organization.slug), {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     policies: {
-                        defaultFormatId,
+                        defaultFormatId: nextDefaultFormatId,
+                        defaultTemplateId: nextDefaultTemplateId,
                         requireOrgProviderKeys: requireOrgKeys,
                         baselineRulesByCategory,
                     },
@@ -170,7 +187,7 @@ function OrgPoliciesForms({
             });
             await readApiJson(res);
             toast.success("Policy saved");
-            setDefaultFormatId(null);
+            setDraftDefaultChoice(null);
             setRequireOrgKeys(null);
             setCategoryApprovers({});
             await refresh();
@@ -267,7 +284,7 @@ function OrgPoliciesForms({
 
     return (
         <div className="space-y-8">
-            <Section label="Plan & seats" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-5">
+            <Section id="plan" label="Plan & seats" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-5">
                 <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs font-medium">{billing?.planTier || "TRIAL"}</span>
@@ -290,20 +307,31 @@ function OrgPoliciesForms({
             </Section>
 
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-                        <form onSubmit={handleSavePolicies}>
+                        <form id="standards" onSubmit={handleSavePolicies}>
                             <Section label="Standards and approval" bodyClassName="space-y-5 p-5">
-                                <Field label="Default format">
+                                <Field label="Default format or template">
                                     <NativeSelect
+                                        aria-label="Default format"
                                         disabled={!organization.capabilities?.canManagePolicies}
-                                        value={defaultFormatId}
-                                        onChange={(e) => setDefaultFormatId(e.target.value)}
+                                        value={defaultChoice}
+                                        onChange={(e) => setDraftDefaultChoice(e.target.value)}
                                     >
-                                        <option value="ieee830">IEEE 830</option>
-                                        <option value="iso29148">ISO/IEC/IEEE 29148</option>
-                                        <option value="volere">Volere</option>
-                                        <option value="agile-prd">Agile PRD</option>
-                                        <option value="urs">User requirements (URS)</option>
-                                        <option value="frs">Functional specification (FRS)</option>
+                                        {orgTemplates.length > 0 && (
+                                            <optgroup label="Company templates">
+                                                {orgTemplates.map((tpl) => (
+                                                    <option key={tpl.id} value={`tpl:${tpl.id}`}>
+                                                        {tpl.name} ({tpl.category} · v{tpl.version})
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        )}
+                                        <optgroup label="Built-in standards">
+                                            {builtinFormats.map((fmt) => (
+                                                <option key={fmt.id} value={fmt.id}>
+                                                    {fmt.name}
+                                                </option>
+                                            ))}
+                                        </optgroup>
                                     </NativeSelect>
                                 </Field>
                                 <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -347,11 +375,14 @@ function OrgPoliciesForms({
                             </Section>
                         </form>
 
-                        <Section label="Shared AI keys">
+                        <Section id="shared-keys" label="Shared AI keys">
                             {!organization.capabilities?.canManageKeys ? (
                                 <p className="text-sm text-muted-foreground">Only organization owners and admins can manage shared AI keys.</p>
                             ) : (
                                 <div className="space-y-4">
+                                    <p className="text-xs text-muted-foreground">
+                                        Active shared keys appear automatically in every document creator&apos;s model picker for organization projects.
+                                    </p>
                                     <form onSubmit={handleSaveKey} className="space-y-2">
                                         <div className="grid grid-cols-3 gap-2">
                                             <NativeSelect
@@ -414,7 +445,7 @@ function OrgPoliciesForms({
                         </Section>
                     </div>
 
-                    <form onSubmit={handleSaveEmbeddings}>
+                    <form id="indexing" onSubmit={handleSaveEmbeddings}>
                         <Section label="Search indexing" bodyClassName="space-y-5 p-5">
                             <p className="text-sm text-muted-foreground">
                                 Search and reuse work by indexing your documents. Choose where that happens. Writing a document still uses your AI provider.

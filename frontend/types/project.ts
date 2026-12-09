@@ -9,6 +9,7 @@ export interface PromptSettings {
     modelProvider?: 'google' | 'openai' | 'claude' | 'grok' | 'groq';
     modelName?: string;
     format?: string;
+    templateId?: string | null;
     allowModelFallback?: boolean;
     fallbackModels?: Array<{
         modelProvider: string;
@@ -60,6 +61,7 @@ export interface Project {
     settings?: PromptSettings;
     userId: string;
     teamId?: string | null;
+    organizationId?: string | null;
     team?: ProjectTeamRef | null;
     myRole?: ProjectRole;
     capabilities?: ProjectCapabilities | null;

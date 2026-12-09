@@ -216,8 +216,10 @@ describe('policies.defaultFormatId', () => {
         const body = (policies) => ({ params: { id: 'org-1' }, body: { policies } });
         expect(updateOrgSchema.safeParse(body({ defaultFormatId: 'nonsense' })).success).toBe(false);
         expect(updateOrgSchema.safeParse(body({ requireOrgProviderKeys: 'false' })).success).toBe(false);
-        const good = updateOrgSchema.safeParse(body({ defaultFormatId: 'urs', requireOrgProviderKeys: true, baselineRulesByCategory: {} }));
-        expect(good.data.body.policies).toEqual({ defaultFormatId: 'urs', requireOrgProviderKeys: true, baselineRulesByCategory: {} });
+        const good = updateOrgSchema.safeParse(body({ defaultFormatId: 'urs', defaultTemplateId: 'tpl-123', requireOrgProviderKeys: true, baselineRulesByCategory: {} }));
+        expect(good.data.body.policies).toEqual({ defaultFormatId: 'urs', defaultTemplateId: 'tpl-123', requireOrgProviderKeys: true, baselineRulesByCategory: {} });
+        const cleared = updateOrgSchema.safeParse(body({ defaultFormatId: 'ieee830', defaultTemplateId: null }));
+        expect(cleared.success).toBe(true);
         expect(createOrgSchema.safeParse({ body: { name: 'Acme', policies: { requireOrgProviderKeys: 1 } } }).success).toBe(false);
     });
 });

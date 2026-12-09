@@ -6,6 +6,11 @@ const mockDeleteProviderKey = jest.fn();
 const mockRefreshProviderModels = jest.fn();
 const mockDiscoverModels = jest.fn();
 const mockListQuotaStates = jest.fn();
+const mockAssertProjectAccess = jest.fn();
+
+jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
+    assertProjectAccess: mockAssertProjectAccess,
+}));
 
 jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', () => ({
     listProviderKeys: mockListProviderKeys,
@@ -35,8 +40,8 @@ const {
     getModelQuota, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
 } = await import('../../src/controllers/settingsController.js');
 
-function makeReq({ body = {}, params = {}, userId = 'user-1' } = {}) {
-    return { body, params, user: { userId } };
+function makeReq({ body = {}, params = {}, query = {}, userId = 'user-1' } = {}) {
+    return { body, params, query, user: { userId } };
 }
 
 function makeRes() {
@@ -53,6 +58,7 @@ describe('settingsController', () => {
         mockRefreshProviderModels.mockReset();
         mockDiscoverModels.mockReset();
         mockListQuotaStates.mockReset();
+        mockAssertProjectAccess.mockReset();
         next = jest.fn();
     });
 
@@ -78,6 +84,28 @@ describe('settingsController', () => {
             await getProviderKeys(makeReq({ userId: 'user-7' }), res, next);
 
             expect(mockListProviderKeys).toHaveBeenCalledWith('user-7');
+            expect(res.status).toHaveBeenCalledWith(200);
+        });
+
+        it('passes organizationId to listProviderKeys when organizationId query param is supplied', async () => {
+            mockListProviderKeys.mockResolvedValue([{ provider: 'OPENAI', label: 'Org Shared' }]);
+            const res = makeRes();
+
+            await getProviderKeys(makeReq({ userId: 'user-7', query: { organizationId: 'org-1' } }), res, next);
+
+            expect(mockListProviderKeys).toHaveBeenCalledWith('user-7', { organizationId: 'org-1' });
+            expect(res.status).toHaveBeenCalledWith(200);
+        });
+
+        it('resolves organizationId from projectId via assertProjectAccess when supplied', async () => {
+            mockAssertProjectAccess.mockResolvedValue({ project: { id: 'proj-9', organizationId: 'org-9' } });
+            mockListProviderKeys.mockResolvedValue([{ provider: 'GEMINI', label: 'Org Gemini' }]);
+            const res = makeRes();
+
+            await getProviderKeys(makeReq({ userId: 'user-7', query: { projectId: 'proj-9' } }), res, next);
+
+            expect(mockAssertProjectAccess).toHaveBeenCalledWith('proj-9', 'user-7', 'VIEWER');
+            expect(mockListProviderKeys).toHaveBeenCalledWith('user-7', { organizationId: 'org-9' });
             expect(res.status).toHaveBeenCalledWith(200);
         });
     });

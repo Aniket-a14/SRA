@@ -747,6 +747,7 @@ const orgPoliciesSchema = z.object({
         (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
         { message: 'Unsupported format identifier' }
     ).optional(),
+    defaultTemplateId: z.string().trim().min(1).max(120).nullable().optional(),
     requireOrgProviderKeys: z.boolean().optional(),
     embeddings: orgEmbeddingPolicySchema.optional()
 }).passthrough();

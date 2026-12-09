@@ -8,7 +8,7 @@ import { useWorkspace } from "@/lib/workspace-context"
 import { fetchProject } from "@/lib/projects-api"
 import { PromptSettings } from "@/types/project"
 import { toast } from "sonner"
-import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip, UploadCloud } from "lucide-react"
+import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip, UploadCloud, Building2 } from "lucide-react"
 import { ImportSrsPanel } from "@/components/analysis/import-srs-panel"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -20,10 +20,12 @@ import { cn } from "@/lib/utils"
 import { buildModelOptions, type AiProviderEnum, type ModelOption } from "@/lib/models"
 import { listFormatSpecs } from "@/lib/formats"
 import { runValidation, ingestBriefFile } from "@/lib/analysis-api"
+import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api"
 import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 import { extractErrorMessage } from "@/lib/api-response"
+import type { DocumentTemplateRecord } from "@/types/organization"
 
 // No model id or format is hardcoded here — the picker fills modelName in from the models
 // the user's own provider keys expose, and leaving format unset lets the organization's
@@ -38,7 +40,7 @@ const DEFAULT_SETTINGS: PromptSettings = {
 
 const AUTO_FORMAT_VALUE = "__default__"
 
-const FORMAT_OPTIONS = listFormatSpecs()
+const FORMAT_OPTIONS = listFormatSpecs(true)
 
 const PROFILES = [
     { value: "default", label: "General Software (Default)" },
@@ -120,12 +122,13 @@ function NewAnalysisContent() {
     const organizationIdParam = searchParams.get("organizationId")
     const targetTeamId = !projectId ? (urlTeamId || activeTeamId || null) : null
     const [composerMode, setComposerMode] = useState<"generate" | "import">(() =>
-        searchParams.get("mode") === "import" || Boolean(organizationIdParam) ? "import" : "generate"
+        searchParams.get("mode") === "import" ? "import" : "generate"
     )
     const targetTeam = targetTeamId
         ? teams.find((t) => t.id === targetTeamId) || (activeTeam?.id === targetTeamId ? activeTeam : null)
         : null
     const initialTemplate = searchParams.get("template")
+    const initialTemplateId = searchParams.get("templateId")
     const initialTitle = searchParams.get("title")
     const initialDesc = searchParams.get("desc")
     const initialFormat = searchParams.get("format")
@@ -149,8 +152,10 @@ function NewAnalysisContent() {
     const [settings, setSettings] = useState<PromptSettings>(() => ({
         ...DEFAULT_SETTINGS,
         ...(initialFormat ? { format: initialFormat } : {}),
+        ...(initialTemplateId ? { templateId: initialTemplateId } : {}),
     }))
     const [providerKeys, setProviderKeys] = useState<ProviderKeyLite[]>([])
+    const [availableTemplates, setAvailableTemplates] = useState<DocumentTemplateRecord[]>([])
     const [keysLoaded, setKeysLoaded] = useState(false)
     const [keysError, setKeysError] = useState(false)
     const [keyLoadAttempt, setKeyLoadAttempt] = useState(0)
@@ -158,6 +163,7 @@ function NewAnalysisContent() {
         id: string;
         name: string;
         teamName?: string | null;
+        organizationId?: string | null;
         canEdit?: boolean;
         missing?: boolean;
     } | null>(null)
@@ -255,13 +261,15 @@ function NewAnalysisContent() {
                     id: projectId,
                     name: p.name,
                     teamName: p.team?.name || null,
+                    organizationId: p.organizationId || null,
                     canEdit,
                 })
                 if (p.settings) {
                     setSettings(prev => ({
                         ...prev,
                         ...p.settings,
-                        ...(initialFormat ? { format: initialFormat } : {})
+                        ...(initialFormat ? { format: initialFormat, templateId: undefined } : {}),
+                        ...(initialTemplateId ? { templateId: initialTemplateId, format: undefined } : {}),
                     }))
                 }
             }).catch(() => {
@@ -269,12 +277,17 @@ function NewAnalysisContent() {
             })
         }
         return () => { active = false }
-    }, [projectId, token, authFetch, initialFormat])
+    }, [projectId, token, authFetch, initialFormat, initialTemplateId])
+
+    const effectiveOrgId = organizationIdParam || contextProject?.organizationId || null
 
     useEffect(() => {
         if (!token) return
         const request = new AbortController()
-        authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`, {
+        const keysUrl = effectiveOrgId
+            ? `${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys?organizationId=${encodeURIComponent(effectiveOrgId)}`
+            : `${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`
+        authFetch(keysUrl, {
             headers: { Authorization: `Bearer ${token}` },
             signal: request.signal,
         })
@@ -297,7 +310,33 @@ function NewAnalysisContent() {
                 if (!request.signal.aborted) setKeysLoaded(true)
             })
         return () => request.abort()
-    }, [token, authFetch, keyLoadAttempt])
+    }, [token, authFetch, keyLoadAttempt, effectiveOrgId])
+
+    useEffect(() => {
+        if (!token) return
+        let cancelled = false
+        const query = effectiveOrgId
+            ? `?organizationId=${encodeURIComponent(effectiveOrgId)}&includeSystem=true`
+            : "?includeSystem=true"
+        authFetch(TEMPLATE_ENDPOINTS.list(query))
+            .then((res) => readApiJson<{ templates: DocumentTemplateRecord[] }>(res))
+            .then((data) => {
+                if (!cancelled && Array.isArray(data?.templates)) {
+                    setAvailableTemplates(data.templates)
+                }
+            })
+            .catch(() => {
+                // Non-fatal fallback to built-in format specs
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [token, authFetch, effectiveOrgId])
+
+    const customTemplates = useMemo(
+        () => availableTemplates.filter((t) => !t.isSystem),
+        [availableTemplates]
+    )
 
     // Models the user can actually generate with — driven entirely by their own keys.
     const modelOptions = useMemo(() => buildModelOptions(providerKeys), [providerKeys])
@@ -398,7 +437,7 @@ function NewAnalysisContent() {
         void requestNotificationPermission()
 
         try {
-            const { format: selectedFormat, ...restSettings } = settings
+            const { format: selectedFormat, templateId: selectedTemplateId, ...restSettings } = settings
             const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, {
                 method: "POST",
                 credentials: "include",
@@ -420,10 +459,13 @@ function NewAnalysisContent() {
                     },
                     projectId: projectId || undefined,
                     teamId: snapshotTeamId || undefined,
+                    ...(organizationIdParam && !projectId ? { organizationId: organizationIdParam } : {}),
+                    ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
                     ...(attachedArtifactIds.length > 0 ? { artifactIds: attachedArtifactIds } : {}),
                     settings: {
                         ...restSettings,
-                        ...(selectedFormat ? { format: selectedFormat } : {}),
+                        ...(selectedFormat && !selectedTemplateId ? { format: selectedFormat } : {}),
+                        ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
                         modelName: selectedModel.value,
                         modelProvider: settingsProviders[selectedModel.provider],
                         // Project settings can contain a fallback that was later made primary,
@@ -497,6 +539,16 @@ function NewAnalysisContent() {
                         <Users size={13} className="text-primary" />
                         <span className="text-muted-foreground">Team Workspace:</span>
                         <strong className="font-medium text-foreground">{targetTeam.name}</strong>
+                    </div>
+                ) : organizationIdParam ? (
+                    <div className="mb-6 mx-auto w-fit border border-primary/30 bg-primary/5 rounded-full px-3 py-1.5 flex items-center gap-2 text-xs">
+                        <Building2 size={13} className="text-primary" />
+                        <span className="text-muted-foreground">Organization document</span>
+                        {(settings.templateId || settings.format) && (
+                            <span className="rounded-full bg-background/80 px-2 py-0.5 font-mono text-[10px] text-foreground">
+                                {customTemplates.find((t) => t.id === settings.templateId)?.name || FORMAT_OPTIONS.find((f) => f.id === settings.format)?.name || settings.format}
+                            </span>
+                        )}
                     </div>
                 ) : null}
 
@@ -695,12 +747,21 @@ function NewAnalysisContent() {
                                         <div className="space-y-1.5">
                                             <Label>Output format</Label>
                                             <Select
-                                                value={settings.format || AUTO_FORMAT_VALUE}
+                                                value={
+                                                    settings.templateId
+                                                        ? `tpl:${settings.templateId}`
+                                                        : (settings.format || AUTO_FORMAT_VALUE)
+                                                }
                                                 onValueChange={(val) =>
-                                                    setSettings(prev => ({
-                                                        ...prev,
-                                                        format: val === AUTO_FORMAT_VALUE ? undefined : val,
-                                                    }))
+                                                    setSettings(prev => {
+                                                        if (val === AUTO_FORMAT_VALUE) {
+                                                            return { ...prev, format: undefined, templateId: undefined }
+                                                        }
+                                                        if (val.startsWith("tpl:")) {
+                                                            return { ...prev, templateId: val.slice(4), format: undefined }
+                                                        }
+                                                        return { ...prev, format: val, templateId: undefined }
+                                                    })
                                                 }
                                             >
                                                 <SelectTrigger className="h-8 text-xs">
@@ -710,6 +771,11 @@ function NewAnalysisContent() {
                                                     <SelectItem value={AUTO_FORMAT_VALUE} className="text-xs">
                                                         Workspace / Organization Default
                                                     </SelectItem>
+                                                    {customTemplates.map((tpl) => (
+                                                        <SelectItem key={tpl.id} value={`tpl:${tpl.id}`} className="text-xs">
+                                                            {tpl.name} ({tpl.category} · Company)
+                                                        </SelectItem>
+                                                    ))}
                                                     {FORMAT_OPTIONS.map(f => (
                                                         <SelectItem key={f.id} value={f.id} className="text-xs">
                                                             {f.name}
@@ -718,9 +784,11 @@ function NewAnalysisContent() {
                                                 </SelectContent>
                                             </Select>
                                             <p className="text-[11px] text-muted-foreground">
-                                                {settings.format
-                                                    ? FORMAT_OPTIONS.find(f => f.id === settings.format)?.description
-                                                    : "Uses your organization's default format policy (or IEEE 830 if unset)."}
+                                                {settings.templateId
+                                                    ? (customTemplates.find((t) => t.id === settings.templateId)?.description || "Uses the selected company template structure.")
+                                                    : settings.format
+                                                        ? FORMAT_OPTIONS.find(f => f.id === settings.format)?.description
+                                                        : "Uses your organization's default format or template policy (or IEEE 830 if unset)."}
                                             </p>
                                         </div>
 
@@ -906,7 +974,9 @@ function NewAnalysisContent() {
                         className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs text-amber-700 hover:bg-amber-500/10 transition-colors"
                     >
                         <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                        You need your own API key to generate. Add a Gemini, OpenAI, Claude, Grok or Groq key in Settings.
+                        {effectiveOrgId
+                            ? "No usable API key for this organization yet. Ask an org admin to save a shared key in Policies & audit, or add your own key in Settings."
+                            : "You need your own API key to generate. Add a Gemini, OpenAI, Claude, Grok or Groq key in Settings."}
                     </Link>
                 )}
 

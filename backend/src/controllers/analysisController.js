@@ -173,12 +173,25 @@ export const analyze = async (req, res, next) => {
             }
         }
 
-        // The organization's default format applies only when the request chose none.
+        // The organization's default template or format applies only when the request chose none.
         let orgDefaultFormat = null;
+        let orgDefaultTemplate = null;
         if (effectiveOrgId && !req.body.settings?.format && !effectiveTemplateId && !req.body.settings?.formatSpecSnapshot) {
             const org = await prisma.organization?.findUnique?.({ where: { id: effectiveOrgId }, select: { policies: true } });
-            const candidate = org?.policies?.defaultFormatId;
-            if (candidate && isValidFormatId(candidate)) orgDefaultFormat = candidate;
+            if (org?.policies?.defaultTemplateId) {
+                try {
+                    orgDefaultTemplate = await resolveEffectiveFormatSpec({
+                        templateId: org.policies.defaultTemplateId,
+                        userId: req.user.userId
+                    });
+                } catch {
+                    orgDefaultTemplate = null;
+                }
+            }
+            if (!orgDefaultTemplate) {
+                const candidate = org?.policies?.defaultFormatId;
+                if (candidate && isValidFormatId(candidate)) orgDefaultFormat = candidate;
+            }
         }
 
         const resolvedTemplate = (effectiveTemplateId || req.body.settings?.formatSpecSnapshot)
@@ -188,7 +201,7 @@ export const analyze = async (req, res, next) => {
                 formatSpecSnapshot: req.body.settings?.formatSpecSnapshot,
                 userId: req.user.userId
             })
-            : null;
+            : orgDefaultTemplate;
         const extraSettings = {
             ...(orgDefaultFormat ? { format: orgDefaultFormat } : {}),
             ...(resolvedTemplate ? {

@@ -1,9 +1,9 @@
 "use client";
 
 import { roleLabel } from "@/lib/utils";
-import React from "react";
+import React, { Suspense } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { TemplateStudio } from "@/components/org/template-studio";
@@ -11,10 +11,12 @@ import { Loading, Notice, secondaryActionClass } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
 
-export default function OrgNewTemplatePage() {
+function OrgNewTemplateInner() {
     const params = useParams<{ slug: string }>();
     const slug = params?.slug;
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const fromFormatId = searchParams.get("from");
     const { organization, organizations, loading } = useOrganizationDetail(slug);
 
     return (
@@ -22,7 +24,7 @@ export default function OrgNewTemplatePage() {
             organization={organization}
             organizations={organizations}
             title="New template"
-            subtitle="Build a format section by section, or start from a file your company already uses."
+            subtitle="Build a format section by section, or start from a file or built-in standard."
             actions={
                 organization && (
                     <Button asChild variant="outline" className={secondaryActionClass}>
@@ -41,11 +43,21 @@ export default function OrgNewTemplatePage() {
                 </Notice>
             ) : (
                 <TemplateStudio
+                    key={fromFormatId || "blank"}
                     organizationId={organization.id}
                     scope="ORGANIZATION"
+                    initialFormatId={fromFormatId}
                     onCreated={() => router.push(`/org/${organization.slug}/templates`)}
                 />
             )}
         </OrgPortalShell>
+    );
+}
+
+export default function OrgNewTemplatePage() {
+    return (
+        <Suspense fallback={<div className="p-8"><Loading label="Loading template editor" /></div>}>
+            <OrgNewTemplateInner />
+        </Suspense>
     );
 }
