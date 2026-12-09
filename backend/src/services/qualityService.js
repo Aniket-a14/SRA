@@ -7,6 +7,7 @@ import { sanitizePromptLabel, fillTemplate } from '../utils/promptSanitizer.js';
 import { ALIGNMENT_CHECK_FAILED } from '../utils/layer3Status.js';
 import { extractAnalysisModels, inspectDiagramSyntax } from '../utils/mermaidUtils.js';
 import { normalizeDfdLevels } from '../utils/dfdMermaid.js';
+import { briefIsUsable, extractBriefFacts, findUnsupportedTargets } from '../utils/briefSupport.js';
 
 import { VERIFICATION_METHODS } from '../formats/schemaBuilder.js';
 
@@ -15,7 +16,13 @@ const AMBIGUITY_REGEX = new RegExp(`\\b(${AMBIGUOUS_WORDS.join('|')})\\b`, 'gi')
 const MEASURE_REGEX = /\d+|%|ms|seconds?|minutes?|hours?|concurrent|uptime|response time|requests?\/s|tps|sla/i;
 const VALID_VERIFICATION_SET = new Set(VERIFICATION_METHODS.map(m => m.toLowerCase()));
 
-const runDeterministicChecks = (analysis = {}, spec = null) => {
+const targetText = (item) => (typeof item === 'string'
+    ? item
+    : (item && typeof item === 'object'
+        ? [item.description, item.fitCriterion, item.rationale].filter((v) => typeof v === 'string').join(' ')
+        : ''));
+
+const runDeterministicChecks = (analysis = {}, spec = null, context = {}) => {
     let score = 100;
     const issues = [];
     const deterministicFindings = [];
@@ -42,6 +49,17 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
                 5
             );
         }
+    };
+
+    // Numeric targets the stakeholder never gave. Needs the brief; without one the check is skipped.
+    const briefFacts = briefIsUsable(context?.brief) ? extractBriefFacts(context.brief) : null;
+    const unsupportedBySection = new Map();
+    const checkTargets = (rawValue, location, targetSectionId) => {
+        if (!briefFacts) return;
+        const found = findUnsupportedTargets(targetText(rawValue), briefFacts);
+        if (found.length === 0) return;
+        if (!unsupportedBySection.has(targetSectionId)) unsupportedBySection.set(targetSectionId, []);
+        unsupportedBySection.get(targetSectionId).push({ location, found });
     };
 
     // Duplicate requirement identifier guard across any format
@@ -79,6 +97,7 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
                 return;
             }
             checkAmbiguity(item, location, targetSectionId);
+            checkTargets(item, location, targetSectionId);
             return;
         }
         if (item && typeof item === 'object') {
@@ -94,6 +113,7 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
                 );
             }
             checkAmbiguity(item, location, targetSectionId);
+            checkTargets(item, location, targetSectionId);
             if (model === 'iso-29148') {
                 const method = String(item.verificationMethod || '').trim().toLowerCase();
                 if (!method || !VALID_VERIFICATION_SET.has(method)) {
@@ -167,6 +187,9 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
             checkNfrCategory('Safety', nfrs.safetyRequirements);
             checkNfrCategory('Security', nfrs.securityRequirements);
             checkNfrCategory('Quality', nfrs.softwareQualityAttributes);
+            for (const [category, entries] of Object.entries(nfrs)) {
+                if (Array.isArray(entries)) entries.forEach((entry, idx) => checkTargets(entry, `NFR (${category}) #${idx + 1}`, 'Requirements'));
+            }
         }
     } else if (Array.isArray(spec.sections)) {
         for (const section of spec.sections) {
@@ -195,13 +218,16 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
                     const fieldVal = val[field.id];
                     if (field.kind === 'shell-list' && Array.isArray(fieldVal)) {
                         fieldVal.forEach((item, idx) => inspectRequirementItem(item, `${section.title}.${field.id} #${idx + 1}`, section.id, 'volere-shell'));
-                    } else if (field.kind === 'list' && Array.isArray(fieldVal) && /performance/i.test(field.id)) {
-                        fieldVal.forEach((item, idx) => {
-                            const txt = typeof item === 'string' ? item : String(item?.description || '');
-                            if (!MEASURE_REGEX.test(txt)) {
-                                addFinding(section.id, 'MAJOR', 'NOT_MEASURABLE', `${section.title}.${field.id} #${idx + 1} lacks measurable targets.`, 10);
-                            }
-                        });
+                    } else if (field.kind === 'list' && Array.isArray(fieldVal)) {
+                        fieldVal.forEach((item, idx) => checkTargets(item, `${section.title}.${field.id} #${idx + 1}`, section.id));
+                        if (/performance/i.test(field.id)) {
+                            fieldVal.forEach((item, idx) => {
+                                const txt = typeof item === 'string' ? item : String(item?.description || '');
+                                if (!MEASURE_REGEX.test(txt)) {
+                                    addFinding(section.id, 'MAJOR', 'NOT_MEASURABLE', `${section.title}.${field.id} #${idx + 1} lacks measurable targets.`, 10);
+                                }
+                            });
+                        }
                     }
                 }
             }
@@ -243,6 +269,18 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
         }
     }
 
+    // One finding per section, so repair is routed to the section that holds the invented target.
+    for (const [sectionId, hits] of unsupportedBySection) {
+        const listed = hits.slice(0, 4).map((h) => `${h.location}: ${h.found.join(', ')}`).join('; ');
+        addFinding(
+            sectionId,
+            'MAJOR',
+            'UNSUPPORTED_TARGET',
+            `Numeric targets that are not in the stakeholder brief and are not marked as an assumption or TBD (${listed}${hits.length > 4 ? `; and ${hits.length - 4} more` : ''}). Remove them, or keep them and label each one "assumption, confirm with stakeholder" and list it under TBD.`,
+            5
+        );
+    }
+
     score = Math.max(0, Math.min(100, score));
     return {
         score,
@@ -259,10 +297,11 @@ const runDeterministicChecks = (analysis = {}, spec = null) => {
  * @param {Object} analysis
  * @param {Object|null} semanticAudit - Optional semantic audit result from Critic / reflection loop.
  * @param {Object|null} spec - Optional format spec from `getFormat(formatId)`.
+ * @param {{brief?: string}} [context] - Optional stakeholder brief; enables the unsupported-target check.
  * @returns {Object} { score: number, issues: string[], deterministicFindings?: Array, status?: string, ieeeCompliance?: object }
  */
-export const lintRequirements = (analysis, semanticAudit = null, spec = null) => {
-    const det = runDeterministicChecks(analysis, spec);
+export const lintRequirements = (analysis, semanticAudit = null, spec = null, context = {}) => {
+    const det = runDeterministicChecks(analysis, spec, context);
 
     if (semanticAudit && !semanticAudit.skipped && Number(semanticAudit.overallScore) > 0) {
         const score = Math.round(semanticAudit.overallScore);

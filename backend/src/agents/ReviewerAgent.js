@@ -27,6 +27,14 @@ Review the draft against the stakeholder input and any supplied raw excerpt / re
 ${structuralExpectationsFor(spec)}
 ${defectChecklistFor(spec?.id)}
 
+<brief_fidelity_checks>
+Compare the draft with the stakeholder brief (evidence.rawInputExcerpt) clause by clause. These three defects are what a plausible-looking document most often hides, so look for them on purpose and report each as MAJOR, category "Faithfulness", with the status REJECTED:
+1. Reversed or distorted rule. For every rule the brief states with a number, a time, a limit or a who-may/who-may-not, check that the requirement keeps the same direction: at most versus at least, before versus after, allowed versus blocked, which group gets the exception. A requirement that flips a stated rule, or invents a restriction the brief does not state, is a defect even when it reads well and the numbers match. Read the whole requirement to its last clause before judging it.
+2. Action the brief depends on that has no requirement. If the brief relies on something happening (a room is "offered to the waiting list", so members must be able to join it; people "check in", so there must be a way to check in), a requirement must make it possible. Do not ask for scope the brief never raised.
+3. Invented numbers. Any number with a unit that is not in the brief (an availability percentage, a response time, a retry count, a notification delay) must be marked as an assumption or listed as TBD. An unmarked invented target is a defect.
+If none of the three applies, do not invent a finding to look thorough.
+</brief_fidelity_checks>
+
 <constraints>
 1. Score on a scale of 0 to 100. 85 or above means the document is fit to issue.
 2. For the status field, use ONLY "APPROVED" or "REJECTED" (all caps).
@@ -60,6 +68,18 @@ ${defectChecklistFor(spec?.id)}
   "feedback": [
     { "severity": "MAJOR", "category": "Faithfulness", "targetSectionId": "Features", "location": "Section 4.5", "issue": "Section 4.5 introduces a Cryptocurrency Payment Gateway that has no basis in the original requirements. This is scope hallucination." },
     { "severity": "MAJOR", "category": "Consistency", "targetSectionId": "Requirements", "location": "NFR 5.1", "issue": "NFR states 'offline-first architecture' but Feature 4.3 requires real-time WebSocket connections." }
+  ]
+}
+</output>
+</example>
+<example>
+<scenario>The brief says patients may cancel a clinic appointment free of charge up to 24 hours before it, but the draft only lets patients cancel within the last 24 hours</scenario>
+<output>
+{
+  "status": "REJECTED",
+  "score": 62,
+  "feedback": [
+    { "severity": "MAJOR", "category": "Faithfulness", "targetSectionId": "Features", "location": "Appointment Cancellation", "issue": "The cancellation requirement allows cancelling only when the start is less than 24 hours away. The brief allows free cancellation up to 24 hours before the appointment, so the allowed period is the opposite one. The rule is reversed." }
   ]
 }
 </output>

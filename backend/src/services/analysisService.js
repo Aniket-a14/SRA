@@ -559,7 +559,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // use the descriptor-driven generator (schema-constrained to the chosen format), with an
         // audit-only quality pass for detailed formats (the surgical loop is IEEE-shaped).
         let loopCount = 0;
-        const lintDraft = (draft, targetSpec) => lintRequirements(draft, null, targetSpec);
+        const lintDraft = (draft, targetSpec) => lintRequirements(draft, null, targetSpec, { brief: text });
 
         if (spec.legacyPipeline) {
             // Reuse the checkpointed draft + its sectional pieces on resume; the reflection loop
@@ -1028,7 +1028,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     }
 
     // Run Universal Quality Check (Linting) across ALL built-in & custom SRS formats.
-    const qualityAudit = lintRequirements(resultJson, finalIndustryAudit, spec);
+    const qualityAudit = lintRequirements(resultJson, finalIndustryAudit, spec, { brief: text });
     const qualityOutcome = buildQualityOutcome(qualityAudit, finalIndustryAudit);
     resultJson = {
         ...resultJson,

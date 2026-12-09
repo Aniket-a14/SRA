@@ -1,0 +1,182 @@
+{
+ "_note": "Real output of a production run on 2026-12-09 (library room booking brief, IEEE 830, gpt-4.1-mini). Trimmed to the sections the brief-fidelity checks read. Contains no keys or tokens.",
+ "brief": "Room booking system for a public library service with 3 branches and 14 study rooms.\n\nMembers book rooms online or on a kiosk at the front desk. A booking is at most 2 hours, and a member can hold at most 2 future bookings. Bookings open 14 days ahead. Members can cancel up to 1 hour before the start. If nobody checks in within 15 minutes of the start, the room is released and offered to the waiting list. Three no-shows in 30 days blocks the member from booking for 2 weeks. Librarians can override any rule, and every override must record who did it and why.\n\nMembers under 16 need a guardian's consent on file before booking. Room 4 at the Central branch is the only wheelchair-accessible room with a hearing loop, so members who flag an access need get priority on it up to 48 hours before the slot.\n\nWe send an email reminder 24 hours before, and an SMS only if the member opted in. We already have a membership system with a read-only REST API; the booking system must not store passwords. Booking history is deleted after 12 months.\n\nThe website must meet WCAG 2.2 AA. Peak load is about 300 people booking at once on Monday mornings. The kiosk has to keep showing today's bookings if the internet drops.\n\nOut of scope: payments, room hire to businesses, and equipment loans.",
+ "systemFeatures": [
+  {
+   "name": "Room Booking Management",
+   "description": "The Room Booking Management feature enables members to reserve study rooms for a maximum duration of two hours. Members may hold no more than two future bookings simultaneously, and bookings can be made up to fourteen days in advance. This feature ensures that booking rules are strictly enforced to guarantee fair access to library resources. The system validates each booking request against these constraints and rejects any request that violates them, providing clear feedback to the member. It also prioritizes members with flagged access needs for the accessible room at the Central branch when booking up to 48 hours in advance, ensuring compliance with accessibility requirements.\n\nThe feature supports booking creation via both the online portal and kiosks located at library branches. It handles input validation such as verifying member eligibility, booking duration limits, and advance booking windows. If a booking request fails validation, the system rejects it and informs the member of the specific reason. This feature integrates with the membership system to verify member status and guardian consent for members under sixteen. The system maintains booking history and enforces data retention policies by deleting records after twelve months.",
+   "functionalRequirements": [
+    "Upon receiving a booking request, the system shall verify that the member has fewer than two future bookings before confirming the new booking",
+    "Upon receiving a booking request, the system shall reject the booking if the requested duration exceeds two hours",
+    "Upon receiving a booking request, the system shall reject the booking if the requested start time is more than fourteen days in the future",
+    "Upon receiving a booking request from a member under sixteen years old, the system shall verify that guardian consent is on file before confirming the booking",
+    "Upon receiving a booking request for the accessible room within 48 hours, the system shall prioritize members flagged with access needs over non-priority members",
+    "Upon receiving a booking request, the system shall reject the booking if the member is blocked due to no-show penalties",
+    "Upon receiving a booking request, the system shall confirm the booking if all booking rules are satisfied",
+    "Upon receiving a booking request that violates any booking rule, the system shall reject the booking and provide a clear explanation to the member",
+    "Upon booking confirmation, the system shall record the booking details in the booking history",
+    "Upon reaching twelve months from the booking date, the system shall delete the booking record to comply with data retention policies"
+   ]
+  },
+  {
+   "name": "Booking Cancellation and No-show Handling",
+   "description": "This feature manages the cancellation of bookings by members and handles no-show penalties to optimize room utilization. Members may cancel their bookings up to one hour before the scheduled start time. The system validates cancellation requests and rejects any attempt to cancel within one hour of the booking start, maintaining operational integrity. If a member fails to check in within fifteen minutes after the booking start time, the system automatically releases the room and reallocates it to members on the waiting list, ensuring efficient resource use.\n\nThe system tracks no-show occurrences for each member. If a member accumulates three no-shows within a thirty-day period, the system blocks the member from making new bookings for two weeks. This penalty enforces responsible usage of library resources. The feature also supports librarian overrides of cancellation and no-show rules, requiring mandatory audit logging of override details including librarian identity and rationale to maintain accountability.",
+   "functionalRequirements": [
+    "Upon receiving a cancellation request more than one hour before the booking start time, the system shall cancel the booking and release the room",
+    "Upon receiving a cancellation request within one hour of the booking start time, the system shall reject the cancellation request and notify the member",
+    "Upon the booking start time passing without member check-in within fifteen minutes, the system shall mark the booking as a no-show",
+    "Upon marking a booking as a no-show, the system shall release the room and reallocate it to the next member on the waiting list",
+    "Upon a member accumulating three no-shows within a thirty-day period, the system shall block the member from making new bookings for fourteen days",
+    "Upon receiving a booking request from a blocked member, the system shall reject the booking and notify the member of the block",
+    "Upon a librarian overriding a booking rule violation, the system shall record the override details including librarian identity and rationale in an audit log"
+   ]
+  },
+  {
+   "name": "Waiting List and Room Release",
+   "description": "The system enforces no-show penalties by tracking member no-shows and blocking members from making new bookings for two weeks if they accumulate three no-shows within a 30-day period. This penalty ensures responsible usage of the booking system. The feature also manages waiting list entries by maintaining the order of requests and notifying members when a room becomes available. If a waiting list member declines or does not respond within a defined timeframe, the system proceeds to the next member in the list. The feature supports cancellation-triggered room releases, reallocating rooms to waiting list members as appropriate.",
+   "functionalRequirements": [
+    "Upon detecting no check-in within 15 minutes after booking start time, the system shall release the booked room and update the booking status to NoShow",
+    "Upon releasing a room due to no-show, the system shall notify the next member on the waiting list for that room within 5 minutes",
+    "Upon receiving a cancellation request more than one hour before booking start time, the system shall release the room and notify the next waiting list member within 5 minutes",
+    "Upon notifying a waiting list member of an available room, the system shall wait up to 30 minutes for acceptance before offering the room to the next member",
+    "Upon acceptance of an offered room by a waiting list member, the system shall confirm the booking and remove the member from the waiting list within 5 minutes",
+    "Upon recording a no-show for a member, the system shall increment the member's no-show count within a 30-day rolling window",
+    "Upon a member accumulating three no-shows within 30 days, the system shall block the member from making new bookings for 14 days starting from the date of the third no-show",
+    "Upon a member being blocked due to no-shows, the system shall notify the member of the block and its duration immediately",
+    "If the waiting list for a room is empty when a room is released, the system shall mark the room as available for new bookings immediately"
+   ]
+  },
+  {
+   "name": "Librarian Override with Audit",
+   "description": "The feature enforces that overrides cannot bypass logging requirements; attempts to override without providing rationale or librarian identity are rejected. The system allows librarians to view override history for bookings to support transparency. Overrides are effective immediately upon successful logging, and the system reflects the overridden booking status accordingly. The feature supports override operations via both the online portal and kiosk interfaces accessible to librarians.",
+   "functionalRequirements": [
+    "Upon receiving an override request from a librarian, the system shall validate that the request includes librarian identity and override rationale",
+    "If an override request lacks librarian identity or rationale, the system shall reject the override request and notify the librarian of the missing information",
+    "Upon successful validation of an override request, the system shall record the override details including librarian identity, booking ID, overridden rules, rationale, and timestamp",
+    "Upon recording an override, the system shall apply the override to the booking immediately, allowing the booking to proceed despite rule violations",
+    "Upon a librarian requesting override history for a booking, the system shall display all recorded override entries associated with that booking within 5 seconds",
+    "The system shall ensure that override audit records are immutable and retained for at least 12 months in compliance with data retention policies"
+   ]
+  },
+  {
+   "name": "Guardian Consent Management",
+   "description": "This feature ensures that members under the age of sixteen cannot create room bookings without a guardian consent record on file. The system verifies the member's date of birth and checks the consent status before allowing any booking transactions. If no valid guardian consent is found, the system prevents the booking process and informs the user of the requirement. This verification applies to all booking creation attempts, whether initiated online or via kiosks. The system must also handle cases where the member's age or consent status is updated, enforcing the consent requirement dynamically. This feature is critical to comply with legal and regulatory requirements regarding minors' participation in library services.",
+   "functionalRequirements": [
+    "Upon receiving a booking creation request for a member under sixteen years old, the system shall verify that guardian consent is on file for that member.",
+    "If guardian consent is not on file for a member under sixteen, the system shall reject the booking creation request and notify the user that guardian consent is required.",
+    "Upon receiving a booking creation request for a member aged sixteen or older, the system shall allow the booking creation process to proceed without guardian consent verification.",
+    "The system shall enforce guardian consent verification for all booking creation attempts regardless of access channel, including online portals and kiosks.",
+    "When a member's date of birth or guardian consent status is updated, the system shall apply the guardian consent requirement immediately to any subsequent booking creation attempts.",
+    "The system shall log every booking creation rejection due to missing guardian consent for audit purposes."
+   ]
+  },
+  {
+   "name": "Accessibility Priority Booking",
+   "description": "This feature provides priority booking access to members who have flagged access needs, specifically for Room 4 at the Central branch, which is equipped for accessibility including a hearing loop. Members with access needs can book this room up to 48 hours before the booking start time, overriding the general advance booking window constraints for this specific scenario. The system identifies members with flagged access needs through their profile attributes and applies priority rules during booking validation. If multiple members with access needs request the same slot, the system enforces a fair allocation policy, which is TBD. This feature ensures compliance with accessibility regulations and supports equitable access to library resources. The system also handles cases where members without flagged access needs attempt to book Room 4 within the 48-hour priority window by enforcing standard booking rules.",
+   "functionalRequirements": [
+    "Upon receiving a booking creation request for Room 4 at the Central branch from a member flagged with access needs, the system shall allow the booking if the booking start time is within 48 hours, overriding the general 14-day advance booking window restriction.",
+    "Upon receiving a booking creation request for Room 4 at the Central branch from a member not flagged with access needs, the system shall reject the booking if the booking start time is within 48 hours due to advance booking window restrictions.",
+    "The system shall enforce all other booking rules, including maximum booking duration and maximum number of future bookings, for members flagged with access needs booking Room 4 within the 48-hour priority window.",
+    "The system shall enforce all standard booking rules for members flagged with access needs booking Room 4 more than 48 hours in advance.",
+    "The system shall identify members with access needs based on the member profile attribute before applying priority booking rules.",
+    "The system shall log all priority bookings for Room 4 at Central branch made by members flagged with access needs for audit and reporting purposes."
+   ]
+  },
+  {
+   "name": "Notifications",
+   "description": "The Notifications feature provides timely reminders to members about their upcoming room bookings to reduce no-shows and improve resource utilization. The system sends an email reminder exactly 24 hours before the scheduled booking start time to the member's registered email address. If the member has opted in for SMS notifications, the system also sends an SMS reminder at the same 24-hour interval. The system validates that the contact details are current and correctly formatted before sending reminders. If sending an email or SMS fails, the system logs the failure for administrative review but does not retry automatically to avoid spamming members. The feature supports member preferences by only sending SMS reminders to those who have explicitly opted in, ensuring compliance with communication consent requirements.",
+   "functionalRequirements": [
+    "The system shall send an email reminder to the member's registered email address exactly 24 hours before the booking start time for every confirmed booking.",
+    "The system shall send an SMS reminder to the member's registered phone number exactly 24 hours before the booking start time only if the member has opted in for SMS notifications.",
+    "The system shall validate the format of the member's email address before sending an email reminder and log an error if invalid.",
+    "The system shall validate the format of the member's phone number before sending an SMS reminder and log an error if invalid.",
+    "Upon failure to send an email reminder, the system shall log the failure with timestamp and booking details for administrative review.",
+    "Upon failure to send an SMS reminder, the system shall log the failure with timestamp and booking details for administrative review.",
+    "The system shall not send SMS reminders to members who have not opted in for SMS notifications."
+   ]
+  },
+  {
+   "name": "Membership Integration",
+   "description": "The Membership Integration feature enables Project to verify member eligibility and retrieve member information by interfacing with an existing external membership system through a read-only REST API. The system does not store or manage member passwords, ensuring security and compliance with privacy policies. All member verification requests occur in real-time during booking operations to confirm identity and consent status without caching sensitive credentials. The feature also enforces data retention policies by automatically deleting booking history records older than twelve months to comply with applicable privacy regulations. This deletion process runs periodically and ensures that no historical booking data older than the retention period remains in the system. The integration maintains audit trails of member verification requests for accountability and troubleshooting.",
+   "functionalRequirements": [
+    "Upon receiving a booking creation request, the system shall query the external membership system via the read-only REST API to verify the member's identity and eligibility before confirming the booking.",
+    "The system shall not store or cache member passwords or authentication credentials at any time.",
+    "The system shall maintain an audit log entry for each membership verification request including timestamp, member ID, and response status.",
+    "The system shall delete booking history records that are older than twelve months from the current date during a scheduled data retention process.",
+    "The system shall ensure that no booking history data older than twelve months remains accessible in any system interface or data store.",
+    "The system shall handle and log any errors returned by the external membership system during member verification and prevent booking confirmation if verification fails."
+   ]
+  },
+  {
+   "name": "Accessibility Compliance",
+   "description": "Accessibility Compliance ensures that the Project website conforms to the Web Content Accessibility Guidelines (WCAG) version 2.2 at the AA conformance level. This compliance guarantees that users with disabilities can access and navigate the website effectively, including those using assistive technologies such as screen readers or keyboard navigation. The feature covers all user interactions on the website, including booking study rooms, managing bookings, and accessing account information.\n\nThe system shall implement all required accessibility features such as sufficient color contrast, keyboard operability, text alternatives for non-text content, and clear navigation structures to meet WCAG 2.2 AA standards. Failure to meet any of these criteria shall be considered non-compliance. The system shall provide error messages and feedback in an accessible manner to ensure all users understand any issues encountered during interaction.\n\nThis feature is critical to ensure equitable access to library resources and to comply with legal and regulatory requirements concerning accessibility. It supports all user classes, including members, librarians, and kiosk users, by providing an inclusive user interface experience.",
+   "functionalRequirements": [
+    "The system shall render all text with a contrast ratio of at least 4.5:1 against the background color.",
+    "The system shall ensure all interactive elements are operable using keyboard-only input without requiring a mouse.",
+    "The system shall provide text alternatives for all non-text content such as images and icons.",
+    "The system shall structure content with proper headings and landmarks to facilitate screen reader navigation.",
+    "The system shall provide clear and descriptive labels for all form fields and interactive controls.",
+    "The system shall ensure that error identification and suggestions are presented in text and programmatically associated with the relevant input fields.",
+    "The system shall not use content that flashes more than three times per second to avoid triggering seizures.",
+    "The system shall maintain consistent navigation mechanisms across all pages of the website.",
+    "The system shall ensure that all dynamic content updates are announced to assistive technologies.",
+    "The system shall comply with all applicable success criteria defined in WCAG 2.2 AA."
+   ]
+  },
+  {
+   "name": "Kiosk Offline Availability",
+   "description": "Kiosk Offline Availability ensures that the Project kiosks located at library branches continue to display the current day's room bookings even when the internet connection is unavailable. This feature is essential to maintain uninterrupted access to booking information for users physically present at the library, supporting operational continuity during network outages.\n\nThe kiosk shall cache the current day's bookings locally and refresh this cache regularly when the internet connection is available. During an internet outage, the kiosk shall serve booking information from the local cache without requiring live data access. The kiosk shall clearly indicate to users when it is operating in offline mode and that booking creation, modification, or cancellation is unavailable until connectivity is restored.\n\nThis feature supports members and kiosk users by providing reliable access to booking schedules and helps librarians manage room usage effectively. It ensures that critical booking information remains accessible under adverse network conditions, thereby improving user experience and operational resilience.",
+   "functionalRequirements": [
+    "The system shall cache all confirmed bookings for the current day locally on each kiosk during normal operation.",
+    "Upon detecting loss of internet connectivity, the kiosk shall switch to offline mode and continue displaying cached bookings for the current day.",
+    "The kiosk shall display a visible indicator that it is operating in offline mode during internet outages.",
+    "The kiosk shall reject any attempts to create, modify, or cancel bookings while offline and display an appropriate notification to the user.",
+    "Upon restoration of internet connectivity, the kiosk shall synchronize the local cache with the central booking database within 60 seconds.",
+    "The kiosk shall remove the offline mode indicator once synchronization completes successfully.",
+    "The kiosk shall maintain the ability to display bookings for the current day only during offline mode.",
+    "The kiosk shall log all transitions between online and offline modes with timestamps for audit purposes."
+   ]
+  }
+ ],
+ "nonFunctionalRequirements": {
+  "businessRules": [
+   "Members may hold at most two future bookings at any time to ensure fair resource allocation.",
+   "Bookings shall not exceed a maximum duration of two hours per session to maximize room availability.",
+   "Bookings may be made up to 14 days in advance to balance planning and availability.",
+   "Members under 16 years old shall not create bookings without guardian consent on file to comply with consent requirements.",
+   "Members flagged with access needs shall receive priority booking access to the accessible room at the Central branch for bookings up to 48 hours in advance to ensure accessibility compliance.",
+   "Booking cancellations are only permitted if made more than one hour before the booking start time to maintain operational integrity.",
+   "Rooms shall be released automatically if no check-in occurs within 15 minutes after booking start time to optimize utilization.",
+   "Members with three no-shows within 30 days shall be blocked from making new bookings for two weeks to enforce responsible usage.",
+   "Librarians may override booking rules but must provide identity and rationale which shall be logged for audit purposes."
+  ],
+  "safetyRequirements": [
+   "The system shall prevent booking cancellations within one hour of the booking start time to maintain operational integrity.",
+   "The system shall automatically release booked rooms if no check-in occurs within 15 minutes after the booking start time to optimize room utilization.",
+   "The system shall block members from making new bookings for two weeks after accumulating three no-shows within a 30-day period to enforce responsible usage."
+  ],
+  "securityRequirements": [
+   "The system shall protect member personal data, including name, date of birth, email, and phone number, against unauthorized access by enforcing role-based access controls limiting data access to authorized librarians and system components.",
+   "The system shall protect booking and override records against unauthorized modification by implementing audit logging and access controls.",
+   "The system shall protect authentication credentials by not storing or caching any member passwords or authentication tokens.",
+   "The system shall transmit all sensitive data, including member information and booking details, over encrypted channels using HTTPS to prevent eavesdropping and data tampering.",
+   "The system shall log all librarian override actions with librarian identity, timestamp, and override rationale to support accountability and auditability."
+  ],
+  "performanceRequirements": [
+   "The system shall handle a peak load of at least 300 concurrent booking sessions without performance degradation.",
+   "The system shall send booking reminder notifications within 5 minutes of the scheduled dispatch time under normal operating conditions.",
+   "The kiosk shall switch to offline mode and display cached bookings within 10 seconds of detecting loss of internet connectivity.",
+   "The system shall process booking creation requests and respond with confirmation or rejection within 2 seconds under normal load."
+  ],
+  "softwareQualityAttributes": [
+   "The system shall achieve 99.9% availability measured monthly, excluding scheduled maintenance windows, to ensure reliable access to booking services.",
+   "The system shall retain booking history data for exactly 12 months and automatically delete records exceeding this retention period to comply with data privacy policies.",
+   "The system shall be maintainable by providing audit logs and clear error reporting to facilitate troubleshooting and compliance verification.",
+   "The system shall provide accessibility compliance by conforming to WCAG 2.2 AA standards to ensure usability by members with disabilities.",
+   "The system shall be portable to support deployment on library kiosks with standard hardware and network configurations."
+  ]
+ },
+ "tbdList": [
+  "Priority booking access rules for Room 4 at Central branch details TBD"
+ ]
+}

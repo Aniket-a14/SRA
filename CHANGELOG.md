@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### SRS Review Fidelity
+- **Added** a deterministic check (`backend/src/utils/briefSupport.js`, `UNSUPPORTED_TARGET` in `qualityService.js`) that flags numeric targets in a generated SRS that the stakeholder brief never states and the document does not mark as an assumption or TBD. It matches number words and equal durations ("fourteen days" = "2 weeks"), and a flagged target blocks the quality gate, so the section is repaired or the document is labelled "Needs work".
+- **Enhanced** the reviewer: the review snapshot no longer cuts requirements at 180 characters or the brief at 1,600 (now 420 and 6,000), and the reviewer prompt checks for reversed rules, actions the brief depends on that have no requirement, and invented numbers.
+- **Fixed** the reflection loop returning the wrong draft when a pass cleared the gate: it swapped in the earliest highest-scoring draft and labelled it `PASSED`, which discarded the repair whenever the score did not rise, or returned a draft the reviewer had rejected.
+
 ## [5.0.0] - 2026-12-02
 
 ### Deterministic Contracts, Baselines & Impact Analysis

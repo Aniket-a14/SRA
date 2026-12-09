@@ -34,6 +34,14 @@ const compactDiagramMetadata = (analysisModels = {}) => {
     return summary;
 };
 
+// Review snapshot limits. A reviewer cannot catch a reversed rule or an invented number in text it
+// never saw: the Room 4 rule ("... within 48 hours ...") sits at the end of a ~260 character
+// requirement, so the old 180 character cut hid exactly the clause that was wrong. The brief is
+// shown whole up to a generous cap for the same reason.
+const REVIEW_REQUIREMENT_CHARS = 420;
+const REVIEW_NFR_CHARS = 360;
+const REVIEW_BRIEF_CHARS = 6000;
+
 const cleanTruncate = (value, maxChars = 1200) => {
     if (value === null || value === undefined) return value;
     const text = typeof value === 'string' ? value.trim() : JSON.stringify(value);
@@ -88,12 +96,12 @@ const compactFeature = (feature) => {
         stimulusResponseSequences: Array.isArray(feature?.stimulusResponseSequences)
             ? feature.stimulusResponseSequences.slice(0, 3).map(item => cleanTruncate(item, 160))
             : [],
-        functionalRequirements: rawReqs.map(item => compactRequirementItem(item, 180)),
+        functionalRequirements: rawReqs.map(item => compactRequirementItem(item, REVIEW_REQUIREMENT_CHARS)),
         functionalRequirementCount: rawReqs.length,
     };
 };
 
-const compactRequirementGroup = (requirements = {}, maxChars = 220) => Object.fromEntries(
+const compactRequirementGroup = (requirements = {}, maxChars = REVIEW_NFR_CHARS) => Object.fromEntries(
     Object.entries(requirements && typeof requirements === 'object' ? requirements : {}).map(([key, value]) => [
         key,
         Array.isArray(value)
@@ -130,7 +138,7 @@ const compactDynamicSection = (section, value, limitMultiplier = 1) => {
                 ? value.map(item => compactRequirementItem(item, scale(200)))
                 : cleanTruncate(value, scale(360));
         case 'group':
-            return compactRequirementGroup(value, scale(220));
+            return compactRequirementGroup(value, scale(REVIEW_NFR_CHARS));
         case 'feature-list':
             return Array.isArray(value) ? value.map(compactFeature) : value;
         case 'user-classes':
@@ -193,7 +201,7 @@ export const createReviewSnapshot = (originalRequirements, srsContent, evidence 
     const spec = resolveFormatSpec(srsContent);
     const provenance = evidence && (evidence.rawInput || evidence.ragContext || Array.isArray(evidence.retrievedRefs))
         ? {
-            ...(evidence.rawInput ? { rawInputExcerpt: cleanTruncate(evidence.rawInput, 1600) } : {}),
+            ...(evidence.rawInput ? { rawInputExcerpt: cleanTruncate(evidence.rawInput, REVIEW_BRIEF_CHARS) } : {}),
             retrievedRefs: Array.isArray(evidence.retrievedRefs)
                 ? evidence.retrievedRefs.slice(0, 12)
                 : extractRagReferenceHeaders(evidence.ragContext)

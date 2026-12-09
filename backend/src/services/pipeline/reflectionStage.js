@@ -411,14 +411,11 @@ export async function runReflectionLoop({
 
         if (gateCleared) {
             logger.info(`    [OK] Quality threshold met${isExceptional && !isApproved ? " (Exceptional Score Override)" : ""}. Exiting reflection loop.`);
-            if (bestScore > 0) {
-                srsDraft = bestDraft;
-                allFeatures = bestFeatures;
-                finalIndustryAudit = {
-                    ...bestAudit,
-                    status: 'PASSED'
-                };
-            }
+            // The draft that just cleared the gate is the result. This used to swap in the earliest
+            // highest-scoring draft and label it PASSED, which returned the unrepaired draft whenever a
+            // repair did not raise the score (a tie keeps the older one), or an earlier draft the
+            // reviewer had rejected. A draft that has cleared the gate is never worse than one that has not.
+            finalIndustryAudit = { ...finalIndustryAudit, status: 'PASSED' };
             await onPassComplete?.({ loopCount, finalIndustryAudit, srsDraft, allFeatures, done: true });
             break;
         }
