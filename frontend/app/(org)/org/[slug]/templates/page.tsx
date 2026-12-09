@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FileCode2, Plus } from "lucide-react";
@@ -10,7 +10,7 @@ import { Loading, Notice, panelClass, primaryActionClass, SectionLabel, StatusBa
 import { Button } from "@/components/ui/button";
 import { useAuthFetch } from "@/lib/hooks";
 import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
-import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import type { DocumentTemplateRecord } from "@/types/organization";
 
 export default function OrgTemplatesListPage() {
@@ -18,26 +18,14 @@ export default function OrgTemplatesListPage() {
     const slug = params?.slug;
     const authFetch = useAuthFetch();
     const { organization, organizations, loading } = useOrganizationDetail(slug);
-    const [templates, setTemplates] = useState<DocumentTemplateRecord[]>([]);
+    const { data: templatesData, mutate: mutateTemplates } = useOrgQuery<{ templates: DocumentTemplateRecord[] }>(
+        organization?.id
+            ? TEMPLATE_ENDPOINTS.list(`?organizationId=${encodeURIComponent(organization.id)}&includeSystem=true`)
+            : null
+    );
+    const templates = templatesData?.templates || [];
     const [archivingId, setArchivingId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
-
-    useEffect(() => {
-        if (!organization?.id) return;
-        let cancelled = false;
-        (async () => {
-            try {
-                const res = await authFetch(TEMPLATE_ENDPOINTS.list(`?organizationId=${encodeURIComponent(organization.id)}&includeSystem=true`));
-                const data = await readApiJson<{ templates: DocumentTemplateRecord[] }>(res);
-                if (!cancelled) setTemplates(data.templates || []);
-            } catch {
-                if (!cancelled) setTemplates([]);
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [organization?.id, authFetch]);
 
     const handleArchiveTemplate = async (templateId: string) => {
         setError(null);
@@ -45,7 +33,10 @@ export default function OrgTemplatesListPage() {
         try {
             const res = await authFetch(TEMPLATE_ENDPOINTS.detail(templateId), { method: "DELETE" });
             await readApiJson(res);
-            setTemplates((prev) => prev.filter((item) => item.id !== templateId));
+            await mutateTemplates(
+                (prev) => ({ templates: (prev?.templates || []).filter((item) => item.id !== templateId) }),
+                { revalidate: false }
+            );
             toast.success("Template archived");
         } catch (err) {
             const msg = err instanceof Error ? err.message : "Failed to archive template.";

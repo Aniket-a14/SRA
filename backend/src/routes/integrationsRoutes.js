@@ -8,6 +8,11 @@ import {
     processGitHubWebhookEvent,
     exportPortableWorkItems
 } from '../services/githubSyncService.js';
+import {
+    isDodoWebhookConfigured,
+    verifyDodoWebhookSignature,
+    processDodoWebhookEvent
+} from '../services/billing/dodoWebhookService.js';
 
 const router = express.Router();
 
@@ -29,6 +34,34 @@ router.post('/github/webhook', async (req, res, next) => {
         const result = await processGitHubWebhookEvent({
             eventName,
             deliveryId,
+            payload: req.body
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+});
+
+// Inbound Dodo Payments Webhook (Standard Webhooks / HMAC-SHA256 verified, idempotent by eventId)
+router.post('/dodo/webhook', async (req, res, next) => {
+    try {
+        if (!isDodoWebhookConfigured()) {
+            return res.status(503).json({
+                success: false,
+                message: 'DODO_PAYMENTS_WEBHOOK_SECRET not configured (Dodo application pending approval)'
+            });
+        }
+        const rawBody = req.rawBody || JSON.stringify(req.body || {});
+        if (!verifyDodoWebhookSignature({ rawBody, headers: req.headers })) {
+            return res.status(401).json({ success: false, message: 'Invalid Dodo webhook signature' });
+        }
+        const eventId = String(
+            req.headers['webhook-id'] || req.body?.event_id || req.body?.id || ''
+        ).trim();
+        const eventType = String(req.body?.type || req.body?.event_type || 'unknown').trim();
+        const result = await processDodoWebhookEvent({
+            eventId,
+            eventType,
             payload: req.body
         });
         return successResponse(res, result);

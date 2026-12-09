@@ -6,6 +6,7 @@ import { isBootstrapSuperAdminEmail } from '../superAdmin/adminService.js';
 import { createSession } from './sessionService.js';
 import { toPublicUser } from './authService.js';
 import { auditOrgAction } from '../../middleware/auditLogger.js';
+import { notifyPlatformOps } from '../superAdmin/opsNotifier.js';
 import {
     baseSlugFromName,
     buildDefaultOrgPolicies,
@@ -112,6 +113,15 @@ export const registerOrganizationAccount = async (
         name: createdOrg.name,
         slug: createdOrg.slug,
         via: 'signup-organization'
+    });
+    void notifyPlatformOps({
+        eventType: 'ORG_CREATED',
+        summary: `New Organization signed up: ${createdOrg.slug}`,
+        fields: {
+            orgSlug: createdOrg.slug,
+            planTier: 'TRIAL',
+            onboardingStatus: 'NEEDS_SETUP'
+        }
     });
 
     const token = signToken({ userId: user.id, email: user.email, sessionId });

@@ -1,47 +1,28 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FileText, Plus, UploadCloud } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { describeAction, Loading, Notice, primaryActionClass, secondaryActionClass, Section, StatStrip, StatusBadge, subtleLinkClass, plural } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
-import { useAuthFetch } from "@/lib/hooks";
-import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
-import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { ORG_ENDPOINTS } from "@/lib/org-api";
+import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import type { OrgAuditLogEntry, OrgDocumentSummary } from "@/types/organization";
 
 export default function OrganizationCockpitPage() {
     const params = useParams<{ slug: string }>();
     const slug = params?.slug;
-    const authFetch = useAuthFetch();
     const { organization, organizations, loading, error } = useOrganizationDetail(slug);
-    const [recentDocs, setRecentDocs] = useState<OrgDocumentSummary[]>([]);
-    const [recentLogs, setRecentLogs] = useState<OrgAuditLogEntry[]>([]);
-
-    useEffect(() => {
-        if (!organization?.slug) return;
-        let cancelled = false;
-        (async () => {
-            try {
-                const [docsRes, logsRes] = await Promise.all([
-                    authFetch(ORG_ENDPOINTS.documents(organization.slug, "?limit=6")),
-                    authFetch(ORG_ENDPOINTS.auditLogs(organization.slug, "?limit=6")),
-                ]);
-                const docsData = await readApiJson<{ documents: OrgDocumentSummary[] }>(docsRes).catch(() => ({ documents: [] }));
-                const logsData = await readApiJson<{ logs: OrgAuditLogEntry[] }>(logsRes).catch(() => ({ logs: [] }));
-                if (cancelled) return;
-                setRecentDocs(docsData.documents || []);
-                setRecentLogs(logsData.logs || []);
-            } catch {
-                // Non-fatal
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [organization?.slug, authFetch]);
+    const { data: docsData } = useOrgQuery<{ documents: OrgDocumentSummary[] }>(
+        organization?.slug ? ORG_ENDPOINTS.documents(organization.slug, "?limit=6") : null
+    );
+    const { data: logsData } = useOrgQuery<{ logs: OrgAuditLogEntry[] }>(
+        organization?.slug ? ORG_ENDPOINTS.auditLogs(organization.slug, "?limit=6") : null
+    );
+    const recentDocs = docsData?.documents || [];
+    const recentLogs = logsData?.logs || [];
 
     return (
         <OrgPortalShell

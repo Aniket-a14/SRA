@@ -272,12 +272,14 @@ export function AppSidebar({
                 </DropdownMenu>
 
                 <Button
+                    asChild
                     variant="outline"
                     className="w-full justify-start gap-2 rounded-full border-foreground/20 hover:bg-foreground/5"
-                    onClick={() => router.push(activeTeamId ? `/analysis/new?teamId=${activeTeamId}` : "/analysis/new")}
                 >
-                    <Plus className="h-4 w-4" />
-                    New analysis
+                    <Link href={activeTeamId ? `/analysis/new?teamId=${activeTeamId}` : "/analysis/new"}>
+                        <Plus className="h-4 w-4" />
+                        New analysis
+                    </Link>
                 </Button>
 
                 {/* Quick Search, Docs & Activity Center Launcher */}
@@ -297,14 +299,16 @@ export function AppSidebar({
                         </kbd>
                     </Button>
                     <Button
+                        asChild
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-muted-foreground hover:text-foreground border border-foreground/10"
                         title="Documentation"
                         aria-label="Documentation"
-                        onClick={() => router.push("/docs")}
                     >
-                        <BookOpen className="h-3.5 w-3.5" />
+                        <Link href="/docs">
+                            <BookOpen className="h-3.5 w-3.5" />
+                        </Link>
                     </Button>
                     <Button
                         variant="ghost"
@@ -332,27 +336,26 @@ export function AppSidebar({
                         <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">
                             Projects
                         </h2>
-                        <button
+                        <Link
+                            href="/projects"
                             className="text-xs text-muted-foreground hover:text-foreground"
-                            onClick={() => router.push("/projects")}
                         >
                             View all
-                        </button>
+                        </Link>
                     </div>
                     <div className="space-y-1">
                         {projects.length === 0 && (
                             <p className="text-xs text-muted-foreground/60 px-2 py-1">No projects yet</p>
                         )}
                         {projects.slice(0, 5).map((project) => (
-                            <button
+                            <Link
                                 key={project.id}
-                                type="button"
-                                onClick={() => router.push(`/projects/${project.id}`)}
+                                href={`/projects/${project.id}`}
                                 className="w-full flex items-center gap-2 px-2 py-2 text-sm text-left truncate text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors"
                             >
                                 <Folder className="h-3.5 w-3.5 shrink-0" />
                                 <span className="truncate">{project.name}</span>
-                            </button>
+                            </Link>
                         ))}
                     </div>
                 </div>
@@ -371,22 +374,23 @@ export function AppSidebar({
                                 </span>
                             )}
                         </h2>
-                        <button
+                        <Link
+                            href="/analysis"
+                            onClick={() => clearUnread()}
                             className="text-xs text-muted-foreground hover:text-foreground"
-                            onClick={() => { clearUnread(); router.push("/analysis") }}
                         >
                             View all
-                        </button>
+                        </Link>
                     </div>
                     <div className="space-y-1">
                         {recent.length === 0 && (
                             <p className="text-xs text-muted-foreground/60 px-2 py-1">No analyses yet</p>
                         )}
                         {recent.slice(0, 15).map((item) => (
-                            <button
+                            <Link
                                 key={item.id}
-                                type="button"
-                                onClick={() => { markRead(item.id); router.push(`/analysis/${item.id}`) }}
+                                href={`/analysis/${item.id}`}
+                                onClick={() => markRead(item.id)}
                                 className={cn(
                                     "w-full flex items-center gap-2 px-2 py-2 text-sm text-left truncate transition-colors",
                                     item.id === analysisId ? "bg-foreground/5 text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-foreground/5"
@@ -397,7 +401,7 @@ export function AppSidebar({
                                 {unreadIds.includes(item.id) && (
                                     <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary shrink-0" aria-label="Finished" />
                                 )}
-                            </button>
+                            </Link>
                         ))}
                     </div>
                 </div>

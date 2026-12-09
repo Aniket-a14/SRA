@@ -4,6 +4,7 @@ import React from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AttentionOverview, PlatformAdminRole } from "@/lib/admin-api";
+import type { AdminTabKey } from "@/components/admin/admin-portal-shell";
 import { panelClass, subtlePanelClass } from "@/components/org/ui";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +15,7 @@ interface AttentionPanelProps {
     includeAck: boolean;
     onToggleIncludeAck: (next: boolean) => void;
     onAcknowledge: (fingerprint: string, category: string) => Promise<void>;
-    onNavigateTab: (tab: "attention" | "vercel" | "github" | "database" | "admins") => void;
+    onNavigateTab: (tab: AdminTabKey) => void;
 }
 
 export function AttentionPanel({

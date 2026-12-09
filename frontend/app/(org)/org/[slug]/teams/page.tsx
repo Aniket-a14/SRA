@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowUpRight, Link2, Plus, Unlink } from "lucide-react";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
-import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import type { AttachedTeamSummary, OrgProjectSummary } from "@/types/organization";
 
 export default function OrgTeamsAndProjectsPage() {
@@ -19,8 +19,16 @@ export default function OrgTeamsAndProjectsPage() {
     const slug = params?.slug;
     const authFetch = useAuthFetch();
     const { organization, organizations, loading, refresh } = useOrganizationDetail(slug);
-    const [attachableTeams, setAttachableTeams] = useState<AttachedTeamSummary[]>([]);
-    const [projects, setProjects] = useState<OrgProjectSummary[]>([]);
+    const { data: projectsData, mutate: mutateProjects } = useOrgQuery<{ projects: OrgProjectSummary[] }>(
+        organization?.slug ? ORG_ENDPOINTS.projects(organization.slug) : null
+    );
+    const { data: attachableData, mutate: mutateAttachable } = useOrgQuery<{ teams: AttachedTeamSummary[] }>(
+        organization?.slug && organization.capabilities?.canManageTeams
+            ? ORG_ENDPOINTS.attachableTeams(organization.slug)
+            : null
+    );
+    const projects = projectsData?.projects || [];
+    const attachableTeams = attachableData?.teams || [];
     const [selectedAttachTeamId, setSelectedAttachTeamId] = useState("");
     const [newTeamName, setNewTeamName] = useState("");
     const [teamNameError, setTeamNameError] = useState<string | null>(null);
@@ -33,28 +41,8 @@ export default function OrgTeamsAndProjectsPage() {
     const busy = busyAction !== null;
 
     const loadExtras = useCallback(async () => {
-        if (!organization?.slug) return;
-        try {
-            const [projRes, attachRes] = await Promise.all([
-                authFetch(ORG_ENDPOINTS.projects(organization.slug)),
-                organization.capabilities?.canManageTeams
-                    ? authFetch(ORG_ENDPOINTS.attachableTeams(organization.slug))
-                    : Promise.resolve(null),
-            ]);
-            const projData = await readApiJson<{ projects: OrgProjectSummary[] }>(projRes);
-            setProjects(projData.projects || []);
-            if (attachRes) {
-                const attachData = await readApiJson<{ teams: AttachedTeamSummary[] }>(attachRes).catch(() => null);
-                if (attachData) setAttachableTeams(attachData.teams || []);
-            }
-        } catch {
-            // ignore transient reload failures without wiping existing rows
-        }
-    }, [organization, authFetch]);
-
-    useEffect(() => {
-        void Promise.resolve().then(() => loadExtras());
-    }, [loadExtras]);
+        await Promise.all([mutateProjects(), mutateAttachable()]);
+    }, [mutateProjects, mutateAttachable]);
 
     const handleCreateTeam = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -151,7 +139,15 @@ export default function OrgTeamsAndProjectsPage() {
             });
             const data = await readApiJson<{ project?: OrgProjectSummary }>(res);
             if (data?.project) {
-                setProjects((prev) => [data.project!, ...prev.filter((item) => item.id !== data.project!.id)]);
+                await mutateProjects(
+                    (prev) => ({
+                        projects: [
+                            data.project!,
+                            ...(prev?.projects || []).filter((item) => item.id !== data.project!.id),
+                        ],
+                    }),
+                    { revalidate: false }
+                );
             }
             toast.success("Organization project created");
             setNewProjectName("");

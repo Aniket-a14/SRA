@@ -43,7 +43,7 @@ import { cn } from "@/lib/utils";
 import type { OrganizationRecord } from "@/types/organization";
 import type { PlatformAdminRole } from "@/lib/admin-api";
 
-export type AdminTabKey = "attention" | "vercel" | "github" | "database" | "admins";
+export type AdminTabKey = "attention" | "orgs" | "vercel" | "github" | "database" | "admins";
 
 interface AdminPortalShellProps {
     activeTab: AdminTabKey;
@@ -69,7 +69,10 @@ const NAV_GROUPS: Array<{
     },
     {
         label: "Governance",
-        items: [{ id: "admins", label: "Admins & invites", icon: Shield }],
+        items: [
+            { id: "orgs", label: "Org setups", icon: Building2 },
+            { id: "admins", label: "Admins & invites", icon: Shield },
+        ],
     },
 ];
 

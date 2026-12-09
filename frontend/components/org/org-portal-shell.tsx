@@ -292,23 +292,25 @@ function Sidebar({
     );
 }
 
-export function OrgPortalShell({
-    children,
+interface OrgPortalLayoutContextValue {
+    insideOrgLayout: boolean;
+    setSidebarExtra: (node: React.ReactNode) => void;
+}
+
+const OrgPortalLayoutContext = React.createContext<OrgPortalLayoutContextValue | null>(null);
+
+function OrgPortalChrome({
     organization = null,
     organizations = [],
-    title,
-    subtitle,
-    actions,
-    bare = false,
     sidebarExtra,
-}: OrgPortalShellProps) {
+    children,
+}: {
+    organization?: OrganizationRecord | null;
+    organizations?: OrganizationRecord[];
+    sidebarExtra?: React.ReactNode;
+    children: React.ReactNode;
+}) {
     const pathname = usePathname();
-    const slug = organization?.slug;
-
-    // Shared pages (documents, settings) return to the organization last looked at.
-    React.useEffect(() => {
-        if (slug) writeLastOrgSlug(slug);
-    }, [slug]);
 
     return (
         <div data-org-portal="true" className="flex min-h-screen flex-col bg-background">
@@ -338,22 +340,87 @@ export function OrgPortalShell({
                 {organization?.myRole && <StatusBadge>{roleLabel(organization.myRole)}</StatusBadge>}
             </header>
 
-            <main className="flex min-h-0 flex-1 flex-col md:pl-64">
-                {bare ? children : (
-                    <div className={PAGE_CONTAINER}>
-                        {(title || actions) && (
-                            <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-                                <div className="min-w-0">
-                                    {title && <h1 className={PAGE_TITLE}>{title}</h1>}
-                                    {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
-                                </div>
-                                {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-                            </div>
-                        )}
-                        {children}
-                    </div>
-                )}
-            </main>
+            <main className="flex min-h-0 flex-1 flex-col md:pl-64">{children}</main>
         </div>
+    );
+}
+
+export function OrgPortalLayoutFrame({
+    organization = null,
+    organizations = [],
+    children,
+}: {
+    organization?: OrganizationRecord | null;
+    organizations?: OrganizationRecord[];
+    children: React.ReactNode;
+}) {
+    const [sidebarExtra, setSidebarExtra] = React.useState<React.ReactNode>(null);
+    const slug = organization?.slug;
+
+    React.useEffect(() => {
+        if (slug) writeLastOrgSlug(slug);
+    }, [slug]);
+
+    const contextValue = React.useMemo(
+        () => ({ insideOrgLayout: true, setSidebarExtra }),
+        []
+    );
+
+    return (
+        <OrgPortalLayoutContext.Provider value={contextValue}>
+            <OrgPortalChrome organization={organization} organizations={organizations} sidebarExtra={sidebarExtra}>
+                {children}
+            </OrgPortalChrome>
+        </OrgPortalLayoutContext.Provider>
+    );
+}
+
+export function OrgPortalShell({
+    children,
+    organization = null,
+    organizations = [],
+    title,
+    subtitle,
+    actions,
+    bare = false,
+    sidebarExtra,
+}: OrgPortalShellProps) {
+    const layoutCtx = React.useContext(OrgPortalLayoutContext);
+    const slug = organization?.slug;
+
+    // Shared pages (documents, settings) return to the organization last looked at.
+    React.useEffect(() => {
+        if (slug) writeLastOrgSlug(slug);
+    }, [slug]);
+
+    React.useEffect(() => {
+        if (!layoutCtx || sidebarExtra === undefined) return;
+        layoutCtx.setSidebarExtra(sidebarExtra);
+        return () => layoutCtx.setSidebarExtra(null);
+    }, [layoutCtx, sidebarExtra]);
+
+    const body = bare ? children : (
+        <div className={PAGE_CONTAINER}>
+            {(title || actions) && (
+                <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+                    <div className="min-w-0">
+                        {title && <h1 className={PAGE_TITLE}>{title}</h1>}
+                        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
+                    </div>
+                    {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+                </div>
+            )}
+            {children}
+        </div>
+    );
+
+    if (layoutCtx?.insideOrgLayout) {
+        return <>{body}</>;
+    }
+
+    return (
+        <OrgPortalChrome organization={organization} organizations={organizations} sidebarExtra={sidebarExtra}>
+            {body}
+        </OrgPortalChrome>
     );
 }

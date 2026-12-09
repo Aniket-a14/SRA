@@ -1019,6 +1019,7 @@ model Organization {
   blueprints   DocumentSuiteBlueprint[]
   suites       AnalysisSuite[]
   auditLogs    AuditLog[]
+  billing      OrganizationBilling?
 
   @@index([ownerId])
   @@map("organizations")
@@ -1257,4 +1258,59 @@ model AdminAlertAcknowledgement {
 
   @@index([expiresAt])
   @@map("admin_alert_acknowledgements")
+}
+
+enum OrgPlanTier {
+  TRIAL
+  TEAM
+  ORGANIZATION
+  ENTERPRISE
+}
+
+enum OrgBillingStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  MANUAL
+}
+
+enum OrgOnboardingStatus {
+  NEEDS_SETUP
+  ACTIVE
+  SUSPENDED
+}
+
+model OrganizationBilling {
+  id                 String              @id @default(uuid())
+  organizationId     String              @unique
+  planTier           OrgPlanTier         @default(TRIAL)
+  status             OrgBillingStatus    @default(TRIALING)
+  billingCycle       String?
+  seatLimit          Int                 @default(10)
+  dodoCustomerId     String?
+  dodoSubscriptionId String?             @unique
+  dodoProductId      String?
+  currentPeriodEnd   DateTime?
+  onboardingStatus   OrgOnboardingStatus @default(NEEDS_SETUP)
+  opsNotes           String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([status, onboardingStatus])
+  @@map("organization_billing")
+}
+
+model BillingWebhookEvent {
+  id              String   @id @default(uuid())
+  provider        String   @default("DODO")
+  externalEventId String   @unique
+  eventType       String
+  organizationId  String?
+  processedAt     DateTime @default(now())
+
+  @@index([eventType, processedAt])
+  @@map("billing_webhook_events")
 }

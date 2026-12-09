@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import { getVercelOverview } from './vercelService.js';
 import { getGithubOverview } from './githubService.js';
 import { getDbOpsOverview } from './dbOpsService.js';
+import { listOrgOnboardingOps } from './orgOpsService.js';
 import { logAuditEvent } from '../../middleware/auditLogger.js';
 
 const SEVERITY_RANK = {
@@ -10,7 +11,7 @@ const SEVERITY_RANK = {
     INFO: 2
 };
 
-function buildSignals({ vercel, github, dbOps }) {
+function buildSignals({ vercel, github, dbOps, orgOps = null }) {
     const signals = [];
 
     // 1. Infrastructure & Database Probes
@@ -210,6 +211,45 @@ function buildSignals({ vercel, github, dbOps }) {
         }
     }
 
+    // 7. Organization Billing & Setup Readiness (zero-content)
+    const twentyFourHoursAgoMs = Date.now() - 24 * 60 * 60 * 1000;
+    for (const org of orgOps?.organizations || []) {
+        if (org.billing?.status === 'PAST_DUE') {
+            signals.push({
+                fingerprint: `billing:org:past-due:${org.id}`,
+                category: 'BILLING',
+                severity: 'CRITICAL',
+                title: `Organization payment past due: ${org.slug}`,
+                summary: `${org.billing.planTier} subscription payment requires attention.`,
+                actionTab: 'orgs'
+            });
+        }
+        if (
+            org.billing?.status === 'ACTIVE'
+            && (org.billing?.onboardingStatus === 'NEEDS_SETUP' || org.readiness?.provisioningStatus === 'PENDING_DEDICATED_TEI')
+        ) {
+            signals.push({
+                fingerprint: `billing:org:needs-setup:${org.id}`,
+                category: 'BILLING',
+                severity: 'WARNING',
+                title: `Active organization needs setup: ${org.slug}`,
+                summary: `Plan ${org.billing.planTier} (${org.billing.seatLimit} seats), TEI status: ${org.readiness?.provisioningStatus || 'PENDING'}.`,
+                actionTab: 'orgs'
+            });
+        }
+        const createdMs = Date.parse(org.createdAt || '');
+        if (!org.readiness?.hasProviderKey && Number.isFinite(createdMs) && createdMs < twentyFourHoursAgoMs) {
+            signals.push({
+                fingerprint: `billing:org:no-keys-24h:${org.id}`,
+                category: 'BILLING',
+                severity: 'INFO',
+                title: `Organization has no AI key after 24h: ${org.slug}`,
+                summary: 'Setup guide or recovery invite may help their team complete initial setup.',
+                actionTab: 'orgs'
+            });
+        }
+    }
+
     return signals.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9));
 }
 
@@ -218,21 +258,25 @@ function buildSignals({ vercel, github, dbOps }) {
  */
 export async function getAttentionOverview({
     includeAcknowledged = false,
+    bypassCache = false,
     db = prisma
 } = {}) {
-    const [vercel, dbOps, activeAcks] = await Promise.all([
-        getVercelOverview(),
+    const [vercel, dbOps, orgOps, activeAcks] = await Promise.all([
+        getVercelOverview({ bypassCache }),
         getDbOpsOverview({ db }),
+        typeof db.organization?.findMany === 'function'
+            ? listOrgOnboardingOps({ db }).catch(() => null)
+            : Promise.resolve(null),
         db.adminAlertAcknowledgement.findMany({
             where: { expiresAt: { gt: new Date() } },
             select: { fingerprint: true, expiresAt: true, note: true }
         })
     ]);
 
-    const github = await getGithubOverview({ vercelOverview: vercel });
+    const github = await getGithubOverview({ vercelOverview: vercel, bypassCache });
     const ackMap = new Map(activeAcks.map((a) => [a.fingerprint, a]));
 
-    const allSignals = buildSignals({ vercel, github, dbOps }).map((sig) => {
+    const allSignals = buildSignals({ vercel, github, dbOps, orgOps }).map((sig) => {
         const ack = ackMap.get(sig.fingerprint);
         return {
             ...sig,

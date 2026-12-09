@@ -11,13 +11,17 @@ import {
     getAttention,
     getDatabaseOps,
     getGithub,
+    getOrgOps,
     getVercel,
     getVercelLogs,
+    patchOrgBilling,
+    patchOrgTei,
     patchOrRevokeAdmin,
     postAcceptAdminInvite,
     postAcknowledgeAlert,
     postAdminInvite,
     postGithubRerun,
+    postOrgSetupInvite,
     postRecoverStalled,
     postVercelRedeploy
 } from '../controllers/adminController.js';
@@ -73,6 +77,33 @@ const idParamSchema = (paramName) => z.object({
     })
 });
 
+const updateOrgBillingSchema = z.object({
+    params: z.object({ orgId: z.string().uuid() }),
+    body: z.object({
+        planTier: z.enum(['TRIAL', 'TEAM', 'ORGANIZATION', 'ENTERPRISE']).optional(),
+        status: z.enum(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'MANUAL']).optional(),
+        onboardingStatus: z.enum(['NEEDS_SETUP', 'ACTIVE', 'SUSPENDED']).optional(),
+        seatLimit: z.number().int().min(1).max(10000).optional(),
+        billingCycle: z.string().trim().max(24).nullable().optional(),
+        opsNotes: z.string().trim().max(240).nullable().optional()
+    }).refine((body) => Object.keys(body).length > 0, { message: 'Provide at least one billing field to update' })
+});
+
+const provisionOrgTeiSchema = z.object({
+    params: z.object({ orgId: z.string().uuid() }),
+    body: z.object({
+        opsManagedTeiUrl: z.string().trim().max(500).nullable().optional(),
+        teiModelName: z.string().trim().max(120).nullable().optional()
+    })
+});
+
+const createOrgSetupInviteSchema = z.object({
+    params: z.object({ orgId: z.string().uuid() }),
+    body: z.object({
+        email: z.string().trim().email().max(254)
+    })
+});
+
 router.use(noStoreHeaders);
 router.use(authenticate);
 
@@ -86,12 +117,16 @@ router.get('/vercel/logs', requireSuperAdmin('VIEWER'), getVercelLogs);
 router.get('/github/overview', requireSuperAdmin('VIEWER'), getGithub);
 router.get('/db/overview', requireSuperAdmin('VIEWER'), getDatabaseOps);
 router.get('/admins', requireSuperAdmin('VIEWER'), getAdmins);
+router.get('/orgs', requireSuperAdmin('VIEWER'), getOrgOps);
 
 // Mutation endpoints (FULL_ADMIN only)
 router.post('/attention/ack', requireSuperAdmin('FULL_ADMIN'), validate(ackAlertSchema), postAcknowledgeAlert);
 router.post('/vercel/redeploy', requireSuperAdmin('FULL_ADMIN'), validate(redeploySchema), postVercelRedeploy);
 router.post('/github/workflows/:runId/rerun', requireSuperAdmin('FULL_ADMIN'), postGithubRerun);
 router.post('/db/recover-stalled', requireSuperAdmin('FULL_ADMIN'), validate(recoverStalledSchema), postRecoverStalled);
+router.patch('/orgs/:orgId/billing', requireSuperAdmin('FULL_ADMIN'), validate(updateOrgBillingSchema), patchOrgBilling);
+router.patch('/orgs/:orgId/tei', requireSuperAdmin('FULL_ADMIN'), validate(provisionOrgTeiSchema), patchOrgTei);
+router.post('/orgs/:orgId/setup-invite', requireSuperAdmin('FULL_ADMIN'), validate(createOrgSetupInviteSchema), postOrgSetupInvite);
 router.post('/admins/invites', requireSuperAdmin('FULL_ADMIN'), validate(createInviteSchema), postAdminInvite);
 router.delete('/admins/invites/:inviteId', requireSuperAdmin('FULL_ADMIN'), validate(idParamSchema('inviteId')), deleteAdminInvite);
 router.patch('/admins/:adminId', requireSuperAdmin('FULL_ADMIN'), validate(updateAdminRoleSchema), patchOrRevokeAdmin);

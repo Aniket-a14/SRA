@@ -8,7 +8,7 @@ export interface AttentionAlert {
     severity: "CRITICAL" | "WARNING" | "INFO";
     title: string;
     summary: string;
-    actionTab: "attention" | "vercel" | "github" | "database" | "admins";
+    actionTab: "attention" | "orgs" | "vercel" | "github" | "database" | "admins";
     externalUrl?: string | null;
     acknowledged: boolean;
     acknowledgedUntil: string | null;
@@ -229,12 +229,57 @@ export interface AdminsOverview {
     }>;
 }
 
+export interface AdminOrgRecord {
+    id: string;
+    orgRef: string;
+    slug: string;
+    createdAt: string;
+    billing: {
+        planTier: "TRIAL" | "TEAM" | "ORGANIZATION" | "ENTERPRISE";
+        status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "MANUAL";
+        billingCycle: string | null;
+        seatLimit: number;
+        currentPeriodEnd: string | null;
+        onboardingStatus: "NEEDS_SETUP" | "ACTIVE" | "SUSPENDED";
+        opsNotes: string | null;
+    };
+    readiness: {
+        hasProviderKey: boolean;
+        embeddingsMode: string;
+        provisioningStatus: string;
+        hasOpsManagedTei: boolean;
+        hasPrivateTei: boolean;
+        membersCount: number;
+        invitesCount: number;
+        teamsCount: number;
+        projectsCount: number;
+    };
+}
+
+export interface AdminOrgsOverview {
+    checkedAt: string;
+    callerRole: PlatformAdminRole;
+    summary: {
+        total: number;
+        needsSetup: number;
+        paidActive: number;
+        pastDue: number;
+        noProviderKeys: number;
+    };
+    organizations: AdminOrgRecord[];
+}
+
 export const ADMIN_ENDPOINTS = {
-    attention: (includeAck = false) =>
-        apiUrl(`/api/v1/admin/attention${includeAck ? "?includeAck=true" : ""}`),
+    attention: (includeAck = false, forceRefresh = false) => {
+        const qs = new URLSearchParams();
+        if (includeAck) qs.set("includeAck", "true");
+        if (forceRefresh) qs.set("refresh", "true");
+        const suffix = qs.toString();
+        return apiUrl(`/api/v1/admin/attention${suffix ? `?${suffix}` : ""}`);
+    },
     ackAlert: () => apiUrl("/api/v1/admin/attention/ack"),
-    vercelOverview: (level: "error" | "error_warning" | "all" = "error_warning") =>
-        apiUrl(`/api/v1/admin/vercel/overview?level=${encodeURIComponent(level)}`),
+    vercelOverview: (level: "error" | "error_warning" | "all" = "error_warning", forceRefresh = false) =>
+        apiUrl(`/api/v1/admin/vercel/overview?level=${encodeURIComponent(level)}${forceRefresh ? "&refresh=true" : ""}`),
     vercelLogs: (target: string, level: string, deploymentId?: string | null) =>
         apiUrl(
             `/api/v1/admin/vercel/logs?target=${encodeURIComponent(target)}&level=${encodeURIComponent(level)}${
@@ -242,10 +287,15 @@ export const ADMIN_ENDPOINTS = {
             }`
         ),
     vercelRedeploy: () => apiUrl("/api/v1/admin/vercel/redeploy"),
-    githubOverview: () => apiUrl("/api/v1/admin/github/overview"),
+    githubOverview: (forceRefresh = false) =>
+        apiUrl(`/api/v1/admin/github/overview${forceRefresh ? "?refresh=true" : ""}`),
     githubRerun: (runId: number) => apiUrl(`/api/v1/admin/github/workflows/${encodeURIComponent(String(runId))}/rerun`),
     dbOverview: () => apiUrl("/api/v1/admin/db/overview"),
     recoverStalled: () => apiUrl("/api/v1/admin/db/recover-stalled"),
+    orgs: () => apiUrl("/api/v1/admin/orgs"),
+    orgBilling: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/billing`),
+    orgTei: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/tei`),
+    orgSetupInvite: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-invite`),
     admins: () => apiUrl("/api/v1/admin/admins"),
     invites: () => apiUrl("/api/v1/admin/admins/invites"),
     acceptInvite: () => apiUrl("/api/v1/admin/invites/accept"),

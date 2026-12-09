@@ -117,7 +117,7 @@ app.use(cors({
 // must hash those, not JSON.stringify(req.body): re-serializing can change whitespace and
 // escapes and fail verification of a genuine delivery. GitHub webhooks also verify raw bytes.
 const isWorkerPath = (url = '') => /^\/(api\/(v1\/)?)?worker(\/|\?|$)/.test(url);
-const needsRawBody = (url = '') => isWorkerPath(url) || /^\/(api\/(v1\/)?)?integrations\/github\/webhook(\/|\?|$)/i.test(url);
+const needsRawBody = (url = '') => isWorkerPath(url) || /^\/(api\/(v1\/)?)?integrations\/(github|dodo)\/webhook(\/|\?|$)/i.test(url);
 app.use(express.json({
     limit: '15mb',
     verify: (req, _res, buf) => {

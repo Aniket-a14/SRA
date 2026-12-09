@@ -9,6 +9,7 @@ const router = { replace, push: vi.fn() };
 let pathname = "/org/acme";
 let token: string | null = "t";
 let isSuperAdmin = false;
+let orgCount: number | undefined = undefined;
 let memberships: { slug: string }[] = [];
 const authFetch = vi.fn(async () =>
     new Response(JSON.stringify({ success: true, data: { organizations: memberships } }), { status: 200 })
@@ -16,7 +17,7 @@ const authFetch = vi.fn(async () =>
 
 vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => router }));
 vi.mock("@/lib/auth-context", () => ({
-    useAuth: () => ({ token, isLoading: false, user: { id: "u1", capabilities: { isSuperAdmin } } }),
+    useAuth: () => ({ token, isLoading: false, user: { id: "u1", capabilities: { isSuperAdmin, orgCount } } }),
 }));
 vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => authFetch }));
 
@@ -30,6 +31,7 @@ describe("OrgModeGate", () => {
         pathname = "/org/acme";
         token = "t";
         isSuperAdmin = false;
+        orgCount = undefined;
         memberships = [{ slug: "acme" }];
     });
 
@@ -79,5 +81,15 @@ describe("OrgModeGate", () => {
         page();
         expect(screen.getByText("Organization page")).toBeInTheDocument();
         expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("unlocks immediately without blocking on /organizations fetch when orgCount > 0", () => {
+        orgCount = 1;
+        memberships = [];
+        pathname = "/org/acme";
+        page();
+        expect(screen.getByText("Organization page")).toBeInTheDocument();
+        expect(authFetch).not.toHaveBeenCalled();
+        expect(readAccountMode()).toBe("organization");
     });
 });

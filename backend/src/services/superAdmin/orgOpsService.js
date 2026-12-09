@@ -1,0 +1,381 @@
+import crypto from 'node:crypto';
+import prisma from '../../config/prisma.js';
+import { logAuditEvent } from '../../middleware/auditLogger.js';
+import { truncateOpaqueId } from './logScrubber.js';
+import { validateTeiUrl } from '../knowledge/embeddings/drivers.js';
+
+const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://sra-xi.vercel.app').replace(/\/$/, '');
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+const VALID_PLAN_TIERS = new Set(['TRIAL', 'TEAM', 'ORGANIZATION', 'ENTERPRISE']);
+const VALID_BILLING_STATUSES = new Set(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'MANUAL']);
+const VALID_ONBOARDING_STATUSES = new Set(['NEEDS_SETUP', 'ACTIVE', 'SUSPENDED']);
+
+function extractReadinessFromPolicies(policies) {
+    const emb = policies && typeof policies === 'object' && policies.embeddings && typeof policies.embeddings === 'object'
+        ? policies.embeddings
+        : {};
+    return {
+        embeddingsMode: String(emb.mode || 'lexical_only'),
+        provisioningStatus: String(emb.provisioningStatus || 'PENDING_DEDICATED_TEI'),
+        hasOpsManagedTei: Boolean(emb.opsManagedTeiUrl),
+        hasPrivateTei: Boolean(emb.privateTeiUrl)
+    };
+}
+
+/**
+ * Lists strict zero-content organization billing & setup readiness records for Super Admins.
+ * Never selects or returns organization names, emails, documents, projects, prompts, or API keys.
+ */
+export async function listOrgOnboardingOps({ db = prisma } = {}) {
+    const rows = await db.organization.findMany({
+        orderBy: { createdAt: 'desc' },
+        select: {
+            id: true,
+            slug: true,
+            createdAt: true,
+            updatedAt: true,
+            policies: true,
+            billing: {
+                select: {
+                    planTier: true,
+                    status: true,
+                    billingCycle: true,
+                    seatLimit: true,
+                    currentPeriodEnd: true,
+                    onboardingStatus: true,
+                    opsNotes: true,
+                    updatedAt: true
+                }
+            },
+            _count: {
+                select: {
+                    members: true,
+                    invites: true,
+                    providerKeys: true,
+                    teams: true,
+                    projects: true
+                }
+            }
+        }
+    });
+
+    const organizations = rows.map((org) => {
+        const billing = org.billing || {
+            planTier: 'TRIAL',
+            status: 'TRIALING',
+            billingCycle: null,
+            seatLimit: 10,
+            currentPeriodEnd: null,
+            onboardingStatus: 'NEEDS_SETUP',
+            opsNotes: null,
+            updatedAt: org.updatedAt
+        };
+        const readiness = extractReadinessFromPolicies(org.policies);
+        const membersCount = org._count?.members ?? 0;
+        const invitesCount = org._count?.invites ?? 0;
+        const hasProviderKey = (org._count?.providerKeys ?? 0) > 0;
+
+        return {
+            id: org.id,
+            orgRef: truncateOpaqueId(org.id, 8),
+            slug: org.slug,
+            createdAt: org.createdAt instanceof Date ? org.createdAt.toISOString() : org.createdAt,
+            billing: {
+                planTier: billing.planTier,
+                status: billing.status,
+                billingCycle: billing.billingCycle || null,
+                seatLimit: billing.seatLimit,
+                currentPeriodEnd:
+                    billing.currentPeriodEnd instanceof Date
+                        ? billing.currentPeriodEnd.toISOString()
+                        : (billing.currentPeriodEnd || null),
+                onboardingStatus: billing.onboardingStatus,
+                opsNotes: billing.opsNotes || null
+            },
+            readiness: {
+                hasProviderKey,
+                ...readiness,
+                membersCount,
+                invitesCount,
+                teamsCount: org._count?.teams ?? 0,
+                projectsCount: org._count?.projects ?? 0
+            }
+        };
+    });
+
+    const summary = {
+        total: organizations.length,
+        needsSetup: organizations.filter((o) => o.billing.onboardingStatus === 'NEEDS_SETUP').length,
+        paidActive: organizations.filter((o) => o.billing.status === 'ACTIVE').length,
+        pastDue: organizations.filter((o) => o.billing.status === 'PAST_DUE').length,
+        noProviderKeys: organizations.filter((o) => !o.readiness.hasProviderKey).length
+    };
+
+    return {
+        checkedAt: new Date().toISOString(),
+        summary,
+        organizations
+    };
+}
+
+/**
+ * Updates billing tier, seat limit, onboarding status, or non-PII ops notes for an organization.
+ */
+export async function updateOrgBillingOps({
+    orgId,
+    patch = {},
+    actorUserId,
+    ipAddress = null,
+    userAgent = null,
+    db = prisma
+}) {
+    const org = await db.organization.findUnique({
+        where: { id: orgId },
+        select: { id: true, slug: true }
+    });
+    if (!org) {
+        const err = new Error('Organization not found');
+        err.statusCode = 404;
+        throw err;
+    }
+
+    const updateData = {};
+    if (patch.planTier !== undefined) {
+        const val = String(patch.planTier).toUpperCase();
+        if (!VALID_PLAN_TIERS.has(val)) {
+            const err = new Error('Invalid planTier');
+            err.statusCode = 400;
+            throw err;
+        }
+        updateData.planTier = val;
+    }
+    if (patch.status !== undefined) {
+        const val = String(patch.status).toUpperCase();
+        if (!VALID_BILLING_STATUSES.has(val)) {
+            const err = new Error('Invalid billing status');
+            err.statusCode = 400;
+            throw err;
+        }
+        updateData.status = val;
+    }
+    if (patch.onboardingStatus !== undefined) {
+        const val = String(patch.onboardingStatus).toUpperCase();
+        if (!VALID_ONBOARDING_STATUSES.has(val)) {
+            const err = new Error('Invalid onboarding status');
+            err.statusCode = 400;
+            throw err;
+        }
+        updateData.onboardingStatus = val;
+    }
+    if (patch.seatLimit !== undefined) {
+        const seats = Number(patch.seatLimit);
+        if (!Number.isInteger(seats) || seats < 1 || seats > 10000) {
+            const err = new Error('seatLimit must be an integer between 1 and 10000');
+            err.statusCode = 400;
+            throw err;
+        }
+        updateData.seatLimit = seats;
+    }
+    if (patch.billingCycle !== undefined) {
+        updateData.billingCycle = patch.billingCycle ? String(patch.billingCycle).trim().slice(0, 24) : null;
+    }
+    if (patch.opsNotes !== undefined) {
+        updateData.opsNotes = patch.opsNotes ? String(patch.opsNotes).trim().slice(0, 240) : null;
+    }
+
+    const billing = await db.organizationBilling.upsert({
+        where: { organizationId: org.id },
+        create: {
+            organizationId: org.id,
+            planTier: updateData.planTier || 'TRIAL',
+            status: updateData.status || 'MANUAL',
+            seatLimit: updateData.seatLimit ?? 10,
+            onboardingStatus: updateData.onboardingStatus || 'ACTIVE',
+            billingCycle: updateData.billingCycle ?? null,
+            opsNotes: updateData.opsNotes ?? null
+        },
+        update: updateData
+    });
+
+    await logAuditEvent({
+        userId: actorUserId,
+        organizationId: org.id,
+        action: 'PLATFORM_OPS_ORG_BILLING_UPDATED',
+        resource: 'OrganizationBilling',
+        resourceId: org.id,
+        ipAddress,
+        userAgent,
+        status: 'success',
+        metadata: {
+            orgSlug: org.slug,
+            planTier: billing.planTier,
+            status: billing.status,
+            seatLimit: billing.seatLimit,
+            onboardingStatus: billing.onboardingStatus
+        }
+    });
+
+    return { organizationId: org.id, slug: org.slug, billing };
+}
+
+/**
+ * Validates and saves an ops-managed TEI URL into Organization.policies.embeddings
+ * without reading or mutating any document or analysis content.
+ */
+export async function provisionOrgTeiOps({
+    orgId,
+    opsManagedTeiUrl,
+    teiModelName = null,
+    actorUserId,
+    ipAddress = null,
+    userAgent = null,
+    db = prisma
+}) {
+    const org = await db.organization.findUnique({
+        where: { id: orgId },
+        select: { id: true, slug: true, policies: true }
+    });
+    if (!org) {
+        const err = new Error('Organization not found');
+        err.statusCode = 404;
+        throw err;
+    }
+
+    const rawUrl = opsManagedTeiUrl ? String(opsManagedTeiUrl).trim() : '';
+    let validatedUrl = null;
+    if (rawUrl) {
+        try {
+            validatedUrl = await validateTeiUrl(rawUrl, {
+                allowInternal: process.env.ALLOW_PRIVATE_NETWORK_TEI_URLS === 'true'
+            });
+        } catch (err) {
+            const bad = new Error(err.message);
+            bad.statusCode = 400;
+            bad.code = 'INVALID_TEI_URL';
+            throw bad;
+        }
+    }
+
+    const basePolicies = org.policies && typeof org.policies === 'object' ? { ...org.policies } : {};
+    const prevEmb = basePolicies.embeddings && typeof basePolicies.embeddings === 'object'
+        ? { ...basePolicies.embeddings }
+        : {};
+
+    const nextMode = validatedUrl && (!prevEmb.mode || prevEmb.mode === 'lexical_only')
+        ? 'zero_third_party_tei'
+        : (prevEmb.mode || 'lexical_only');
+
+    const nextStatus = validatedUrl || prevEmb.privateTeiUrl || nextMode === 'org_byok_openai' || nextMode === 'platform_hybrid'
+        ? 'ACTIVE'
+        : 'PENDING_DEDICATED_TEI';
+
+    const nextPolicies = {
+        ...basePolicies,
+        embeddings: {
+            ...prevEmb,
+            mode: nextMode,
+            opsManagedTeiUrl: validatedUrl,
+            provisioningStatus: nextStatus,
+            ...(teiModelName ? { teiModelName: String(teiModelName).trim().slice(0, 120) } : {}),
+            ...(validatedUrl ? { provisionedAt: new Date().toISOString() } : {})
+        }
+    };
+
+    await db.organization.update({
+        where: { id: org.id },
+        data: { policies: nextPolicies }
+    });
+
+    await logAuditEvent({
+        userId: actorUserId,
+        organizationId: org.id,
+        action: 'PLATFORM_OPS_ORG_TEI_PROVISIONED',
+        resource: 'Organization',
+        resourceId: org.id,
+        ipAddress,
+        userAgent,
+        status: 'success',
+        metadata: {
+            orgSlug: org.slug,
+            hasOpsManagedTei: Boolean(validatedUrl),
+            provisioningStatus: nextStatus
+        }
+    });
+
+    return {
+        organizationId: org.id,
+        slug: org.slug,
+        readiness: extractReadinessFromPolicies(nextPolicies)
+    };
+}
+
+/**
+ * Generates a short-lived (48h) hashed ADMIN recovery/setup invite link for an org
+ * using an email supplied by the operator (e.g. from support), never reading user emails from DB.
+ */
+export async function createOrgSetupInviteOps({
+    orgId,
+    email,
+    actorUserId,
+    ipAddress = null,
+    userAgent = null,
+    db = prisma
+}) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+        const err = new Error('A valid recipient email address is required for setup invite');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const org = await db.organization.findUnique({
+        where: { id: orgId },
+        select: { id: true, slug: true, ownerId: true }
+    });
+    if (!org) {
+        const err = new Error('Organization not found');
+        err.statusCode = 404;
+        throw err;
+    }
+
+    const rawToken = crypto.randomBytes(24).toString('base64url');
+    const tokenHash = hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+    const invite = await db.organizationInvite.create({
+        data: {
+            organizationId: org.id,
+            invitedById: org.ownerId,
+            email: normalizedEmail,
+            role: 'ADMIN',
+            tokenHash,
+            expiresAt
+        },
+        select: {
+            id: true,
+            role: true,
+            expiresAt: true
+        }
+    });
+
+    await logAuditEvent({
+        userId: actorUserId,
+        organizationId: org.id,
+        action: 'PLATFORM_OPS_ORG_SETUP_INVITE_CREATED',
+        resource: 'OrganizationInvite',
+        resourceId: invite.id,
+        ipAddress,
+        userAgent,
+        status: 'success',
+        metadata: { orgSlug: org.slug, role: 'ADMIN' }
+    });
+
+    return {
+        inviteId: invite.id,
+        orgSlug: org.slug,
+        role: invite.role,
+        expiresAt: invite.expiresAt.toISOString(),
+        inviteUrl: `${FRONTEND_URL()}/org/invite#${rawToken}`
+    };
+}

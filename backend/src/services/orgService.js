@@ -4,6 +4,7 @@ import { auditOrgAction } from '../middleware/auditLogger.js';
 import { publishProjectRoomSignal } from './projectMemberService.js';
 import { encryptData, maskSensitiveData } from '../utils/dataEncryption.js';
 import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
+import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -248,7 +249,19 @@ export async function createOrganizationInTx(tx, userId, { name, slug, domain = 
                     userId,
                     role: 'OWNER'
                 }
-            }
+            },
+            ...(typeof tx.organizationBilling !== 'undefined'
+                ? {
+                    billing: {
+                        create: {
+                            planTier: 'TRIAL',
+                            status: 'TRIALING',
+                            seatLimit: 10,
+                            onboardingStatus: 'NEEDS_SETUP'
+                        }
+                    }
+                }
+                : {})
         },
         include: {
             owner: { select: { id: true, name: true, email: true, image: true } },
@@ -335,6 +348,15 @@ export async function createOrganization(userId, { name, slug = null, domain = n
     }
 
     await auditOrgAction(userId, createdOrg.id, 'ORG_CREATED', { name: createdOrg.name, slug: createdOrg.slug });
+    void notifyPlatformOps({
+        eventType: 'ORG_CREATED',
+        summary: `New Organization created: ${createdOrg.slug}`,
+        fields: {
+            orgSlug: createdOrg.slug,
+            planTier: 'TRIAL',
+            onboardingStatus: 'NEEDS_SETUP'
+        }
+    });
 
     return formatOrganizationSummary(createdOrg, 'OWNER');
 }
@@ -373,6 +395,20 @@ export async function getOrganization(userId, orgIdOrSlug) {
                     }
                 }
                 : false,
+            ...(typeof prisma.organizationBilling?.findUnique === 'function'
+                ? {
+                    billing: {
+                        select: {
+                            planTier: true,
+                            status: true,
+                            billingCycle: true,
+                            seatLimit: true,
+                            currentPeriodEnd: true,
+                            onboardingStatus: true
+                        }
+                    }
+                }
+                : {}),
             _count: {
                 select: {
                     members: true,
@@ -639,6 +675,23 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
     // role, read-only AUDITOR included, can read team-restricted projects and the audit log.
     if (role !== 'MEMBER' && !normalizedEmail) {
         throw httpError(400, `An email address is required to invite someone as ${role}`, 'INVITE_EMAIL_REQUIRED');
+    }
+
+    if (process.env.BILLING_ENFORCE_SEATS === 'true' && typeof prisma.organizationBilling?.findUnique === 'function') {
+        const [billing, membersCount, pendingInvitesCount] = await Promise.all([
+            prisma.organizationBilling.findUnique({
+                where: { organizationId: organization.id },
+                select: { seatLimit: true }
+            }),
+            prisma.organizationMember.count({ where: { organizationId: organization.id } }),
+            prisma.organizationInvite.count({
+                where: { organizationId: organization.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }
+            })
+        ]);
+        const seatLimit = billing?.seatLimit ?? 10;
+        if (membersCount + pendingInvitesCount >= seatLimit) {
+            throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Upgrade seats to invite more members.`, 'SEAT_LIMIT_REACHED');
+        }
     }
 
     const rawToken = crypto.randomBytes(24).toString('base64url');

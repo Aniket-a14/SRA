@@ -1,8 +1,10 @@
 import { scrubLogText, sanitizeVercelEnvList } from './logScrubber.js';
 import { logAuditEvent } from '../../middleware/auditLogger.js';
+import { getRedisClient } from '../../config/redis.js';
 
 const VERCEL_API_BASE = 'https://api.vercel.com';
 const REQUEST_TIMEOUT_MS = 8000;
+const OVERVIEW_CACHE_TTL_S = 30;
 
 export const VERCEL_TARGETS = [
     {
@@ -247,7 +249,12 @@ function getVercelToken() {
 /**
  * Fetches overview for all configured Vercel targets (frontend, backend, pdf).
  */
-export async function getVercelOverview({ logLevel = 'error_warning', fetchImpl = fetch } = {}) {
+export async function getVercelOverview({
+    logLevel = 'error_warning',
+    bypassCache = false,
+    redisClient = getRedisClient(),
+    fetchImpl = fetch
+} = {}) {
     const token = getVercelToken();
     const teamId = cleanEnvValue(process.env.VERCEL_TEAM_ID);
 
@@ -269,14 +276,32 @@ export async function getVercelOverview({ logLevel = 'error_warning', fetchImpl 
         };
     }
 
+    const cacheKey = `admin:vercel:overview:${logLevel}`;
+    if (!bypassCache && redisClient) {
+        try {
+            const cached = await redisClient.get(cacheKey);
+            if (cached) return JSON.parse(cached);
+        } catch {
+            // Fall through to live Vercel API when Redis cache read fails
+        }
+    }
+
     const targets = await Promise.all(
         VERCEL_TARGETS.map((target) => fetchTargetOverview(target, { token, teamId, logLevel, fetchImpl }))
     );
 
-    return {
+    const payload = {
         configured: true,
         targets
     };
+    if (redisClient) {
+        try {
+            await redisClient.set(cacheKey, JSON.stringify(payload), 'EX', OVERVIEW_CACHE_TTL_S);
+        } catch {
+            // Best-effort telemetry cache
+        }
+    }
+    return payload;
 }
 
 /**

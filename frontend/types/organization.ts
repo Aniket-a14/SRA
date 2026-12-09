@@ -98,6 +98,15 @@ export interface OrganizationPolicies {
     [key: string]: unknown;
 }
 
+export interface OrganizationBillingSummary {
+    planTier: 'TRIAL' | 'TEAM' | 'ORGANIZATION' | 'ENTERPRISE';
+    status: 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELED' | 'MANUAL';
+    billingCycle?: string | null;
+    seatLimit: number;
+    currentPeriodEnd?: string | null;
+    onboardingStatus: 'NEEDS_SETUP' | 'ACTIVE' | 'SUSPENDED';
+}
+
 export interface OrganizationRecord {
     id: string;
     name: string;
@@ -106,6 +115,7 @@ export interface OrganizationRecord {
     ownerId: string;
     branding?: Record<string, unknown> | null;
     policies?: OrganizationPolicies | null;
+    billing?: OrganizationBillingSummary | null;
     createdAt: string;
     updatedAt: string;
     myRole: OrgRole;

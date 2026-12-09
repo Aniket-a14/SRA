@@ -1,16 +1,15 @@
 "use client";
 
 import { plural } from "@/lib/utils";
-import React, { useEffect, useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowUpRight, GitFork, Plus } from "lucide-react";
 import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { Loading, panelClass, primaryActionClass, StatusBadge } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
-import { useAuthFetch } from "@/lib/hooks";
-import { readApiJson, SUITE_ENDPOINTS } from "@/lib/org-api";
-import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { SUITE_ENDPOINTS } from "@/lib/org-api";
+import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 
 interface SuiteSlotSummary {
     slotKey: string;
@@ -39,31 +38,12 @@ interface SuiteSummary {
 export default function OrgSuitesListPage() {
     const params = useParams<{ slug: string }>();
     const slug = params?.slug;
-    const authFetch = useAuthFetch();
     const { organization, organizations, loading } = useOrganizationDetail(slug);
-    const [suites, setSuites] = useState<SuiteSummary[]>([]);
-    const [fetching, setFetching] = useState(true);
-
-    useEffect(() => {
-        if (!organization?.id) return;
-        let cancelled = false;
-        (async () => {
-            try {
-                const res = await authFetch(
-                    SUITE_ENDPOINTS.list(`?organizationId=${encodeURIComponent(organization.id)}`)
-                );
-                const data = await readApiJson<{ suites: SuiteSummary[] }>(res);
-                if (!cancelled) setSuites(data.suites || []);
-            } catch {
-                if (!cancelled) setSuites([]);
-            } finally {
-                if (!cancelled) setFetching(false);
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [organization?.id, authFetch]);
+    const { data: suitesData, isLoading: suitesLoading } = useOrgQuery<{ suites: SuiteSummary[] }>(
+        organization?.id ? SUITE_ENDPOINTS.list(`?organizationId=${encodeURIComponent(organization.id)}`) : null
+    );
+    const suites = suitesData?.suites || [];
+    const fetching = Boolean(organization?.id && suitesLoading && !suitesData);
 
     return (
         <OrgPortalShell

@@ -25,7 +25,14 @@ export function OrgModeGate({ children }: { children: React.ReactNode }) {
     const isInvite = pathname === "/org/invite";
     const isDirectory = pathname === "/org";
     const isSuperAdmin = Boolean(user?.capabilities?.isSuperAdmin);
-    const bypassMembershipCheck = isInvite || isDirectory || isSuperAdmin;
+    const hasKnownOrgMembership = (user?.capabilities?.orgCount ?? 0) > 0;
+    const bypassMembershipCheck = isInvite || isDirectory || isSuperAdmin || hasKnownOrgMembership;
+
+    useEffect(() => {
+        if (hasKnownOrgMembership && !isInvite && !isDirectory) {
+            writeAccountMode("organization");
+        }
+    }, [hasKnownOrgMembership, isInvite, isDirectory]);
 
     useEffect(() => {
         if (allowed || bypassMembershipCheck || isLoading || !token) return;

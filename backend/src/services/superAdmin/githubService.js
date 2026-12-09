@@ -1,8 +1,10 @@
 import { scrubLogText } from './logScrubber.js';
 import { logAuditEvent } from '../../middleware/auditLogger.js';
+import { getRedisClient } from '../../config/redis.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const REQUEST_TIMEOUT_MS = 8000;
+const OVERVIEW_CACHE_TTL_S = 30;
 const DEFAULT_GITHUB_REPO = 'Aniket-a14/SRA';
 
 const CRITICAL_WORKFLOW_FILES = new Set([
@@ -49,10 +51,33 @@ function isCriticalMainWorkflow(run) {
     return CRITICAL_WORKFLOW_FILES.has(workflowFile);
 }
 
+function computeShaDrift(mainSha, vercelOverview) {
+    const shaDrift = [];
+    if (mainSha && vercelOverview?.configured) {
+        for (const target of vercelOverview.targets || []) {
+            const deployedSha = target.latestProduction?.gitCommitSha;
+            if (target.configured && deployedSha && deployedSha !== mainSha) {
+                shaDrift.push({
+                    targetKey: target.key,
+                    label: target.label,
+                    deployedShortSha: deployedSha.slice(0, 7),
+                    mainShortSha: mainSha.slice(0, 7)
+                });
+            }
+        }
+    }
+    return shaDrift;
+}
+
 /**
  * Fetches GitHub repository status: main HEAD, workflow runs, and deployments.
  */
-export async function getGithubOverview({ vercelOverview = null, fetchImpl = fetch } = {}) {
+export async function getGithubOverview({
+    vercelOverview = null,
+    bypassCache = false,
+    redisClient = getRedisClient(),
+    fetchImpl = fetch
+} = {}) {
     const token = process.env.GITHUB_TOKEN?.trim() || null;
     const repo = parseRepoSlug();
 
@@ -65,6 +90,19 @@ export async function getGithubOverview({ vercelOverview = null, fetchImpl = fet
             deployments: [],
             shaDrift: []
         };
+    }
+
+    const cacheKey = `admin:github:overview:${repo}`;
+    if (!bypassCache && redisClient) {
+        try {
+            const cached = await redisClient.get(cacheKey);
+            if (cached) {
+                const parsed = JSON.parse(cached);
+                return { ...parsed, shaDrift: computeShaDrift(parsed.mainHead?.sha, vercelOverview) };
+            }
+        } catch {
+            // Fall through to live GitHub API
+        }
     }
 
     try {
@@ -130,22 +168,9 @@ export async function getGithubOverview({ vercelOverview = null, fetchImpl = fet
             })
         );
 
-        const shaDrift = [];
-        if (mainSha && vercelOverview?.configured) {
-            for (const target of vercelOverview.targets || []) {
-                const deployedSha = target.latestProduction?.gitCommitSha;
-                if (target.configured && deployedSha && deployedSha !== mainSha) {
-                    shaDrift.push({
-                        targetKey: target.key,
-                        label: target.label,
-                        deployedShortSha: deployedSha.slice(0, 7),
-                        mainShortSha: mainSha.slice(0, 7)
-                    });
-                }
-            }
-        }
+        const shaDrift = computeShaDrift(mainSha, vercelOverview);
 
-        return {
+        const result = {
             configured: true,
             repo,
             mainHead,
@@ -153,6 +178,14 @@ export async function getGithubOverview({ vercelOverview = null, fetchImpl = fet
             deployments,
             shaDrift
         };
+        if (redisClient) {
+            try {
+                await redisClient.set(cacheKey, JSON.stringify(result), 'EX', OVERVIEW_CACHE_TTL_S);
+            } catch {
+                // Best-effort telemetry cache
+            }
+        }
+        return result;
     } catch (error) {
         return {
             configured: true,

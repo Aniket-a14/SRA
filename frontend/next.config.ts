@@ -6,6 +6,14 @@ import createMDX from "@next/mdx";
 // is not a nonce. Everything below is static and stays.
 const nextConfig: NextConfig = {
   output: 'standalone',
+  experimental: {
+    // Keep client router cache warm across AppShell / OrgPortal / Admin dynamic transitions
+    // while initial loads still run proxy.ts for per-request CSP nonces.
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
+  },
   typescript: {
     // Test files have no business gating a production build, and shouldn't need to:
     // they're already typechecked by the separate `tsc --noEmit` CI step (full workspace

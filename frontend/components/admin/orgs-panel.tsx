@@ -1,0 +1,335 @@
+"use client";
+
+import React, { useState } from "react";
+import { Building2, Check, Copy, KeyRound, Link2, Server } from "lucide-react";
+import { toast } from "sonner";
+import { Loading, NativeSelect, Notice, Section, StatusBadge } from "@/components/org/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { AdminOrgRecord, AdminOrgsOverview, PlatformAdminRole } from "@/lib/admin-api";
+
+export interface OrgBillingUpdateInput {
+    planTier?: AdminOrgRecord["billing"]["planTier"];
+    status?: AdminOrgRecord["billing"]["status"];
+    onboardingStatus?: AdminOrgRecord["billing"]["onboardingStatus"];
+    seatLimit?: number;
+    opsNotes?: string | null;
+}
+
+function billingTone(status: AdminOrgRecord["billing"]["status"]) {
+    if (status === "ACTIVE" || status === "MANUAL") return "success";
+    if (status === "PAST_DUE") return "warning";
+    return "neutral";
+}
+
+function onboardingTone(status: AdminOrgRecord["billing"]["onboardingStatus"]) {
+    if (status === "ACTIVE") return "success";
+    if (status === "NEEDS_SETUP") return "warning";
+    return "neutral";
+}
+
+export function OrgsPanel({
+    data,
+    loading,
+    callerRole,
+    onUpdateBilling,
+    onProvisionTei,
+    onCreateSetupInvite,
+}: {
+    data: AdminOrgsOverview | null;
+    loading: boolean;
+    callerRole: PlatformAdminRole;
+    onUpdateBilling: (orgId: string, patch: OrgBillingUpdateInput) => Promise<void>;
+    onProvisionTei: (orgId: string, opsManagedTeiUrl: string | null) => Promise<void>;
+    onCreateSetupInvite: (orgId: string, email: string) => Promise<string>;
+}) {
+    const canMutate = callerRole === "FULL_ADMIN";
+    const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
+    const [planTier, setPlanTier] = useState<AdminOrgRecord["billing"]["planTier"]>("TRIAL");
+    const [billingStatus, setBillingStatus] = useState<AdminOrgRecord["billing"]["status"]>("TRIALING");
+    const [onboardingStatus, setOnboardingStatus] = useState<AdminOrgRecord["billing"]["onboardingStatus"]>("NEEDS_SETUP");
+    const [seatLimit, setSeatLimit] = useState("10");
+    const [opsNotes, setOpsNotes] = useState("");
+    const [teiUrl, setTeiUrl] = useState("");
+    const [inviteEmail, setInviteEmail] = useState("");
+    const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+
+    if (loading && !data) {
+        return <Loading label="Loading organization onboarding status" />;
+    }
+
+    const organizations = data?.organizations || [];
+    const summary = data?.summary || { total: 0, needsSetup: 0, paidActive: 0, pastDue: 0, noProviderKeys: 0 };
+    const selectedOrg = organizations.find((o) => o.id === selectedOrgId) || null;
+
+    const openManage = (org: AdminOrgRecord) => {
+        setSelectedOrgId(org.id);
+        setPlanTier(org.billing.planTier);
+        setBillingStatus(org.billing.status);
+        setOnboardingStatus(org.billing.onboardingStatus);
+        setSeatLimit(String(org.billing.seatLimit));
+        setOpsNotes(org.billing.opsNotes || "");
+        setTeiUrl("");
+        setInviteEmail("");
+        setGeneratedInviteUrl(null);
+    };
+
+    const handleSaveBilling = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedOrg || !canMutate) return;
+        const parsedSeats = Number.parseInt(seatLimit, 10);
+        if (!Number.isInteger(parsedSeats) || parsedSeats < 1 || parsedSeats > 10000) {
+            toast.error("Seat limit must be between 1 and 10000");
+            return;
+        }
+        setBusy(true);
+        try {
+            await onUpdateBilling(selectedOrg.id, {
+                planTier,
+                status: billingStatus,
+                onboardingStatus,
+                seatLimit: parsedSeats,
+                opsNotes: opsNotes.trim() || null,
+            });
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not update organization billing");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleSaveTei = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedOrg || !canMutate) return;
+        setBusy(true);
+        try {
+            await onProvisionTei(selectedOrg.id, teiUrl.trim() || null);
+            setTeiUrl("");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not update managed TEI URL");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleCreateInvite = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedOrg || !canMutate || !inviteEmail.trim()) return;
+        setBusy(true);
+        try {
+            const url = await onCreateSetupInvite(selectedOrg.id, inviteEmail.trim());
+            setGeneratedInviteUrl(url);
+            setInviteEmail("");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not create setup invite");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const copyInviteUrl = async () => {
+        if (!generatedInviteUrl) return;
+        await navigator.clipboard.writeText(generatedInviteUrl).catch(() => {});
+        toast.success("Setup invite link copied");
+    };
+
+    return (
+        <div className="space-y-8">
+            <Notice tone="warning">
+                Zero-content onboarding view: shows only workspace slugs, billing tiers, seat counts, and readiness booleans. Customer documents, names, emails, chats, prompts, and API keys are never exposed here.
+            </Notice>
+
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-5">
+                {[
+                    { label: "Total orgs", value: summary.total },
+                    { label: "Needs setup", value: summary.needsSetup },
+                    { label: "Paid active", value: summary.paidActive },
+                    { label: "Past due", value: summary.pastDue },
+                    { label: "No AI key yet", value: summary.noProviderKeys },
+                ].map((item) => (
+                    <div key={item.label} className="bg-background p-4">
+                        <div className="text-2xl font-normal tabular-nums">{item.value}</div>
+                        <div className="mt-1 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">{item.label}</div>
+                    </div>
+                ))}
+            </div>
+
+            {selectedOrg && canMutate && (
+                <Section
+                    label={`Configure setup: ${selectedOrg.slug} (${selectedOrg.orgRef})`}
+                    action={
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedOrgId(null)}>
+                            Close
+                        </Button>
+                    }
+                    bodyClassName="space-y-6 p-5"
+                >
+                    <form onSubmit={handleSaveBilling} className="grid grid-cols-1 gap-4 md:grid-cols-5">
+                        <label className="space-y-1 text-xs">
+                            <span className="font-mono uppercase text-muted-foreground">Plan tier</span>
+                            <NativeSelect aria-label="Plan tier" value={planTier} onChange={(e) => setPlanTier(e.target.value as AdminOrgRecord["billing"]["planTier"])}>
+                                <option value="TRIAL">TRIAL</option>
+                                <option value="TEAM">TEAM</option>
+                                <option value="ORGANIZATION">ORGANIZATION</option>
+                                <option value="ENTERPRISE">ENTERPRISE</option>
+                            </NativeSelect>
+                        </label>
+                        <label className="space-y-1 text-xs">
+                            <span className="font-mono uppercase text-muted-foreground">Billing status</span>
+                            <NativeSelect aria-label="Billing status" value={billingStatus} onChange={(e) => setBillingStatus(e.target.value as AdminOrgRecord["billing"]["status"])}>
+                                <option value="TRIALING">TRIALING</option>
+                                <option value="ACTIVE">ACTIVE</option>
+                                <option value="MANUAL">MANUAL</option>
+                                <option value="PAST_DUE">PAST_DUE</option>
+                                <option value="CANCELED">CANCELED</option>
+                            </NativeSelect>
+                        </label>
+                        <label className="space-y-1 text-xs">
+                            <span className="font-mono uppercase text-muted-foreground">Onboarding</span>
+                            <NativeSelect aria-label="Onboarding status" value={onboardingStatus} onChange={(e) => setOnboardingStatus(e.target.value as AdminOrgRecord["billing"]["onboardingStatus"])}>
+                                <option value="NEEDS_SETUP">NEEDS_SETUP</option>
+                                <option value="ACTIVE">ACTIVE</option>
+                                <option value="SUSPENDED">SUSPENDED</option>
+                            </NativeSelect>
+                        </label>
+                        <label className="space-y-1 text-xs">
+                            <span className="font-mono uppercase text-muted-foreground">Seat limit</span>
+                            <Input aria-label="Seat limit" type="number" min={1} max={10000} value={seatLimit} onChange={(e) => setSeatLimit(e.target.value)} />
+                        </label>
+                        <label className="space-y-1 text-xs">
+                            <span className="font-mono uppercase text-muted-foreground">Ops note (non-PII)</span>
+                            <Input aria-label="Ops note" value={opsNotes} onChange={(e) => setOpsNotes(e.target.value)} placeholder="e.g. EU TEI ready" />
+                        </label>
+                        <div className="flex justify-end md:col-span-5">
+                            <Button type="submit" size="sm" disabled={busy}>
+                                <Check className="h-3.5 w-3.5" /> Save plan & onboarding
+                            </Button>
+                        </div>
+                    </form>
+
+                    <div className="grid grid-cols-1 gap-6 border-t border-border pt-5 lg:grid-cols-2">
+                        <form onSubmit={handleSaveTei} className="space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-medium">
+                                <Server className="h-3.5 w-3.5 text-muted-foreground" />
+                                Provision dedicated TEI endpoint (SSRF-checked HTTPS URL)
+                            </div>
+                            <div className="flex gap-2">
+                                <Input
+                                    type="url"
+                                    aria-label="Managed TEI URL"
+                                    value={teiUrl}
+                                    onChange={(e) => setTeiUrl(e.target.value)}
+                                    placeholder={selectedOrg.readiness.hasOpsManagedTei ? "Replace saved managed TEI URL" : "https://tei-dedicated.example.com"}
+                                    className="flex-1 font-mono text-xs"
+                                />
+                                <Button type="submit" size="sm" variant="outline" disabled={busy}>
+                                    Save TEI
+                                </Button>
+                            </div>
+                        </form>
+
+                        <form onSubmit={handleCreateInvite} className="space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-medium">
+                                <Link2 className="h-3.5 w-3.5 text-muted-foreground" />
+                                Generate 48h Admin setup/recovery link
+                            </div>
+                            <div className="flex gap-2">
+                                <Input
+                                    type="email"
+                                    required
+                                    aria-label="Admin recipient email"
+                                    value={inviteEmail}
+                                    onChange={(e) => setInviteEmail(e.target.value)}
+                                    placeholder="customer-admin@company.com"
+                                    className="flex-1"
+                                />
+                                <Button type="submit" size="sm" variant="outline" disabled={busy || !inviteEmail.trim()}>
+                                    Generate link
+                                </Button>
+                            </div>
+                            {generatedInviteUrl && (
+                                <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 p-2 text-xs">
+                                    <span className="truncate font-mono">{generatedInviteUrl}</span>
+                                    <Button type="button" size="sm" variant="ghost" onClick={() => void copyInviteUrl()}>
+                                        <Copy className="h-3.5 w-3.5" />
+                                    </Button>
+                                </div>
+                            )}
+                        </form>
+                    </div>
+                </Section>
+            )}
+
+            <Section label={`Organizations (${organizations.length})`} bodyClassName="">
+                {organizations.length === 0 ? (
+                    <div className="flex flex-col items-center gap-2 p-10 text-center text-sm text-muted-foreground">
+                        <Building2 className="h-5 w-5" />
+                        No organizations registered yet.
+                    </div>
+                ) : (
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead className="px-5">Slug / Ref</TableHead>
+                                <TableHead>Plan & Billing</TableHead>
+                                <TableHead>Seats</TableHead>
+                                <TableHead>Readiness</TableHead>
+                                <TableHead>Onboarding</TableHead>
+                                <TableHead className="px-5 text-right">Actions</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {organizations.map((org) => (
+                                <TableRow key={org.id}>
+                                    <TableCell className="px-5">
+                                        <div className="font-mono text-xs font-medium">{org.slug}</div>
+                                        <div className="font-mono text-[11px] text-muted-foreground">{org.orgRef}</div>
+                                    </TableCell>
+                                    <TableCell>
+                                        <div className="flex items-center gap-1.5">
+                                            <span className="font-mono text-xs">{org.billing.planTier}</span>
+                                            <StatusBadge tone={billingTone(org.billing.status)}>{org.billing.status}</StatusBadge>
+                                        </div>
+                                        {org.billing.opsNotes && (
+                                            <div className="mt-1 truncate text-[11px] text-muted-foreground">{org.billing.opsNotes}</div>
+                                        )}
+                                    </TableCell>
+                                    <TableCell className="font-mono text-xs tabular-nums">
+                                        {org.readiness.membersCount + org.readiness.invitesCount} / {org.billing.seatLimit}
+                                    </TableCell>
+                                    <TableCell>
+                                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                            <StatusBadge tone={org.readiness.hasProviderKey ? "success" : "warning"}>
+                                                <KeyRound className="mr-1 h-2.5 w-2.5" />
+                                                {org.readiness.hasProviderKey ? "AI Key OK" : "No AI Key"}
+                                            </StatusBadge>
+                                            <StatusBadge tone={org.readiness.provisioningStatus === "ACTIVE" ? "success" : "neutral"}>
+                                                {org.readiness.embeddingsMode} ({org.readiness.provisioningStatus})
+                                            </StatusBadge>
+                                        </div>
+                                    </TableCell>
+                                    <TableCell>
+                                        <StatusBadge tone={onboardingTone(org.billing.onboardingStatus)}>
+                                            {org.billing.onboardingStatus}
+                                        </StatusBadge>
+                                    </TableCell>
+                                    <TableCell className="px-5 text-right">
+                                        {canMutate ? (
+                                            <Button type="button" size="sm" variant="outline" onClick={() => openManage(org)}>
+                                                Configure
+                                            </Button>
+                                        ) : (
+                                            <span className="font-mono text-xs text-muted-foreground">Read-only</span>
+                                        )}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                )}
+            </Section>
+        </div>
+    );
+}

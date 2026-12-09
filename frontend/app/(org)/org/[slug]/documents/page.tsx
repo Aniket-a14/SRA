@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FileText, Upload } from "lucide-react";
@@ -8,9 +8,8 @@ import { OrgPortalShell } from "@/components/org/org-portal-shell";
 import { Loading, panelClass, primaryActionClass, StatusBadge, describeAction } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useAuthFetch } from "@/lib/hooks";
-import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
-import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { ORG_ENDPOINTS } from "@/lib/org-api";
+import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import type { OrgDocumentSummary } from "@/types/organization";
 
 const CATEGORIES = ["ALL", "SRS", "URS", "FRS", "DS", "IQ", "OQ", "PQ", "RTM", "PRD", "CUSTOM"] as const;
@@ -18,32 +17,14 @@ const CATEGORIES = ["ALL", "SRS", "URS", "FRS", "DS", "IQ", "OQ", "PQ", "RTM", "
 export default function OrgDocumentsRegistryPage() {
     const params = useParams<{ slug: string }>();
     const slug = params?.slug;
-    const authFetch = useAuthFetch();
     const { organization, organizations, loading } = useOrganizationDetail(slug);
     const [category, setCategory] = useState<string>("ALL");
-    const [documents, setDocuments] = useState<OrgDocumentSummary[]>([]);
-    const [docsLoading, setDocsLoading] = useState(false);
-
-    useEffect(() => {
-        if (!organization?.slug) return;
-        let cancelled = false;
-        (async () => {
-            setDocsLoading(true);
-            try {
-                const q = category !== "ALL" ? `?category=${encodeURIComponent(category)}&limit=100` : "?limit=100";
-                const res = await authFetch(ORG_ENDPOINTS.documents(organization.slug, q));
-                const data = await readApiJson<{ documents: OrgDocumentSummary[] }>(res);
-                if (!cancelled) setDocuments(data.documents || []);
-            } catch {
-                if (!cancelled) setDocuments([]);
-            } finally {
-                if (!cancelled) setDocsLoading(false);
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [organization?.slug, category, authFetch]);
+    const q = category !== "ALL" ? `?category=${encodeURIComponent(category)}&limit=100` : "?limit=100";
+    const { data: docsData, isLoading: docsQueryLoading } = useOrgQuery<{ documents: OrgDocumentSummary[] }>(
+        organization?.slug ? ORG_ENDPOINTS.documents(organization.slug, q) : null
+    );
+    const documents = docsData?.documents || [];
+    const docsLoading = Boolean(organization?.slug && docsQueryLoading && !docsData);
 
     return (
         <OrgPortalShell

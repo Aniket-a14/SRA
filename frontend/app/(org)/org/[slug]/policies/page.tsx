@@ -258,8 +258,37 @@ function OrgPoliciesForms({
         }
     };
 
+    const checkoutBase = (process.env.NEXT_PUBLIC_DODO_ORG_MONTHLY_URL || "").trim();
+    const checkoutHref = checkoutBase && checkoutBase.startsWith("https://")
+        ? `${checkoutBase}${checkoutBase.includes("?") ? "&" : "?"}metadata_organizationId=${encodeURIComponent(organization.id)}&metadata_organizationSlug=${encodeURIComponent(organization.slug)}`
+        : null;
+    const billing = organization.billing;
+    const activeSeats = (organization._count?.members ?? 0) + (organization.invites?.length ?? 0);
+
     return (
         <div className="space-y-8">
+            <Section label="Plan & seats" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-5">
+                <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-medium">{billing?.planTier || "TRIAL"}</span>
+                        <StatusBadge tone={billing?.status === "ACTIVE" || billing?.status === "MANUAL" ? "success" : billing?.status === "PAST_DUE" ? "warning" : "neutral"}>
+                            {billing?.status || "TRIALING"}
+                        </StatusBadge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                        Using {activeSeats} of {billing?.seatLimit ?? 10} seats.
+                        {checkoutHref ? " Upgrade or manage billing below." : " Self-serve checkout activates once billing approval finishes."}
+                    </p>
+                </div>
+                {checkoutHref && organization.capabilities?.canManagePolicies && (
+                    <Button asChild size="sm" variant="outline">
+                        <a href={checkoutHref} target="_blank" rel="noreferrer">
+                            Upgrade plan
+                        </a>
+                    </Button>
+                )}
+            </Section>
+
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
                         <form onSubmit={handleSavePolicies}>
                             <Section label="Standards and approval" bodyClassName="space-y-5 p-5">

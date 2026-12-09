@@ -10,11 +10,18 @@ import { getVercelDeploymentLogs, getVercelOverview, triggerVercelRedeploy } fro
 import { getGithubOverview, rerunFailedGithubWorkflow } from '../services/superAdmin/githubService.js';
 import { getDbOpsOverview, recoverStalledAnalyses } from '../services/superAdmin/dbOpsService.js';
 import { acknowledgeAlert, getAttentionOverview } from '../services/superAdmin/attentionService.js';
+import {
+    createOrgSetupInviteOps,
+    listOrgOnboardingOps,
+    provisionOrgTeiOps,
+    updateOrgBillingOps
+} from '../services/superAdmin/orgOpsService.js';
 
 export const getAttention = async (req, res, next) => {
     try {
         const includeAcknowledged = req.query.includeAck === 'true';
-        const data = await getAttentionOverview({ includeAcknowledged });
+        const bypassCache = req.query.refresh === 'true';
+        const data = await getAttentionOverview({ includeAcknowledged, bypassCache });
         return successResponse(res, { ...data, callerRole: req.platformAdmin.role }, 'Attention overview retrieved');
     } catch (error) {
         return next(error);
@@ -44,7 +51,8 @@ export const getVercel = async (req, res, next) => {
         const logLevel = ['error', 'error_warning', 'all'].includes(req.query.level)
             ? req.query.level
             : 'error_warning';
-        const data = await getVercelOverview({ logLevel });
+        const bypassCache = req.query.refresh === 'true';
+        const data = await getVercelOverview({ logLevel, bypassCache });
         return successResponse(res, data, 'Vercel telemetry retrieved');
     } catch (error) {
         return next(error);
@@ -82,8 +90,9 @@ export const postVercelRedeploy = async (req, res, next) => {
 
 export const getGithub = async (req, res, next) => {
     try {
-        const vercel = await getVercelOverview({ logLevel: 'error' }).catch(() => null);
-        const data = await getGithubOverview({ vercelOverview: vercel });
+        const bypassCache = req.query.refresh === 'true';
+        const vercel = await getVercelOverview({ logLevel: 'error', bypassCache }).catch(() => null);
+        const data = await getGithubOverview({ vercelOverview: vercel, bypassCache });
         return successResponse(res, data, 'GitHub telemetry retrieved');
     } catch (error) {
         return next(error);
@@ -219,6 +228,61 @@ export const deleteAdmin = async (req, res, next) => {
             userAgent: req.headers['user-agent']
         });
         return successResponse(res, { admin: data }, 'Super Admin access revoked');
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const getOrgOps = async (req, res, next) => {
+    try {
+        const data = await listOrgOnboardingOps();
+        return successResponse(res, { ...data, callerRole: req.platformAdmin.role }, 'Organization onboarding telemetry retrieved');
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const patchOrgBilling = async (req, res, next) => {
+    try {
+        const data = await updateOrgBillingOps({
+            orgId: req.params.orgId,
+            patch: req.body,
+            actorUserId: req.user.userId,
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+        return successResponse(res, data, 'Organization billing updated');
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const patchOrgTei = async (req, res, next) => {
+    try {
+        const data = await provisionOrgTeiOps({
+            orgId: req.params.orgId,
+            opsManagedTeiUrl: req.body?.opsManagedTeiUrl ?? null,
+            teiModelName: req.body?.teiModelName ?? null,
+            actorUserId: req.user.userId,
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+        return successResponse(res, data, 'Organization TEI configuration updated');
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const postOrgSetupInvite = async (req, res, next) => {
+    try {
+        const data = await createOrgSetupInviteOps({
+            orgId: req.params.orgId,
+            email: req.body?.email,
+            actorUserId: req.user.userId,
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+        return successResponse(res, data, 'Organization setup invite generated', 201);
     } catch (error) {
         return next(error);
     }
