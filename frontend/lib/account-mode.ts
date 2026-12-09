@@ -85,7 +85,7 @@ export function isOrgOnlyAccount(capabilities?: WorkspaceCapabilitiesLike | null
 
 export function canSwitchToOrganizations(capabilities?: WorkspaceCapabilitiesLike | null): boolean {
     if (!capabilities) return false
-    return (capabilities.orgCount ?? 0) > 0
+    return Boolean((capabilities.orgCount ?? 0) > 0 || capabilities.isSuperAdmin)
 }
 
 export type OrganizationModeRoute =

@@ -19,13 +19,16 @@ import type { OrganizationRecord } from "@/types/organization";
 export function OrgModeGate({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
-    const { token, isLoading } = useAuth();
+    const { user, token, isLoading } = useAuth();
     const authFetch = useAuthFetch();
     const [allowed, setAllowed] = useState(false);
     const isInvite = pathname === "/org/invite";
+    const isDirectory = pathname === "/org";
+    const isSuperAdmin = Boolean(user?.capabilities?.isSuperAdmin);
+    const bypassMembershipCheck = isInvite || isDirectory || isSuperAdmin;
 
     useEffect(() => {
-        if (allowed || isInvite || isLoading || !token) return;
+        if (allowed || bypassMembershipCheck || isLoading || !token) return;
         let active = true;
         const sendToStudio = () => {
             writeAccountMode("studio");
@@ -51,9 +54,9 @@ export function OrgModeGate({ children }: { children: React.ReactNode }) {
         return () => {
             active = false;
         };
-    }, [allowed, isInvite, isLoading, token, authFetch, router]);
+    }, [allowed, bypassMembershipCheck, isLoading, token, authFetch, router]);
 
     // Signed out: the page itself sends the visitor to sign in.
-    if (allowed || isInvite || (!isLoading && !token)) return <>{children}</>;
+    if (allowed || bypassMembershipCheck || (!isLoading && !token)) return <>{children}</>;
     return <Loading label="Opening organization" />;
 }

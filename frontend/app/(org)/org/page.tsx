@@ -11,6 +11,7 @@ import { Field, Notice, panelClass, primaryActionClass, StatusBadge, plural } fr
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationsList } from "@/lib/use-org-portal";
@@ -18,6 +19,7 @@ import type { OrganizationRecord } from "@/types/organization";
 
 export default function OrganizationsDirectoryPage() {
     const router = useRouter();
+    const { refreshProfile } = useAuth();
     const authFetch = useAuthFetch();
     const { organizations, loading, error, refresh } = useOrganizationsList();
     const [showCreate, setShowCreate] = useState(false);
@@ -46,7 +48,7 @@ export default function OrganizationsDirectoryPage() {
             setName("");
             setSlug("");
             setDomain("");
-            await refresh();
+            await Promise.all([refresh(), refreshProfile?.()]);
             router.push(`/org/${created.organization.slug}`);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to create organization");

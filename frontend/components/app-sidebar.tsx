@@ -224,7 +224,7 @@ export function AppSidebar({
                             <span className="flex-1 truncate">Manage teams</span>
                             {isTeamsRoute && !activeTeam && <Check className="h-3.5 w-3.5 ml-2" />}
                         </DropdownMenuItem>
-                        {organizations.length > 0 && (
+                        {(organizations.length > 0 || user?.capabilities?.isSuperAdmin) && (
                             <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuLabel className="text-[11px] font-mono uppercase text-muted-foreground">
@@ -250,7 +250,9 @@ export function AppSidebar({
                                     }}
                                 >
                                     <Building2 className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
-                                    <span className="flex-1 truncate">All organizations</span>
+                                    <span className="flex-1 truncate">
+                                        {organizations.length > 0 ? "All organizations" : "Create or open organization"}
+                                    </span>
                                 </DropdownMenuItem>
                             </>
                         )}

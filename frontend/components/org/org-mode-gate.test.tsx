@@ -8,13 +8,16 @@ const replace = vi.fn();
 const router = { replace, push: vi.fn() };
 let pathname = "/org/acme";
 let token: string | null = "t";
+let isSuperAdmin = false;
 let memberships: { slug: string }[] = [];
 const authFetch = vi.fn(async () =>
     new Response(JSON.stringify({ success: true, data: { organizations: memberships } }), { status: 200 })
 );
 
 vi.mock("next/navigation", () => ({ usePathname: () => pathname, useRouter: () => router }));
-vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ token, isLoading: false }) }));
+vi.mock("@/lib/auth-context", () => ({
+    useAuth: () => ({ token, isLoading: false, user: { id: "u1", capabilities: { isSuperAdmin } } }),
+}));
 vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => authFetch }));
 
 const page = () => render(<OrgModeGate><div>Organization page</div></OrgModeGate>);
@@ -26,6 +29,7 @@ describe("OrgModeGate", () => {
         authFetch.mockClear();
         pathname = "/org/acme";
         token = "t";
+        isSuperAdmin = false;
         memberships = [{ slug: "acme" }];
     });
 
@@ -53,9 +57,25 @@ describe("OrgModeGate", () => {
         expect(screen.queryByText("Organization page")).toBeNull();
     });
 
-    it("leaves the invite page open, since accepting it is how membership starts", () => {
+    it("leaves the invite and /org directory open so users can create or join an organization", () => {
         writeAccountMode("studio");
         pathname = "/org/invite";
+        const { unmount } = page();
+        expect(screen.getByText("Organization page")).toBeInTheDocument();
+        expect(replace).not.toHaveBeenCalled();
+        unmount();
+
+        pathname = "/org";
+        memberships = [];
+        page();
+        expect(screen.getByText("Organization page")).toBeInTheDocument();
+        expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("lets a Super Admin open /org routes even before creating an organization", () => {
+        isSuperAdmin = true;
+        memberships = [];
+        pathname = "/org/acme";
         page();
         expect(screen.getByText("Organization page")).toBeInTheDocument();
         expect(replace).not.toHaveBeenCalled();

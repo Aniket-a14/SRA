@@ -174,7 +174,7 @@ function AdminSidebar({
                                 </DropdownMenuItem>
                             </>
                         )}
-                        {organizations.length > 0 && (
+                        {(organizations.length > 0 || user?.capabilities?.isSuperAdmin) && (
                             <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuLabel className="font-mono text-[11px] uppercase text-muted-foreground">
@@ -193,6 +193,17 @@ function AdminSidebar({
                                         <span className="flex-1 truncate">{org.name}</span>
                                     </DropdownMenuItem>
                                 ))}
+                                <DropdownMenuItem
+                                    onClick={() => {
+                                        writeAccountMode("organization");
+                                        router.push("/org");
+                                    }}
+                                >
+                                    <Building2 className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+                                    <span className="flex-1 truncate">
+                                        {organizations.length > 0 ? "All organizations" : "Create or open organization"}
+                                    </span>
+                                </DropdownMenuItem>
                             </>
                         )}
                     </DropdownMenuContent>
