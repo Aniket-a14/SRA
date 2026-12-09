@@ -152,10 +152,10 @@ export function HeroSection() {
           {[...Array(2)].map((_, i) => (
             <div key={i} className="flex gap-16">
               {[
-                { value: "11", label: "standards: IEEE 830, ISO 29148, Volere, PRD, GxP", company: "ANY FORMAT" },
+                { value: "23", label: "built-in document types, from requirements to test plans", company: "ANY FORMAT" },
                 { value: "5", label: "AI providers, used with your own key", company: "YOUR CHOICE" },
-                { value: "7", label: "linked documents in a validation suite", company: "REGULATED WORK" },
-                { value: "6", label: "export formats, including PDF and Word", company: "READY TO SHARE" },
+                { value: "8", label: "ready-made document sets, such as validation and medical device", company: "REGULATED WORK" },
+                { value: "9", label: "ways to download, including PDF, Word and Excel", company: "READY TO SHARE" },
               ].map((stat) => (
                 <div key={`${stat.company}-${i}`} className="flex items-baseline gap-4">
                   <span className="text-4xl lg:text-5xl font-display">{stat.value}</span>

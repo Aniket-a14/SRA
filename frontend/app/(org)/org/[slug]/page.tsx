@@ -201,7 +201,7 @@ export default function OrganizationCockpitPage() {
                                     <p className="mt-0.5 text-xs text-muted-foreground">
                                         {orgTemplates.length > 0
                                             ? `${orgTemplates.length} company template(s) plus ${allTemplates.length - orgTemplates.length} built-ins.`
-                                            : `Pick from ${allTemplates.length || 11} built-in standards or create company templates.`}
+                                            : `Pick from ${allTemplates.length || 23} built-in document types or create company templates.`}
                                     </p>
                                 </div>
                                 <Link href={`/org/${organization.slug}/templates`} className={`${subtleLinkClass} flex shrink-0 items-center gap-1`}>

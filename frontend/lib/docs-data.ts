@@ -55,7 +55,7 @@ flowchart LR
     Sign --> Share["Export and share"]
 \`\`\`
 
-- **Recognised formats**: IEEE 830, ISO/IEC/IEEE 29148, Volere, Agile PRD, validation documents, or your own template.
+- **23 built-in document types**: IEEE 830, ISO/IEC/IEEE 29148, Volere, Agile PRD, validation, design, test, medical device and security documents, or your own template.
 - **Work together**: edit at the same time, comment on sections and control who can change what.
 - **Nothing gets lost**: every change keeps the earlier version.
 - **Your AI, your key**: choose the provider you already use.`
@@ -127,6 +127,13 @@ A run usually takes a few minutes. It continues if you close the page. If it sto
 5. **Correct**: wording and diagrams are well formed.
 6. **In context**: it matches what you actually asked for.
 
+Two more checks compare the draft with your notes:
+
+- **Numbers come from you.** A target such as *"within 5 seconds"* or *"99.9% uptime"* that is not in your notes is removed, or kept and marked as an assumption to confirm with your stakeholders.
+- **Nothing is turned around or left out.** A rule that says the opposite of your notes, or an action your notes depend on that has no requirement, is sent back for a rewrite.
+
+A draft that still falls short after its rewrites is labelled **Needs work**, with the reasons listed, so you can see what to fix instead of a score alone.
+
 A check like this catches many problems, but not all of them. Have someone who knows the subject read the document before you rely on it.`
             }
         ]
@@ -143,13 +150,15 @@ A check like this catches many problems, but not all of them. Have someone who k
             {
                 id: "standards-matrix",
                 title: "Choosing a format",
-                summary: "Four general formats, each suited to a different kind of team.",
+                summary: "Four general formats for requirements, each suited to a different kind of team, plus 19 more document types.",
                 content: `| Format | Who it suits | How requirements are written |
 | :--- | :--- | :--- |
 | **IEEE 830** | Teams that want a classic, widely known layout | *"The system shall..."* statements |
 | **ISO/IEC/IEEE 29148** | Larger systems work with formal verification | Capabilities, limits and how each is verified |
 | **Volere** | Teams that need a measurable test for every requirement | A card per requirement with its reason and fit criterion |
-| **Agile PRD** | Product teams | Epics, user stories and acceptance criteria |`,
+| **Agile PRD** | Product teams | Epics, user stories and acceptance criteria |
+
+The library holds 23 types in all. Beyond these four it covers business requirements, high and low level design, architecture decision records, API contracts, master test plans, medical device software (IEC 62304), risk analysis (FMEA), electronic records assessments (Part 11), SOC 2 security and threat models.`,
                 subsections: [
                     {
                         id: "volere-spec",
@@ -190,7 +199,7 @@ Scenario: Signing in with a one-time code
                     {
                         id: "gxp-suites-and-templates",
                         title: "Validation document sets and your own templates",
-                        content: `**Document sets** produce linked documents for regulated work: user requirements (URS), functional specification (FRS), design specification (DS), installation, operational and performance qualification (IQ, OQ, PQ) and a traceability matrix (RTM). When an earlier document changes, the later ones that depend on it are marked for review.
+                        content: `**Document sets** produce linked documents in one run. There are eight ready-made sets, covering validation work (user requirements URS, functional specification FRS, design specification DS, installation, operational and performance qualification IQ, OQ, PQ, and a traceability matrix RTM), a systems engineering V-model, agile product and API delivery, medical device software and risk, SOC 2 and security, and enterprise architecture. When an earlier document changes, the later ones that depend on it are marked for review.
 
 **Your own template**: upload a Word or PDF template and SRA produces documents with your sections and headings. A template can be private, shared with a team, or shared with your organization.
 

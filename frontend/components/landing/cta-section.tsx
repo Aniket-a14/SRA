@@ -59,8 +59,8 @@ export function CtaSection() {
                 </h2>
 
                 <p className="text-xl text-muted-foreground mb-12 leading-relaxed max-w-xl">
-                  Write to 11 built-in standards or your own template, review together, and keep
-                your code in step.
+                  Write any of 23 built-in document types or use your own template, review
+                together, and keep your code in step.
                 </p>
 
                 <div className="flex flex-wrap items-start gap-4">

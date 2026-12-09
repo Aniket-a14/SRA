@@ -56,8 +56,9 @@ export function InfrastructureSection() {
             </h2>
             <p className="text-xl text-muted-foreground leading-relaxed mb-12">
               Drafts build on your own past documents instead of guesswork, and each one is
-              reviewed and scored before it reaches you. If a run is interrupted, it carries
-              on from the last finished step.
+              checked against what you wrote and scored before it reaches you. A draft that
+              falls short is marked Needs work, with the reasons. If a run is interrupted, it
+              carries on from the last finished step.
             </p>
 
             {/* Stats */}
@@ -67,8 +68,8 @@ export function InfrastructureSection() {
                 <div className="text-sm text-muted-foreground">Drafting stages</div>
               </div>
               <div>
-                <div className="text-4xl lg:text-5xl font-display mb-2">11</div>
-                <div className="text-sm text-muted-foreground">Built-in standards</div>
+                <div className="text-4xl lg:text-5xl font-display mb-2">23</div>
+                <div className="text-sm text-muted-foreground">Built-in document types</div>
               </div>
               <div>
                 <div className="text-4xl lg:text-5xl font-display mb-2">85</div>

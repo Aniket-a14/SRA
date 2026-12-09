@@ -23,7 +23,7 @@ export default function PrivacyPage() {
             eyebrow="Legal"
             title="Privacy Policy"
             summary="What we collect, why we have it, who else sees it, how long we keep it, and what you can require us to do about it."
-            lastUpdated="8 December 2026"
+            lastUpdated="9 December 2026"
         >
             <h2>Who we are</h2>
             <p>
@@ -161,11 +161,12 @@ export default function PrivacyPage() {
 
             <h2>Your content stays yours</h2>
             <p>
-                Requirements you finalise are indexed so the system can reuse your earlier
-                work when drafting something new. <strong>That index is scoped to your own
-                account.</strong> Your requirements are never retrieved into, suggested to,
-                or used to generate a document for another user, and they are not used to
-                train any model.
+                Requirements you finalise are indexed so the system can reuse earlier work
+                when drafting something new. <strong>Reuse only draws on documents you can
+                already open:</strong> your private work, and projects shared with you
+                through a team or an organization. Your requirements are never suggested to
+                or used to generate a document for someone who could not open them, and they
+                are not used to train any model.
             </p>
 
             <h2>How long we keep it</h2>
@@ -180,6 +181,11 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                     <strong>Audit records</strong> — 90 days, then deleted automatically.
+                </li>
+                <li>
+                    <strong>Saved rewrites</strong> — to avoid paying twice for the same
+                    revision, we keep a private copy of a rewritten section for you. It is
+                    deleted after 60 days without being used.
                 </li>
                 <li>
                     <strong>Deleted accounts</strong> — 30 days, then permanently erased. See
@@ -247,8 +253,8 @@ export default function PrivacyPage() {
                 Passwords are hashed with bcrypt and provider keys are encrypted with
                 AES-256-GCM. Session tokens are stored only as hashes, so a copy of our
                 database does not yield usable sessions. Traffic is served over HTTPS with
-                HSTS. Access to your projects, analyses and reuse index is restricted to your
-                own account and enforced in every database query.
+                HSTS. Access to your projects, analyses and reuse index is limited to you and
+                the people you share them with, and is enforced in every database query.
             </p>
             <p>
                 No system is perfectly secure. If you believe you have found a vulnerability,

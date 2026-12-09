@@ -27,7 +27,7 @@ export const SITE_NAME = "SRA - Smart Requirements Analyzer";
 export const SHORT_SITE_NAME = "SRA";
 export const DEFAULT_TITLE = "SRA - Smart Requirements Analyzer";
 export const DEFAULT_DESCRIPTION =
-  "Turn notes into reviewed IEEE 830, ISO 29148, Volere and Agile PRD requirements documents with AI, work on them together, and keep them matched to your code.";
+  "Turn notes into reviewed requirements, validation, design, test and security documents with AI. Choose from 23 built-in types or your own template, work on them together, and keep them matched to your code.";
 
 export const SEO_KEYWORDS: string[] = [
   "Smart Requirements Analyzer",

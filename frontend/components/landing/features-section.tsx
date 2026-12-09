@@ -6,13 +6,13 @@ const features = [
   {
     number: "01",
     title: "Your standard, or your template",
-    description: "Write to IEEE 830, ISO/IEC/IEEE 29148, Volere, Agile PRD or GAMP 5, or upload your company's Word or PDF template and the document follows its sections.",
+    description: "Choose from 23 built-in document types, from IEEE 830, ISO/IEC/IEEE 29148, Volere and Agile PRD to validation, design, test and security documents. Or upload your company's Word or PDF template and the document follows its sections.",
     visual: "deploy",
   },
   {
     number: "02",
-    title: "Reviewed before you read it",
-    description: "Separate AI roles write each section and then critique it, revising until the draft clears a quality score.",
+    title: "Checked against what you wrote",
+    description: "Separate AI roles write each section and then critique it, revising until the draft clears a quality score. Numbers that are not in your notes are removed or marked as assumptions to confirm, and a draft that falls short is labelled Needs work with the reasons.",
     visual: "ai",
   },
   {
@@ -30,13 +30,13 @@ const features = [
   {
     number: "05",
     title: "Review and sign-off",
-    description: "Teams edit together, comment and approve locked versions. Organizations add roles, validation suites and an audit trail.",
+    description: "Teams edit together, comment and approve locked versions. Organizations add roles, ready-made document sets for validation, medical device, security and architecture work, and an audit trail.",
     visual: "collab",
   },
   {
     number: "06",
     title: "Connected to your code",
-    description: "Export to PDF, Word, Overleaf or Markdown, sync GitHub Issues, and check from the terminal that the code still matches.",
+    description: "Download as PDF, Word, Excel, Markdown or LaTeX, open in Overleaf, sync GitHub Issues, and check from the terminal that the code still matches.",
     visual: "cli",
   },
 ];

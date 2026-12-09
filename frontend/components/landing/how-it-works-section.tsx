@@ -16,13 +16,14 @@ Template   none`,
   {
     number: "II",
     title: "Get a reviewed draft",
-    description: "AI roles settle the scope, plan the structure, write each section and critique the result. Regulated teams can generate a linked set of validation documents.",
+    description: "AI roles settle the scope, plan the structure, write each section and check the result against your notes. Regulated teams can generate a linked set of documents, such as validation, medical device or security.",
     code: `Scope       clarified
 Research    related past documents found
 Structure   data and interfaces mapped
 Sections    written
 Diagrams    drawn and checked
-Review      score 91 / 100, ready`,
+Review      score 91 / 100, ready
+Numbers     all from your notes`,
   },
   {
     number: "III",

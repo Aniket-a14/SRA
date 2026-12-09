@@ -58,10 +58,10 @@ export const PRICING_TIERS: PricingTier[] = [
         ctaLabel: "Start free",
         fallbackHref: "/auth/signup",
         highlights: [
-            "Unlimited documents in 11 built-in standards",
+            "Unlimited documents in 23 built-in document types",
             "Use your own Gemini, OpenAI, Claude, Grok or Groq key",
-            "Every draft reviewed and quality-scored before you read it",
-            "Export to PDF, Word, Markdown, CSV and Overleaf",
+            "Every draft checked against your notes and quality-scored before you read it",
+            "Download as PDF, Word, Excel, Markdown, LaTeX and more, or open in Overleaf",
             "Command line tool and coding-assistant connection",
         ],
     },
@@ -107,7 +107,7 @@ export const PRICING_TIERS: PricingTier[] = [
         highlights: [
             "Everything in Team, across many teams in one place",
             "Six roles, from Owner to Auditor",
-            "Linked validation document sets (GAMP 5, URS to RTM)",
+            "Ready-made document sets: validation, medical device, security, architecture",
             "Your company templates, applied to every document",
             "Audit log, and the option to keep indexing in-house",
         ],
@@ -115,8 +115,8 @@ export const PRICING_TIERS: PricingTier[] = [
 ];
 
 export const PRICING_COMPARISON: ComparisonRow[] = [
-    { category: "Specification & AI", feature: "11 built-in standards, including validation documents", personal: true, team: true, organization: true },
-    { category: "Specification & AI", feature: "Review and quality score on every draft", personal: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "23 built-in document types, including validation, design, test and security", personal: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "Check against your notes and quality score on every draft", personal: true, team: true, organization: true },
     { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", team: "Your keys", organization: "Yours or company keys" },
     { category: "Specification & AI", feature: "Your own Word or PDF templates", personal: "Private", team: "Shared with the team", organization: "Company-wide" },
     { category: "Workspaces & Governance", feature: "Shared projects, comments and live editing", personal: false, team: true, organization: true },

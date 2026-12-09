@@ -45,10 +45,10 @@ function AnimatedCounter({ end, suffix = "", prefix = "" }: { end: number; suffi
 
 const metrics = [
   {
-    value: 11,
-    suffix: "+",
+    value: 23,
+    suffix: "",
     prefix: "",
-    label: "Built-in standards & custom templates",
+    label: "Built-in document types, plus your own templates",
   },
   {
     value: 5,
@@ -57,10 +57,10 @@ const metrics = [
     label: "AI providers you can bring",
   },
   {
-    value: 6,
+    value: 9,
     suffix: "",
     prefix: "",
-    label: "Export formats",
+    label: "Ways to download",
   },
   {
     value: 85,

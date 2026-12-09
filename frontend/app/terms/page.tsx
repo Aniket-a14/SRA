@@ -16,7 +16,7 @@ export default function TermsPage() {
             eyebrow="Legal"
             title="Terms of Service"
             summary="What you can expect from SRA, what we expect from you, and the limits on both."
-            lastUpdated="8 December 2026"
+            lastUpdated="9 December 2026"
         >
             <h2>1. What this service is</h2>
             <p>
@@ -69,12 +69,13 @@ export default function TermsPage() {
                 You keep all rights to the text you submit and the specifications produced
                 from it. You grant us only the narrow licence needed to run the service:
                 storing your content, sending it to your chosen model provider, and indexing
-                it so you can reuse your own earlier work.
+                it so earlier work can be reused by people who can already open it.
             </p>
             <p>
                 <strong>We do not train models on your content, and we do not share it with
-                other users.</strong> Requirements you finalise are indexed for reuse within
-                your own account only.
+                people who could not already open it.</strong> Requirements you finalise are
+                indexed for reuse only among the people who have access to them, such as you
+                and the members of a project, team or organization it is shared with.
             </p>
             <p>
                 You are responsible for having the right to submit what you submit. Do not
