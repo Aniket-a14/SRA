@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { exportSrsToMarkdown } from "./markdown-export"
+import { exportSrsToMarkdown, escapeTableCell } from "./markdown-export"
 import type { AnalysisResult } from "@/types/analysis"
 
 describe("exportSrsToMarkdown", () => {
@@ -59,5 +59,21 @@ describe("exportSrsToMarkdown", () => {
         expect(filename).toBe("RailPulse_VOLERE.md")
         expect(text).toContain("### Refund Lifecycle (Refunds)")
         expect(text).toContain("```mermaid\nstateDiagram-v2\n  [*] --> PENDING\n  PENDING --> REFUNDED\n```")
+    })
+})
+
+describe("escapeTableCell", () => {
+    it("escapes pipes and flattens newlines", () => {
+        expect(escapeTableCell("a|b\nc")).toBe("a\\|b c")
+    })
+
+    it("escapes backslashes first so a trailing backslash cannot break out of its cell", () => {
+        expect(escapeTableCell("path\\")).toBe("path\\\\")
+        expect(escapeTableCell("x\\|y")).toBe("x\\\\\\|y")
+    })
+
+    it("renders empty values as nothing", () => {
+        expect(escapeTableCell(null)).toBe("")
+        expect(escapeTableCell(undefined)).toBe("")
     })
 })

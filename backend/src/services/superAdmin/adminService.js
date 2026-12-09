@@ -10,6 +10,16 @@ const INVITE_TTL_HOURS = 48;
 
 export const normalizeAdminEmail = (email) => String(email || '').trim().toLowerCase();
 
+/** One "@", no whitespace, and a dot inside the domain. Plain string checks, so input length cannot slow it down. */
+export function isPlausibleEmail(value) {
+    if (typeof value !== 'string' || value.length > 254 || /\s/.test(value)) return false;
+    const at = value.indexOf('@');
+    if (at < 1 || at !== value.lastIndexOf('@')) return false;
+    const domain = value.slice(at + 1);
+    const dot = domain.lastIndexOf('.');
+    return dot > 0 && dot < domain.length - 1;
+}
+
 export function getBootstrapSuperAdminEmails() {
     const raw = process.env.PLATFORM_SUPER_ADMIN_EMAILS;
     if (raw === undefined) {
@@ -221,7 +231,7 @@ export async function createPlatformAdminInvite({
     db = prisma
 }) {
     const normalizedEmail = normalizeAdminEmail(email);
-    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    if (!isPlausibleEmail(normalizedEmail)) {
         const error = new Error('A valid email address is required.');
         error.statusCode = 400;
         throw error;

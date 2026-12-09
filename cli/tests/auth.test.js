@@ -10,7 +10,7 @@ jest.unstable_mockModule('../src/api/api-client.js', () => ({
     api,
     describeError: (e) => e.message,
     statusOf: (e) => e?.response?.status ?? null,
-    isTrustedHost: (url) => url.startsWith('https://sra-backend-six.vercel.app')
+    isTrustedHost: (url) => new URL(url).origin === 'https://sra-backend-six.vercel.app'
 }));
 jest.unstable_mockModule('../src/utils/stdin.js', () => ({ readStdin: async () => input.value }));
 

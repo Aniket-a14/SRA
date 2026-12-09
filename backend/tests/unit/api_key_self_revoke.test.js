@@ -1,5 +1,6 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import request from 'supertest';
 
 const findUnique = jest.fn();
@@ -19,6 +20,8 @@ const { authenticate } = await import('../../src/middleware/authMiddleware.js');
 const { revokeCurrentKey } = await import('../../src/controllers/apiKeyController.js');
 
 const app = express();
+// Production mounts this route behind the auth router's limiter; keep the harness the same shape.
+app.use(rateLimit({ windowMs: 60 * 1000, limit: 1000 }));
 app.delete('/keys/current', authenticate, revokeCurrentKey);
 app.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ message: error.message }));
 

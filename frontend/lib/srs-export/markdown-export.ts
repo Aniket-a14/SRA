@@ -12,6 +12,11 @@ import {
 } from "./section-walker";
 import { formatDiagramTypeLabel } from "../mermaid-theme";
 
+/** Escape backslashes first, so a cell ending in "\\" cannot swallow the "\\|" that follows it. */
+export function escapeTableCell(value: unknown): string {
+    return String(value ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
 class MarkdownRenderer implements SectionRenderer {
     sectionHeading(section: FormatSection): string[] {
         const heading = section.appendix
@@ -189,20 +194,18 @@ class MarkdownRenderer implements SectionRenderer {
             ? section.columns.map((c) => ({ id: c.id, label: c.label }))
             : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
         if (cols.length === 0) return this.emptyNote();
-        const escapeCell = (v: unknown) => String(v ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
-        const header = `| ${cols.map((c) => escapeCell(c.label)).join(" | ")} |`;
+        const header = `| ${cols.map((c) => escapeTableCell(c.label)).join(" | ")} |`;
         const sep = `| ${cols.map(() => "---").join(" | ")} |`;
-        const body = rows.map((row) => `| ${cols.map((c) => escapeCell(row[c.id])).join(" | ")} |`);
+        const body = rows.map((row) => `| ${cols.map((c) => escapeTableCell(row[c.id])).join(" | ")} |`);
         return [header, sep, ...body, ""];
     }
 
     traceabilityMatrixBlock(_section: FormatSection, rows: AnyData[]): string[] {
         if (rows.length === 0) return this.emptyNote();
-        const escapeCell = (v: unknown) => String(v ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
         const header = "| Source Requirement | Target Requirement | Verification | Coverage Status | Notes |";
         const sep = "| --- | --- | --- | --- | --- |";
         const body = rows.map((r) =>
-            `| ${escapeCell(r.sourceReqId)} | ${escapeCell(r.targetReqId)} | ${escapeCell(r.verificationId)} | ${escapeCell(r.coverageStatus)} | ${escapeCell(r.notes)} |`
+            `| ${escapeTableCell(r.sourceReqId)} | ${escapeTableCell(r.targetReqId)} | ${escapeTableCell(r.verificationId)} | ${escapeTableCell(r.coverageStatus)} | ${escapeTableCell(r.notes)} |`
         );
         return [header, sep, ...body, ""];
     }

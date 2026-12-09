@@ -105,7 +105,8 @@ function unwrapFencesAndControlChars(rawCode) {
  * Strip unquoted trailing `%%` comments and multi-line `%%{...}%%` directives,
  * preserving line order so header/body inspection never trips on directive JSON.
  */
-function stripTrailingComment(line) {
+function stripTrailingComment(input) {
+    const line = String(input);
     let inDouble = false;
     let inSingle = false;
     for (let i = 0; i < line.length; i++) {
@@ -120,7 +121,8 @@ function stripTrailingComment(line) {
     return line;
 }
 
-function splitSemicolonsOutsideQuotes(line) {
+function splitSemicolonsOutsideQuotes(input) {
+    const line = String(input);
     const parts = [];
     let start = 0;
     let inDouble = false;
@@ -185,7 +187,8 @@ function extractLogicalLines(code) {
     return logical;
 }
 
-function countBraceDelta(line) {
+function countBraceDelta(input) {
+    const line = String(input);
     let delta = 0;
     let inDouble = false;
     let inSingle = false;
@@ -444,13 +447,13 @@ export function inspectDiagramSyntax(rawCode, keyOrType = null) {
         if (openBraces !== 0) {
             issues.push(`${kind} diagram has unbalanced Boundary "{ }" braces.`);
         }
-        if (bodyLines.some((l) => /-->/.test(l) && !/Rel\b/i.test(l))) {
+        if (bodyLines.some((l) => l.includes('-->') && !/Rel\b/i.test(l))) {
             issues.push(`${kind} diagram must use Rel(...) / BiRel(...) calls instead of flowchart arrows.`);
         }
     }
 
     if (kind === 'gitGraph') {
-        if (bodyLines.some((l) => /-->/.test(l))) {
+        if (bodyLines.some((l) => l.includes('-->'))) {
             issues.push('gitGraph diagram must use commit/branch/checkout/merge commands instead of flowchart arrows.');
         }
     }

@@ -32,8 +32,24 @@ function sanitizeOpsFields(fields = {}) {
     return clean;
 }
 
+/** Classify by the parsed host, so a look-alike URL that merely contains the name gets the generic payload. */
+export function webhookKind(webhookUrl) {
+    let url;
+    try {
+        url = new URL(String(webhookUrl));
+    } catch {
+        return 'generic';
+    }
+    const host = url.hostname.toLowerCase();
+    if ((host === 'discord.com' || host === 'discordapp.com') && url.pathname.startsWith('/api/webhooks')) {
+        return 'discord';
+    }
+    if (host === 'hooks.slack.com') return 'slack';
+    return 'generic';
+}
+
 function buildWebhookPayload(webhookUrl, { eventType, summary, fields }) {
-    const lower = webhookUrl.toLowerCase();
+    const webhook = webhookKind(webhookUrl);
     const lines = [
         `[SRA Ops] ${summary}`,
         ...Object.entries(fields).map(([k, v]) => `- ${k}: ${v}`),
@@ -41,12 +57,8 @@ function buildWebhookPayload(webhookUrl, { eventType, summary, fields }) {
     ];
     const messageText = lines.join('\n');
 
-    if (lower.includes('discord.com/api/webhooks') || lower.includes('discordapp.com/api/webhooks')) {
-        return { content: messageText };
-    }
-    if (lower.includes('hooks.slack.com')) {
-        return { text: messageText };
-    }
+    if (webhook === 'discord') return { content: messageText };
+    if (webhook === 'slack') return { text: messageText };
     return {
         eventType,
         summary,

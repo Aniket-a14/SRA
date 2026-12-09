@@ -203,7 +203,7 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         expect(probe.endpointHost).toBe('tei.acme-bio.com');
         expect(mockFetch).toHaveBeenCalledWith(
             'https://tei.acme-bio.com/health',
-            expect.objectContaining({ headers: { Authorization: 'Bearer tei-tok' } })
+            expect.objectContaining({ headers: { Authorization: 'Bearer tei-tok' }, redirect: 'error' })
         );
     });
 

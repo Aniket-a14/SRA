@@ -538,6 +538,8 @@ export async function testOrgTeiConnection(
             const res = await fetchImpl(`${base}${probePath}`, {
                 method: 'GET',
                 headers,
+                // A validated public host must not be able to bounce the probe to an internal address.
+                redirect: 'error',
                 signal: AbortSignal.timeout(TEI_TEST_TIMEOUT_MS)
             });
             lastStatus = res.status;

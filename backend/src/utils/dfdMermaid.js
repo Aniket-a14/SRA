@@ -41,14 +41,20 @@ export function escapeMermaidLabel(rawLabel, fallback = 'Node') {
     return normalized || fallback;
 }
 
+// Index scan instead of /^_+|_+$/g, which backtracks quadratically on long runs of "_".
+function trimUnderscores(text) {
+    let start = 0;
+    let end = text.length;
+    while (start < end && text[start] === '_') start++;
+    while (end > start && text[end - 1] === '_') end--;
+    return text.slice(start, end);
+}
+
 /**
  * Sanitize a DFD node ID into a safe Mermaid identifier without dots or reserved keywords.
  */
 export function sanitizeDfdNodeId(rawId, index = 0) {
-    let clean = String(rawId ?? '')
-        .trim()
-        .replace(/[^A-Za-z0-9_]+/g, '_')
-        .replace(/^_+|_+$/g, '');
+    let clean = trimUnderscores(String(rawId ?? '').trim().replace(/[^A-Za-z0-9_]+/g, '_'));
 
     if (!clean) {
         clean = `N${index + 1}`;

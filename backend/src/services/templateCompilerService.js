@@ -108,6 +108,19 @@ function stripSectionNumber(title) {
         (mark || number.includes('.') || Number(number) <= 20 ? '' : all)).trim();
 }
 
+// Mammoth escapes literal "<" in text as "&lt;", so a raw "<" always opens a tag. One pass over the
+// characters drops every tag and cannot leave a half-built one like "<scr<b>ipt>" behind.
+export function stripTags(html) {
+    let out = '';
+    let inTag = false;
+    for (const ch of String(html)) {
+        if (ch === '<') inTag = true;
+        else if (ch === '>' && inTag) inTag = false;
+        else if (!inTag) out += ch;
+    }
+    return out;
+}
+
 // Plain-text extraction drops Word's heading styles, so read them from the HTML view.
 // Only for archives ingestBriefArtifact has already accepted.
 async function headingsFromDocx(buffer) {
@@ -116,8 +129,7 @@ async function headingsFromDocx(buffer) {
         { convertImage: mammoth.images.imgElement(async () => ({ src: '' })) }
     );
     return [...value.matchAll(/<h[1-3]>(.*?)<\/h[1-3]>/g)]
-        .map(([, inner]) => inner
-            .replace(/<[^>]*>/g, '')
+        .map(([, inner]) => stripTags(inner)
             .replace(/&(amp|lt|gt|quot|#39);/g, (_, entity) => ENTITIES[entity]));
 }
 
