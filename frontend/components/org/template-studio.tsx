@@ -144,6 +144,7 @@ export interface TemplateStudioProps {
     teamId?: string | null;
     scope?: "ORGANIZATION" | "TEAM" | "PERSONAL";
     initialFormatId?: string | null;
+    initialCategory?: string | null;
     onCreated?: (template: DocumentTemplateRecord) => void;
 }
 
@@ -152,6 +153,7 @@ export function TemplateStudio({
     teamId = null,
     scope = "ORGANIZATION",
     initialFormatId = null,
+    initialCategory = null,
     onCreated,
 }: TemplateStudioProps) {
     const authFetch = useAuthFetch();
@@ -164,9 +166,11 @@ export function TemplateStudio({
     }, [initialFormatId]);
 
     const starterCategory: DocumentCategory = useMemo(() => {
+        const requested = initialCategory as DocumentCategory | undefined;
+        if (requested && DOCUMENT_CATEGORIES.includes(requested)) return requested;
         const candidate = starterSpec?.category as DocumentCategory | undefined;
         return candidate && DOCUMENT_CATEGORIES.includes(candidate) ? candidate : (starterSpec ? "SRS" : "URS");
-    }, [starterSpec]);
+    }, [initialCategory, starterSpec]);
 
     const [name, setName] = useState(() => (starterSpec ? `${starterSpec.name} (Company)` : "Company GAMP 5 URS"));
     const [category, setCategory] = useState<DocumentCategory>(() => starterCategory);

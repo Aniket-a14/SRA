@@ -157,7 +157,7 @@ export default function OrganizationCockpitPage() {
                                         </StatusBadge>
                                     </div>
                                     <p className="mt-0.5 text-xs text-muted-foreground">
-                                        Generate role-scoped `/org/invite` links for collaborators and approvers.
+                                        Generate role-scoped <code className="font-mono">/org/invite</code> links for collaborators and approvers.
                                     </p>
                                 </div>
                                 <Link href={`/org/${organization.slug}/members`} className={`${subtleLinkClass} flex shrink-0 items-center gap-1`}>

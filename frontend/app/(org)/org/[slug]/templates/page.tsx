@@ -211,7 +211,7 @@ export default function OrgTemplatesListPage() {
                                             )}
                                             {organization.capabilities?.canManageTemplates && (
                                                 <Button asChild size="sm" variant="ghost">
-                                                    <Link href={`/org/${organization.slug}/templates/new?from=${encodeURIComponent(tpl.id)}`}>
+                                                    <Link href={`/org/${organization.slug}/templates/new?from=${encodeURIComponent(tpl.id)}&category=${encodeURIComponent(tpl.category)}`}>
                                                         <CopyPlus className="h-3.5 w-3.5" /> Customize
                                                     </Link>
                                                 </Button>

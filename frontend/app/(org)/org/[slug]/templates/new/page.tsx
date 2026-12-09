@@ -17,6 +17,7 @@ function OrgNewTemplateInner() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const fromFormatId = searchParams.get("from");
+    const fromCategory = searchParams.get("category");
     const { organization, organizations, loading } = useOrganizationDetail(slug);
 
     return (
@@ -43,10 +44,11 @@ function OrgNewTemplateInner() {
                 </Notice>
             ) : (
                 <TemplateStudio
-                    key={fromFormatId || "blank"}
+                    key={`${fromFormatId || "blank"}-${fromCategory || ""}`}
                     organizationId={organization.id}
                     scope="ORGANIZATION"
                     initialFormatId={fromFormatId}
+                    initialCategory={fromCategory}
                     onCreated={() => router.push(`/org/${organization.slug}/templates`)}
                 />
             )}
