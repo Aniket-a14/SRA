@@ -8,7 +8,7 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
 
     await expect(page).toHaveTitle("SRA - Smart Requirements Analyzer");
     const description = await page.locator('meta[name="description"]').getAttribute("content");
-    expect(description).toContain("IEEE 830");
+    expect(description).toContain("23 built-in types");
 
     const canonical = await page.locator('link[rel="canonical"]').getAttribute("href");
     expect(canonical).toMatch(/^https:\/\/sra-xi\.vercel\.app\/?$/);
@@ -115,7 +115,9 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
     await expect(page.getByRole("heading", { name: "Simple pricing. Your own AI key." })).toBeVisible();
     await page.getByRole("button", { name: "Monthly" }).click();
     await expect(page.getByText("$19")).toBeVisible();
-    await expect(page.getByText("$49")).toBeVisible();
+    await expect(page.getByText("Custom", { exact: true })).toBeVisible();
+    await expect(page.getByText("7 day free trial, then priced to your needs")).toBeVisible();
+    await expect(page.getByText(/3 analyses a day/i).first()).toBeVisible();
     const orgCta = page.getByRole("link", { name: /Create Organization workspace/i });
     await expect(orgCta).toHaveAttribute("href", "/auth/login?mode=org&action=register");
   });
