@@ -25,7 +25,7 @@ import {
     saveOrgProviderKey
 } from '../services/providers/providerKeyService.js';
 import { discoverModels, ModelDiscoveryError } from '../services/providers/modelDiscovery.js';
-import { getOrgOnboardingState, submitOrgOnboarding, testOrgTeiConnection } from '../services/orgOnboardingService.js';
+import { getOrgOnboardingState, submitOrgOnboarding, testOrgTeiConnection, uploadOrgOnboardingFile } from '../services/orgOnboardingService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import { assertOrgCapability } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
@@ -281,6 +281,15 @@ export const postOrgOnboarding = async (req, res, next) => {
     try {
         const onboarding = await submitOrgOnboarding(req.user.userId, req.params.id, req.body);
         return successResponse(res, { onboarding }, 'Organization setup request submitted', 201);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgOnboardingFile = async (req, res, next) => {
+    try {
+        const uploaded = await uploadOrgOnboardingFile(req.user.userId, req.params.id, req.body);
+        return successResponse(res, uploaded, 'Reference file uploaded for onboarding review', 201);
     } catch (error) {
         next(error);
     }

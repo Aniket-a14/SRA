@@ -745,7 +745,9 @@ const orgSecurityPolicySchema = z.object({
     watermarkExports: z.boolean().optional(),
     confidentialityLabel: z.string().trim().max(120).nullable().optional(),
     ssoRequested: z.boolean().optional(),
-    ipAllowlistNotes: z.string().trim().max(400).nullable().optional()
+    ipAllowlistNotes: z.string().trim().max(400).nullable().optional(),
+    customSecurityApprovals: z.array(z.string().trim().min(1).max(120)).max(25).optional(),
+    customApprovalNotes: z.string().trim().max(2000).nullable().optional()
 }).passthrough();
 
 // Policies enforced server-side are type-checked on the way in; "false" as a string
@@ -757,19 +759,48 @@ const orgPoliciesSchema = z.object({
     ).optional(),
     defaultTemplateId: z.string().trim().min(1).max(120).nullable().optional(),
     defaultSuiteBlueprintId: z.string().trim().min(1).max(120).nullable().optional(),
-    complianceProfile: z.string().trim().max(80).nullable().optional(),
+    complianceProfile: z.string().trim().max(120).nullable().optional(),
+    customComplianceProfile: z.string().trim().max(500).nullable().optional(),
     region: z.enum(['US', 'EU', 'INDIA', 'APAC']).nullable().optional(),
-    preferredProviders: z.array(z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'])).max(5).optional(),
+    idPrefix: z.string().trim().max(24).nullable().optional(),
+    idPrefixesByCategory: z.record(z.string().trim().min(1).max(32), z.string().trim().min(1).max(24)).optional(),
+    customPrefixNotes: z.string().trim().max(1000).nullable().optional(),
+    preferredProviders: z.array(z.string().trim().min(1).max(80)).max(25).optional(),
     pinnedFormatIds: z.array(
         z.string().refine(
             (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
             { message: 'Unsupported format identifier in pinnedFormatIds' }
         )
-    ).max(15).optional(),
+    ).max(30).optional(),
     requireOrgProviderKeys: z.boolean().optional(),
     security: orgSecurityPolicySchema.optional(),
     embeddings: orgEmbeddingPolicySchema.optional()
 }).passthrough();
+
+const onboardingReferenceFileSchema = z.object({
+    id: z.string().trim().min(1).max(120).optional(),
+    artifactId: z.string().trim().min(1).max(120).optional(),
+    filename: z.string().trim().min(1).max(200),
+    mimeType: z.string().trim().max(120).nullable().optional(),
+    byteSize: z.number().int().nonnegative().optional(),
+    sha256: z.string().trim().max(128).optional(),
+    excerpt: z.string().trim().max(5000).nullable().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+    uploadedAt: z.string().trim().max(64).optional()
+});
+
+export const orgOnboardingFileSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        filename: z.string().trim().min(1, 'Filename is required').max(200),
+        mimeType: z.string().trim().max(120).nullable().optional(),
+        base64Data: z.string().max(14_000_000).nullable().optional(),
+        textData: z.string().max(500_000).nullable().optional(),
+        notes: z.string().trim().max(500).nullable().optional()
+    }).refine((v) => Boolean(v.base64Data || v.textData), {
+        message: 'Provide base64Data or textData to upload an onboarding file'
+    })
+});
 
 const FORBIDDEN_ONBOARDING_KEY_FIELDS = ['apiKey', 'apiKeys', 'rawKey', 'secret', 'providerKeys', 'keys'];
 
@@ -779,23 +810,30 @@ export const orgOnboardingSchema = z.object({
         organizationName: z.string().trim().min(2).max(120).optional(),
         domain: z.string().trim().max(120).nullable().optional(),
         opsContactEmail: z.string().trim().email('Valid technical contact email is required'),
-        complianceProfile: z.string().trim().min(1).max(80),
+        complianceProfile: z.string().trim().min(1).max(120),
+        customComplianceProfile: z.string().trim().max(500).nullable().optional(),
         region: z.enum(['US', 'EU', 'INDIA', 'APAC']),
-        idPrefix: z.string().trim().max(16).optional(),
-        preferredProviders: z.array(z.enum(['GEMINI', 'OPENAI', 'CLAUDE', 'GROK', 'GROQ'])).min(1, 'Select at least one AI provider').max(5),
+        idPrefix: z.string().trim().max(24).optional(),
+        idPrefixesByCategory: z.record(z.string().trim().min(1).max(32), z.string().trim().min(1).max(24)).optional(),
+        customPrefixNotes: z.string().trim().max(1000).nullable().optional(),
+        preferredProviders: z.array(z.string().trim().min(1).max(80)).max(25).default([]),
+        otherProviders: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+        otherProvidersNotes: z.string().trim().max(2000).nullable().optional(),
         requireOrgProviderKeys: z.boolean().default(false),
-        indexingMode: z.enum(['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'platform_hybrid']),
+        indexingMode: z.enum(['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'platform_hybrid', 'custom']),
         needsDedicatedTei: z.boolean().default(false),
         privateTeiUrl: z.string().trim().max(512).nullable().optional(),
         privateTeiToken: z.string().trim().max(512).nullable().optional(),
         clearPrivateTeiToken: z.boolean().optional(),
-        networkNotes: z.string().trim().max(500).nullable().optional(),
+        customIndexingProvider: z.string().trim().max(200).nullable().optional(),
+        customIndexingNotes: z.string().trim().max(2000).nullable().optional(),
+        networkNotes: z.string().trim().max(1000).nullable().optional(),
         pinnedFormatIds: z.array(
             z.string().refine(
                 (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
                 { message: 'Unsupported built-in standard identifier' }
             )
-        ).min(1, 'Select at least one standard').max(15),
+        ).min(1, 'Select at least one standard').max(30),
         defaultFormatId: z.string().refine(
             (val) => Object.prototype.hasOwnProperty.call(ALL_BUILTIN_FORMAT_SPECS, val),
             { message: 'Unsupported default format identifier' }
@@ -811,6 +849,10 @@ export const orgOnboardingSchema = z.object({
         confidentialityLabel: z.string().trim().max(120).nullable().optional(),
         ssoRequested: z.boolean().default(false),
         ipAllowlistNotes: z.string().trim().max(400).nullable().optional(),
+        customSecurityApprovals: z.array(z.string().trim().min(1).max(120)).max(25).optional(),
+        customApprovalNotes: z.string().trim().max(2000).nullable().optional(),
+        customSetupNotes: z.string().trim().max(10_000).nullable().optional(),
+        referenceFiles: z.array(onboardingReferenceFileSchema).max(50).optional(),
         starterTeams: z.array(z.string().trim().min(2).max(80)).max(20).optional()
     }).passthrough().superRefine((val, ctx) => {
         for (const field of FORBIDDEN_ONBOARDING_KEY_FIELDS) {
@@ -821,6 +863,23 @@ export const orgOnboardingSchema = z.object({
                     message: 'API keys cannot be submitted during onboarding; select providers only and add keys under Settings after provisioning.'
                 });
             }
+        }
+        const hasAnyProvider = (val.preferredProviders?.length || 0) > 0
+            || (val.otherProviders?.length || 0) > 0
+            || Boolean(val.otherProvidersNotes?.trim());
+        if (!hasAnyProvider) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['preferredProviders'],
+                message: 'Select at least one AI provider or specify custom provider details.'
+            });
+        }
+        if (val.complianceProfile === 'Custom' && !val.customComplianceProfile?.trim()) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['customComplianceProfile'],
+                message: 'Describe your custom compliance or engineering framework.'
+            });
         }
     })
 });

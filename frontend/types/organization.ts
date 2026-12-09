@@ -71,7 +71,8 @@ export type OrgEmbeddingMode =
     | 'lexical_only'
     | 'zero_third_party_tei'
     | 'org_byok_openai'
-    | 'platform_hybrid';
+    | 'platform_hybrid'
+    | 'custom';
 
 export type OrgEmbeddingProvisioningStatus =
     | 'PENDING_DEDICATED_TEI'
@@ -98,6 +99,8 @@ export interface OrganizationSecurityPolicy {
     confidentialityLabel?: string | null;
     ssoRequested?: boolean;
     ipAllowlistNotes?: string | null;
+    customSecurityApprovals?: string[];
+    customApprovalNotes?: string | null;
 }
 
 export interface OrganizationPolicies {
@@ -105,27 +108,54 @@ export interface OrganizationPolicies {
     defaultTemplateId?: string | null;
     defaultSuiteBlueprintId?: string | null;
     complianceProfile?: string | null;
+    customComplianceProfile?: string | null;
     region?: 'US' | 'EU' | 'INDIA' | 'APAC' | null;
     idPrefix?: string | null;
+    idPrefixesByCategory?: Record<string, string>;
+    customPrefixNotes?: string | null;
     preferredProviders?: string[];
     pinnedFormatIds?: string[];
     requireOrgProviderKeys?: boolean;
     baselineRulesByCategory?: Record<string, { requiredApproverRole?: OrgRole }>;
     security?: OrganizationSecurityPolicy;
     embeddings?: OrganizationEmbeddingPolicy;
+    customIndexing?: {
+        provider?: string | null;
+        notes?: string | null;
+    };
     [key: string]: unknown;
+}
+
+export interface OrgOnboardingReferenceFile {
+    id?: string;
+    artifactId?: string;
+    filename: string;
+    mimeType?: string | null;
+    byteSize?: number;
+    sha256?: string;
+    excerpt?: string | null;
+    notes?: string | null;
+    uploadedAt?: string;
 }
 
 export interface OrgOnboardingIntakeSummary {
     organizationName?: string;
     domain?: string | null;
     complianceProfile?: string;
+    customComplianceProfile?: string | null;
     region?: string;
+    idPrefix?: string | null;
+    idPrefixesByCategory?: Record<string, string> | null;
+    customPrefixNotes?: string | null;
     preferredProviders?: string[];
+    otherProviders?: string[];
+    otherProvidersNotes?: string | null;
     requireOrgProviderKeys?: boolean;
     requestedIndexingMode?: string;
     needsDedicatedTei?: boolean;
     hasPrivateTeiUrl?: boolean;
+    customIndexingProvider?: string | null;
+    customIndexingNotes?: string | null;
     networkNotes?: string | null;
     pinnedFormatIds?: string[];
     defaultFormatId?: string;
@@ -141,6 +171,8 @@ export interface OrgOnboardingIntakeSummary {
         formatSpecJson?: Record<string, unknown> | null;
     }>;
     security?: OrganizationSecurityPolicy;
+    customSetupNotes?: string | null;
+    referenceFiles?: OrgOnboardingReferenceFile[];
     starterTeams?: string[];
     submittedByRole?: string;
 }

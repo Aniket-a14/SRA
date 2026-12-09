@@ -103,4 +103,103 @@ describe("OrgOnboardingWizard", () => {
         expect(body.apiKey).toBeUndefined();
         expect(onSubmitted).toHaveBeenCalled();
     });
+
+    it("reveals Custom compliance input, multi-category prefixes, other providers, custom indexing, and uploads multiple reference files", async () => {
+        const onSubmitted = vi.fn().mockResolvedValue(undefined);
+        mockAuthFetch.mockImplementation(async (url: string) => {
+            if (String(url).includes("/onboarding/files")) {
+                return new Response(
+                    JSON.stringify({
+                        success: true,
+                        data: {
+                            file: {
+                                id: "art-ref-1",
+                                artifactId: "art-ref-1",
+                                filename: "custom-sop.md",
+                                byteSize: 420,
+                                excerpt: "Dual sign-off required",
+                            },
+                        },
+                    }),
+                    { status: 201, headers: { "Content-Type": "application/json" } }
+                );
+            }
+            return new Response(
+                JSON.stringify({
+                    success: true,
+                    data: {
+                        onboarding: {
+                            onboardingStatus: "IN_PROGRESS",
+                            intakeSubmittedAt: "2026-12-09T03:00:00Z",
+                            estimatedReadyAt: "2026-12-11T03:00:00Z",
+                        },
+                    },
+                }),
+                { status: 201, headers: { "Content-Type": "application/json" } }
+            );
+        });
+
+        render(
+            <OrgOnboardingWizard
+                organization={sampleOrg}
+                existingTemplates={[]}
+                onSubmitted={onSubmitted}
+            />
+        );
+
+        fireEvent.change(screen.getByPlaceholderText("platform-team@acme-bio.com"), {
+            target: { value: "custom-ops@acme-bio.com" },
+        });
+        fireEvent.change(screen.getByLabelText("Compliance profile"), {
+            target: { value: "Custom" },
+        });
+        fireEvent.change(screen.getByPlaceholderText(/DO-178C Level A/i), {
+            target: { value: "DO-178C Level A" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Configure per-category prefixes/i }));
+        fireEvent.change(screen.getByLabelText("URS prefix"), { target: { value: "AV-URS" } });
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+        fireEvent.click(screen.getByRole("button", { name: "AWS Bedrock" }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+        fireEvent.click(screen.getByLabelText(/Other \/ Custom Vector DB or Search Engine/i));
+        fireEvent.change(screen.getByPlaceholderText(/Qdrant Cloud VPC/i), {
+            target: { value: "Qdrant VPC" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+        fireEvent.click(screen.getByRole("button", { name: /Dual \/ 2-stage sign-off/i }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+        const fileInput = document.querySelector('input[type="file"][multiple]') as HTMLInputElement;
+        const refFile = new File(["# SOP\nDual sign-off"], "custom-sop.md", { type: "text/markdown" });
+        // Mock FileReader cleanly in jsdom if needed
+        fireEvent.change(fileInput, { target: { files: [refFile] } });
+        await waitFor(() => expect(screen.getByText("custom-sop.md")).toBeInTheDocument());
+
+        fireEvent.change(screen.getByPlaceholderText(/Tell us anything else we should tailor/i), {
+            target: { value: "Custom watermark & weekly compliance archive" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Submit setup request/i }));
+
+        await waitFor(() =>
+            expect(mockAuthFetch).toHaveBeenCalledWith(
+                expect.stringContaining("/organizations/acme-bio/onboarding"),
+                expect.objectContaining({ method: "POST" })
+            )
+        );
+        const onboardingCall = mockAuthFetch.mock.calls.find(([url]) => String(url).endsWith("/organizations/acme-bio/onboarding"));
+        const payload = JSON.parse(onboardingCall![1].body);
+        expect(payload.complianceProfile).toBe("Custom");
+        expect(payload.customComplianceProfile).toBe("DO-178C Level A");
+        expect(payload.idPrefixesByCategory).toEqual({ URS: "AV-URS" });
+        expect(payload.otherProviders).toContain("AWS Bedrock");
+        expect(payload.indexingMode).toBe("custom");
+        expect(payload.customIndexingProvider).toBe("Qdrant VPC");
+        expect(payload.customSecurityApprovals).toContain("Dual / 2-stage sign-off");
+        expect(payload.customSetupNotes).toContain("weekly compliance archive");
+        expect(payload.referenceFiles).toHaveLength(1);
+    });
 });

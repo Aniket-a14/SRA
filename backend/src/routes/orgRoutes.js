@@ -9,6 +9,7 @@ import {
     createOrgProjectSchema,
     createOrgSchema,
     createOrgTeamSchema,
+    orgOnboardingFileSchema,
     orgOnboardingSchema,
     orgParamSchema,
     orgProviderKeySchema,
@@ -38,6 +39,7 @@ import {
     postOrg,
     postOrgInvite,
     postOrgOnboarding,
+    postOrgOnboardingFile,
     postOrgProject,
     postOrgTeam,
     postOrgTestTei,
@@ -83,6 +85,7 @@ router.delete('/:id/keys/:provider', requireScope('admin'), deleteOrgKey);
 
 router.get('/:id/onboarding', requireScope('read'), validate(orgParamSchema), getOrgOnboarding);
 router.post('/:id/onboarding', requireScope('admin'), validate(orgOnboardingSchema), postOrgOnboarding);
+router.post('/:id/onboarding/files', requireScope('admin'), validate(orgOnboardingFileSchema), postOrgOnboardingFile);
 router.post('/:id/servers/test-tei', requireScope('admin'), validate(orgTestTeiSchema), postOrgTestTei);
 
 export default router;

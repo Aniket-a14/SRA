@@ -58,7 +58,13 @@ function OrgGeneralSettingsForm({
     const [complianceProfile, setComplianceProfile] = useState(
         organization.policies?.complianceProfile || "GxP / 21 CFR Part 11"
     );
+    const [customComplianceProfile, setCustomComplianceProfile] = useState(
+        organization.policies?.customComplianceProfile || ""
+    );
     const [idPrefix, setIdPrefix] = useState(organization.policies?.idPrefix || "REQ");
+    const [customPrefixNotes, setCustomPrefixNotes] = useState(
+        organization.policies?.customPrefixNotes || ""
+    );
     const [saving, setSaving] = useState(false);
 
     const billing = organization.billing;
@@ -82,8 +88,10 @@ function OrgGeneralSettingsForm({
                     domain: domain.trim() || null,
                     policies: {
                         complianceProfile,
+                        customComplianceProfile: complianceProfile === "Custom" ? (customComplianceProfile.trim() || null) : null,
                         region,
                         idPrefix: idPrefix.trim().toUpperCase() || "REQ",
+                        customPrefixNotes: customPrefixNotes.trim() || null,
                     },
                 }),
             });
@@ -175,16 +183,34 @@ function OrgGeneralSettingsForm({
                                     ))}
                                 </NativeSelect>
                             </Field>
-                            <Field label="ID prefix">
+                            <Field label="Default requirement ID prefix">
                                 <Input
                                     disabled={!organization.capabilities?.canManagePolicies}
-                                    maxLength={16}
+                                    maxLength={24}
                                     value={idPrefix}
                                     onChange={(e) => setIdPrefix(e.target.value.toUpperCase())}
                                     className="font-mono"
                                 />
                             </Field>
                         </div>
+                        {complianceProfile === "Custom" && (
+                            <Field label="Custom compliance / engineering framework">
+                                <Input
+                                    disabled={!organization.capabilities?.canManagePolicies}
+                                    value={customComplianceProfile}
+                                    onChange={(e) => setCustomComplianceProfile(e.target.value)}
+                                    placeholder="e.g. DO-178C, ISO 26262, FedRAMP Moderate, Internal QMS SOP"
+                                />
+                            </Field>
+                        )}
+                        <Field label="Additional / per-document ID prefixes (optional)">
+                            <Input
+                                disabled={!organization.capabilities?.canManagePolicies}
+                                value={customPrefixNotes}
+                                onChange={(e) => setCustomPrefixNotes(e.target.value)}
+                                placeholder="e.g. URS: BIO-URS, FRS: SYS-FRS, DSW: ARCH-DSW, IQ/OQ: VAL"
+                            />
+                        </Field>
                     </div>
                     {organization.capabilities?.canManagePolicies && (
                         <div className="flex justify-end">

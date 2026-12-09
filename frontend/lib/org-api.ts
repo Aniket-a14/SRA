@@ -45,6 +45,8 @@ export const ORG_ENDPOINTS = {
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/keys/${encodeURIComponent(provider)}`),
     onboarding: (idOrSlug: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/onboarding`),
+    onboardingFiles: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/onboarding/files`),
     testTei: (idOrSlug: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/servers/test-tei`),
 };

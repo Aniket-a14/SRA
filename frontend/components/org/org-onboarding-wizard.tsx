@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import Link from "next/link";
-import { Check, CheckCircle2, Clock, FileUp, Loader2, Server, ShieldCheck } from "lucide-react";
+import { Check, CheckCircle2, Clock, FileUp, Loader2, Plus, Server, ShieldCheck, Trash2, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { Field, NativeSelect, Notice, primaryActionClass, secondaryActionClass, Section, StatusBadge } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import type {
     DocumentTemplateRecord,
     OrgEmbeddingMode,
     OrganizationRecord,
+    OrgOnboardingReferenceFile,
     OrgOnboardingState,
     OrgRole,
 } from "@/types/organization";
@@ -26,7 +27,7 @@ const STEPS = [
     { id: 3, title: "Servers & Indexing" },
     { id: 4, title: "Templates & Suites" },
     { id: 5, title: "Security & Approvals" },
-    { id: 6, title: "Teams & Submit" },
+    { id: 6, title: "Custom Details, Files & Submit" },
 ] as const;
 
 const PROVIDERS = [
@@ -55,6 +56,24 @@ const COMPLIANCE_PROFILES = [
 
 const POLICY_CATEGORIES = ["URS", "FRS", "DS", "IQ", "OQ", "PQ", "SRS"] as const;
 
+const OTHER_PROVIDER_PRESETS = [
+    "AWS Bedrock",
+    "Azure OpenAI",
+    "Google Vertex AI",
+    "Self-Hosted vLLM / Ollama",
+    "Mistral AI",
+    "Cohere Enterprise",
+] as const;
+
+const SECURITY_APPROVAL_PRESETS = [
+    "Dual / 2-stage sign-off",
+    "Change Control Board (CCB) gate",
+    "Security / AppSec sign-off required",
+    "External auditor sign-off",
+    "MFA / hardware token policy",
+    "Zero data retention (ZDR) agreement",
+] as const;
+
 function readFileAsBase64(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -81,6 +100,7 @@ export function OrgOnboardingWizard({
 }) {
     const authFetch = useAuthFetch();
     const uploadRef = useRef<HTMLInputElement>(null);
+    const refFileUploadRef = useRef<HTMLInputElement>(null);
     const builtinFormats = listFormatSpecs(true);
     const [uploadedTemplates, setUploadedTemplates] = useState<DocumentTemplateRecord[]>(
         () => existingTemplates.filter((t) => !t.isSystem)
@@ -100,13 +120,34 @@ export function OrgOnboardingWizard({
     const [complianceProfile, setComplianceProfile] = useState(
         existingIntake?.complianceProfile || existingPolicies.complianceProfile || "GxP / 21 CFR Part 11"
     );
+    const [customComplianceProfile, setCustomComplianceProfile] = useState(
+        existingIntake?.customComplianceProfile || existingPolicies.customComplianceProfile || ""
+    );
     const [region, setRegion] = useState<"US" | "EU" | "INDIA" | "APAC">(
         (existingIntake?.region as "US" | "EU" | "INDIA" | "APAC") || existingPolicies.region || "US"
     );
-    const [idPrefix, setIdPrefix] = useState(existingPolicies.idPrefix || "REQ");
+    const [idPrefix, setIdPrefix] = useState(existingIntake?.idPrefix || existingPolicies.idPrefix || "REQ");
+    const [idPrefixesByCategory, setIdPrefixesByCategory] = useState<Record<string, string>>(
+        () => existingIntake?.idPrefixesByCategory || existingPolicies.idPrefixesByCategory || {}
+    );
+    const [showMultiPrefixes, setShowMultiPrefixes] = useState(
+        Boolean(existingIntake?.idPrefixesByCategory || existingPolicies.idPrefixesByCategory)
+    );
+    const [customPrefixNotes, setCustomPrefixNotes] = useState(
+        existingIntake?.customPrefixNotes || existingPolicies.customPrefixNotes || ""
+    );
 
     const [preferredProviders, setPreferredProviders] = useState<string[]>(
-        existingIntake?.preferredProviders || existingPolicies.preferredProviders || ["GEMINI", "OPENAI"]
+        existingIntake?.preferredProviders?.filter((p) => PROVIDERS.some((pr) => pr.id === p))
+            || existingPolicies.preferredProviders?.filter((p) => PROVIDERS.some((pr) => pr.id === p))
+            || ["GEMINI", "OPENAI"]
+    );
+    const [otherProviders, setOtherProviders] = useState<string[]>(
+        () => existingIntake?.otherProviders || []
+    );
+    const [otherProviderInput, setOtherProviderInput] = useState("");
+    const [otherProvidersNotes, setOtherProvidersNotes] = useState(
+        existingIntake?.otherProvidersNotes || ""
     );
     const [requireOrgProviderKeys, setRequireOrgProviderKeys] = useState(
         Boolean(existingIntake?.requireOrgProviderKeys ?? existingPolicies.requireOrgProviderKeys)
@@ -122,6 +163,12 @@ export function OrgOnboardingWizard({
     );
     const [privateTeiUrl, setPrivateTeiUrl] = useState(existingPolicies.embeddings?.privateTeiUrl || "");
     const [privateTeiToken, setPrivateTeiToken] = useState("");
+    const [customIndexingProvider, setCustomIndexingProvider] = useState(
+        existingIntake?.customIndexingProvider || existingPolicies.customIndexing?.provider || ""
+    );
+    const [customIndexingNotes, setCustomIndexingNotes] = useState(
+        existingIntake?.customIndexingNotes || existingPolicies.customIndexing?.notes || ""
+    );
     const [networkNotes, setNetworkNotes] = useState(existingIntake?.networkNotes || "");
     const [teiProbeStatus, setTeiProbeStatus] = useState<string | null>(null);
     const [testingTei, setTestingTei] = useState(false);
@@ -160,6 +207,19 @@ export function OrgOnboardingWizard({
     const [ipAllowlistNotes, setIpAllowlistNotes] = useState(
         existingIntake?.security?.ipAllowlistNotes || existingPolicies.security?.ipAllowlistNotes || ""
     );
+    const [customSecurityApprovals, setCustomSecurityApprovals] = useState<string[]>(
+        () => existingIntake?.security?.customSecurityApprovals || existingPolicies.security?.customSecurityApprovals || []
+    );
+    const [customApprovalNotes, setCustomApprovalNotes] = useState(
+        existingIntake?.security?.customApprovalNotes || existingPolicies.security?.customApprovalNotes || ""
+    );
+    const [customSetupNotes, setCustomSetupNotes] = useState(
+        existingIntake?.customSetupNotes || ""
+    );
+    const [referenceFiles, setReferenceFiles] = useState<OrgOnboardingReferenceFile[]>(
+        () => existingIntake?.referenceFiles || []
+    );
+    const [uploadingRefFiles, setUploadingRefFiles] = useState(false);
     const [categoryApprovers, setCategoryApprovers] = useState<Record<string, OrgRole>>(() =>
         Object.fromEntries(
             POLICY_CATEGORIES.map((c) => [
@@ -186,11 +246,67 @@ export function OrgOnboardingWizard({
     );
 
     const toggleProvider = (id: string) => {
-        setPreferredProviders((prev) =>
-            prev.includes(id)
-                ? (prev.length > 1 ? prev.filter((x) => x !== id) : prev)
-                : [...prev, id]
+        setPreferredProviders((prev) => {
+            if (prev.includes(id)) {
+                const hasCustom = otherProviders.length > 0 || otherProvidersNotes.trim().length > 0;
+                if (prev.length <= 1 && !hasCustom) return prev;
+                return prev.filter((x) => x !== id);
+            }
+            return [...prev, id];
+        });
+    };
+
+    const toggleOtherProvider = (label: string) => {
+        setOtherProviders((prev) =>
+            prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
         );
+    };
+
+    const handleAddOtherProvider = () => {
+        const clean = otherProviderInput.trim();
+        if (!clean) return;
+        setOtherProviders((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+        setOtherProviderInput("");
+    };
+
+    const toggleCustomSecurity = (label: string) => {
+        setCustomSecurityApprovals((prev) =>
+            prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
+        );
+    };
+
+    const handleUploadReferenceFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+        setUploadingRefFiles(true);
+        try {
+            let uploadedCount = 0;
+            for (const file of files) {
+                const base64Data = await readFileAsBase64(file);
+                const res = await authFetch(ORG_ENDPOINTS.onboardingFiles(organization.slug), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        filename: file.name,
+                        mimeType: file.type || undefined,
+                        base64Data,
+                    }),
+                });
+                const data = await readApiJson<{ file?: OrgOnboardingReferenceFile }>(res);
+                if (data.file) {
+                    setReferenceFiles((prev) => [...prev, data.file!]);
+                    uploadedCount += 1;
+                }
+            }
+            if (uploadedCount > 0) {
+                toast.success(`Uploaded ${uploadedCount} reference file${uploadedCount === 1 ? "" : "s"} for onboarding`);
+            }
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Failed to upload reference file");
+        } finally {
+            setUploadingRefFiles(false);
+            if (refFileUploadRef.current) refFileUploadRef.current.value = "";
+        }
     };
 
     const togglePinnedFormat = (id: string) => {
@@ -274,6 +390,11 @@ export function OrgOnboardingWizard({
             setStep(1);
             return;
         }
+        if (complianceProfile === "Custom" && !customComplianceProfile.trim()) {
+            toast.error("Describe your custom compliance or engineering framework in Step 1.");
+            setStep(1);
+            return;
+        }
         setSubmitting(true);
         try {
             const starterTeams = starterTeamsText
@@ -284,6 +405,11 @@ export function OrgOnboardingWizard({
             for (const cat of POLICY_CATEGORIES) {
                 baselineRulesByCategory[cat] = { requiredApproverRole: categoryApprovers[cat] || "APPROVER" };
             }
+            const cleanCategoryPrefixes = Object.fromEntries(
+                Object.entries(idPrefixesByCategory)
+                    .map(([k, v]) => [k, v.trim().toUpperCase()])
+                    .filter(([, v]) => Boolean(v))
+            );
 
             const res = await authFetch(ORG_ENDPOINTS.onboarding(organization.slug), {
                 method: "POST",
@@ -293,14 +419,23 @@ export function OrgOnboardingWizard({
                     domain: domain.trim() || null,
                     opsContactEmail: opsContactEmail.trim(),
                     complianceProfile,
+                    ...(complianceProfile === "Custom" || customComplianceProfile.trim()
+                        ? { customComplianceProfile: customComplianceProfile.trim() || null }
+                        : {}),
                     region,
                     idPrefix: idPrefix.trim() || undefined,
+                    ...(Object.keys(cleanCategoryPrefixes).length > 0 ? { idPrefixesByCategory: cleanCategoryPrefixes } : {}),
+                    ...(customPrefixNotes.trim() ? { customPrefixNotes: customPrefixNotes.trim() } : {}),
                     preferredProviders,
+                    ...(otherProviders.length > 0 ? { otherProviders } : {}),
+                    ...(otherProvidersNotes.trim() ? { otherProvidersNotes: otherProvidersNotes.trim() } : {}),
                     requireOrgProviderKeys,
                     indexingMode,
                     needsDedicatedTei,
                     privateTeiUrl: indexingMode === "zero_third_party_tei" && !needsDedicatedTei ? (privateTeiUrl.trim() || null) : null,
                     ...(privateTeiToken.trim() ? { privateTeiToken: privateTeiToken.trim() } : {}),
+                    ...(customIndexingProvider.trim() ? { customIndexingProvider: customIndexingProvider.trim() } : {}),
+                    ...(customIndexingNotes.trim() ? { customIndexingNotes: customIndexingNotes.trim() } : {}),
                     networkNotes: networkNotes.trim() || null,
                     pinnedFormatIds,
                     defaultFormatId,
@@ -312,6 +447,10 @@ export function OrgOnboardingWizard({
                     confidentialityLabel: watermarkExports ? confidentialityLabel.trim() || null : null,
                     ssoRequested,
                     ipAllowlistNotes: ipAllowlistNotes.trim() || null,
+                    ...(customSecurityApprovals.length > 0 ? { customSecurityApprovals } : {}),
+                    ...(customApprovalNotes.trim() ? { customApprovalNotes: customApprovalNotes.trim() } : {}),
+                    ...(customSetupNotes.trim() ? { customSetupNotes: customSetupNotes.trim() } : {}),
+                    ...(referenceFiles.length > 0 ? { referenceFiles } : {}),
                     starterTeams,
                 }),
             });
@@ -420,11 +559,71 @@ export function OrgOnboardingWizard({
                             </Field>
                             <Field label="Default requirement ID prefix">
                                 <Input
-                                    maxLength={16}
+                                    maxLength={24}
                                     value={idPrefix}
                                     onChange={(e) => setIdPrefix(e.target.value.toUpperCase())}
-                                    placeholder="URS"
+                                    placeholder="REQ / URS / SYS"
                                     className="font-mono"
+                                />
+                            </Field>
+                        </div>
+
+                        {complianceProfile === "Custom" && (
+                            <Field label="Specify your custom compliance / engineering framework *">
+                                <Input
+                                    required
+                                    value={customComplianceProfile}
+                                    onChange={(e) => setCustomComplianceProfile(e.target.value)}
+                                    placeholder="e.g. DO-178C Level A, ISO 26262, FedRAMP Moderate, internal GxP SOP-402"
+                                />
+                            </Field>
+                        )}
+
+                        <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <div className="text-xs font-medium">Multiple / per-document requirement ID prefixes (optional)</div>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        Many organizations use distinct ID prefixes across URS, FRS, DSW, IQ, OQ, PQ, or custom specs.
+                                    </p>
+                                </div>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className={secondaryActionClass}
+                                    onClick={() => setShowMultiPrefixes((prev) => !prev)}
+                                >
+                                    {showMultiPrefixes ? "Hide per-category prefixes" : "Configure per-category prefixes"}
+                                </Button>
+                            </div>
+                            {showMultiPrefixes && (
+                                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                                    {POLICY_CATEGORIES.map((cat) => (
+                                        <label key={cat} className="space-y-1 text-xs">
+                                            <span className="font-mono text-muted-foreground">{cat} prefix</span>
+                                            <Input
+                                                maxLength={24}
+                                                value={idPrefixesByCategory[cat] || ""}
+                                                onChange={(e) =>
+                                                    setIdPrefixesByCategory((prev) => ({
+                                                        ...prev,
+                                                        [cat]: e.target.value.toUpperCase(),
+                                                    }))
+                                                }
+                                                placeholder={cat}
+                                                className="h-8 font-mono text-xs"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
+                            <Field label="Custom ID numbering conventions or extra prefixes (optional)">
+                                <Input
+                                    value={customPrefixNotes}
+                                    onChange={(e) => setCustomPrefixNotes(e.target.value)}
+                                    placeholder="e.g. API-### for endpoints, SEC-### for security controls, zero-padded IDs (URS-001)"
+                                    className="text-xs"
                                 />
                             </Field>
                         </div>
@@ -466,6 +665,74 @@ export function OrgOnboardingWizard({
                             />
                             Require members to spend only the organization&apos;s shared AI keys
                         </label>
+
+                        <div className="space-y-3 border-t border-border pt-4">
+                            <div>
+                                <div className="text-sm font-medium">Other / custom AI providers, cloud endpoints, or self-hosted models</div>
+                                <p className="text-xs text-muted-foreground">
+                                    Need Bedrock, Azure OpenAI, Vertex AI, vLLM, Ollama, Mistral, or an internal gateway? Select or list them here for our setup team.
+                                </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {OTHER_PROVIDER_PRESETS.map((preset) => {
+                                    const active = otherProviders.includes(preset);
+                                    return (
+                                        <button
+                                            key={preset}
+                                            type="button"
+                                            onClick={() => toggleOtherProvider(preset)}
+                                            className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                                                active ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted/30"
+                                            }`}
+                                        >
+                                            {preset}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <div className="flex gap-2">
+                                <Input
+                                    value={otherProviderInput}
+                                    onChange={(e) => setOtherProviderInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                            e.preventDefault();
+                                            handleAddOtherProvider();
+                                        }
+                                    }}
+                                    placeholder="Add another provider (e.g. Cohere, DeepSeek VPC, Internal LLM Proxy)..."
+                                    className="text-xs"
+                                />
+                                <Button type="button" size="sm" variant="outline" className={secondaryActionClass} onClick={handleAddOtherProvider}>
+                                    <Plus className="h-3.5 w-3.5" /> Add
+                                </Button>
+                            </div>
+                            {otherProviders.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                    {otherProviders.map((prov) => (
+                                        <StatusBadge key={prov} tone="solid" className="gap-1.5">
+                                            {prov}
+                                            <button
+                                                type="button"
+                                                aria-label={`Remove ${prov}`}
+                                                className="ml-1 opacity-75 hover:opacity-100"
+                                                onClick={() => toggleOtherProvider(prov)}
+                                            >
+                                                x
+                                            </button>
+                                        </StatusBadge>
+                                    ))}
+                                </div>
+                            )}
+                            <Field label="Provider endpoint, model pinning, or gateway requirements (optional)">
+                                <Textarea
+                                    rows={2}
+                                    value={otherProvidersNotes}
+                                    onChange={(e) => setOtherProvidersNotes(e.target.value)}
+                                    placeholder="e.g. Route Claude calls via AWS Bedrock us-east-1 or Azure OpenAI deployment ID"
+                                />
+                            </Field>
+                        </div>
                     </Section>
                 )}
 
@@ -499,6 +766,13 @@ export function OrgOnboardingWizard({
                                     title: "Keyword-Only Search (Zero External Egress)",
                                     desc: "Postgres keyword search only. Zero vectors or text ever leave your database.",
                                     mode: "lexical_only" as OrgEmbeddingMode,
+                                    dedicated: false,
+                                },
+                                {
+                                    id: "custom_index",
+                                    title: "Other / Custom Vector DB or Search Engine",
+                                    desc: "Qdrant, Pinecone, Azure AI Search, Amazon OpenSearch, Weaviate, Milvus, or custom pgvector setup.",
+                                    mode: "custom" as OrgEmbeddingMode,
                                     dedicated: false,
                                 },
                             ].map((opt) => {
@@ -560,6 +834,26 @@ export function OrgOnboardingWizard({
                                     </Button>
                                     {teiProbeStatus && <span className="text-xs text-muted-foreground">{teiProbeStatus}</span>}
                                 </div>
+                            </div>
+                        )}
+
+                        {indexingMode === "custom" && (
+                            <div className="space-y-3 rounded-xl border border-border p-4">
+                                <Field label="Custom search / vector database provider *">
+                                    <Input
+                                        value={customIndexingProvider}
+                                        onChange={(e) => setCustomIndexingProvider(e.target.value)}
+                                        placeholder="e.g. Qdrant Cloud VPC, Azure AI Search, Amazon OpenSearch, Pinecone"
+                                    />
+                                </Field>
+                                <Field label="Custom indexing configuration, dimensions, or retention rules">
+                                    <Textarea
+                                        rows={2}
+                                        value={customIndexingNotes}
+                                        onChange={(e) => setCustomIndexingNotes(e.target.value)}
+                                        placeholder="e.g. 1024-dim BGE embeddings, tenant-isolated namespace, VPC peering required"
+                                    />
+                                </Field>
                             </div>
                         )}
 
@@ -749,11 +1043,132 @@ export function OrgOnboardingWizard({
                                 ))}
                             </div>
                         </div>
+                        <div className="space-y-3 border-t border-border pt-4">
+                            <div>
+                                <div className="text-sm font-medium">Custom security controls &amp; approval gates</div>
+                                <p className="text-xs text-muted-foreground">
+                                    Select additional governance workflows or describe custom multi-stage approvals required before release.
+                                </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {SECURITY_APPROVAL_PRESETS.map((item) => {
+                                    const active = customSecurityApprovals.includes(item);
+                                    return (
+                                        <button
+                                            key={item}
+                                            type="button"
+                                            onClick={() => toggleCustomSecurity(item)}
+                                            className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                                                active ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted/30"
+                                            }`}
+                                        >
+                                            {item}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <Field label="Additional security, approval chain, or audit requirements (optional)">
+                                <Textarea
+                                    rows={3}
+                                    value={customApprovalNotes}
+                                    onChange={(e) => setCustomApprovalNotes(e.target.value)}
+                                    placeholder="e.g. Require QA Lead + Principal Architect dual electronic signature for FRS/DSW; enforce IP allowlist + SAML groups..."
+                                />
+                            </Field>
+                        </div>
                     </Section>
                 )}
 
                 {step === 6 && (
-                    <Section label="Step 6: Starter Teams & Review Setup Request" bodyClassName="space-y-4 p-5">
+                    <Section label="Step 6: Custom Requirements, Uploaded Reference Files & Submit" bodyClassName="space-y-6 p-5">
+                        <div className="space-y-4 rounded-xl border border-border bg-muted/15 p-4">
+                            <div>
+                                <div className="text-sm font-medium">Custom setup instructions &amp; reference files</div>
+                                <p className="text-xs text-muted-foreground">
+                                    Share any additional workflow requirements or upload any number of SOPs, architecture diagrams, security questionnaires, branding guides, or sample documents for our setup team.
+                                </p>
+                            </div>
+
+                            <Field label="All other custom setup details (optional)">
+                                <Textarea
+                                    rows={4}
+                                    value={customSetupNotes}
+                                    onChange={(e) => setCustomSetupNotes(e.target.value)}
+                                    placeholder="Tell us anything else we should tailor during your 24-48h setup (custom cover logos/headers, regulatory clauses, Jira/Linear integration, terminology glossary, custom suite chains)..."
+                                />
+                            </Field>
+
+                            <div className="space-y-3 rounded-xl border border-dashed border-border bg-background/70 p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <div className="text-xs font-medium">Upload reference files (unlimited count)</div>
+                                        <p className="text-[11px] text-muted-foreground">
+                                            Supports .pdf, .docx, .xlsx, .csv, .md, .txt, .json, .yaml, .reqif, .png, .jpg
+                                        </p>
+                                    </div>
+                                    <input
+                                        ref={refFileUploadRef}
+                                        type="file"
+                                        multiple
+                                        accept=".pdf,.docx,.xlsx,.csv,.tsv,.md,.txt,.json,.yaml,.yml,.reqif,.xml,.png,.jpg,.jpeg,.webp"
+                                        className="hidden"
+                                        onChange={handleUploadReferenceFiles}
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className={secondaryActionClass}
+                                        disabled={uploadingRefFiles}
+                                        onClick={() => refFileUploadRef.current?.click()}
+                                    >
+                                        {uploadingRefFiles ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
+                                        {uploadingRefFiles ? "Uploading files..." : "Upload reference files"}
+                                    </Button>
+                                </div>
+
+                                {referenceFiles.length > 0 && (
+                                    <div className="divide-y divide-border rounded-lg border border-border bg-background">
+                                        {referenceFiles.map((file, idx) => (
+                                            <div key={file.id || `${file.filename}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                                                <div className="min-w-0 flex-1 space-y-1">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="truncate font-medium">{file.filename}</span>
+                                                        {typeof file.byteSize === "number" && (
+                                                            <span className="font-mono text-[11px] text-muted-foreground">
+                                                                {Math.max(1, Math.round(file.byteSize / 1024))} KB
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <Input
+                                                        value={file.notes || ""}
+                                                        onChange={(e) => {
+                                                            const nextNote = e.target.value;
+                                                            setReferenceFiles((prev) =>
+                                                                prev.map((item, i) => (i === idx ? { ...item, notes: nextNote } : item))
+                                                            );
+                                                        }}
+                                                        placeholder="Optional note for this file (e.g. Apply Section 4 table layout)"
+                                                        className="h-7 text-[11px]"
+                                                    />
+                                                </div>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                                    aria-label={`Remove ${file.filename}`}
+                                                    onClick={() => setReferenceFiles((prev) => prev.filter((_, i) => i !== idx))}
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
                         <Field label="Starter teams to create automatically (comma-separated, optional)">
                             <Input
                                 value={starterTeamsText}
@@ -766,14 +1181,21 @@ export function OrgOnboardingWizard({
                                 <ShieldCheck className="h-4 w-4" /> Summary sent to platform operations (24-48h setup SLA)
                             </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                <div>Organization: {organizationName} ({region})</div>
-                                <div>Contact: {opsContactEmail || "Missing email"}</div>
-                                <div>AI Providers (no keys sent): {preferredProviders.join(", ")}</div>
                                 <div>
-                                    Indexing / Server: {needsDedicatedTei ? "SRA Dedicated TEI" : indexingMode}
+                                    Organization: {organizationName} ({region})
+                                    {complianceProfile === "Custom" && customComplianceProfile ? ` · ${customComplianceProfile}` : ` · ${complianceProfile}`}
+                                </div>
+                                <div>Contact: {opsContactEmail || "Missing email"}</div>
+                                <div>
+                                    AI Providers (no keys sent): {[...preferredProviders, ...otherProviders].join(", ") || "Custom"}
+                                </div>
+                                <div>
+                                    Indexing / Server: {needsDedicatedTei ? "SRA Dedicated TEI" : (customIndexingProvider || indexingMode)}
                                 </div>
                                 <div>Pinned Standards: {pinnedFormatIds.join(", ")}</div>
-                                <div>Company Templates: {uploadedTemplates.length} uploaded</div>
+                                <div>
+                                    Uploads: {uploadedTemplates.length} template{uploadedTemplates.length === 1 ? "" : "s"}, {referenceFiles.length} reference file{referenceFiles.length === 1 ? "" : "s"}
+                                </div>
                                 <div>Security: {restrictInvitesToDomain ? "Domain-locked invites" : "Open invites"}{ssoRequested ? ", SSO requested" : ""}</div>
                             </div>
                         </div>

@@ -256,16 +256,40 @@ export function OrgsPanel({
                                     <div>Org: {selectedOrg.billing.intake?.organizationName || selectedOrg.slug}</div>
                                     <div>Domain: {selectedOrg.billing.intake?.domain || "None"}</div>
                                     <div>Ops Contact: {selectedOrg.billing.opsContactEmail || "Not provided"}</div>
-                                    <div>Region / Compliance: {selectedOrg.billing.intake?.region || "-"} / {selectedOrg.billing.intake?.complianceProfile || "-"}</div>
+                                    <div>
+                                        Region / Compliance: {selectedOrg.billing.intake?.region || "-"} / {selectedOrg.billing.intake?.complianceProfile || "-"}
+                                        {selectedOrg.billing.intake?.customComplianceProfile ? ` (${selectedOrg.billing.intake.customComplianceProfile})` : ""}
+                                    </div>
+                                    {(selectedOrg.billing.intake?.idPrefix || selectedOrg.billing.intake?.idPrefixesByCategory || selectedOrg.billing.intake?.customPrefixNotes) && (
+                                        <div className="mt-0.5 text-muted-foreground">
+                                            ID Prefixes: {selectedOrg.billing.intake?.idPrefix || "REQ"}
+                                            {selectedOrg.billing.intake?.idPrefixesByCategory
+                                                ? ` · ${Object.entries(selectedOrg.billing.intake.idPrefixesByCategory).map(([k, v]) => `${k}:${v}`).join(", ")}`
+                                                : ""}
+                                            {selectedOrg.billing.intake?.customPrefixNotes ? ` · ${selectedOrg.billing.intake.customPrefixNotes}` : ""}
+                                        </div>
+                                    )}
                                 </div>
                                 <div>
                                     <div className="font-mono text-[10px] uppercase text-muted-foreground">AI Providers &amp; Servers</div>
                                     <div>Providers: {(selectedOrg.billing.intake?.preferredProviders || []).join(", ") || "Any"}</div>
+                                    {(selectedOrg.billing.intake?.otherProviders?.length || 0) > 0 && (
+                                        <div>Custom Providers: {selectedOrg.billing.intake?.otherProviders?.join(", ")}</div>
+                                    )}
+                                    {selectedOrg.billing.intake?.otherProvidersNotes && (
+                                        <div className="text-muted-foreground">Provider Notes: {selectedOrg.billing.intake.otherProvidersNotes}</div>
+                                    )}
                                     <div>Require Shared Keys: {selectedOrg.billing.intake?.requireOrgProviderKeys ? "Yes" : "No"}</div>
-                                    <div>Indexing Mode: {selectedOrg.billing.intake?.requestedIndexingMode || "lexical_only"}</div>
+                                    <div>
+                                        Indexing Mode: {selectedOrg.billing.intake?.requestedIndexingMode || "lexical_only"}
+                                        {selectedOrg.billing.intake?.customIndexingProvider ? ` (${selectedOrg.billing.intake.customIndexingProvider})` : ""}
+                                    </div>
                                     <div>Dedicated TEI Requested: {selectedOrg.billing.intake?.needsDedicatedTei ? "Yes" : "No"}</div>
+                                    {selectedOrg.billing.intake?.customIndexingNotes && (
+                                        <div className="mt-0.5 text-muted-foreground">Indexing Notes: {selectedOrg.billing.intake.customIndexingNotes}</div>
+                                    )}
                                     {selectedOrg.billing.intake?.networkNotes && (
-                                        <div className="mt-0.5 text-muted-foreground">Notes: {selectedOrg.billing.intake.networkNotes}</div>
+                                        <div className="mt-0.5 text-muted-foreground">Network Notes: {selectedOrg.billing.intake.networkNotes}</div>
                                     )}
                                 </div>
                                 <div>
@@ -280,6 +304,12 @@ export function OrgsPanel({
                                         {selectedOrg.billing.intake?.security?.watermarkExports ? " · Export watermark" : ""}
                                         {selectedOrg.billing.intake?.security?.ssoRequested ? " · SSO requested" : ""}
                                     </div>
+                                    {(selectedOrg.billing.intake?.security?.customSecurityApprovals?.length || 0) > 0 && (
+                                        <div>Approval Gates: {selectedOrg.billing.intake?.security?.customSecurityApprovals?.join(", ")}</div>
+                                    )}
+                                    {selectedOrg.billing.intake?.security?.customApprovalNotes && (
+                                        <div className="text-muted-foreground">Approval Notes: {selectedOrg.billing.intake.security.customApprovalNotes}</div>
+                                    )}
                                     {selectedOrg.billing.intake?.security?.ipAllowlistNotes && (
                                         <div className="text-muted-foreground">IP Notes: {selectedOrg.billing.intake.security.ipAllowlistNotes}</div>
                                     )}
@@ -288,6 +318,41 @@ export function OrgsPanel({
                                     )}
                                 </div>
                             </div>
+                            {(selectedOrg.billing.intake?.customSetupNotes || (selectedOrg.billing.intake?.referenceFiles?.length || 0) > 0) && (
+                                <div className="mt-3 space-y-2 border-t border-border pt-3 text-xs">
+                                    {selectedOrg.billing.intake?.customSetupNotes && (
+                                        <div>
+                                            <span className="font-mono text-[10px] uppercase text-muted-foreground">Custom Setup Notes: </span>
+                                            <span className="whitespace-pre-wrap">{selectedOrg.billing.intake.customSetupNotes}</span>
+                                        </div>
+                                    )}
+                                    {(selectedOrg.billing.intake?.referenceFiles?.length || 0) > 0 && (
+                                        <div className="space-y-1.5">
+                                            <div className="font-mono text-[10px] uppercase text-muted-foreground">
+                                                Uploaded Onboarding Reference Files ({selectedOrg.billing.intake?.referenceFiles?.length})
+                                            </div>
+                                            <div className="space-y-1.5">
+                                                {selectedOrg.billing.intake?.referenceFiles?.map((f, idx) => (
+                                                    <details key={f.id || `${f.filename}-${idx}`} className="rounded-lg border border-border bg-background/70 px-3 py-2">
+                                                        <summary className="cursor-pointer font-medium">
+                                                            {f.filename}
+                                                            {typeof f.byteSize === "number" ? ` (${Math.max(1, Math.round(f.byteSize / 1024))} KB)` : ""}
+                                                            {f.notes ? ` · ${f.notes}` : ""}
+                                                        </summary>
+                                                        {f.excerpt ? (
+                                                            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2 font-mono text-[11px] text-muted-foreground">
+                                                                {f.excerpt}
+                                                            </pre>
+                                                        ) : (
+                                                            <p className="mt-1 text-[11px] text-muted-foreground">Binary or image attachment stored in artifact log.</p>
+                                                        )}
+                                                    </details>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
 

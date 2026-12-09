@@ -265,4 +265,66 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             dedicatedTeiReady: true
         }));
     });
+
+    it('supports Custom compliance details, multi-category prefixes, custom providers/indexing/approvals, and uploaded reference files', async () => {
+        const parsedBad = orgOnboardingSchema.safeParse({
+            params: { id: 'acme-bio' },
+            body: {
+                ...validOnboardingBody,
+                complianceProfile: 'Custom',
+                customComplianceProfile: ''
+            }
+        });
+        expect(parsedBad.success).toBe(false);
+
+        const parsedGood = orgOnboardingSchema.safeParse({
+            params: { id: 'acme-bio' },
+            body: {
+                ...validOnboardingBody,
+                complianceProfile: 'Custom',
+                customComplianceProfile: 'DO-178C Level A + ISO 26262 ASIL-D',
+                idPrefix: 'AV-SYS',
+                idPrefixesByCategory: { URS: 'AV-URS', FRS: 'AV-FRS', DS: 'AV-DSW' },
+                customPrefixNotes: 'Use sequential zero-padded IDs per subsystem',
+                preferredProviders: [],
+                otherProviders: ['AWS Bedrock', 'Self-hosted vLLM'],
+                otherProvidersNotes: 'Prefer eu-west-1 Bedrock VPC endpoints',
+                indexingMode: 'custom',
+                customIndexingProvider: 'Qdrant Enterprise VPC',
+                customIndexingNotes: 'Keep tenant collection isolated in eu-central-1',
+                customSecurityApprovals: ['Dual Sign-Off', 'Change Control Board'],
+                customApprovalNotes: 'Safety Officer must co-sign all ASIL-D changes',
+                customSetupNotes: 'Custom header watermark and weekly S3 compliance export',
+                referenceFiles: [
+                    { id: 'art-1', filename: 'sop-qa-04.pdf', mimeType: 'application/pdf', byteSize: 12000, excerpt: 'Section 4: Dual Approval' }
+                ]
+            }
+        });
+        expect(parsedGood.success).toBe(true);
+
+        mockPrisma.organization.findFirst.mockResolvedValue({ ...baseOrg, policies: {} });
+        mockPrisma.organization.update.mockResolvedValue({ ...baseOrg });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({
+            organizationId: 'org-1',
+            planTier: 'TRIAL',
+            status: 'TRIALING',
+            seatLimit: 10,
+            onboardingStatus: 'IN_PROGRESS'
+        });
+        mockPrisma.documentTemplate.findMany.mockResolvedValue([]);
+        mockPrisma.team.findMany.mockResolvedValue([]);
+
+        const result = await submitOrgOnboarding('user-owner', 'acme-bio', parsedGood.data.body);
+        expect(result.intake.customComplianceProfile).toBe('DO-178C Level A + ISO 26262 ASIL-D');
+        expect(result.intake.idPrefixesByCategory).toEqual({ URS: 'AV-URS', FRS: 'AV-FRS', DS: 'AV-DSW' });
+        expect(result.intake.otherProviders).toEqual(['AWS Bedrock', 'Self-hosted vLLM']);
+        expect(result.intake.requestedIndexingMode).toBe('custom');
+        expect(result.intake.customIndexingProvider).toBe('Qdrant Enterprise VPC');
+        expect(result.intake.customSetupNotes).toContain('S3 compliance export');
+        expect(result.intake.referenceFiles).toHaveLength(1);
+
+        const orgUpdateData = mockPrisma.organization.update.mock.calls[0][0].data;
+        expect(orgUpdateData.policies.embeddings.mode).toBe('lexical_only');
+        expect(orgUpdateData.policies.idPrefixesByCategory).toEqual({ URS: 'AV-URS', FRS: 'AV-FRS', DS: 'AV-DSW' });
+    });
 });

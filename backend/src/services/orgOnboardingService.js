@@ -4,6 +4,7 @@ import { auditOrgAction } from '../middleware/auditLogger.js';
 import { decryptData } from '../utils/dataEncryption.js';
 import { assertOrgAccess, assertOrgCapability } from '../utils/ownership.js';
 import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
+import { ingestBriefArtifact } from './ingestService.js';
 import { resolveUpdatedOrgPolicies, sanitizeOrgPolicies } from './orgService.js';
 import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
 
@@ -172,11 +173,27 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         ? payload.pinnedFormatIds
         : profileDefaults.pinnedFormatIds;
 
+    const incomingIdPrefixes = payload.idPrefixesByCategory && typeof payload.idPrefixesByCategory === 'object'
+        ? Object.fromEntries(
+            Object.entries(payload.idPrefixesByCategory)
+                .map(([k, v]) => [String(k).trim().toUpperCase(), String(v || '').trim().toUpperCase().slice(0, 24)])
+                .filter(([k, v]) => Boolean(k && v))
+        )
+        : undefined;
+    const allPreferredProviders = [
+        ...(Array.isArray(payload.preferredProviders) ? payload.preferredProviders : []),
+        ...(Array.isArray(payload.otherProviders) ? payload.otherProviders : [])
+    ].map((p) => String(p || '').trim()).filter(Boolean);
+    const effectiveRuntimeEmbMode = payload.indexingMode === 'custom' ? 'lexical_only' : payload.indexingMode;
+
     const incomingPolicies = {
         complianceProfile: payload.complianceProfile,
+        ...(payload.customComplianceProfile ? { customComplianceProfile: String(payload.customComplianceProfile).trim() } : { customComplianceProfile: null }),
         region: payload.region,
-        idPrefix: payload.idPrefix ? String(payload.idPrefix).trim().toUpperCase().slice(0, 16) : undefined,
-        preferredProviders: payload.preferredProviders,
+        idPrefix: payload.idPrefix ? String(payload.idPrefix).trim().toUpperCase().slice(0, 24) : undefined,
+        ...(incomingIdPrefixes ? { idPrefixesByCategory: incomingIdPrefixes } : {}),
+        ...(payload.customPrefixNotes ? { customPrefixNotes: String(payload.customPrefixNotes).trim() } : { customPrefixNotes: null }),
+        preferredProviders: allPreferredProviders,
         requireOrgProviderKeys: Boolean(payload.requireOrgProviderKeys),
         pinnedFormatIds: resolvedPinnedFormatIds,
         defaultFormatId: payload.defaultFormatId || resolvedPinnedFormatIds?.[0] || profileDefaults.defaultFormatId || organization.policies?.defaultFormatId || 'ieee830',
@@ -189,14 +206,24 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             watermarkExports: Boolean(payload.watermarkExports),
             confidentialityLabel: payload.confidentialityLabel ? String(payload.confidentialityLabel).trim() : null,
             ssoRequested: Boolean(payload.ssoRequested),
-            ipAllowlistNotes: payload.ipAllowlistNotes ? String(payload.ipAllowlistNotes).trim() : null
+            ipAllowlistNotes: payload.ipAllowlistNotes ? String(payload.ipAllowlistNotes).trim() : null,
+            customSecurityApprovals: Array.isArray(payload.customSecurityApprovals) ? payload.customSecurityApprovals : [],
+            customApprovalNotes: payload.customApprovalNotes ? String(payload.customApprovalNotes).trim() : null
         },
+        ...(payload.indexingMode === 'custom' || payload.customIndexingProvider || payload.customIndexingNotes
+            ? {
+                customIndexing: {
+                    provider: payload.customIndexingProvider ? String(payload.customIndexingProvider).trim() : null,
+                    notes: payload.customIndexingNotes ? String(payload.customIndexingNotes).trim() : null
+                }
+            }
+            : {}),
         embeddings: {
-            mode: payload.indexingMode,
+            mode: effectiveRuntimeEmbMode,
             ...(payload.privateTeiUrl !== undefined ? { privateTeiUrl: payload.privateTeiUrl } : {}),
             ...(payload.privateTeiToken ? { privateTeiToken: payload.privateTeiToken } : {}),
             ...(payload.clearPrivateTeiToken ? { clearPrivateTeiToken: true } : {}),
-            allowThirdPartyEmbeddings: payload.indexingMode === 'platform_hybrid' || payload.indexingMode === 'org_byok_openai'
+            allowThirdPartyEmbeddings: effectiveRuntimeEmbMode === 'platform_hybrid' || effectiveRuntimeEmbMode === 'org_byok_openai'
         }
     };
 
@@ -239,7 +266,9 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
                             ...builtin,
                             id: starterSlug,
                             name: `${organization.name} ${builtin.name}`,
-                            ...(payload.idPrefix && builtin.category === 'URS' ? { idPrefix: String(payload.idPrefix).trim().toUpperCase().slice(0, 16) } : {})
+                            ...((incomingIdPrefixes?.[builtin.category] || (payload.idPrefix && builtin.category === 'URS'))
+                                ? { idPrefix: (incomingIdPrefixes?.[builtin.category] || String(payload.idPrefix).trim().toUpperCase()).slice(0, 24) }
+                                : {})
                         },
                         exportProfileJson: {
                             complianceProfile: payload.complianceProfile,
@@ -296,14 +325,22 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             ? (payload.domain ? String(payload.domain).trim().toLowerCase() : null)
             : (organization.domain || null),
         complianceProfile: payload.complianceProfile,
+        customComplianceProfile: payload.customComplianceProfile ? String(payload.customComplianceProfile).trim() : null,
         region: payload.region,
-        preferredProviders: payload.preferredProviders,
+        idPrefix: mergedPolicies.idPrefix || null,
+        idPrefixesByCategory: mergedPolicies.idPrefixesByCategory || null,
+        customPrefixNotes: payload.customPrefixNotes ? String(payload.customPrefixNotes).trim() : null,
+        preferredProviders: allPreferredProviders,
+        otherProviders: Array.isArray(payload.otherProviders) ? payload.otherProviders : [],
+        otherProvidersNotes: payload.otherProvidersNotes ? String(payload.otherProvidersNotes).trim() : null,
         requireOrgProviderKeys: Boolean(payload.requireOrgProviderKeys),
         requestedIndexingMode: payload.indexingMode,
         needsDedicatedTei: Boolean(payload.needsDedicatedTei),
         hasPrivateTeiUrl: Boolean(mergedPolicies?.embeddings?.privateTeiUrl),
+        customIndexingProvider: payload.customIndexingProvider ? String(payload.customIndexingProvider).trim() : null,
+        customIndexingNotes: payload.customIndexingNotes ? String(payload.customIndexingNotes).trim() : null,
         networkNotes: payload.networkNotes ? String(payload.networkNotes).trim() : null,
-        pinnedFormatIds: payload.pinnedFormatIds,
+        pinnedFormatIds: resolvedPinnedFormatIds,
         defaultFormatId: mergedPolicies.defaultFormatId,
         defaultTemplateId: mergedPolicies.defaultTemplateId || null,
         defaultSuiteBlueprintId: mergedPolicies.defaultSuiteBlueprintId || null,
@@ -321,8 +358,12 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             watermarkExports: Boolean(payload.watermarkExports),
             confidentialityLabel: payload.confidentialityLabel ? String(payload.confidentialityLabel).trim() : null,
             ssoRequested: Boolean(payload.ssoRequested),
-            ipAllowlistNotes: payload.ipAllowlistNotes ? String(payload.ipAllowlistNotes).trim() : null
+            ipAllowlistNotes: payload.ipAllowlistNotes ? String(payload.ipAllowlistNotes).trim() : null,
+            customSecurityApprovals: Array.isArray(payload.customSecurityApprovals) ? payload.customSecurityApprovals : [],
+            customApprovalNotes: payload.customApprovalNotes ? String(payload.customApprovalNotes).trim() : null
         },
+        customSetupNotes: payload.customSetupNotes ? String(payload.customSetupNotes).trim() : null,
+        referenceFiles: Array.isArray(payload.referenceFiles) ? payload.referenceFiles : [],
         starterTeams: requestedTeams,
         submittedByRole: role
     };
@@ -364,8 +405,9 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         complianceProfile: payload.complianceProfile,
         indexingMode: payload.indexingMode,
         needsDedicatedTei: Boolean(payload.needsDedicatedTei),
-        preferredProviders: payload.preferredProviders,
+        preferredProviders: allPreferredProviders,
         customTemplatesCount: customTemplates.length,
+        referenceFilesCount: Array.isArray(payload.referenceFiles) ? payload.referenceFiles.length : 0,
         createdTeamsCount: createdTeams.length
     });
 
@@ -380,13 +422,14 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             planTier: billing.planTier,
             billingStatus: billing.status,
             region: payload.region,
-            complianceProfile: payload.complianceProfile,
-            preferredProviders: payload.preferredProviders.join(', '),
+            complianceProfile: payload.customComplianceProfile ? `${payload.complianceProfile}: ${payload.customComplianceProfile}` : payload.complianceProfile,
+            preferredProviders: allPreferredProviders.join(', '),
             requireOrgProviderKeys: Boolean(payload.requireOrgProviderKeys),
-            indexingMode: payload.indexingMode,
+            indexingMode: payload.customIndexingProvider ? `${payload.indexingMode} (${payload.customIndexingProvider})` : payload.indexingMode,
             needsDedicatedTei: Boolean(payload.needsDedicatedTei),
-            pinnedStandards: payload.pinnedFormatIds.join(', '),
+            pinnedStandards: resolvedPinnedFormatIds.join(', '),
             customTemplates: customTemplates.map((t) => `${t.name} (${t.category})`).join(', ') || 'none',
+            referenceFiles: (payload.referenceFiles || []).map((f) => f.filename).join(', ') || 'none',
             ssoRequested: Boolean(payload.ssoRequested),
             domainRestrictedInvites: Boolean(payload.restrictInvitesToDomain),
             starterTeams: requestedTeams.join(', ') || 'none',
@@ -400,6 +443,49 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         estimatedReadyAt: estimatedReadyAt.toISOString(),
         intake: intakeJson,
         createdTeams
+    };
+}
+
+/**
+ * Ingest and store a reference document (SOP, architecture PDF, sample spec, security questionnaire, etc.)
+ * uploaded by an organization admin during setup for 24-48h custom provisioning.
+ */
+export async function uploadOrgOnboardingFile(userId, orgIdOrSlug, {
+    filename,
+    mimeType = null,
+    base64Data = null,
+    textData = null,
+    notes = null
+} = {}) {
+    const { organization } = await assertOrgCapability(orgIdOrSlug, userId, 'canManagePolicies');
+    const artifact = await ingestBriefArtifact({
+        userId,
+        projectId: null,
+        filename,
+        mimeType,
+        base64Data,
+        textData
+    });
+
+    await auditOrgAction(userId, organization.id, 'ORG_ONBOARDING_FILE_UPLOADED', {
+        artifactId: artifact.artifactId,
+        filename: artifact.filename,
+        byteSize: artifact.byteSize
+    });
+
+    return {
+        file: {
+            id: artifact.artifactId,
+            artifactId: artifact.artifactId,
+            filename: artifact.filename,
+            mimeType: artifact.mimeType,
+            byteSize: artifact.byteSize,
+            sha256: artifact.sha256,
+            excerpt: artifact.extractedText ? artifact.extractedText.slice(0, 4000) : '',
+            notes: notes ? String(notes).trim() : null,
+            warnings: artifact.warnings || [],
+            uploadedAt: new Date().toISOString()
+        }
     };
 }
 
