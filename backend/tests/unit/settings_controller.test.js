@@ -7,6 +7,7 @@ const mockRefreshProviderModels = jest.fn();
 const mockDiscoverModels = jest.fn();
 const mockListQuotaStates = jest.fn();
 const mockAssertProjectAccess = jest.fn();
+const mockGetPlanUsage = jest.fn();
 
 jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertProjectAccess: mockAssertProjectAccess,
@@ -32,12 +33,16 @@ jest.unstable_mockModule('../../src/services/providers/modelDiscovery.js', () =>
     ModelDiscoveryError,
 }));
 
+jest.unstable_mockModule('../../src/services/planService.js', () => ({
+    getPlanUsage: mockGetPlanUsage,
+}));
+
 jest.unstable_mockModule('../../src/services/providers/modelQuotaService.js', () => ({
     listQuotaStates: mockListQuotaStates,
 }));
 
 const {
-    getModelQuota, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
+    getModelQuota, getPlan, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
 } = await import('../../src/controllers/settingsController.js');
 
 function makeReq({ body = {}, params = {}, query = {}, userId = 'user-1' } = {}) {
@@ -211,5 +216,26 @@ describe('settingsController', () => {
             expect(mockDeleteProviderKey).toHaveBeenCalledWith('user-1', 'OPENAI');
             expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ message: 'Provider key removed' }));
         });
+    });
+});
+
+describe('getPlan', () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it('returns the caller\'s own plan usage', async () => {
+        mockGetPlanUsage.mockResolvedValue({ plan: 'PERSONAL', unlimited: false, limit: 3, used: 1, remaining: 2, resetsAt: null });
+        const res = makeRes();
+        await getPlan(makeReq({ userId: 'user-9' }), res, jest.fn());
+        expect(mockGetPlanUsage).toHaveBeenCalledWith('user-9');
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json.mock.calls[0][0].data).toMatchObject({ limit: 3, used: 1, remaining: 2 });
+    });
+
+    it('passes failures to the error handler', async () => {
+        const boom = new Error('db down');
+        mockGetPlanUsage.mockRejectedValue(boom);
+        const next = jest.fn();
+        await getPlan(makeReq(), makeRes(), next);
+        expect(next).toHaveBeenCalledWith(boom);
     });
 });

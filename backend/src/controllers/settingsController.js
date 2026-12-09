@@ -3,6 +3,7 @@ import { discoverModels, ModelDiscoveryError } from '../services/providers/model
 import { listQuotaStates } from '../services/providers/modelQuotaService.js';
 import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
+import { getPlanUsage } from '../services/planService.js';
 
 /**
  * Per-model quota state, so the picker can grey out a spent model and Settings can show what
@@ -13,6 +14,18 @@ import { successResponse } from '../utils/response.js';
 export const getModelQuota = async (req, res, next) => {
     try {
         return successResponse(res, await listQuotaStates(req.user.userId));
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * The caller's plan and how much of the daily allowance is used, so the new-analysis screen can
+ * say "2 of 3 left today" before a run is refused. Read-only and discloses no credential.
+ */
+export const getPlan = async (req, res, next) => {
+    try {
+        return successResponse(res, await getPlanUsage(req.user.userId));
     } catch (error) {
         next(error);
     }

@@ -7,6 +7,10 @@ export interface PricingTier {
     tagline: string;
     monthlyPrice: number;
     annualPrice: number;
+    /** Shown instead of a dollar amount when the plan is priced to the customer's needs. */
+    customPriceLabel?: string;
+    /** Line under the price. Overrides the default note for the tier. */
+    priceNote?: string;
     unit: string;
     annualSavingsNote?: string;
     highlight?: boolean;
@@ -43,8 +47,8 @@ const cleanEnvUrl = (raw?: string): string | undefined => {
  * Editable pricing catalog & Dodo Payments checkout link hooks.
  *
  * Set NEXT_PUBLIC_DODO_TEAM_MONTHLY_URL / NEXT_PUBLIC_DODO_TEAM_ANNUAL_URL and
- * NEXT_PUBLIC_DODO_ORG_MONTHLY_URL / NEXT_PUBLIC_DODO_ORG_ANNUAL_URL (or paste
- * checkout links directly below) once Dodo Payments onboarding finishes.
+ * (or paste checkout links directly below) once Dodo Payments onboarding finishes.
+ * Organization has no checkout link: it is priced to the customer during setup.
  */
 export const PRICING_TIERS: PricingTier[] = [
     {
@@ -58,7 +62,7 @@ export const PRICING_TIERS: PricingTier[] = [
         ctaLabel: "Start free",
         fallbackHref: "/auth/signup",
         highlights: [
-            "Unlimited documents in 23 built-in document types",
+            "3 analyses a day, in any of 23 built-in document types",
             "Use your own Gemini, OpenAI, Claude, Grok or Groq key",
             "Every draft checked against your notes and quality-scored before you read it",
             "Download as PDF, Word, Excel, Markdown, LaTeX and more, or open in Overleaf",
@@ -82,8 +86,8 @@ export const PRICING_TIERS: PricingTier[] = [
             annual: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_TEAM_ANNUAL_URL),
         },
         highlights: [
-            "Everything in Personal, plus shared projects and invites",
-            "Edit the same document together, live",
+            "Everything in Personal, with unlimited analyses",
+            "Shared projects and invites, with live editing together",
             "Comment threads and approved version snapshots",
             "GitHub Issues sync and change impact checks",
             "Priority support",
@@ -94,18 +98,15 @@ export const PRICING_TIERS: PricingTier[] = [
         name: "Organization",
         badge: "Governed",
         tagline: "For regulated companies that need sign-off, roles and an audit trail.",
-        monthlyPrice: 49,
-        annualPrice: 39,
-        unit: "per seat / month",
-        annualSavingsNote: "Custom annual contracts available",
+        monthlyPrice: 0,
+        annualPrice: 0,
+        customPriceLabel: "Custom",
+        priceNote: "Priced to your needs, agreed during setup",
+        unit: "based on seats and scope",
         ctaLabel: "Create Organization workspace",
         fallbackHref: "/auth/login?mode=org&action=register",
-        checkoutUrls: {
-            monthly: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_ORG_MONTHLY_URL),
-            annual: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_ORG_ANNUAL_URL),
-        },
         highlights: [
-            "Everything in Team, across many teams in one place",
+            "Everything in Team, across many teams in one place, with unlimited analyses",
             "Six roles, from Owner to Auditor",
             "Ready-made document sets: validation, medical device, security, architecture",
             "Your company templates, applied to every document",
@@ -115,6 +116,7 @@ export const PRICING_TIERS: PricingTier[] = [
 ];
 
 export const PRICING_COMPARISON: ComparisonRow[] = [
+    { category: "Specification & AI", feature: "New analyses per day", personal: "3", team: "Unlimited", organization: "Unlimited" },
     { category: "Specification & AI", feature: "23 built-in document types, including validation, design, test and security", personal: true, team: true, organization: true },
     { category: "Specification & AI", feature: "Check against your notes and quality score on every draft", personal: true, team: true, organization: true },
     { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", team: "Your keys", organization: "Yours or company keys" },
@@ -135,7 +137,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "Why is Personal free?",
         answer:
-            "The AI runs on your own provider key (Gemini, OpenAI, Claude, Grok or Groq), so you pay your provider for what you use and we add nothing on top. That is why working on your own costs $0.",
+            "The AI runs on your own provider key (Gemini, OpenAI, Claude, Grok or Groq), so you pay your provider for what you use and we add nothing on top. That is why working on your own costs $0. Personal includes 3 new analyses a day. Team and Organization have no daily limit.",
     },
     {
         question: "Is there an extra charge for learning from past documents?",
@@ -145,12 +147,17 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How are paid plans billed?",
         answer:
-            "Payments are handled by Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. You can set up an organization today and upgrade seats when you are ready.",
+            "Team is billed per seat, monthly or annually, through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
+    },
+    {
+        question: "What counts as an analysis?",
+        answer:
+            "Each time you start generating a document, or generate a new version of one in full, that is one analysis. Editing, commenting, asking for changes in the chat, refining a section, importing a document and saving drafts do not count. Personal allows 3 in any 24 hours, and the next slot opens 24 hours after the oldest one.",
     },
     {
         question: "Can one account use both personal and organization workspaces?",
         answer:
-            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing saves about 20% per seat.",
+            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing on Team saves about 20% per seat.",
     },
 ];
 

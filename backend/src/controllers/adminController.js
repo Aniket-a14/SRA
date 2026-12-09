@@ -10,6 +10,7 @@ import { getVercelDeploymentLogs, getVercelOverview, triggerVercelRedeploy } fro
 import { getGithubOverview, rerunFailedGithubWorkflow } from '../services/superAdmin/githubService.js';
 import { getDbOpsOverview, recoverStalledAnalyses } from '../services/superAdmin/dbOpsService.js';
 import { acknowledgeAlert, getAttentionOverview } from '../services/superAdmin/attentionService.js';
+import { setUserPlanOps } from '../services/superAdmin/userPlanOpsService.js';
 import {
     createOrgSetupInviteOps,
     listOrgOnboardingOps,
@@ -237,6 +238,15 @@ export const getOrgOps = async (req, res, next) => {
     try {
         const data = await listOrgOnboardingOps();
         return successResponse(res, { ...data, callerRole: req.platformAdmin.role }, 'Organization onboarding telemetry retrieved');
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const patchUserPlan = async (req, res, next) => {
+    try {
+        const data = await setUserPlanOps({ ...req.body, actorUserId: req.user.userId });
+        return successResponse(res, data, 'Account plan updated');
     } catch (error) {
         return next(error);
     }

@@ -4,6 +4,7 @@ import prisma from "../config/prisma.js";
 import crypto from 'crypto';
 import { createNextVersion } from './versioning.js';
 import { assertWithinQuota } from './quotaService.js';
+import { assertWithinPlanAllowance } from './planService.js';
 import { resolveProviderKey } from './providers/providerKeyService.js';
 import { isModelExhausted } from './providers/modelQuotaService.js';
 import {
@@ -211,6 +212,12 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${dedupKey}, 0))::text AS locked`;
         const duplicate = await findMatchingActiveJob(tx, lookup, inputHash, settingsHash);
         if (duplicate) return duplicate;
+
+        // Plan cap. Checked after the duplicate return so a retried identical submit is never
+        // refused for a job that was already accepted, and under a per-user lock so two
+        // different submits arriving together cannot both read "2 of 3 used".
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-allowance:${userId}`}, 0))::text AS locked`;
+        await assertWithinPlanAllowance(userId, { db: tx });
 
         const templateFields = {
             ...(settings?.templateId ? { templateId: settings.templateId } : {}),

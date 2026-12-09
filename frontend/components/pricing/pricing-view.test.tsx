@@ -18,14 +18,26 @@ describe("PricingView & Pricing Catalog", () => {
         expect(screen.getByRole("heading", { name: "Team" })).toBeTruthy();
         expect(screen.getByRole("heading", { name: "Organization" })).toBeTruthy();
 
-        // Annual default: $0, $15, $39
+        // Annual default: Personal $0, Team $15, Organization is priced to the customer
         expect(screen.getByText("$0")).toBeTruthy();
         expect(screen.getByText("$15")).toBeTruthy();
-        expect(screen.getByText("$39")).toBeTruthy();
+        expect(screen.getByText("Custom")).toBeTruthy();
 
         fireEvent.click(screen.getByRole("button", { name: "Monthly" }));
         expect(screen.getByText("$19")).toBeTruthy();
-        expect(screen.getByText("$49")).toBeTruthy();
+        expect(screen.getByText("Custom")).toBeTruthy();
+        expect(screen.queryByText("$49")).toBeNull();
+        expect(screen.queryByText("$39")).toBeNull();
+    });
+
+    it("states the daily limit on Personal and no limit on Team and Organization", () => {
+        const byId = (id: string) => PRICING_TIERS.find((t) => t.id === id)!;
+        expect(byId("personal").highlights[0]).toMatch(/3 analyses a day/);
+        expect(byId("team").highlights[0]).toMatch(/unlimited analyses/i);
+        expect(byId("organization").highlights.join(" ")).toMatch(/unlimited analyses/i);
+        expect(byId("organization").customPriceLabel).toBe("Custom");
+        // A fixed-price checkout would contradict "priced to your needs".
+        expect(byId("organization").checkoutUrls).toBeUndefined();
     });
 
     it("routes Organization CTA to self-serve org registration and supports Dodo checkout URL overrides", () => {

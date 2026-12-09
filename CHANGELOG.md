@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Plans and Daily Limit
+- **Added** a daily cap on the free Personal plan: 3 new analyses in any 24 hours (`backend/src/services/planService.js`, tunable with `PERSONAL_DAILY_ANALYSES`, `0` turns it off). Counted off generation starts only (`metadata.trigger = initial`), so edits, chat changes, refinements, imports, drafts and failed runs never use it up. Enforced inside the job-creation transaction under a per-user lock, after the duplicate check. Refusals are HTTP 429 with error code `PLAN_001` and a `Retry-After`.
+- **Added** the per-user plan (`User.plan`, `planPeriodEnd`, `planSubscriptionId`, migration `20261209150000_user_plan`). Team is unlimited while paid, with a two day grace for a late renewal. Members of an organization that is not cancelled or suspended are unlimited, trial organizations included.
+- **Added** Dodo webhook handling for an individual Team purchase with no organization (`billing/userPlanBilling.js`), `PATCH /admin/users/plan` for manual activation, and `GET /settings/plan` for the usage line shown on the new-analysis screen and in Settings.
+- **Changed** pricing: Personal states the 3 a day limit, Team ($19 monthly) is unlimited, Organization shows "Custom" with no price number and no fixed checkout.
+- **Changed** website copy to match the product: 23 document types, 8 ready-made document sets, 9 download options, the brief check and the Needs work label. The privacy page and terms now say reuse follows who can open a document, and list the 60 day saved-rewrite retention.
+
 ### SRS Review Fidelity
 - **Added** a deterministic check (`backend/src/utils/briefSupport.js`, `UNSUPPORTED_TARGET` in `qualityService.js`) that flags numeric targets in a generated SRS that the stakeholder brief never states and the document does not mark as an assumption or TBD. It matches number words and equal durations ("fourteen days" = "2 weeks"), and a flagged target blocks the quality gate, so the section is repaired or the document is labelled "Needs work".
 - **Enhanced** the reviewer: the review snapshot no longer cuts requirements at 180 characters or the brief at 1,600 (now 420 and 6,000), and the reviewer prompt checks for reversed rules, actions the brief depends on that have no requirement, and invented numbers.

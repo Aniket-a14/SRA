@@ -6,6 +6,7 @@ import { ApiKeyManager } from "@/components/api-key-manager"
 import { ProviderKeyManager } from "@/components/provider-key-manager"
 import { PrivacySettings } from "@/components/privacy-settings"
 import { ModelQuotaPanel } from "@/components/model-quota-panel"
+import { PlanUsageNotice } from "@/components/plan-usage-notice"
 import { TokenUsageObservatory } from "@/components/token-usage-observatory"
 import { AuditLogViewer } from "@/components/audit-log-viewer"
 import { useAuth } from "@/lib/auth-context"
@@ -42,6 +43,7 @@ export default function SettingsPage() {
 
                 <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Usage &amp; limits</h2>
+                    <PlanUsageNotice />
                     <ModelQuotaPanel />
                     <TokenUsageObservatory />
                 </div>

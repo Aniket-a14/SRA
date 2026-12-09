@@ -24,6 +24,7 @@ export const ErrorCodes = {
     // System (SYS_*)
     INTERNAL_ERROR: "SYS_001",
     RATE_LIMIT_EXCEEDED: "SYS_002",
+    PLAN_LIMIT_REACHED: "PLAN_001",
     GATEWAY_TIMEOUT: "SYS_003",
     SERVICE_UNAVAILABLE: "SYS_004"
 };

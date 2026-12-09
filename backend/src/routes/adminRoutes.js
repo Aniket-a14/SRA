@@ -15,6 +15,7 @@ import {
     getVercel,
     getVercelLogs,
     patchOrgBilling,
+    patchUserPlan,
     patchOrgTei,
     patchOrRevokeAdmin,
     postAcceptAdminInvite,
@@ -89,6 +90,14 @@ const updateOrgBillingSchema = z.object({
     }).refine((body) => Object.keys(body).length > 0, { message: 'Provide at least one billing field to update' })
 });
 
+const updateUserPlanSchema = z.object({
+    body: z.object({
+        email: z.string().trim().toLowerCase().email().max(254),
+        plan: z.enum(['PERSONAL', 'TEAM']),
+        planPeriodEnd: z.string().datetime().nullable().optional()
+    })
+});
+
 const provisionOrgTeiSchema = z.object({
     params: z.object({ orgId: z.string().uuid() }),
     body: z.object({
@@ -125,6 +134,7 @@ router.post('/vercel/redeploy', requireSuperAdmin('FULL_ADMIN'), validate(redepl
 router.post('/github/workflows/:runId/rerun', requireSuperAdmin('FULL_ADMIN'), postGithubRerun);
 router.post('/db/recover-stalled', requireSuperAdmin('FULL_ADMIN'), validate(recoverStalledSchema), postRecoverStalled);
 router.patch('/orgs/:orgId/billing', requireSuperAdmin('FULL_ADMIN'), validate(updateOrgBillingSchema), patchOrgBilling);
+router.patch('/users/plan', requireSuperAdmin('FULL_ADMIN'), validate(updateUserPlanSchema), patchUserPlan);
 router.patch('/orgs/:orgId/tei', requireSuperAdmin('FULL_ADMIN'), validate(provisionOrgTeiSchema), patchOrgTei);
 router.post('/orgs/:orgId/setup-invite', requireSuperAdmin('FULL_ADMIN'), validate(createOrgSetupInviteSchema), postOrgSetupInvite);
 router.post('/admins/invites', requireSuperAdmin('FULL_ADMIN'), validate(createInviteSchema), postAdminInvite);

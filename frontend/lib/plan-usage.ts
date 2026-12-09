@@ -1,0 +1,86 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { useAuth } from "@/lib/auth-context"
+import { useAuthFetch } from "@/lib/hooks"
+
+/**
+ * The caller's plan and daily allowance, as reported by `GET /settings/plan`.
+ * `limit`, `used`, `remaining` and `resetsAt` are null for plans with no daily limit.
+ */
+export interface PlanUsage {
+    plan: "PERSONAL" | "TEAM" | "ORGANIZATION"
+    unlimited: boolean
+    limit: number | null
+    used: number | null
+    remaining: number | null
+    resetsAt: string | null
+}
+
+export const PLAN_LABELS: Record<PlanUsage["plan"], string> = {
+    PERSONAL: "Personal",
+    TEAM: "Team",
+    ORGANIZATION: "Organization",
+}
+
+/** "in 40 minutes" / "in about 5 hours". Never reads as zero. */
+export function describeNextSlot(resetsAt: string | null, now: number = Date.now()): string {
+    if (!resetsAt) return "later today"
+    const ms = new Date(resetsAt).getTime() - now
+    if (!Number.isFinite(ms) || ms <= 60_000) return "in a few minutes"
+    const minutes = Math.ceil(ms / 60_000)
+    if (minutes <= 60) return `in ${minutes} minute${minutes === 1 ? "" : "s"}`
+    const hours = Math.ceil(minutes / 60)
+    return `in about ${hours} hour${hours === 1 ? "" : "s"}`
+}
+
+export type PlanNotice =
+    | { kind: "none" }
+    | { kind: "remaining"; text: string }
+    | { kind: "exhausted"; text: string }
+
+/**
+ * What to tell the person, phrased for the plan they are on. Plans with no daily limit say
+ * nothing: there is no number worth showing.
+ */
+export function describePlanUsage(usage: PlanUsage | null | undefined, now: number = Date.now()): PlanNotice {
+    if (!usage || usage.unlimited || usage.limit === null || usage.remaining === null) return { kind: "none" }
+    if (usage.remaining <= 0) {
+        return {
+            kind: "exhausted",
+            text: `You have used your ${usage.limit} analyses for today on the Personal plan. Your next one is available ${describeNextSlot(usage.resetsAt, now)}.`,
+        }
+    }
+    return {
+        kind: "remaining",
+        text: `${usage.remaining} of ${usage.limit} analyses left today on the Personal plan.`,
+    }
+}
+
+/** Fetch the plan for the signed-in user. `refresh` re-reads after a run is started. */
+export function usePlanUsage() {
+    const { token } = useAuth()
+    const authFetch = useAuthFetch()
+    const [usage, setUsage] = useState<PlanUsage | null>(null)
+
+    const refresh = useCallback(async () => {
+        if (!token) return
+        try {
+            const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/plan`, {
+                headers: { Authorization: `Bearer ${token}` },
+            })
+            if (!res.ok) return
+            const json = await res.json()
+            setUsage((json.data || json) as PlanUsage)
+        } catch {
+            // Advisory only. Without it the page shows no notice, and the server still
+            // enforces the limit when a run is started.
+        }
+    }, [token, authFetch])
+
+    useEffect(() => {
+        void Promise.resolve().then(refresh)
+    }, [refresh])
+
+    return { usage, refresh }
+}

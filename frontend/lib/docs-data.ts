@@ -72,7 +72,10 @@ flowchart LR
 6. **Review and refine.** Edit directly, or ask for changes in the chat.
 7. **Approve and share.** Freeze the approved version, then download it as PDF, Word, Markdown and more.
 
-Developers can do the same from a terminal. See [Command Line](/docs/cli).`
+Developers can do the same from a terminal. See [Command Line](/docs/cli).
+
+> [!NOTE]
+> A free Personal account can start 3 analyses in any 24 hours. Editing, commenting, chat changes and saved drafts do not count. Team and Organization accounts have no daily limit.`
             },
             {
                 id: "byok-setup",

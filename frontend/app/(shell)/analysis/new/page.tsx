@@ -25,6 +25,7 @@ import type { BlueprintItem } from "@/components/suites/types"
 import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
+import { PlanUsageNotice } from "@/components/plan-usage-notice"
 import { extractErrorMessage } from "@/lib/api-response"
 import type { DocumentTemplateRecord } from "@/types/organization"
 
@@ -1099,6 +1100,8 @@ function NewAnalysisContent() {
                         </Button>
                     </div>
                 </div>
+
+                <PlanUsageNotice />
 
                 {keysError && (
                     <div role="alert" className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 px-3 py-2 text-xs">

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import prisma from '../../config/prisma.js';
-import { auditOrgAction } from '../../middleware/auditLogger.js';
+import { auditOrgAction, auditAccountAction } from '../../middleware/auditLogger.js';
 import { notifyPlatformOps } from '../superAdmin/opsNotifier.js';
+import { applyUserPlanEvent } from './userPlanBilling.js';
 
 const REPLAY_TOLERANCE_SECONDS = 300;
 
@@ -182,6 +183,14 @@ export async function processDodoWebhookEvent({
             }
         });
 
+        // A Team purchase that is not tied to an organization belongs to the buyer's own account.
+        if (!targetOrg) {
+            const userPlan = await applyUserPlanEvent(tx, { eventType: resolvedType, data, metadata });
+            if (userPlan) {
+                return { deduplicated: false, ignored: false, organizationId: null, userPlan };
+            }
+        }
+
         const transition = mapEventTransition(resolvedType);
         if (!transition || !targetOrg) {
             return {
@@ -251,6 +260,31 @@ export async function processDodoWebhookEvent({
             deduplicated: Boolean(outcome.deduplicated),
             ignored: Boolean(outcome.ignored),
             organizationId: outcome.organizationId
+        };
+    }
+
+    if (outcome.userPlan) {
+        const { matched, userId, action } = outcome.userPlan;
+        if (matched) {
+            await auditAccountAction(userId, `USER_PLAN_${action}`, { eventId: resolvedEventId, eventType: resolvedType });
+        } else if (action === 'GRANT') {
+            // Paid but no account carries the checkout email. No customer details are sent to
+            // ops, only the event id; they match it in the Dodo dashboard and use
+            // PATCH /admin/users/plan to activate the right account.
+            await notifyPlatformOps({
+                eventType: 'USER_PLAN_UNMATCHED_PAYMENT',
+                summary: 'Team payment received but no account matches the checkout email. Activate it manually.',
+                fields: { eventId: resolvedEventId, eventType: resolvedType },
+                fetchImpl
+            });
+        }
+        return {
+            processed: true,
+            deduplicated: false,
+            ignored: false,
+            organizationId: null,
+            userPlanMatched: matched,
+            planTier: 'TEAM'
         };
     }
 
