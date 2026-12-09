@@ -5,6 +5,7 @@ const mockQueryRaw = jest.fn();
 const mockUpdateMany = jest.fn();
 const mockDeleteMany = jest.fn();
 const mockAuditDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockAllowanceDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
 const mockWarn = jest.fn();
 
 jest.unstable_mockModule('../../src/config/logger.js', () => ({
@@ -20,7 +21,9 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
             deleteMany: mockDeleteMany
         },
         // The sweep also prunes expired audit records now.
-        auditLog: { deleteMany: mockAuditDeleteMany }
+        auditLog: { deleteMany: mockAuditDeleteMany },
+        // ...and the daily-allowance ledger.
+        analysisAllowanceUse: { deleteMany: mockAllowanceDeleteMany }
     }
 }));
 
@@ -144,6 +147,17 @@ describe('reconciliationService', () => {
             });
             expect(mockUpdateMany).toHaveBeenCalledTimes(1);
             expect(mockDeleteMany).toHaveBeenCalledTimes(1);
+        });
+
+        it('prunes allowance ledger rows older than two days', async () => {
+            mockDeleteMany.mockResolvedValue({ count: 0 });
+            mockUpdateMany.mockResolvedValue({ count: 0 });
+            mockAllowanceDeleteMany.mockResolvedValue({ count: 2 });
+            await runReconciliation();
+            expect(mockAllowanceDeleteMany).toHaveBeenCalledTimes(1);
+            const cutoff = mockAllowanceDeleteMany.mock.calls[0][0].where.createdAt.lt.getTime();
+            expect(Date.now() - cutoff).toBeGreaterThan(2 * 24 * 3600 * 1000 - 5000);
+            expect(Date.now() - cutoff).toBeLessThan(2 * 24 * 3600 * 1000 + 5000);
         });
     });
 });

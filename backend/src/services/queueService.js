@@ -4,7 +4,7 @@ import prisma from "../config/prisma.js";
 import crypto from 'crypto';
 import { createNextVersion } from './versioning.js';
 import { assertWithinQuota } from './quotaService.js';
-import { assertWithinPlanAllowance } from './planService.js';
+import { assertWithinPlanAllowance, recordAllowanceUse } from './planService.js';
 import { resolveProviderKey } from './providers/providerKeyService.js';
 import { isModelExhausted } from './providers/modelQuotaService.js';
 import {
@@ -216,8 +216,17 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         // Plan cap. Checked after the duplicate return so a retried identical submit is never
         // refused for a job that was already accepted, and under a per-user lock so two
         // different submits arriving together cannot both read "2 of 3 used".
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-allowance:${userId}`}, 0))::text AS locked`;
-        await assertWithinPlanAllowance(userId, { db: tx });
+        // chargeAllowance is false for the later documents of a suite run that was already
+        // accepted (one suite counts once), so they skip both the check and the ledger.
+        const chargeAllowance = options?.chargeAllowance !== false;
+        let allowance = { limited: false };
+        if (chargeAllowance) {
+            await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-allowance:${userId}`}, 0))::text AS locked`;
+            allowance = await assertWithinPlanAllowance(userId, {
+                db: tx,
+                organizationId: settings?.organizationId || null
+            });
+        }
 
         const templateFields = {
             ...(settings?.templateId ? { templateId: settings.templateId } : {}),
@@ -275,6 +284,12 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
                     ...(traceId && { traceId })
                 }
             }));
+        }
+
+        // The row is created and the ledger written together: a slot is never spent without a
+        // document, and deleting the document later does not give it back.
+        if (allowance.limited) {
+            await recordAllowanceUse(userId, newId, { db: tx });
         }
 
         if (driver === 'postgres') {

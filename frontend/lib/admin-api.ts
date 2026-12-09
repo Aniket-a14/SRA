@@ -240,6 +240,7 @@ export interface AdminOrgRecord {
         billingCycle: string | null;
         seatLimit: number;
         currentPeriodEnd: string | null;
+        trialEndsAt?: string | null;
         onboardingStatus: "NEEDS_SETUP" | "IN_PROGRESS" | "ACTIVE" | "SUSPENDED";
         opsNotes: string | null;
         opsContactEmail?: string | null;

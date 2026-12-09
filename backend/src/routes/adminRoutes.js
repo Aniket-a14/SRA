@@ -86,6 +86,8 @@ const updateOrgBillingSchema = z.object({
         onboardingStatus: z.enum(['NEEDS_SETUP', 'ACTIVE', 'SUSPENDED']).optional(),
         seatLimit: z.number().int().min(1).max(10000).optional(),
         billingCycle: z.string().trim().max(24).nullable().optional(),
+        // Extend (or end) the 7 day trial. Only read while status is TRIALING.
+        trialEndsAt: z.string().datetime().nullable().optional(),
         opsNotes: z.string().trim().max(240).nullable().optional()
     }).refine((body) => Object.keys(body).length > 0, { message: 'Provide at least one billing field to update' })
 });

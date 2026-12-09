@@ -75,7 +75,7 @@ flowchart LR
 Developers can do the same from a terminal. See [Command Line](/docs/cli).
 
 > [!NOTE]
-> A free Personal account can start 3 analyses in any 24 hours. Editing, commenting, chat changes and saved drafts do not count. Team and Organization accounts have no daily limit.`
+> A free Personal account can start 3 analyses in any 24 hours. Editing, commenting, chat changes and saved drafts do not count. Generating a whole document set counts as one. Team and Organization accounts have no daily limit. A new organization is free for 7 days, then an owner activates a plan to keep starting new analyses.`
             },
             {
                 id: "byok-setup",

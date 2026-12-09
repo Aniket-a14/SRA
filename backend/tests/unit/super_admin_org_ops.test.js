@@ -14,6 +14,10 @@ const mockPrisma = {
     organizationInvite: {
         create: jest.fn()
     },
+    user: {
+        findUnique: jest.fn(),
+        update: jest.fn()
+    },
     auditLog: {
         create: jest.fn().mockResolvedValue({})
     }
@@ -204,6 +208,47 @@ describe('Super Admin Zero-Content Organization Onboarding Ops', () => {
             db: mockPrisma
         });
         expect(res.billing.seatLimit).toBe(30);
+    });
+
+    it('lets ops extend a trial, rejects a bad date, and reads the trial end back in the list', async () => {
+        const orgId = '11111111-1111-4111-8111-111111111111';
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio' });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'TRIAL', status: 'TRIALING', seatLimit: 10, onboardingStatus: 'NEEDS_SETUP' });
+
+        await updateOrgBillingOps({ orgId, patch: { trialEndsAt: '2026-12-31T23:59:59.000Z' }, actorUserId: 'admin-1', db: mockPrisma });
+        expect(mockPrisma.organizationBilling.upsert.mock.calls.at(-1)[0].update.trialEndsAt).toEqual(new Date('2026-12-31T23:59:59.000Z'));
+
+        await expect(updateOrgBillingOps({ orgId, patch: { trialEndsAt: 'not a date' }, actorUserId: 'admin-1', db: mockPrisma }))
+            .rejects.toMatchObject({ statusCode: 400 });
+
+        mockPrisma.organization.findMany.mockResolvedValue([{
+            id: orgId, slug: 'acme-bio', createdAt: new Date('2026-12-08T10:00:00Z'), updatedAt: new Date('2026-12-09T01:00:00Z'), policies: {},
+            billing: { planTier: 'TRIAL', status: 'TRIALING', billingCycle: null, seatLimit: 10, currentPeriodEnd: null, trialEndsAt: new Date('2026-12-15T10:00:00Z'), onboardingStatus: 'NEEDS_SETUP', opsNotes: null },
+            _count: { members: 1, invites: 0, providerKeys: 0, teams: 0, projects: 0 }
+        }]);
+        const listed = await listOrgOnboardingOps({ db: mockPrisma });
+        expect(mockPrisma.organization.findMany.mock.calls.at(-1)[0].select.billing.select.trialEndsAt).toBe(true);
+        expect(listed.organizations[0].billing.trialEndsAt).toBe('2026-12-15T10:00:00.000Z');
+    });
+
+    it('PATCH /admin/users/plan needs FULL_ADMIN and a valid body, then sets the plan', async () => {
+        mockPrisma.user.findUnique.mockResolvedValue({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, deletedAt: null });
+        mockPrisma.user.update.mockResolvedValue({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date('2027-01-09T12:00:00Z') });
+
+        const viewer = await request(app).patch('/api/v1/admin/users/plan').set('x-admin-role', 'VIEWER')
+            .send({ email: 'buyer@example.com', plan: 'TEAM' });
+        expect(viewer.status).toBe(403);
+
+        const badBody = await request(app).patch('/api/v1/admin/users/plan').set('x-admin-role', 'FULL_ADMIN')
+            .send({ email: 'not-an-email', plan: 'GOLD' });
+        expect(badBody.status).toBeGreaterThanOrEqual(400);
+        expect(mockPrisma.user.update).not.toHaveBeenCalled();
+
+        const ok = await request(app).patch('/api/v1/admin/users/plan').set('x-admin-role', 'FULL_ADMIN')
+            .send({ email: 'Buyer@Example.com', plan: 'TEAM', planPeriodEnd: '2027-01-09T12:00:00.000Z' });
+        expect(ok.status).toBe(200);
+        expect(ok.body.data).toMatchObject({ userId: 'u1', plan: 'TEAM' });
+        expect(JSON.stringify(ok.body)).not.toContain('buyer@example.com');
     });
 
     it('caches Vercel & GitHub telemetry in Redis for 30s and bypasses cache when refresh=true', async () => {

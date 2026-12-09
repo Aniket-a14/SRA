@@ -9,6 +9,7 @@ import { describeAction, Loading, Notice, primaryActionClass, secondaryActionCla
 import { Button } from "@/components/ui/button";
 import { ORG_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
+import { describeOrgTrial } from "@/lib/plan-usage";
 import type { DocumentTemplateRecord, OrgAuditLogEntry, OrgDocumentSummary, OrgProviderKeySummary } from "@/types/organization";
 
 export default function OrganizationCockpitPage() {
@@ -269,6 +270,11 @@ export default function OrganizationCockpitPage() {
                                     <p className="mt-0.5 text-xs text-muted-foreground">
                                         Onboarding: {onboardingStatus}{domainLocked ? ` · @${organization.domain} locked` : ""}.
                                     </p>
+                                    {describeOrgTrial(billing) && (
+                                        <p className="mt-0.5 text-xs text-muted-foreground" data-testid="org-trial-status">
+                                            {describeOrgTrial(billing)}
+                                        </p>
+                                    )}
                                 </div>
                                 <Link href={`/org/${organization.slug}/settings`} className={`${subtleLinkClass} flex shrink-0 items-center gap-1`}>
                                     Open settings <ArrowUpRight className="h-3.5 w-3.5" />

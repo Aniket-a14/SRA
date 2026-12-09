@@ -183,6 +183,7 @@ export interface OrganizationBillingSummary {
     billingCycle?: string | null;
     seatLimit: number;
     currentPeriodEnd?: string | null;
+    trialEndsAt?: string | null;
     onboardingStatus: OrgOnboardingStatus;
     opsContactEmail?: string | null;
     intakeSubmittedAt?: string | null;

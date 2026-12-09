@@ -580,7 +580,9 @@ export async function syncCompletedAnalysisWithSuite({
                 suite: loadedSuite,
                 slot,
                 systemBrief: chainBrief,
-                settings: chainSettings
+                settings: chainSettings,
+                // Later waves belong to a run that was already accepted and counted.
+                chargeAllowance: false
             });
         });
 

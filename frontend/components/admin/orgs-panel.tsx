@@ -14,8 +14,13 @@ export interface OrgBillingUpdateInput {
     status?: AdminOrgRecord["billing"]["status"];
     onboardingStatus?: AdminOrgRecord["billing"]["onboardingStatus"];
     seatLimit?: number;
+    /** ISO time the 7 day trial ends. Only read while the status is TRIALING. */
+    trialEndsAt?: string | null;
     opsNotes?: string | null;
 }
+
+/** "2026-12-16" from an ISO time, for a date input. */
+const toDateInput = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : "");
 
 function billingTone(status: AdminOrgRecord["billing"]["status"]) {
     if (status === "ACTIVE" || status === "MANUAL") return "success";
@@ -50,6 +55,7 @@ export function OrgsPanel({
     const [billingStatus, setBillingStatus] = useState<AdminOrgRecord["billing"]["status"]>("TRIALING");
     const [onboardingStatus, setOnboardingStatus] = useState<AdminOrgRecord["billing"]["onboardingStatus"]>("NEEDS_SETUP");
     const [seatLimit, setSeatLimit] = useState("10");
+    const [trialEndsOn, setTrialEndsOn] = useState("");
     const [opsNotes, setOpsNotes] = useState("");
     const [teiUrl, setTeiUrl] = useState("");
     const [inviteEmail, setInviteEmail] = useState("");
@@ -71,6 +77,7 @@ export function OrgsPanel({
         setBillingStatus(org.billing.status);
         setOnboardingStatus(org.billing.onboardingStatus);
         setSeatLimit(String(org.billing.seatLimit));
+        setTrialEndsOn(toDateInput(org.billing.trialEndsAt));
         setOpsNotes(org.billing.opsNotes || "");
         setTeiUrl("");
         setInviteEmail("");
@@ -92,6 +99,10 @@ export function OrgsPanel({
                 status: billingStatus,
                 onboardingStatus,
                 seatLimit: parsedSeats,
+                // Sent only when the date was changed, so saving other fields never moves it.
+                ...(trialEndsOn && trialEndsOn !== toDateInput(selectedOrg.billing.trialEndsAt)
+                    ? { trialEndsAt: `${trialEndsOn}T23:59:59.000Z` }
+                    : {}),
                 opsNotes: opsNotes.trim() || null,
             });
         } catch (err) {
@@ -189,7 +200,7 @@ export function OrgsPanel({
                     }
                     bodyClassName="space-y-6 p-5"
                 >
-                    <form onSubmit={handleSaveBilling} className="grid grid-cols-1 gap-4 md:grid-cols-5">
+                    <form onSubmit={handleSaveBilling} className="grid grid-cols-1 gap-4 md:grid-cols-6">
                         <label className="space-y-1 text-xs">
                             <span className="font-mono uppercase text-muted-foreground">Plan tier</span>
                             <NativeSelect aria-label="Plan tier" value={planTier} onChange={(e) => setPlanTier(e.target.value as AdminOrgRecord["billing"]["planTier"])}>
@@ -223,10 +234,14 @@ export function OrgsPanel({
                             <Input aria-label="Seat limit" type="number" min={1} max={10000} value={seatLimit} onChange={(e) => setSeatLimit(e.target.value)} />
                         </label>
                         <label className="space-y-1 text-xs">
+                            <span className="font-mono uppercase text-muted-foreground">Trial ends (while TRIALING)</span>
+                            <Input aria-label="Trial ends" type="date" value={trialEndsOn} onChange={(e) => setTrialEndsOn(e.target.value)} />
+                        </label>
+                        <label className="space-y-1 text-xs">
                             <span className="font-mono uppercase text-muted-foreground">Ops note (non-PII)</span>
                             <Input aria-label="Ops note" value={opsNotes} onChange={(e) => setOpsNotes(e.target.value)} placeholder="e.g. EU TEI ready" />
                         </label>
-                        <div className="flex flex-wrap justify-end gap-2 md:col-span-5">
+                        <div className="flex flex-wrap justify-end gap-2 md:col-span-6">
                             {selectedOrg.billing.onboardingStatus !== "ACTIVE" && (
                                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickActivate()}>
                                     Mark Setup Active

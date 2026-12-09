@@ -101,12 +101,13 @@ export const PRICING_TIERS: PricingTier[] = [
         monthlyPrice: 0,
         annualPrice: 0,
         customPriceLabel: "Custom",
-        priceNote: "Priced to your needs, agreed during setup",
+        priceNote: "7 day free trial, then priced to your needs",
         unit: "based on seats and scope",
         ctaLabel: "Create Organization workspace",
         fallbackHref: "/auth/login?mode=org&action=register",
         highlights: [
             "Everything in Team, across many teams in one place, with unlimited analyses",
+            "7 day free trial, no card needed",
             "Six roles, from Owner to Auditor",
             "Ready-made document sets: validation, medical device, security, architecture",
             "Your company templates, applied to every document",
@@ -150,9 +151,14 @@ export const PRICING_FAQS: PricingFaq[] = [
             "Team is billed per seat, monthly or annually, through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
     },
     {
+        question: "How does the Organization trial work?",
+        answer:
+            "A new organization is free for 7 days, with no daily limit and no card. When the trial ends, new analyses in the organization pause until an owner activates a plan with us. Nothing is deleted: every document stays available to read, edit and export, and members can still work in their own Personal space.",
+    },
+    {
         question: "What counts as an analysis?",
         answer:
-            "Each time you start generating a document, or generate a new version of one in full, that is one analysis. Editing, commenting, asking for changes in the chat, refining a section, importing a document and saving drafts do not count. Personal allows 3 in any 24 hours, and the next slot opens 24 hours after the oldest one.",
+            "Each time you start generating a document, or generate a new version of one in full, that is one analysis. Editing, commenting, asking for changes in the chat, refining a section, importing a document and saving drafts do not count. Personal allows 3 in any 24 hours, and the next slot opens 24 hours after the oldest one. Deleting a document does not give a slot back, and a run that fails does not use one. Generating a whole document set counts as one.",
     },
     {
         question: "Can one account use both personal and organization workspaces?",

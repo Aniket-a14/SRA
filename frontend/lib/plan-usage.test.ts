@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { describeNextSlot, describePlanUsage, type PlanUsage } from "@/lib/plan-usage"
+import { describeNextSlot, describeOrgTrial, describePlanUsage, describeTrialLeft, type PlanUsage } from "@/lib/plan-usage"
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z")
 const personal = (over: Partial<PlanUsage> = {}): PlanUsage => ({
@@ -37,5 +37,36 @@ describe("describeNextSlot", () => {
         expect(describeNextSlot(new Date(NOW + 61 * 60_000).toISOString(), NOW)).toBe("in about 2 hours")
         expect(describeNextSlot(new Date(NOW + 10_000).toISOString(), NOW)).toBe("in a few minutes")
         expect(describeNextSlot(null, NOW)).toBe("later today")
+    })
+})
+
+describe("organization trial", () => {
+    const inDays = (d: number) => new Date(NOW + d * 86_400_000).toISOString()
+
+    it("counts days left, and says less than a day near the end", () => {
+        expect(describeTrialLeft(inDays(3), NOW)).toBe("3 days left")
+        expect(describeTrialLeft(inDays(1), NOW)).toBe("1 day left")
+        expect(describeTrialLeft(new Date(NOW + 5 * 3600_000).toISOString(), NOW)).toBe("less than a day left")
+        expect(describeTrialLeft(inDays(-1), NOW)).toBeNull()
+    })
+
+    it("tells a trial member how long unlimited access lasts", () => {
+        const notice = describePlanUsage(
+            { plan: "ORGANIZATION", unlimited: true, limit: null, used: null, remaining: null, resetsAt: null, trialEndsAt: inDays(4) },
+            NOW
+        )
+        expect(notice).toEqual({ kind: "trial", text: "Your organization's free trial: 4 days left. Unlimited analyses until then." })
+    })
+
+    it("says nothing for a paid organization (no trial end)", () => {
+        expect(describePlanUsage({ plan: "ORGANIZATION", unlimited: true, limit: null, used: null, remaining: null, resetsAt: null, trialEndsAt: null }, NOW)).toEqual({ kind: "none" })
+    })
+
+    it("describes the billing card: trial running, trial ended, and paid", () => {
+        expect(describeOrgTrial({ status: "TRIALING", trialEndsAt: inDays(6) }, NOW)).toMatch(/Free trial: 6 days left/)
+        expect(describeOrgTrial({ status: "TRIALING", trialEndsAt: inDays(-2) }, NOW)).toMatch(/Free trial ended/)
+        expect(describeOrgTrial({ status: "ACTIVE", trialEndsAt: inDays(-2) }, NOW)).toBeNull()
+        expect(describeOrgTrial({ status: "MANUAL", trialEndsAt: inDays(2) }, NOW)).toBeNull()
+        expect(describeOrgTrial(null, NOW)).toBeNull()
     })
 })

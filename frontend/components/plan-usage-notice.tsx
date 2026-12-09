@@ -28,7 +28,7 @@ export function PlanUsageNotice({ usage: provided }: { usage?: PlanUsage | null 
     }
 
     return (
-        <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="plan-usage-remaining">
+        <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground" data-testid={notice.kind === "trial" ? "plan-usage-trial" : "plan-usage-remaining"}>
             <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
             {notice.text}
         </p>

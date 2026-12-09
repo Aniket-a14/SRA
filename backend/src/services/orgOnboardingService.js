@@ -78,6 +78,7 @@ export async function getOrgOnboardingState(userId, orgIdOrSlug) {
                         planTier: true,
                         status: true,
                         seatLimit: true,
+                        trialEndsAt: true,
                         onboardingStatus: true,
                         opsContactEmail: true,
                         intakeJson: true,
@@ -127,6 +128,9 @@ export async function getOrgOnboardingState(userId, orgIdOrSlug) {
         planTier: billing.planTier || 'TRIAL',
         billingStatus: billing.status || 'TRIALING',
         seatLimit: billing.seatLimit ?? 10,
+        trialEndsAt: billing.trialEndsAt instanceof Date
+            ? billing.trialEndsAt.toISOString()
+            : (billing.trialEndsAt || null),
         intakeSubmittedAt: billing.intakeSubmittedAt instanceof Date
             ? billing.intakeSubmittedAt.toISOString()
             : (billing.intakeSubmittedAt || null),

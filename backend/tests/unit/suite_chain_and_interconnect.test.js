@@ -324,6 +324,36 @@ describe('Phase 3: interconnected suite AI orchestration & trace services', () =
         expect(tracesStore.some((t) => t.upstreamReqId === 'URS-2' && t.downstreamReqId === 'FRS-2')).toBe(true);
     });
 
+    it('counts a suite run once on a limited plan: the first document charges the allowance, later waves do not', async () => {
+        const chainRes = await generateSuiteChain('user-1', {
+            name: 'Allowance Suite',
+            blueprintId: 'urs-frs-dsw',
+            projectId: 'proj-personal',
+            systemBrief: 'Build an audited telemetry ingestion and compliance portal.',
+            mode: 'ai'
+        });
+        expect(mockAddAnalysisJob.mock.calls[0][6]).toEqual({ chargeAllowance: true });
+
+        const ursId = chainRes.queuedJobs[0].jobId;
+        const ursDoc = {
+            ...(analysesStore.get(ursId)),
+            status: 'COMPLETED',
+            title: 'Allowance Suite URS',
+            resultJson: {
+                formatId: 'urs',
+                projectTitle: 'Allowance Suite - URS',
+                userNeeds: [{ id: 'URS-1', description: 'Record tamper-evident operator audit logs.', priority: 'Must', verificationMethod: 'Test' }]
+            }
+        };
+        analysesStore.set(ursId, ursDoc);
+
+        // No injected enqueue function: this exercises the real wave-two path.
+        mockAddAnalysisJob.mockClear();
+        await syncCompletedAnalysisWithSuite({ analysis: ursDoc, client: mockPrisma });
+        expect(mockAddAnalysisJob).toHaveBeenCalledTimes(1);
+        expect(mockAddAnalysisJob.mock.calls[0][6]).toEqual({ chargeAllowance: false });
+    });
+
     it('syncFailedAnalysisWithSuite blocks dependent QUEUED slots and ends RUNNING chainRun', async () => {
         const chainRes = await generateSuiteChain('user-1', {
             name: 'Failure Chain',

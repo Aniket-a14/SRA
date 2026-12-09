@@ -25,6 +25,11 @@ describe("PlanUsageNotice", () => {
         expect(screen.getByRole("link", { name: /Upgrade to Team for unlimited analyses/ }).getAttribute("href")).toBe("/pricing")
     })
 
+    it("tells a trial member when the trial ends", () => {
+        render(<PlanUsageNotice usage={{ plan: "ORGANIZATION", unlimited: true, limit: null, used: null, remaining: null, resetsAt: null, trialEndsAt: new Date(Date.now() + 3 * 86_400_000).toISOString() }} />)
+        expect(screen.getByTestId("plan-usage-trial").textContent).toMatch(/free trial: 3 days left/)
+    })
+
     it("renders nothing for Team", () => {
         const { container } = render(<PlanUsageNotice usage={{ plan: "TEAM", unlimited: true, limit: null, used: null, remaining: null, resetsAt: null }} />)
         expect(container.innerHTML).toBe("")

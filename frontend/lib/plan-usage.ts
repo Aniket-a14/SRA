@@ -15,6 +15,8 @@ export interface PlanUsage {
     used: number | null
     remaining: number | null
     resetsAt: string | null
+    /** Set while the person's unlimited access comes from an organization trial. */
+    trialEndsAt?: string | null
 }
 
 export const PLAN_LABELS: Record<PlanUsage["plan"], string> = {
@@ -34,8 +36,32 @@ export function describeNextSlot(resetsAt: string | null, now: number = Date.now
     return `in about ${hours} hour${hours === 1 ? "" : "s"}`
 }
 
+/** "3 days left" / "less than a day left". */
+export function describeTrialLeft(trialEndsAt: string, now: number = Date.now()): string | null {
+    const ms = new Date(trialEndsAt).getTime() - now
+    if (!Number.isFinite(ms) || ms <= 0) return null
+    const days = Math.ceil(ms / 86_400_000)
+    return ms < 86_400_000 ? "less than a day left" : `${days} day${days === 1 ? "" : "s"} left`
+}
+
+/**
+ * One line for an organization's billing card. A trial that has ended says what to do; a paid or
+ * manually activated organization says nothing.
+ */
+export function describeOrgTrial(
+    billing: { status?: string | null; trialEndsAt?: string | null } | null | undefined,
+    now: number = Date.now()
+): string | null {
+    if (!billing || (billing.status && billing.status !== "TRIALING") || !billing.trialEndsAt) return null
+    const left = describeTrialLeft(billing.trialEndsAt, now)
+    return left
+        ? `Free trial: ${left}. After that an owner needs to activate a plan to start new analyses.`
+        : "Free trial ended. An owner needs to activate a plan to start new analyses. Everything already written stays available."
+}
+
 export type PlanNotice =
     | { kind: "none" }
+    | { kind: "trial"; text: string }
     | { kind: "remaining"; text: string }
     | { kind: "exhausted"; text: string }
 
@@ -44,6 +70,12 @@ export type PlanNotice =
  * nothing: there is no number worth showing.
  */
 export function describePlanUsage(usage: PlanUsage | null | undefined, now: number = Date.now()): PlanNotice {
+    if (usage?.unlimited && usage.trialEndsAt) {
+        const left = describeTrialLeft(usage.trialEndsAt, now)
+        return left
+            ? { kind: "trial", text: `Your organization's free trial: ${left}. Unlimited analyses until then.` }
+            : { kind: "none" }
+    }
     if (!usage || usage.unlimited || usage.limit === null || usage.remaining === null) return { kind: "none" }
     if (usage.remaining <= 0) {
         return {

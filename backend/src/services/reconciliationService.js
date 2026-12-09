@@ -124,6 +124,11 @@ export const runReconciliation = async () => {
     const auditPruned = await pruneAuditLog();
     const semanticCachePruned = await pruneSemanticCache();
     await pruneCollabSyncReceipts().catch(() => 0);
+    // Allowance ledger rows past twice the 24h window can no longer affect any limit.
+    if (prisma.analysisAllowanceUse?.deleteMany) {
+        const { pruneAllowanceUses } = await import('./planService.js');
+        await pruneAllowanceUses().catch(() => 0);
+    }
     let backfilledChunks = 0;
     if (process.env.MOCK_AI !== 'true' && (prisma.knowledgeChunk || prisma.$queryRaw)) {
         const { backfillMissingChunkVectors } = await import('./knowledge/embeddingService.js');

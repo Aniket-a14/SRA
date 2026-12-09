@@ -49,7 +49,8 @@ jest.unstable_mockModule('../../src/services/quotaService.js', () => ({
 // Plan cap has its own tests (plan_service, plan_allowance_queue). This file runs with
 // NODE_ENV=production, so stub it to keep these cases about cache invalidation.
 jest.unstable_mockModule('../../src/services/planService.js', () => ({
-    assertWithinPlanAllowance: jest.fn()
+    assertWithinPlanAllowance: jest.fn().mockResolvedValue({ limited: false }),
+    recordAllowanceUse: jest.fn()
 }));
 
 jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', () => ({

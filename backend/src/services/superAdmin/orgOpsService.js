@@ -44,6 +44,7 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                     billingCycle: true,
                     seatLimit: true,
                     currentPeriodEnd: true,
+                    trialEndsAt: true,
                     onboardingStatus: true,
                     opsNotes: true,
                     opsContactEmail: true,
@@ -96,6 +97,10 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                     billing.currentPeriodEnd instanceof Date
                         ? billing.currentPeriodEnd.toISOString()
                         : (billing.currentPeriodEnd || null),
+                trialEndsAt:
+                    billing.trialEndsAt instanceof Date
+                        ? billing.trialEndsAt.toISOString()
+                        : (billing.trialEndsAt || null),
                 onboardingStatus: billing.onboardingStatus,
                 opsNotes: billing.opsNotes || null,
                 opsContactEmail: billing.opsContactEmail || null,
@@ -204,6 +209,16 @@ export async function updateOrgBillingOps({
         updateData.opsNotes = patch.opsNotes ? String(patch.opsNotes).trim().slice(0, 240) : null;
     }
 
+    if (patch.trialEndsAt !== undefined) {
+        const end = patch.trialEndsAt ? new Date(patch.trialEndsAt) : null;
+        if (end && Number.isNaN(end.getTime())) {
+            const err = new Error('trialEndsAt must be a valid date');
+            err.statusCode = 400;
+            throw err;
+        }
+        updateData.trialEndsAt = end;
+    }
+
     const isTransitioningToActive = updateData.onboardingStatus === 'ACTIVE' && previousOnboardingStatus !== 'ACTIVE';
     if (isTransitioningToActive) {
         updateData.activatedAt = new Date();
@@ -219,6 +234,7 @@ export async function updateOrgBillingOps({
             onboardingStatus: updateData.onboardingStatus || 'ACTIVE',
             billingCycle: updateData.billingCycle ?? null,
             opsNotes: updateData.opsNotes ?? null,
+            ...(updateData.trialEndsAt !== undefined ? { trialEndsAt: updateData.trialEndsAt } : {}),
             ...(updateData.activatedAt ? { activatedAt: updateData.activatedAt } : {})
         },
         update: updateData

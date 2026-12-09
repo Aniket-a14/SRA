@@ -433,7 +433,10 @@ export async function enqueueSuiteSlotAnalysis({
     systemBrief = '',
     settings = {},
     previous = null,
-    effective = null
+    effective = null,
+    // One suite run counts as one analysis on a limited plan. The first document charges it; the
+    // rest of that run, and the later waves queued by suiteChainService, pass false.
+    chargeAllowance = true
 }) {
     const resolvedEffective = effective || await resolveEffectiveFormatSpec({
         formatId: slot.formatId || 'ieee830',
@@ -469,7 +472,8 @@ export async function enqueueSuiteSlotAnalysis({
         suite.projectId || null,
         jobSettings,
         previous ? previous.id : null,
-        previous ? (previous.rootId || previous.id) : null
+        previous ? (previous.rootId || previous.id) : null,
+        { chargeAllowance }
     );
 
     return { job, spec, effective: resolvedEffective };
@@ -821,10 +825,11 @@ export async function generateAllRemainingNodes(userId, suiteId, {
     });
 
     const queuedJobs = [];
-    for (const slot of waveZero) {
+    for (const [waveIndex, slot] of waveZero.entries()) {
         const previous = docsBySlot.get(slot.slotKey) || null;
         try {
             const { job } = await enqueueSuiteSlotAnalysis({
+                chargeAllowance: waveIndex === 0,
                 userId,
                 suite: { ...suite, blueprintSnapshot: updatedSuite.blueprintSnapshot || { ...snapshot, slots: nextSlots, chainRun } },
                 slot,

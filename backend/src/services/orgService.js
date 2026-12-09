@@ -404,6 +404,7 @@ export async function getOrganization(userId, orgIdOrSlug) {
                             billingCycle: true,
                             seatLimit: true,
                             currentPeriodEnd: true,
+                            trialEndsAt: true,
                             onboardingStatus: true,
                             opsContactEmail: capabilities.canManagePolicies,
                             intakeJson: capabilities.canManagePolicies,

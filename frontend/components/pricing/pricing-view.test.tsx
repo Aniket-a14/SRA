@@ -36,6 +36,8 @@ describe("PricingView & Pricing Catalog", () => {
         expect(byId("team").highlights[0]).toMatch(/unlimited analyses/i);
         expect(byId("organization").highlights.join(" ")).toMatch(/unlimited analyses/i);
         expect(byId("organization").customPriceLabel).toBe("Custom");
+        expect(byId("organization").highlights.join(" ")).toMatch(/7 day free trial/);
+        expect(byId("organization").priceNote).toMatch(/7 day free trial/);
         // A fixed-price checkout would contradict "priced to your needs".
         expect(byId("organization").checkoutUrls).toBeUndefined();
     });
