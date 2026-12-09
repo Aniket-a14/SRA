@@ -59,6 +59,7 @@ model User {
   plan                 UserPlan  @default(PERSONAL)
   planPeriodEnd        DateTime?
   planSubscriptionId   String?   @unique
+  allowanceUses        AnalysisAllowanceUse[]
   accounts             Account[]
   analyses             Analysis[]
   apiKeys              ApiKey[]
@@ -1305,6 +1306,9 @@ model OrganizationBilling {
   dodoSubscriptionId String?             @unique
   dodoProductId      String?
   currentPeriodEnd   DateTime?
+  // End of the 7 day free trial. Only read while status is TRIALING (or there is no billing row).
+  // The default stamps it at creation, and ops can move it from the portal.
+  trialEndsAt        DateTime?           @default(dbgenerated("(CURRENT_TIMESTAMP + interval '7 days')"))
   onboardingStatus   OrgOnboardingStatus @default(NEEDS_SETUP)
   opsNotes           String?
   opsContactEmail    String?
@@ -1331,4 +1335,20 @@ model BillingWebhookEvent {
 
   @@index([eventType, processedAt])
   @@map("billing_webhook_events")
+}
+
+/// One row per accepted analysis that counted against a limited plan's daily allowance. Kept
+/// apart from Analysis so deleting a document cannot give the slot back. analysisId is a plain
+/// string, not a foreign key, for the same reason. Rows older than the window are pruned.
+model AnalysisAllowanceUse {
+  id         String   @id @default(uuid())
+  userId     String
+  analysisId String?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("analysis_allowance_uses")
 }
