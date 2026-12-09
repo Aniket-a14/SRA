@@ -1,4 +1,4 @@
-import type { FormatSection, FormatField } from "@/lib/formats/types";
+import type { FormatSection, FormatField, FormatSpec } from "@/lib/formats/types";
 import type { RequirementShell } from "@/lib/formats/types";
 import { resolveAnalysisModels } from "../mermaid-config";
 import { extractEmbeddedReqId, requirementToText } from "../contracts/requirements";
@@ -83,7 +83,30 @@ export interface NormalizedRequirement {
     bareFallbackId: string;
     shell: RequirementShell | null;
     plainText: string;
+    customAttributeEntries?: Array<{ id: string; label: string; value: string }>;
 }
+
+const collectRequirementCustomAttrs = (
+    req: unknown,
+    spec?: FormatSpec | null,
+    section?: FormatSection | null,
+): Array<{ id: string; label: string; value: string }> => {
+    if (!req || typeof req !== "object") return [];
+    const obj = req as Record<string, unknown>;
+    const defs = [...(spec?.customAttributes || []), ...(section?.customAttributes || [])];
+    if (defs.length === 0) return [];
+    const seen = new Set<string>();
+    const out: Array<{ id: string; label: string; value: string }> = [];
+    for (const def of defs) {
+        if (!def?.id || seen.has(def.id)) continue;
+        seen.add(def.id);
+        const raw = (obj.customAttributes as Record<string, unknown> | undefined)?.[def.id] ?? obj[def.id];
+        if (raw === undefined || raw === null || raw === "") continue;
+        const value = typeof raw === "boolean" ? (raw ? "Yes" : "No") : String(raw);
+        if (value.trim()) out.push({ id: def.id, label: def.label || def.id, value: value.trim() });
+    }
+    return out;
+};
 
 export const normalizeRequirement = (req: unknown, bareFallbackId: string): NormalizedRequirement | null => {
     if (typeof req === "string") return { explicitId: null, bareFallbackId, shell: null, plainText: req };
@@ -192,7 +215,7 @@ export interface SectionRenderer {
  * typst-export.ts — this is the data-extraction/iteration logic that WAS byte-identical
  * across all three; only `r`'s methods vary per output format.
  */
-export function walkSection(section: FormatSection, data: AnyData, r: SectionRenderer): string[] {
+export function walkSection(section: FormatSection, data: AnyData, r: SectionRenderer, spec?: FormatSpec | null): string[] {
     const lines: string[] = [...r.sectionHeading(section)];
     const value = data[section.id];
 
@@ -235,9 +258,14 @@ export function walkSection(section: FormatSection, data: AnyData, r: SectionRen
         }
 
         case "requirement-group": {
-            const prefix = section.idPrefix || "REQ";
+            const prefix = section.idPrefix || spec?.idPrefix || "REQ";
             const items = (Array.isArray(value) ? value : [])
-                .map((req, i) => normalizeGroupRequirement(req, `${prefix}-${i + 1}`))
+                .map((req, i) => {
+                    const norm = normalizeGroupRequirement(req, `${prefix}-${i + 1}`);
+                    if (!norm) return null;
+                    const customAttributeEntries = collectRequirementCustomAttrs(req, spec, section);
+                    return customAttributeEntries.length > 0 ? { ...norm, customAttributeEntries } : norm;
+                })
                 .filter((req): req is NormalizedRequirement => req !== null);
             if (items.length === 0) {
                 lines.push(...r.emptyNote());
@@ -263,10 +291,14 @@ export function walkSection(section: FormatSection, data: AnyData, r: SectionRen
 
                     const reqs = Array.isArray(feat.functionalRequirements) ? feat.functionalRequirements : [];
                     if (reqs.length > 0) {
+                        const prefix = section.idPrefix || spec?.idPrefix || "FR";
                         lines.push(...r.featureReqsHeading());
                         reqs.forEach((req, reqIdx) => {
-                            const normalized = normalizeRequirement(req, `FR-${idx + 1}.${reqIdx + 1}`);
-                            if (normalized) lines.push(...r.requirementItem(normalized, String(feat.name || ""), "feature"));
+                            const norm = normalizeRequirement(req, `${prefix}-${idx + 1}.${reqIdx + 1}`);
+                            if (!norm) return;
+                            const customAttributeEntries = collectRequirementCustomAttrs(req, spec, section);
+                            const normalized = customAttributeEntries.length > 0 ? { ...norm, customAttributeEntries } : norm;
+                            lines.push(...r.requirementItem(normalized, String(feat.name || ""), "feature"));
                         });
                         lines.push(...r.afterRequirementList());
                     }

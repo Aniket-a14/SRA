@@ -27,14 +27,25 @@ const DOCUMENT_CATEGORIES: DocumentCategory[] = [
 const SECTION_KINDS: Array<{ value: SectionKind; label: string }> = [
     { value: "prose", label: "Narrative / Prose" },
     { value: "group", label: "Grouped Subsections" },
-    { value: "requirement-group", label: "Requirements List (ISO 29148)" },
+    { value: "requirement-group", label: "Requirements List (ISO 29148 / Shells)" },
     { value: "feature-list", label: "System Features & Functional Specs" },
     { value: "table", label: "Tabular Grid / Test Script Sheet" },
     { value: "traceability-matrix", label: "Traceability Matrix (RTM)" },
     { value: "user-stories", label: "User Stories" },
+    { value: "user-classes", label: "User Classes & Roles" },
+    { value: "stakeholders", label: "Stakeholder Register" },
+    { value: "personas", label: "User Personas" },
+    { value: "issues", label: "Risks & Open Issues" },
     { value: "list", label: "Bullet List" },
     { value: "glossary", label: "Glossary" },
     { value: "diagrams", label: "Architecture Diagrams" },
+];
+
+const REQUIREMENT_MODELS: Array<{ value: "iso-29148" | "volere-shell" | "story" | "ieee"; label: string }> = [
+    { value: "iso-29148", label: "ISO 29148 (Description, Rationale, Verification, Source)" },
+    { value: "volere-shell", label: "Volere Snow-Card (Description, Rationale, Fit Criterion)" },
+    { value: "story", label: "Agile Stories (Role / Action / Benefit / Acceptance)" },
+    { value: "ieee", label: "IEEE Plain Requirement Statements" },
 ];
 
 const COLUMN_TYPES: TableColumnType[] = ["text", "enum", "req-ref", "number", "date", "boolean"];
@@ -179,6 +190,9 @@ export function TemplateStudio({
         starterSpec?.description || "Organization-standard requirements specification format."
     );
     const [tier, setTier] = useState<"light" | "detailed">(() => starterSpec?.tier || "detailed");
+    const [requirementModel, setRequirementModel] = useState<"iso-29148" | "volere-shell" | "story" | "ieee">(
+        () => starterSpec?.requirementModel || "iso-29148"
+    );
     const [isDefault, setIsDefault] = useState(false);
 
     const [sections, setSections] = useState<EditorFormatSection[]>(() =>
@@ -234,11 +248,11 @@ export function TemplateStudio({
             idPrefix: (idPrefix || category || "REQ").trim().toUpperCase(),
             tier,
             coverSubtitle: `${category} Specification`,
-            requirementModel: "iso-29148" as const,
+            requirementModel,
             ...(cleanCustomAttributes.length > 0 ? { customAttributes: cleanCustomAttributes } : {}),
             sections: sections.map(serializeSection),
         };
-    }, [name, description, category, idPrefix, tier, customAttributes, sections]);
+    }, [name, description, category, idPrefix, tier, requirementModel, customAttributes, sections]);
 
     const handleUploadCompile = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -513,14 +527,25 @@ export function TemplateStudio({
                     </Field>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-6">
                     <Field label="Description" className="md:col-span-3">
                         <Input type="text" value={description} onChange={(e) => setDescription(e.target.value)} />
                     </Field>
-                    <Field label="Depth">
+                    <Field label="Depth" className="md:col-span-1">
                         <NativeSelect value={tier} onChange={(e) => setTier(e.target.value as "light" | "detailed")}>
                             <option value="detailed">Detailed</option>
                             <option value="light">Light</option>
+                        </NativeSelect>
+                    </Field>
+                    <Field label="Requirement model" className="md:col-span-2">
+                        <NativeSelect
+                            aria-label="Requirement model"
+                            value={requirementModel}
+                            onChange={(e) => setRequirementModel(e.target.value as "iso-29148" | "volere-shell" | "story" | "ieee")}
+                        >
+                            {REQUIREMENT_MODELS.map((m) => (
+                                <option key={m.value} value={m.value}>{m.label}</option>
+                            ))}
                         </NativeSelect>
                     </Field>
                 </div>
@@ -687,6 +712,29 @@ export function TemplateStudio({
                                             </Button>
                                         </div>
                                     ))}
+                                </div>
+                            )}
+
+                            {sec.kind === "traceability-matrix" && (
+                                <div className="grid grid-cols-1 gap-3 border-l-2 border-border pl-4 md:grid-cols-2">
+                                    <Field label="Source section ID (optional)">
+                                        <Input
+                                            type="text"
+                                            value={sec.sourceSection || ""}
+                                            onChange={(e) => updateSection(idx, { sourceSection: e.target.value })}
+                                            placeholder="e.g. userNeeds"
+                                            className="font-mono text-xs"
+                                        />
+                                    </Field>
+                                    <Field label="Target section ID (optional)">
+                                        <Input
+                                            type="text"
+                                            value={sec.targetSection || ""}
+                                            onChange={(e) => updateSection(idx, { targetSection: e.target.value })}
+                                            placeholder="e.g. testScripts"
+                                            className="font-mono text-xs"
+                                        />
+                                    </Field>
                                 </div>
                             )}
 

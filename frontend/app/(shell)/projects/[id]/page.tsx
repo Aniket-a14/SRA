@@ -14,7 +14,7 @@ import { cleanInputText } from "@/lib/utils";
 import Link from "next/link";
 import { toast } from "sonner";
 import { formatAbsolute } from "@/lib/format-date";
-import { ArrowLeft, Edit2, Trash2, FileText, Calendar, Plus, Users } from "lucide-react";
+import { ArrowLeft, Edit2, Trash2, FileText, Calendar, Plus, Users, GitFork } from "lucide-react";
 import { ShareProjectDialog } from "@/components/collab/share-project-dialog";
 import { getAnalysisQualityState } from "@/lib/analysis-quality";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -284,14 +284,21 @@ export default function ProjectDetailPage() {
                         <FileText size={20} /> Recent analyses
                     </h2>
                     {canEditContent && (
-                        <Button
-                            asChild
-                            className="bg-foreground hover:bg-foreground/90 text-background rounded-full gap-2"
-                        >
-                            <Link href={`/analysis/new?projectId=${project?.id}`}>
-                                <Plus size={16} /> New analysis
-                            </Link>
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Button asChild variant="outline" className="rounded-full gap-2">
+                                <Link href={`/suites/new?projectId=${project?.id}`}>
+                                    <GitFork size={15} /> New suite
+                                </Link>
+                            </Button>
+                            <Button
+                                asChild
+                                className="bg-foreground hover:bg-foreground/90 text-background rounded-full gap-2"
+                            >
+                                <Link href={`/analysis/new?projectId=${project?.id}`}>
+                                    <Plus size={16} /> New analysis
+                                </Link>
+                            </Button>
+                        </div>
                     )}
                 </div>
 

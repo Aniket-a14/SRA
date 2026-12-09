@@ -2,89 +2,108 @@
 
 import React from "react"
 import type { AnalysisResult } from "@/types/analysis"
-import { getFormatSpec, resolveFormatId } from "@/lib/formats"
+import { resolveFormatId, resolveFormatSpec, type FormatSpec } from "@/lib/formats"
 
 interface PrintCoverPageProps {
     analysis: AnalysisResult
     title?: string
+    version?: number | string
+    organizationName?: string | null
+    confidentialityLabel?: string | null
+    suiteName?: string | null
 }
 
-export function PrintCoverPage({ analysis, title }: PrintCoverPageProps) {
-    const resolvedId = resolveFormatId(analysis)
-    const spec = getFormatSpec(resolvedId)
-    const displayTitle = (title || analysis.projectTitle || "System Requirements Specification").trim()
+export function PrintCoverPage({
+    analysis,
+    title,
+    version,
+    organizationName,
+    confidentialityLabel,
+    suiteName,
+}: PrintCoverPageProps) {
     const anyData = analysis as unknown as Record<string, unknown>
+    const resolvedId = resolveFormatId(analysis)
+    const spec = resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: anyData.formatSpecSnapshot as FormatSpec | undefined })
+    const displayTitle = (title || analysis.projectTitle || "System Requirements Specification").trim()
     const purpose =
         (typeof analysis.introduction?.purpose === "string" ? analysis.introduction.purpose : "") ||
         (typeof (anyData.overview as Record<string, unknown>)?.vision === "string" ? String((anyData.overview as Record<string, unknown>).vision) : "") ||
         (typeof (anyData.purpose as Record<string, unknown>)?.businessProblem === "string" ? String((anyData.purpose as Record<string, unknown>).businessProblem) : "") ||
-        "Formal engineering requirements specification and architecture baseline."
+        (typeof (anyData.workbookControl as Record<string, unknown>)?.purpose === "string" ? String((anyData.workbookControl as Record<string, unknown>).purpose) : "") ||
+        (typeof (anyData.purposeAndScope as Record<string, unknown>)?.purpose === "string" ? String((anyData.purposeAndScope as Record<string, unknown>).purpose) : "") ||
+        (typeof (anyData.architectureOverview as Record<string, unknown>)?.purpose === "string" ? String((anyData.architectureOverview as Record<string, unknown>).purpose) : "") ||
+        (typeof (anyData.systemContext as Record<string, unknown>)?.purpose === "string" ? String((anyData.systemContext as Record<string, unknown>).purpose) : "") ||
+        (typeof anyData.summary === "string" ? anyData.summary : "") ||
+        ""
+
+    const versionLabel = version ? `v${version}` : "Baseline"
+    const eyebrow = [
+        spec.category ? `${spec.category.toUpperCase()} SPECIFICATION` : "ENGINEERING SPECIFICATION",
+        spec.name.toUpperCase(),
+        confidentialityLabel ? confidentialityLabel.toUpperCase() : null,
+    ].filter(Boolean).join("  /  ")
 
     return (
-        <div className="hidden print:flex flex-col justify-between min-h-[980px] p-8 border-b-2 border-slate-900 mb-8 break-after-page bg-white text-slate-950">
-            {/* Top Bar: Standard & Document Classification */}
-            <div className="flex items-center justify-between border-b pb-4">
-                <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-bold tracking-wider uppercase px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-slate-200">
-                        {spec.name} ({spec.id.toUpperCase()})
-                    </span>
-                    <span className="text-xs font-mono px-2 py-0.5 text-slate-500">
-                        CONFIDENTIAL
-                    </span>
-                </div>
-                <span className="text-xs font-mono text-slate-500">
-                    Version 1.0.0
+        <div className="hidden print:flex flex-col justify-between min-h-[960px] p-10 border-b border-[#dcd7cc] mb-8 break-after-page bg-white text-[#141311]">
+            <div className="flex items-center justify-between border-b border-[#dcd7cc] pb-4">
+                <span className="text-[11px] font-mono tracking-widest uppercase text-[#6a655d]">
+                    {eyebrow}
+                </span>
+                <span className="text-xs font-mono text-[#6a655d]">
+                    {versionLabel}
                 </span>
             </div>
 
-            {/* Middle: Title Block & Executive Brief */}
             <div className="my-auto space-y-6">
                 <div className="space-y-2">
-                    <div className="text-xs uppercase tracking-widest font-mono text-slate-500 font-semibold">
+                    <div className="text-xs uppercase tracking-widest font-mono text-[#6a655d]">
                         {spec.coverSubtitle}
                     </div>
-                    <h1 className="text-4xl font-bold tracking-tight font-display text-slate-950 leading-tight">
+                    <h1 className="text-4xl font-display font-normal tracking-tight text-[#141311] leading-tight">
                         {displayTitle}
                     </h1>
                 </div>
 
-                <div className="h-1 w-24 bg-indigo-600 rounded-full" />
+                <div className="h-[1px] w-24 bg-[#2a2723]" />
 
-                {/* Executive Brief Card */}
-                <div className="p-5 rounded-lg border border-slate-200 bg-slate-50/80 space-y-2">
-                    <h4 className="text-xs font-bold font-mono uppercase tracking-wider text-slate-700">
-                        Executive Overview
-                    </h4>
-                    <p className="text-xs leading-relaxed text-slate-600">
-                        {purpose}
-                    </p>
-                </div>
+                {purpose && (
+                    <div className="border-l-2 border-[#2a2723] pl-4 py-1 space-y-1.5">
+                        <h4 className="text-[11px] font-mono uppercase tracking-wider text-[#6a655d]">
+                            Scope &amp; Overview
+                        </h4>
+                        <p className="text-xs leading-relaxed text-[#2a2723]">
+                            {purpose}
+                        </p>
+                    </div>
+                )}
 
-                {/* Metadata Grid */}
-                <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-200 text-xs">
+                <div className="grid grid-cols-2 gap-4 pt-5 border-t border-[#dcd7cc] text-xs">
                     <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-400 block">Specification Standard</span>
-                        <span className="font-semibold text-slate-800">{spec.name}</span>
+                        <span className="font-mono text-[10px] uppercase text-[#6a655d] block">Specification Standard</span>
+                        <span className="font-medium text-[#141311]">{spec.name} ({spec.id.toUpperCase()})</span>
                     </div>
                     <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-400 block">Date Generated</span>
-                        <span className="font-semibold text-slate-800">{new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</span>
+                        <span className="font-mono text-[10px] uppercase text-[#6a655d] block">Issue Date</span>
+                        <span className="font-medium text-[#141311]">{new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</span>
                     </div>
-                    <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-400 block">Platform</span>
-                        <span className="font-semibold text-slate-800">SRA (Smart Requirements Analyzer)</span>
-                    </div>
-                    <div>
-                        <span className="font-mono text-[10px] uppercase text-slate-400 block">Traceability Baseline</span>
-                        <span className="font-semibold text-slate-800 font-mono">STRICT_COMPLIANT</span>
-                    </div>
+                    {organizationName && (
+                        <div>
+                            <span className="font-mono text-[10px] uppercase text-[#6a655d] block">Organization</span>
+                            <span className="font-medium text-[#141311]">{organizationName}</span>
+                        </div>
+                    )}
+                    {suiteName && (
+                        <div>
+                            <span className="font-mono text-[10px] uppercase text-[#6a655d] block">Connected Suite</span>
+                            <span className="font-medium text-[#141311]">{suiteName}</span>
+                        </div>
+                    )}
                 </div>
             </div>
 
-            {/* Bottom Footer */}
-            <div className="flex items-center justify-between border-t pt-4 text-[10px] font-mono text-slate-400">
-                <span>Prepared with Smart Requirements Analyzer</span>
-                <span>Page 1 of Document</span>
+            <div className="flex items-center justify-between border-t border-[#dcd7cc] pt-4 text-[10px] font-mono text-[#6a655d]">
+                <span>{confidentialityLabel || spec.coverSubtitle}</span>
+                <span>{versionLabel}</span>
             </div>
         </div>
     )

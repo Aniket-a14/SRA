@@ -7,7 +7,7 @@
     "functions": {
         "api/index.js": {
             "maxDuration": 300,
-            "includeFiles": "{bin,.tectonic-cache}/**"
+            "includeFiles": "{bin,.tectonic-cache,assets}/**"
         }
     },
     "rewrites": [

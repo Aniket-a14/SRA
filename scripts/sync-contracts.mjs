@@ -40,12 +40,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const checkOnly = process.argv.includes('--check');
 
+function toCamelVar(id) {
+    return id.replace(/[-_]+([a-zA-Z0-9])/g, (_, c) => c.toUpperCase());
+}
+
 function stripFrontendFields(spec) {
     return {
         id: spec.id,
         name: spec.name,
         description: spec.description,
         tier: spec.tier,
+        ...(spec.category ? { category: spec.category } : {}),
+        ...(spec.idPrefix ? { idPrefix: spec.idPrefix } : {}),
         ...(spec.legacyPipeline ? { legacyPipeline: true } : {}),
         coverSubtitle: spec.coverSubtitle,
         requirementModel: spec.requirementModel,
@@ -90,6 +96,8 @@ function serializeFrontendSpec(spec) {
         `    name: ${JSON.stringify(clean.name)},`,
         `    description: ${JSON.stringify(clean.description)},`,
         `    tier: ${JSON.stringify(clean.tier)},`,
+        ...(clean.category ? [`    category: ${JSON.stringify(clean.category)},`] : []),
+        ...(clean.idPrefix ? [`    idPrefix: ${JSON.stringify(clean.idPrefix)},`] : []),
         ...(clean.legacyPipeline ? ['    legacyPipeline: true,'] : []),
         `    coverSubtitle: ${JSON.stringify(clean.coverSubtitle)},`,
         `    requirementModel: ${JSON.stringify(clean.requirementModel)},`,
@@ -129,8 +137,15 @@ const STRIPPED_SUITE_SPECS = Object.fromEntries(
 );
 
 const frontendSuiteExports = Object.entries(SUITE_FORMAT_SPECS)
-    .map(([id, spec]) => `export const ${id}: FormatSpec = ${serializeFrontendSpec(spec)};`)
+    .map(([id, spec]) => `export const ${toCamelVar(id)}: FormatSpec = ${serializeFrontendSpec(spec)};`)
     .join('\n\n');
+
+const frontendSuiteRegistryLines = Object.keys(SUITE_FORMAT_SPECS)
+    .map((id) => {
+        const varName = toCamelVar(id);
+        return varName === id ? `    ${varName},` : `    ${JSON.stringify(id)}: ${varName},`;
+    })
+    .join('\n');
 
 const TARGETS = [
     {
@@ -155,7 +170,7 @@ const TARGETS = [
     },
     {
         file: path.join(ROOT, 'frontend/lib/formats/specs.ts'),
-        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nimport type { FormatSpec, SuiteBlueprint } from "./types";\n\nexport const ieee830: FormatSpec = ${serializeFrontendSpec(ieee830)};\n\nexport const iso29148: FormatSpec = ${serializeFrontendSpec(iso29148)};\n\nexport const volere: FormatSpec = ${serializeFrontendSpec(volere)};\n\nexport const agilePrd: FormatSpec = ${serializeFrontendSpec(agilePrd)};\n\n${frontendSuiteExports}\n\nexport const SUITE_FORMAT_SPECS: Record<string, FormatSpec> = {\n    urs,\n    frs,\n    ds,\n    iq,\n    oq,\n    pq,\n    rtm,\n};\n\nexport const BUILTIN_SUITE_BLUEPRINTS: SuiteBlueprint[] = ${JSON.stringify(BUILTIN_SUITE_BLUEPRINTS, null, 4)};\n`
+        content: `// AUTO-GENERATED from @sra/contracts — run "pnpm run contracts:sync" to update.\nimport type { FormatSpec, SuiteBlueprint } from "./types";\n\nexport const ieee830: FormatSpec = ${serializeFrontendSpec(ieee830)};\n\nexport const iso29148: FormatSpec = ${serializeFrontendSpec(iso29148)};\n\nexport const volere: FormatSpec = ${serializeFrontendSpec(volere)};\n\nexport const agilePrd: FormatSpec = ${serializeFrontendSpec(agilePrd)};\n\n${frontendSuiteExports}\n\nexport const SUITE_FORMAT_SPECS: Record<string, FormatSpec> = {\n${frontendSuiteRegistryLines}\n};\n\nexport const BUILTIN_SUITE_BLUEPRINTS: SuiteBlueprint[] = ${JSON.stringify(BUILTIN_SUITE_BLUEPRINTS, null, 4)};\n`
     },
     {
         file: path.join(ROOT, 'cli/src/lib/fallbackFormats.js'),

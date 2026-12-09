@@ -156,6 +156,12 @@ export function createApp({ compiler = compileWithTectonic } = {}) {
 
         const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-pdf-'));
         try {
+            const bundledFontsDir = resolveBundledPath('assets/fonts');
+            if (bundledFontsDir && fsSync.existsSync(bundledFontsDir)) {
+                const targetFontsDir = path.join(workDir, 'fonts');
+                await fs.cp(bundledFontsDir, targetFontsDir, { recursive: true }).catch(() => {});
+            }
+
             const texFile = path.join(workDir, 'main.tex');
             await fs.writeFile(texFile, validated.tex, 'utf8');
 

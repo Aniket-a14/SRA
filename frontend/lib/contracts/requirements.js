@@ -95,7 +95,9 @@ export function requirementToText(item, { asStored = false } = {}) {
     return '';
 }
 
-function prefixForSection(sectionId, kind) {
+function prefixForSection(sectionId, kind, section = null, formatSpec = null) {
+    if (section?.idPrefix) return String(section.idPrefix).trim().toUpperCase().slice(0, 16);
+    if (formatSpec?.idPrefix) return String(formatSpec.idPrefix).trim().toUpperCase().slice(0, 16);
     if (kind === 'user-stories' || sectionId === 'userStories') return 'US';
     if (kind === 'shell-list' || /nonFunctional|systemAttributes/i.test(sectionId)) return 'NFR';
     if (/interface/i.test(sectionId)) return 'IF';
@@ -203,7 +205,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null, { withRefs 
                     const reqs = asArray(group.functionalRequirements ?? group.requirements);
                     reqs.forEach((item, index, container) => {
                         pushItem(item, {
-                            prefix: prefixForSection(section.id, section.kind),
+                            prefix: prefixForSection(section.id, section.kind, section, formatSpec),
                             sectionId: section.id,
                             sectionTitle: section.title,
                             groupId,
@@ -222,7 +224,7 @@ export function extractCanonicalRequirements(doc, formatSpec = null, { withRefs 
             if (section.kind === 'user-stories' || section.kind === 'requirement-group' || section.kind === 'shell-list' || isNfrList) {
                 asArray(value).forEach((item, index, container) => {
                     pushItem(item, {
-                        prefix: prefixForSection(section.id, section.kind),
+                        prefix: prefixForSection(section.id, section.kind, section, formatSpec),
                         sectionId: section.id,
                         sectionTitle: section.title,
                         groupId: null,

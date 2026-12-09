@@ -236,7 +236,7 @@ export function buildSpecSheets(doc, spec) {
                 ...view.columns.map((c) => ({
                     key: c.id,
                     header: c.label,
-                    width: 26,
+                    width: Number.isFinite(Number(c.widthWeight)) ? Math.max(14, Math.min(48, Number(c.widthWeight) * 14)) : 26,
                     ...(c.type === 'enum' && c.enumValues?.length ? { enumValues: c.enumValues } : {})
                 })),
                 keyColumn

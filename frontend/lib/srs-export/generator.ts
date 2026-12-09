@@ -17,51 +17,68 @@ import { getFormatSpec, type FormatSpec } from "@/lib/formats";
 import { buildSpecDoc } from "./specDoc";
 import { revisionTable } from "./blocks";
 
-/** Shared document styles — Times New Roman body, distinct heading weights (also drive the ToC). */
+/** Shared editorial document styles — Instrument Serif headings, Instrument Sans body, warm charcoal ink. */
 const documentStyles = {
     default: {
-        document: { run: { font: "Times New Roman", size: 24 } },
+        document: { run: { font: "Instrument Sans", size: 22, color: "141311" } },
         heading1: {
-            run: { font: "Times New Roman", size: 32, bold: true, color: "111111" },
-            paragraph: { spacing: { before: 280, after: 140 } },
+            run: { font: "Instrument Serif", size: 34, bold: false, color: "141311" },
+            paragraph: { spacing: { before: 320, after: 140 } },
         },
         heading2: {
-            run: { font: "Times New Roman", size: 26, bold: true, color: "1a1a1a" },
-            paragraph: { spacing: { before: 200, after: 100 } },
+            run: { font: "Instrument Serif", size: 28, bold: false, color: "141311" },
+            paragraph: { spacing: { before: 220, after: 100 } },
         },
         heading3: {
-            run: { font: "Times New Roman", size: 24, bold: true, color: "1a1a1a" },
+            run: { font: "Instrument Sans", size: 23, bold: true, color: "2A2723" },
             paragraph: { spacing: { before: 160, after: 80 } },
         },
         heading4: {
-            run: { font: "Times New Roman", size: 24, italics: true },
+            run: { font: "Instrument Sans", size: 22, italics: true, color: "6A655D" },
             paragraph: { spacing: { before: 120, after: 60 } },
         },
     },
 };
 
-const coverParagraphs = (projectTitle: string, subtitle: string): Paragraph[] => [
-    new Paragraph({ spacing: { before: 2400 } }),
+const coverParagraphs = (projectTitle: string, subtitle: string, standardName: string, category?: string): Paragraph[] => [
+    new Paragraph({ spacing: { before: 1600 } }),
     new Paragraph({
-        alignment: AlignmentType.CENTER,
+        spacing: { after: 160 },
+        children: [
+            new TextRun({
+                text: `${category ? `${category.toUpperCase()} SPECIFICATION` : "ENGINEERING SPECIFICATION"}  /  ${standardName.toUpperCase()}`,
+                font: "JetBrains Mono",
+                size: 18,
+                color: "6A655D",
+            }),
+        ],
+    }),
+    new Paragraph({
         spacing: { after: 120 },
-        children: [new TextRun({ text: subtitle, bold: true, size: 44, font: "Arial" })],
+        children: [new TextRun({ text: projectTitle, font: "Instrument Serif", size: 56, color: "141311" })],
     }),
     new Paragraph({
-        alignment: AlignmentType.CENTER,
+        spacing: { after: 1000 },
+        children: [new TextRun({ text: subtitle, font: "Instrument Sans", size: 26, color: "6A655D" })],
+    }),
+    new Paragraph({
         spacing: { after: 80 },
-        children: [new TextRun({ text: "for", size: 28, font: "Arial" })],
+        children: [
+            new TextRun({ text: "Standard: ", bold: true, font: "Instrument Sans", size: 21, color: "141311" }),
+            new TextRun({ text: standardName, font: "Instrument Sans", size: 21, color: "6A655D" }),
+        ],
     }),
     new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { after: 1200 },
-        children: [new TextRun({ text: projectTitle, bold: true, size: 40, font: "Arial" })],
-    }),
-    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: [new TextRun({ text: "Version 1.0", size: 24 })] }),
-    new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: [new TextRun({ text: "Prepared with Smart Requirements Analyzer", size: 24 })] }),
-    new Paragraph({
-        alignment: AlignmentType.CENTER,
-        children: [new TextRun({ text: new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }), size: 24 })],
+        spacing: { after: 80 },
+        children: [
+            new TextRun({ text: "Issue Date: ", bold: true, font: "Instrument Sans", size: 21, color: "141311" }),
+            new TextRun({
+                text: new Date().toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric" }),
+                font: "Instrument Sans",
+                size: 21,
+                color: "6A655D",
+            }),
+        ],
     }),
 ];
 
@@ -90,7 +107,7 @@ export async function generateSrsDocx(
 
     const body = buildSpecDoc(spec, ctx);
 
-    const headerText = `${spec.coverSubtitle} — ${projectTitle}`;
+    const headerText = `${spec.coverSubtitle} · ${projectTitle}`;
 
     const doc = new Document({
         styles: documentStyles,
@@ -98,7 +115,7 @@ export async function generateSrsDocx(
             // Cover page — no header/footer.
             {
                 properties: { page: { margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 } } },
-                children: coverParagraphs(projectTitle, spec.coverSubtitle),
+                children: coverParagraphs(projectTitle, spec.coverSubtitle, spec.name, spec.category),
             },
             // Body — restart page numbering, add running header + page footer, lead with a ToC.
             {

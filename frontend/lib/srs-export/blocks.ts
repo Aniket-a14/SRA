@@ -51,14 +51,20 @@ export const normalizeItem = (text: unknown): string => {
     return out.trim();
 };
 
-/** Parse a lightweight **bold** markdown span sequence into docx TextRuns. */
+/** Parse bold, italic, and inline code markdown spans into docx TextRuns. */
 export const richRuns = (text: unknown, opts: { size?: number } = {}): TextRun[] => {
     const size = opts.size;
-    const parts = clean(text).split(/(\*\*.*?\*\*)/g).filter(Boolean);
+    const parts = clean(text).split(/(\*\*.*?\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean);
     if (parts.length === 0) return [new TextRun({ text: "", size })];
     return parts.map((part) => {
         if (part.startsWith("**") && part.endsWith("**")) {
             return new TextRun({ text: part.slice(2, -2), bold: true, size });
+        }
+        if (part.startsWith("`") && part.endsWith("`")) {
+            return new TextRun({ text: part.slice(1, -1), font: "JetBrains Mono", size: size ? Math.max(16, size - 2) : 20, color: "2A2723" });
+        }
+        if (part.startsWith("*") && part.endsWith("*")) {
+            return new TextRun({ text: part.slice(1, -1), italics: true, size });
         }
         return new TextRun({ text: part, size });
     });
@@ -75,12 +81,12 @@ const HEADING_LEVELS = [
     HeadingLevel.HEADING_4,
 ];
 
-export const heading = (numberOrTitle: string, title?: string, level = 1): Paragraph => {
+export const heading = (numberOrTitle: string, title?: string, level = 1, pageBreak = false): Paragraph => {
     const text = title ? `${numberOrTitle}  ${title}` : numberOrTitle;
     return new Paragraph({
         heading: HEADING_LEVELS[Math.min(level, HEADING_LEVELS.length) - 1],
-        pageBreakBefore: level === 1,
-        spacing: { before: level === 1 ? 240 : 180, after: 120 },
+        pageBreakBefore: pageBreak,
+        spacing: { before: level === 1 ? 260 : 180, after: 120 },
         children: [new TextRun({ text })],
     });
 };
@@ -196,26 +202,27 @@ export const userClasses = (list?: UserCharacteristic[]): Paragraph[] => {
 const cell = (children: Paragraph[], opts: { header?: boolean; width?: number } = {}): TableCell =>
     new TableCell({
         width: opts.width ? { size: opts.width, type: WidthType.PERCENTAGE } : undefined,
-        shading: opts.header ? { fill: "F2F2F2" } : undefined,
+        shading: opts.header ? { fill: "F5F3EE" } : undefined,
+        margins: { top: 90, bottom: 90, left: 120, right: 120 },
         children,
     });
 
 const textCell = (text: string, opts: { header?: boolean; width?: number } = {}): TableCell =>
-    cell([new Paragraph({ children: [new TextRun({ text: clean(text), bold: opts.header })] })], opts);
+    cell([new Paragraph({ children: [new TextRun({ text: clean(text), bold: opts.header, size: 20, color: opts.header ? "141311" : "2A2723" })] })], opts);
 
-const FULL_BORDER = {
-    top: { style: BorderStyle.SINGLE, size: 2, color: "999999" },
-    bottom: { style: BorderStyle.SINGLE, size: 2, color: "999999" },
-    left: { style: BorderStyle.SINGLE, size: 2, color: "999999" },
-    right: { style: BorderStyle.SINGLE, size: 2, color: "999999" },
-    insideHorizontal: { style: BorderStyle.SINGLE, size: 2, color: "999999" },
-    insideVertical: { style: BorderStyle.SINGLE, size: 2, color: "999999" },
+const EDITORIAL_TABLE_BORDERS = {
+    top: { style: BorderStyle.SINGLE, size: 6, color: "2A2723" },
+    bottom: { style: BorderStyle.SINGLE, size: 6, color: "2A2723" },
+    left: { style: BorderStyle.NONE, size: 0, color: "auto" },
+    right: { style: BorderStyle.NONE, size: 0, color: "auto" },
+    insideHorizontal: { style: BorderStyle.SINGLE, size: 2, color: "DCD7CC" },
+    insideVertical: { style: BorderStyle.NONE, size: 0, color: "auto" },
 };
 
 export const genericTable = (head: string[], rows: string[][], widths?: number[]): Table =>
     new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
-        borders: FULL_BORDER,
+        borders: EDITORIAL_TABLE_BORDERS,
         rows: [
             new TableRow({
                 tableHeader: true,
@@ -241,7 +248,7 @@ export const revisionTable = (history?: RevisionHistoryItem[]): Table => {
     const items = Array.isArray(history) ? history : [];
     const rows = items.length > 0
         ? items.map((r) => [clean(r?.version), clean(r?.date), clean(r?.description), clean(r?.author)])
-        : [["1.0", new Date().toLocaleDateString("en-GB"), "Initial version", "Smart Requirements Analyzer"]];
+        : [["1.0", new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }), "Initial specification baseline", "Engineering Baseline"]];
     return genericTable(["Version", "Date", "Description", "Author"], rows, [15, 20, 45, 20]);
 };
 
@@ -324,8 +331,8 @@ export const figure = (
     if (fallbackCode) {
         blocks.push(new Paragraph({
             spacing: { after: 60 },
-            shading: { fill: "F7F7F7" },
-            children: [new TextRun({ text: fallbackCode, font: "Consolas", size: 16 })],
+            shading: { fill: "FAF8F4" },
+            children: [new TextRun({ text: fallbackCode, font: "JetBrains Mono", size: 16, color: "141311" })],
         }));
     }
     blocks.push(new Paragraph({

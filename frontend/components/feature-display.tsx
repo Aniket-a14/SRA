@@ -14,7 +14,7 @@ const Editor = dynamic(() => import("@/components/editor"), {
     loading: () => <div className="h-[100px] w-full bg-muted/20 animate-pulse rounded-md border" />
 })
 import { Button } from "@/components/ui/button"
-import { Bot, CheckCircle2, Plus, Trash2 } from "lucide-react"
+import { CheckCircle2, Plus, Trash2 } from "lucide-react"
 import { EditableSection } from "@/components/editable-section"
 
 interface FeatureDisplayProps {
@@ -260,17 +260,11 @@ export function FeatureDisplay({ features, projectTitle = "SRA", cliTraceability
                                                         <Badge variant="outline" className="text-xs text-primary bg-primary/5 uppercase">
                                                             {reqId}
                                                         </Badge>
-                                                        {/* Status Icon */}
+                                                        {/* Status Badge */}
                                                         {status === 'APPROVED_HUMAN' && (
-                                                            <div className="flex items-center gap-0.5 text-[10px] text-green-600 font-medium">
+                                                            <div className="flex items-center gap-0.5 text-[10px] text-green-700 font-medium">
                                                                 <CheckCircle2 className="w-3 h-3" />
                                                                 <span>VERIFIED</span>
-                                                            </div>
-                                                        )}
-                                                        {(!status || status === 'DRAFT_AI' || typeof req === 'string') && (
-                                                            <div className="flex items-center gap-0.5 text-[10px] text-muted-foreground font-medium" title="AI Generated">
-                                                                <Bot className="w-3 h-3" />
-                                                                <span>AI</span>
                                                             </div>
                                                         )}
                                                     </div>

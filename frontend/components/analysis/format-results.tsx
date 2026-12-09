@@ -4,9 +4,8 @@ import { memo, Fragment, useEffect, useState } from "react"
 import dynamic from "next/dynamic"
 import { userStoryParts } from "@/lib/contracts/requirements"
 import * as Y from "yjs"
-import { Plus, Trash2, Pencil, Check, Sparkles, Loader2 } from "lucide-react"
+import { Plus, Trash2, Pencil, Check, Wrench, Loader2 } from "lucide-react"
 import { toast } from "sonner"
-import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { CollabInput, CollabTextarea } from "@/components/collab/collab-text-field"
@@ -45,11 +44,18 @@ type AnyData = Record<string, unknown>
 // ---- small render helpers -------------------------------------------------
 
 const boldify = (text: string) =>
-    text.split(/(\*\*.*?\*\*)/g).filter(Boolean).map((part, i) =>
-        part.startsWith("**") && part.endsWith("**")
-            ? <strong key={i}>{part.slice(2, -2)}</strong>
-            : <Fragment key={i}>{part}</Fragment>
-    )
+    text.split(/(\*\*.*?\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean).map((part, i) => {
+        if (part.startsWith("**") && part.endsWith("**")) {
+            return <strong key={i} className="font-semibold text-foreground">{part.slice(2, -2)}</strong>
+        }
+        if (part.startsWith("`") && part.endsWith("`")) {
+            return <code key={i} className="font-mono text-[0.85em] rounded-sm bg-muted/70 px-1 py-0.5 text-foreground">{part.slice(1, -1)}</code>
+        }
+        if (part.startsWith("*") && part.endsWith("*")) {
+            return <em key={i}>{part.slice(1, -1)}</em>
+        }
+        return <Fragment key={i}>{part}</Fragment>
+    })
 
 const Prose = ({ text }: { text?: unknown }) =>
     text && typeof text === "string"
@@ -68,34 +74,75 @@ const BulletList = ({ items }: { items?: unknown }) => {
 
 const isShell = (r: unknown): r is RequirementShell => !!r && typeof r === "object" && "description" in (r as object)
 
-const RequirementItems = ({ items, prefix }: { items?: unknown; prefix: string }) => {
+const collectAttrDefs = (spec?: FormatSpec | null, section?: FormatSection | null) => {
+    const defs = [...(spec?.customAttributes || []), ...(section?.customAttributes || [])]
+    const seen = new Set<string>()
+    return defs.filter((d) => {
+        if (!d?.id || seen.has(d.id)) return false
+        seen.add(d.id)
+        return true
+    })
+}
+
+const RequirementItems = ({
+    items,
+    prefix,
+    customAttrDefs = [],
+}: {
+    items?: unknown
+    prefix: string
+    customAttrDefs?: Array<{ id: string; label: string }>
+}) => {
     const list = Array.isArray(items) ? items : []
     if (list.length === 0) return <p className="text-sm italic text-muted-foreground">None specified.</p>
     return (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
             {list.map((r, i) => {
                 if (typeof r === "string") {
                     return (
-                        <p key={i} className="text-sm text-foreground/90">
-                            <span className="font-mono text-xs text-primary mr-2">{prefix}-{i + 1}</span>{boldify(r)}
-                        </p>
+                        <div key={i} className="requirement-card rounded-sm border border-border border-l-2 border-l-foreground/40 bg-card/40 px-3.5 py-2.5 text-sm text-foreground/90">
+                            <span className="font-mono text-xs font-semibold text-foreground mr-2.5">{prefix}-{i + 1}</span>
+                            {boldify(r)}
+                        </div>
                     )
                 }
                 if (isShell(r)) {
+                    const obj = r as Record<string, unknown>
+                    const customObj = obj.customAttributes as Record<string, unknown> | undefined
+                    const renderedAttrs = customAttrDefs
+                        .map((def) => {
+                            const rawVal = customObj?.[def.id] ?? obj[def.id]
+                            if (rawVal === undefined || rawVal === null || rawVal === "") return null
+                            const val = typeof rawVal === "boolean" ? (rawVal ? "Yes" : "No") : String(rawVal)
+                            return val.trim() ? { id: def.id, label: def.label || def.id, value: val.trim() } : null
+                        })
+                        .filter((x): x is { id: string; label: string; value: string } => x !== null)
+
                     return (
-                        <div key={i} className="rounded-md border border-foreground/10 p-3 text-sm space-y-1">
-                            <p className="text-foreground/90"><span className="font-mono text-xs text-primary mr-2">{r.id || `${prefix}-${i + 1}`}</span>{boldify(r.description)}</p>
-                            {r.rationale && <p className="text-xs text-muted-foreground"><span className="font-medium">Rationale:</span> {r.rationale}</p>}
-                            {r.fitCriterion && <p className="text-xs text-muted-foreground"><span className="font-medium">Fit criterion:</span> {r.fitCriterion}</p>}
-                            {r.verificationMethod && (
-                                <p className="text-xs text-muted-foreground">
-                                    <span className="font-medium">Verification:</span>{" "}
-                                    <span className={r.verificationMethod === "TBD" ? "text-amber-700" : undefined}>
-                                        {r.verificationMethod}
+                        <div key={i} className="requirement-card rounded-sm border border-border border-l-2 border-l-foreground/50 bg-card/40 p-3.5 text-sm space-y-1.5">
+                            <p className="text-foreground/95 leading-relaxed">
+                                <span className="font-mono text-xs font-semibold text-foreground mr-2.5">{r.id || `${prefix}-${i + 1}`}</span>
+                                {boldify(r.description)}
+                            </p>
+                            {r.rationale && <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground/80">Rationale:</span> {boldify(r.rationale)}</p>}
+                            {r.fitCriterion && <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground/80">Fit criterion:</span> {boldify(r.fitCriterion)}</p>}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs text-muted-foreground">
+                                {r.verificationMethod && (
+                                    <span>
+                                        <span className="font-medium text-foreground/80">Verification:</span>{" "}
+                                        <span className={r.verificationMethod === "TBD" ? "font-mono text-amber-700 dark:text-amber-400" : "font-mono"}>
+                                            {r.verificationMethod}
+                                        </span>
                                     </span>
-                                </p>
-                            )}
-                            {r.source && <p className="text-xs text-muted-foreground"><span className="font-medium">Source:</span> {r.source}</p>}
+                                )}
+                                {r.source && <span><span className="font-medium text-foreground/80">Source:</span> {r.source}</span>}
+                                {renderedAttrs.map((attr) => (
+                                    <span key={attr.id} className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px]">
+                                        <span className="text-muted-foreground">{attr.label}:</span>
+                                        <span className="text-foreground">{attr.value}</span>
+                                    </span>
+                                ))}
+                            </div>
                         </div>
                     )
                 }
@@ -636,10 +683,10 @@ function LiveDiagramRepairButton({
             size="sm"
             onClick={handleRepair}
             disabled={repairing}
-            className="h-6 px-2 text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+            className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
         >
-            {repairing ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Sparkles className="h-3 w-3 mr-1" />}
-            Auto-Fix with AI
+            {repairing ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : <Wrench className="h-3 w-3 mr-1" />}
+            Repair syntax
         </Button>
     )
 }
@@ -985,11 +1032,13 @@ function LiveDiagramsEditor({
 
 function LiveSectionEditor({
     section,
+    spec,
     doc,
     peers = [],
     onFocusSection,
 }: {
     section: FormatSection
+    spec: FormatSpec
     doc: Y.Doc
     peers?: CollabPeer[]
     onFocusSection?: (sectionId: string | null, editingLabel?: string | null, cursor?: CollabCursorSelection | null) => void
@@ -1096,7 +1145,7 @@ function LiveSectionEditor({
                 <LiveRequirementListEditor
                     doc={doc}
                     collectionMap={reqMap}
-                    prefix="REQ"
+                    prefix={section.idPrefix || spec.idPrefix || "REQ"}
                     sectionId={section.id}
                     onFocusSection={onFocusSection}
                 />
@@ -1139,8 +1188,9 @@ function LiveSectionEditor({
     }
 }
 
-function SectionBody({ section, data }: { section: FormatSection; data: AnyData }) {
+function SectionBody({ section, data, spec }: { section: FormatSection; data: AnyData; spec: FormatSpec }) {
     const value = data[section.id]
+    const attrDefs = collectAttrDefs(spec, section)
 
     switch (section.kind) {
         case "prose":
@@ -1155,10 +1205,10 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                 <div className="space-y-4">
                     {(section.fields || []).map((f) => (
                         <div key={f.id} className="space-y-1.5">
-                            <h4 className="text-sm font-semibold text-foreground/80">{section.number}.{(section.fields!.indexOf(f) + 1)} {f.label}</h4>
+                            <h4 className="font-display text-base text-foreground/90">{section.number}.{(section.fields!.indexOf(f) + 1)} {f.label}</h4>
                             {f.kind === "prose" && <Prose text={obj[f.id]} />}
                             {f.kind === "list" && <BulletList items={obj[f.id]} />}
-                            {f.kind === "shell-list" && <RequirementItems items={obj[f.id]} prefix={f.label.split(" ")[0].toUpperCase().slice(0, 3)} />}
+                            {f.kind === "shell-list" && <RequirementItems items={obj[f.id]} prefix={f.label.split(" ")[0].toUpperCase().slice(0, 3)} customAttrDefs={attrDefs} />}
                             {f.kind === "user-classes" && <UserClasses items={obj[f.id]} />}
                         </div>
                     ))}
@@ -1169,18 +1219,19 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
         case "feature-list": {
             const feats = Array.isArray(value) ? value as AnyData[] : []
             if (feats.length === 0) return <p className="text-sm italic text-muted-foreground">No features specified.</p>
+            const reqPrefix = section.idPrefix || spec.idPrefix || "FR"
             return (
-                <div className="space-y-5">
+                <div className="space-y-6">
                     {feats.map((f, i) => (
-                        <div key={String(f.id || i)} className="space-y-2 border-l-2 border-primary/30 pl-4">
-                            <h4 className="font-semibold">{section.number}.{i + 1} {String(f.name || "")}</h4>
+                        <div key={String(f.id || i)} className="space-y-2.5 border-l border-border pl-4">
+                            <h4 className="font-display text-base text-foreground">{section.number}.{i + 1} {String(f.name || "")}</h4>
                             <Prose text={f.description} />
                             {Array.isArray(f.stimulusResponseSequences) && f.stimulusResponseSequences.length > 0 && (
                                 <div className="text-sm text-muted-foreground space-y-1">
                                     {(f.stimulusResponseSequences as string[]).map((s, j) => <p key={j}>{boldify(s)}</p>)}
                                 </div>
                             )}
-                            <RequirementItems items={f.functionalRequirements} prefix="FR" />
+                            <RequirementItems items={f.functionalRequirements} prefix={reqPrefix} customAttrDefs={attrDefs} />
                         </div>
                     ))}
                 </div>
@@ -1188,7 +1239,7 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
         }
 
         case "requirement-group":
-            return <RequirementItems items={value} prefix="REQ" />
+            return <RequirementItems items={value} prefix={section.idPrefix || spec.idPrefix || "REQ"} customAttrDefs={attrDefs} />
 
         case "user-classes":
             return <UserClasses items={value} />
@@ -1209,11 +1260,11 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
             return (
                 <div className="grid gap-3 sm:grid-cols-2">
                     {list.map((p, i) => (
-                        <Card key={i}><CardContent className="pt-4 space-y-1">
-                            <p className="font-semibold">{String(p.name || "")}</p>
+                        <div key={i} className="rounded-sm border border-border bg-card/30 p-4 space-y-1.5">
+                            <p className="font-display text-base">{String(p.name || "")}</p>
                             <p className="text-sm text-muted-foreground">{String(p.description || "")}</p>
                             {Array.isArray(p.goals) && <BulletList items={p.goals} />}
-                        </CardContent></Card>
+                        </div>
                     ))}
                 </div>
             )
@@ -1224,11 +1275,11 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
             return (
                 <div className="space-y-3">
                     {list.map((s, i) => (
-                        <div key={i} className="rounded-md border border-foreground/10 p-3 space-y-1.5">
-                            <p className="text-sm"><span className="font-mono text-xs text-primary mr-2">US-{i + 1}</span>As a <strong>{userStoryParts(s).role}</strong>, I want {userStoryParts(s).action}{userStoryParts(s).benefit ? `, so that ${userStoryParts(s).benefit}` : ""}.</p>
+                        <div key={i} className="requirement-card rounded-sm border border-border border-l-2 border-l-foreground/40 bg-card/40 p-3.5 space-y-1.5">
+                            <p className="text-sm"><span className="font-mono text-xs font-semibold text-foreground mr-2.5">US-{i + 1}</span>As a <strong>{userStoryParts(s).role}</strong>, I want {userStoryParts(s).action}{userStoryParts(s).benefit ? `, so that ${userStoryParts(s).benefit}` : ""}.</p>
                             {Array.isArray(s.acceptanceCriteria) && s.acceptanceCriteria.length > 0 && (
                                 <div className="pl-4">
-                                    <p className="text-xs font-medium text-muted-foreground mb-1">Acceptance criteria</p>
+                                    <p className="text-[11px] font-mono uppercase tracking-wide text-muted-foreground mb-1">Acceptance criteria</p>
                                     <BulletList items={s.acceptanceCriteria} />
                                 </div>
                             )}
@@ -1257,12 +1308,12 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
             const list = Array.isArray(value) ? value as AnyData[] : []
             if (list.length === 0) return <p className="text-sm italic text-muted-foreground">No terms defined.</p>
             return (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="border-y border-border divide-y divide-border/70">
                     {list.map((g, i) => (
-                        <Card key={i}><CardContent className="pt-4">
-                            <dt className="font-semibold text-primary mb-1">{String(g.term || "")}</dt>
-                            <dd className="text-sm text-muted-foreground">{String(g.definition || "")}</dd>
-                        </CardContent></Card>
+                        <div key={i} className="grid grid-cols-1 gap-1.5 py-2.5 sm:grid-cols-[200px_1fr] sm:gap-4">
+                            <dt className="font-mono text-xs font-semibold text-foreground">{String(g.term || "")}</dt>
+                            <dd className="text-sm text-muted-foreground leading-relaxed">{String(g.definition || "")}</dd>
+                        </div>
                     ))}
                 </div>
             )
@@ -1275,20 +1326,28 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
                 ? section.columns
                 : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((id) => ({ id, label: id, type: "text" as const }))
             return (
-                <div className="rounded-lg border border-foreground/15 overflow-x-auto">
+                <div className="border-y border-foreground/20 overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
-                        <thead className="bg-muted/40 border-b border-foreground/15">
+                        <thead className="bg-muted/30 border-b border-foreground/20">
                             <tr>
                                 {cols.map((c) => (
-                                    <th key={c.id} className="px-3 py-2 font-semibold">{c.label}</th>
+                                    <th key={c.id} className="px-3 py-2.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-medium">{c.label}</th>
                                 ))}
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-foreground/10">
+                        <tbody className="divide-y divide-border/70">
                             {rows.map((row, rIdx) => (
-                                <tr key={rIdx}>
+                                <tr key={rIdx} className="align-top hover:bg-muted/15">
                                     {cols.map((c) => (
-                                        <td key={c.id} className="px-3 py-2">{String(row[c.id] ?? "—")}</td>
+                                        <td key={c.id} className="px-3 py-2.5 leading-relaxed">
+                                            {c.type === "req-ref" ? (
+                                                <span className="font-mono text-[11px] text-foreground">{String(row[c.id] ?? "—")}</span>
+                                            ) : c.type === "enum" ? (
+                                                <span className="inline-block rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px]">{String(row[c.id] ?? "—")}</span>
+                                            ) : (
+                                                boldify(String(row[c.id] ?? "—"))
+                                            )}
+                                        </td>
                                     ))}
                                 </tr>
                             ))}
@@ -1302,25 +1361,25 @@ function SectionBody({ section, data }: { section: FormatSection; data: AnyData 
             const rows = Array.isArray(value) ? value as AnyData[] : []
             if (rows.length === 0) return <p className="text-sm italic text-muted-foreground">No traceability links defined.</p>
             return (
-                <div className="rounded-lg border border-foreground/15 overflow-x-auto">
+                <div className="border-y border-foreground/20 overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
-                        <thead className="bg-muted/40 border-b border-foreground/15">
+                        <thead className="bg-muted/30 border-b border-foreground/20">
                             <tr>
-                                <th className="px-3 py-2 font-semibold">Source ID</th>
-                                <th className="px-3 py-2 font-semibold">Target ID</th>
-                                <th className="px-3 py-2 font-semibold">Verification ID</th>
-                                <th className="px-3 py-2 font-semibold">Coverage Status</th>
-                                <th className="px-3 py-2 font-semibold">Notes</th>
+                                <th className="px-3 py-2.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-medium">Source ID</th>
+                                <th className="px-3 py-2.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-medium">Target ID</th>
+                                <th className="px-3 py-2.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-medium">Verification ID</th>
+                                <th className="px-3 py-2.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-medium">Coverage</th>
+                                <th className="px-3 py-2.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-medium">Notes</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-foreground/10">
+                        <tbody className="divide-y divide-border/70">
                             {rows.map((row, rIdx) => (
-                                <tr key={rIdx}>
-                                    <td className="px-3 py-2 font-mono text-primary">{String(row.sourceReqId ?? "—")}</td>
-                                    <td className="px-3 py-2 font-mono">{String(row.targetReqId ?? "—")}</td>
-                                    <td className="px-3 py-2 font-mono">{String(row.verificationId ?? "—")}</td>
-                                    <td className="px-3 py-2">{String(row.coverageStatus ?? "Pending")}</td>
-                                    <td className="px-3 py-2 text-muted-foreground">{String(row.notes ?? "")}</td>
+                                <tr key={rIdx} className="align-top hover:bg-muted/15">
+                                    <td className="px-3 py-2.5 font-mono text-foreground">{String(row.sourceReqId ?? "—")}</td>
+                                    <td className="px-3 py-2.5 font-mono">{String(row.targetReqId ?? "—")}</td>
+                                    <td className="px-3 py-2.5 font-mono">{String(row.verificationId ?? "—")}</td>
+                                    <td className="px-3 py-2.5"><span className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px]">{String(row.coverageStatus ?? "Pending")}</span></td>
+                                    <td className="px-3 py-2.5 text-muted-foreground">{String(row.notes ?? "")}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -1450,9 +1509,9 @@ export const FormatResults = memo(function FormatResults({
                     (p) => p.activeSectionId === section.id && p.status === "editing",
                 )
                 return (
-                    <section key={section.id} className="space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-l-4 border-primary pl-3">
-                            <h3 className="text-lg font-semibold">
+                    <section key={section.id} className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+                            <h3 className="font-display text-xl tracking-tight text-foreground">
                                 {section.appendix ? `Appendix ${section.number}` : section.number}. {section.title}
                             </h3>
                             {sectionPeers.length > 0 && (
@@ -1473,16 +1532,17 @@ export const FormatResults = memo(function FormatResults({
                                 </div>
                             )}
                         </div>
-                        <div className="pl-3">
+                        <div className="pt-0.5">
                             {activeEditing && collabDoc ? (
                                 <LiveSectionEditor
                                     section={section}
+                                    spec={spec}
                                     doc={collabDoc}
                                     peers={peers}
                                     onFocusSection={onFocusSection}
                                 />
                             ) : (
-                                <SectionBody section={section} data={data} />
+                                <SectionBody section={section} data={data} spec={spec} />
                             )}
                         </div>
                     </section>

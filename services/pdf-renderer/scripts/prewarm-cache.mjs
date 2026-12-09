@@ -112,18 +112,21 @@ async function prewarm() {
         await fs.mkdir(cacheDir, { recursive: true });
 
         const texFile = path.join(workDir, 'warm.tex');
+        const bundledFonts = path.resolve(process.cwd(), 'assets/fonts');
+        if (fsSync.existsSync(bundledFonts)) {
+            await fs.cp(bundledFonts, path.join(workDir, 'fonts'), { recursive: true }).catch(() => {});
+        }
         await fs.writeFile(
             texFile,
             [
-                '\\documentclass[11pt,a4paper]{article}',
-                '\\usepackage[utf8]{inputenc}',
-                '\\usepackage[T1]{fontenc}',
-                '\\usepackage{lmodern}',
-                '\\usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}',
-                '\\usepackage{booktabs,tabularx,graphicx,float,tcolorbox,fancyhdr,xcolor,enumitem,microtype,listings,parskip,lastpage}',
+                '\\documentclass[10.5pt,a4paper]{article}',
+                '\\usepackage{fontspec}',
+                '\\usepackage[margin=0.95in,headheight=16pt,footskip=28pt]{geometry}',
+                '\\usepackage{booktabs,longtable,tabularx,graphicx,float,tcolorbox,fancyhdr,xcolor,enumitem,microtype,listings,parskip,lastpage,titlesec}',
                 '\\usepackage[hidelinks]{hyperref}',
-                '\\tcbuselibrary{breakable}',
-                '\\begin{document}SRA\\end{document}'
+                '\\tcbuselibrary{breakable,skins}',
+                '\\IfFileExists{./fonts/InstrumentSans-Regular.ttf}{\\setmainfont{InstrumentSans}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-SemiBold]\\newfontfamily\\displayfont{InstrumentSerif}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,ItalicFont=*-Italic]\\setmonofont{JetBrainsMono}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,Scale=0.88]}{\\usepackage{lmodern}}',
+                '\\begin{document}{\\displayfont SRA}\\texttt{URS-1}\\end{document}'
             ].join('\n'),
             'utf8'
         );

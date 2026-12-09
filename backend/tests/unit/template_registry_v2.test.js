@@ -6,18 +6,63 @@ import {
     validateFormatSpecV2,
     resolveFormatSpec
 } from '../../src/formats/index.js';
+import { extractCanonicalRequirements } from '../../src/contracts/requirements.js';
+import { validateBlueprintNodes } from '../../src/services/templateService.js';
 import { normalizeFormatDoc } from '../../src/formats/normalize.js';
 
 describe('FormatSpecV2 & Template Engine', () => {
-    it('registers built-in GxP and V-Model document formats alongside core 4 SRS standards', () => {
+    it('registers DSW and expanded enterprise formats alongside GxP, V-Model, and core SRS standards', () => {
         expect(Object.keys(ALL_BUILTIN_FORMAT_SPECS)).toEqual(
-            expect.arrayContaining(['ieee830', 'iso29148', 'volere', 'agile-prd', 'urs', 'frs', 'ds', 'iq', 'oq', 'pq', 'rtm'])
+            expect.arrayContaining([
+                'ieee830', 'iso29148', 'volere', 'agile-prd',
+                'urs', 'frs', 'ds', 'dsw', 'iq', 'oq', 'pq', 'rtm',
+                'brd', 'hld', 'lld', 'adr', 'api-contract', 'master-test-plan',
+                'iec62304-srs', 'fmea-risk', 'part11-assessment', 'soc2-security', 'threat-model'
+            ])
+        );
+        expect(BUILTIN_SUITE_BLUEPRINTS.map((b) => b.id)).toEqual(
+            expect.arrayContaining([
+                'unified-srs', 'urs-frs-dsw', 'gamp5-validation', 'v-model',
+                'agile-product-suite', 'medtech-iec62304', 'soc2-security-suite', 'enterprise-arch-suite'
+            ])
         );
         const gamp5 = BUILTIN_SUITE_BLUEPRINTS.find((b) => b.id === 'gamp5-validation');
         expect(gamp5).toBeDefined();
         expect(gamp5.nodes.map((d) => d.slotKey)).toEqual([
             'urs', 'frs', 'ds', 'iq', 'oq', 'pq', 'rtm'
         ]);
+    });
+
+    it('every built-in format compiles valid FormatSpecV2 schema & guidelines, and every blueprint forms a valid DAG', () => {
+        for (const spec of Object.values(ALL_BUILTIN_FORMAT_SPECS)) {
+            const check = validateFormatSpecV2(spec);
+            expect(check.valid).toBe(true);
+            const schema = buildFormatSchema(spec);
+            expect(schema).toBeDefined();
+            const guide = buildFormatGuidelines(spec);
+            expect(typeof guide).toBe('string');
+            expect(guide.length).toBeGreaterThan(20);
+        }
+        for (const bp of BUILTIN_SUITE_BLUEPRINTS) {
+            const normalizedNodes = validateBlueprintNodes(bp.nodes);
+            expect(normalizedNodes.length).toBe(bp.nodes.length);
+        }
+    });
+
+    it('honours section and spec idPrefix during canonical requirement extraction and rejects cyclical blueprints', () => {
+        const dsw = ALL_BUILTIN_FORMAT_SPECS.dsw;
+        const extracted = extractCanonicalRequirements({
+            componentDesign: [
+                { description: 'The system shall partition tenant storage keys by workspace ID.', verificationMethod: 'Test' }
+            ]
+        }, dsw);
+        expect(extracted).toHaveLength(1);
+        expect(extracted[0].reqId).toMatch(/^DSW-/);
+
+        expect(() => validateBlueprintNodes([
+            { slotKey: 'a', label: 'A', category: 'URS', defaultFormatId: 'urs', upstreamSlots: ['b'] },
+            { slotKey: 'b', label: 'B', category: 'FRS', defaultFormatId: 'frs', upstreamSlots: ['a'] }
+        ])).toThrow(/acyclic DAG/i);
     });
 
     it('validates FormatSpecV2 definitions and compiles JSON schemas + guidelines for table, traceability-matrix, and customAttributes', () => {

@@ -26,7 +26,14 @@ export const getFormatSpec = (id?: string | null, customSpec?: FormatSpec | null
 };
 
 export const listFormatSpecs = (includeSuiteFormats = false): FormatMeta[] =>
-    Object.values(includeSuiteFormats ? ALL_BUILTIN_REGISTRY : REGISTRY).map(({ id, name, description, tier }) => ({ id, name, description, tier }));
+    Object.values(includeSuiteFormats ? ALL_BUILTIN_REGISTRY : REGISTRY).map(({ id, name, description, tier, category, idPrefix }) => ({
+        id,
+        name,
+        description,
+        tier,
+        ...(category ? { category } : {}),
+        ...(idPrefix ? { idPrefix } : {}),
+    }));
 
 /** Resolve the format id an analysis was generated with (falls back to IEEE for legacy rows). */
 export const resolveFormatId = (data: { formatId?: string; formatSpecSnapshot?: FormatSpec } | null | undefined): string => {

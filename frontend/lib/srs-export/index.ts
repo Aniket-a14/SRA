@@ -11,6 +11,12 @@ import { exportSrsToTypst } from "./typst-export";
 import { exportSrsToExcel } from "./excel-export";
 import { exportSrsToCsv } from "./csv-export";
 import { exportSrsToReqIf } from "./reqif-export";
+import {
+    buildSuiteExportLineage,
+    exportCombinedSuiteDossierPdf,
+    exportCombinedSuiteDossierTex,
+    exportSuiteAllPdfsZip,
+} from "./suite-pdf-export";
 
 export {
     listFormatSpecs as listFormats,
@@ -26,6 +32,10 @@ export {
     exportSrsToExcel,
     exportSrsToCsv,
     exportSrsToReqIf,
+    buildSuiteExportLineage,
+    exportCombinedSuiteDossierTex,
+    exportCombinedSuiteDossierPdf,
+    exportSuiteAllPdfsZip,
 };
 export type { FormatMeta as SrsFormatMeta } from "@/lib/formats";
 

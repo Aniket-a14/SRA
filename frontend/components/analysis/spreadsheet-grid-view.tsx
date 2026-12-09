@@ -98,8 +98,9 @@ function findRequirementYRecord(doc: Y.Doc, spec: FormatSpec, reqId: string) {
                 const groupName = readYString(fEntry.record, "name").trim() || `${sec.title} ${fIdx + 1}`;
                 const frMap = fEntry.record.get("functionalRequirements") as Y.Map<unknown> | undefined;
                 if (!frMap) continue;
+                const prefix = sec.idPrefix || spec.idPrefix || "FR";
                 for (const rEntry of sortCollectionEntries(frMap)) {
-                    if (matches(rEntry.record, "FR", `${sec.id}:${groupName}`)) {
+                    if (matches(rEntry.record, prefix, `${sec.id}:${groupName}`)) {
                         return { sectionId: sec.id, collectionMap: frMap, entry: rEntry };
                     }
                 }
@@ -107,8 +108,9 @@ function findRequirementYRecord(doc: Y.Doc, spec: FormatSpec, reqId: string) {
         } else if (sec.kind === "requirement-group") {
             const reqMap = srs.get(sec.id) as Y.Map<unknown> | undefined;
             if (!reqMap) continue;
+            const prefix = sec.idPrefix || spec.idPrefix || "FR";
             for (const rEntry of sortCollectionEntries(reqMap)) {
-                if (matches(rEntry.record, "FR", `${sec.id}:${sec.title}`)) {
+                if (matches(rEntry.record, prefix, `${sec.id}:${sec.title}`)) {
                     return { sectionId: sec.id, collectionMap: reqMap, entry: rEntry };
                 }
             }
@@ -309,7 +311,7 @@ export function SpreadsheetGridView({
                         frMap,
                         "requirement",
                         {
-                            id: `${spec.idPrefix || "REQ"}-${nextNum}`,
+                            id: `${targetSec.idPrefix || spec.idPrefix || "FR"}-${nextNum}`,
                             description: "The system shall ...",
                             verificationMethod: "Test",
                             priority: "Medium",
@@ -327,7 +329,7 @@ export function SpreadsheetGridView({
                         reqMap,
                         "requirement",
                         {
-                            id: `${spec.idPrefix || "REQ"}-${nextNum}`,
+                            id: `${targetSec.idPrefix || spec.idPrefix || "REQ"}-${nextNum}`,
                             description: "The system shall ...",
                             verificationMethod: "Test",
                         },
@@ -401,7 +403,7 @@ export function SpreadsheetGridView({
     return (
         <div className="px-4 sm:px-6 pb-10 space-y-4" onPaste={handleSpreadsheetPaste} data-testid="spreadsheet-grid-view">
             {/* Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-foreground/15 bg-muted/20 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-border bg-muted/20 p-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                     {sheetTabs.map((tab) => (
                         <button
@@ -465,7 +467,7 @@ export function SpreadsheetGridView({
                     <button
                         type="button"
                         onClick={() => handleDownload("xlsx")}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm text-xs font-medium bg-foreground text-background hover:bg-foreground/90"
                     >
                         <Download className="w-3.5 h-3.5" /> Excel (.xlsx)
                     </button>
@@ -488,7 +490,7 @@ export function SpreadsheetGridView({
 
             {/* Grid Surface */}
             {activeTab?.kind === "requirements" ? (
-                <div className="rounded-lg border border-foreground/15 overflow-x-auto bg-background">
+                <div className="rounded-sm border border-border overflow-x-auto bg-background">
                     <table className="w-full text-left text-xs border-collapse">
                         <thead className="bg-muted/40 border-b border-foreground/15 sticky top-0">
                             <tr>

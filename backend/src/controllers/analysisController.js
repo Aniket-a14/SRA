@@ -1741,6 +1741,8 @@ export const postImportSrs = async (req, res, next) => {
             inferCustomTemplate: Boolean(req.body.inferCustomTemplate),
             title: req.body.title || null,
             dryRun: Boolean(req.body.dryRun),
+            suiteId: req.body.suiteId || null,
+            suiteSlotKey: req.body.suiteSlotKey || null,
             modelProvider: req.body.modelProvider || null,
             modelName: req.body.modelName || null
         });

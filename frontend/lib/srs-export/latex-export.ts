@@ -158,16 +158,56 @@ function formatTableCell(raw: string): string {
 
 const EMPTY_NOTE = "\\textit{None specified.}\\par\\vspace{4pt}";
 
+export interface SuiteExportLineage {
+    suiteId?: string;
+    suiteName: string;
+    slotKey: string;
+    slotLabel: string;
+    connectedDocs?: Array<{
+        slotKey: string;
+        label: string;
+        category: string;
+        title: string;
+        version?: number;
+        status?: string;
+    }>;
+    traces?: Array<{
+        upstreamReqId: string;
+        downstreamReqId: string;
+        relationType: string;
+        upstreamSlotKey?: string;
+        downstreamSlotKey?: string;
+        isSuspect?: boolean;
+    }>;
+}
+
+const inferColWeight = (col: { id?: string; widthWeight?: number }): number => {
+    if (typeof col.widthWeight === "number" && Number.isFinite(col.widthWeight)) {
+        return Math.max(1, Math.min(6, col.widthWeight));
+    }
+    const id = String(col.id || "");
+    if (/^(id|reqId|testId|trialId|scenarioId|controlId|clauseId|hazardId|threatId|endpointId|flowId|adrId|caseId|objectiveId|soupId|httpStatus|status|passFail|severity|criticality|residualRisk|cadence|layer|stride|complianceStatus|priority|riskLevel|dataType)$/i.test(id)) {
+        return 1;
+    }
+    if (/upstream|ref|entity|field|component|metric|title|protocol|owner|author|producer|consumer|regulation|service|source|target|slice|criteria/i.test(id)) {
+        return 2;
+    }
+    return 3;
+};
+
 /**
- * Data tables (test scripts, inventories, the matrix) must wrap and break across pages:
- * `l` columns run long cells off the right edge and `tabularx` cannot split, so a long
- * protocol silently lost everything past the first page. The `{}` before each row stops a
- * cell starting with "[" being read as the optional argument of the previous "\\\\".
+ * Data tables (test scripts, inventories, matrices) use proportional column widths weighted by
+ * column semantics / explicit widthWeight and break cleanly across pages with booktabs rules.
  */
-function longTable(headers: string[], rows: string[][]): string[] {
-    const column = `>{\\raggedright\\arraybackslash}p{\\dimexpr\\linewidth/${headers.length}-2\\tabcolsep\\relax}`;
+function longTable(headers: string[], rows: string[][], weights?: number[]): string[] {
+    const rawWeights = headers.map((_, idx) => Math.max(1, weights?.[idx] || 2));
+    const total = rawWeights.reduce((acc, w) => acc + w, 0) || headers.length;
+    const cols = rawWeights.map((w) => {
+        const share = ((w / total) * 0.97).toFixed(4);
+        return `>{\\raggedright\\arraybackslash}p{\\dimexpr${share}\\linewidth-2\\tabcolsep\\relax}`;
+    });
     return [
-        `\\begin{longtable}{@{} ${headers.map(() => column).join(" ")} @{}}`,
+        `\\begin{longtable}{@{} ${cols.join(" ")} @{}}`,
         "\\toprule",
         `${headers.map((h) => `\\textbf{${escapeLatex(h)}}`).join(" & ")} \\\\`,
         "\\midrule",
@@ -185,21 +225,36 @@ function longTable(headers: string[], rows: string[][]): string[] {
  * to synthetic filler when the field is an object or omitted.
  */
 function extractCoverSummary(data: AnyData): string {
-    const intro = data.introduction as AnyData | undefined;
-    const purpose = data.purpose as AnyData | undefined;
-    const overview = data.overview as AnyData | undefined;
-    const candidates = [
-        intro?.purpose,
-        intro?.scope,
-        purpose?.businessProblem,
-        overview?.vision,
+    const nestedSources = [
+        (data.introduction as AnyData | undefined)?.purpose,
+        (data.introduction as AnyData | undefined)?.scope,
+        (data.purpose as AnyData | undefined)?.businessProblem,
+        (data.overview as AnyData | undefined)?.vision,
+        (data.overview as AnyData | undefined)?.purpose,
+        (data.workbookControl as AnyData | undefined)?.purpose,
+        (data.architectureOverview as AnyData | undefined)?.purpose,
+        (data.purposeAndScope as AnyData | undefined)?.purpose,
+        (data.systemContext as AnyData | undefined)?.purpose,
+        (data.executiveSummary as AnyData | undefined)?.problemStatement,
+        (data.intendedUseAndClass as AnyData | undefined)?.intendedUse,
+        (data.trustScope as AnyData | undefined)?.systemDescription,
+        (data.apiStandards as AnyData | undefined)?.authModel,
+        (data.riskPolicy as AnyData | undefined)?.scope,
+        (data.testStrategy as AnyData | undefined)?.scope,
         typeof data.purpose === "string" ? data.purpose : "",
+        typeof data.summary === "string" ? data.summary : "",
+        typeof data.decisionContext === "string" ? data.decisionContext : "",
+        typeof data.regulatoryScope === "string" ? data.regulatoryScope : "",
     ];
-    for (const candidate of candidates) {
+    for (const candidate of nestedSources) {
         const text = toStr(candidate).trim();
         if (text) return text;
     }
     return "";
+}
+
+export function sanitizeHyperId(raw: string): string {
+    return String(raw || "req").replace(/[^A-Za-z0-9_.:-]+/g, "-");
 }
 
 export interface DiagramBoxDimensions {
@@ -207,16 +262,33 @@ export interface DiagramBoxDimensions {
     heightIn: number;
 }
 
-class LatexRenderer implements SectionRenderer {
+export class LatexRenderer implements SectionRenderer {
     private appendixStarted = false;
     private inShellListField = false;
     private emittedItemInField = false;
+    private readonly emittedAnchors = new Set<string>();
+    private readonly tracesByReqId = new Map<string, string[]>();
 
     constructor(
         private readonly acronym: string,
         private readonly diagramFiles: Record<string, string> = {},
         private readonly diagramDimensions: Record<string, DiagramBoxDimensions> = {},
-    ) {}
+        private readonly suiteContext?: SuiteExportLineage,
+        private readonly enableAnchorTargets = false,
+        private readonly targetPrefix = "",
+    ) {
+        for (const tr of suiteContext?.traces || []) {
+            if (tr.upstreamReqId && tr.downstreamReqId) {
+                const fwd = this.tracesByReqId.get(tr.upstreamReqId) || [];
+                fwd.push(`${tr.relationType} -> ${tr.downstreamReqId}`);
+                this.tracesByReqId.set(tr.upstreamReqId, fwd);
+
+                const back = this.tracesByReqId.get(tr.downstreamReqId) || [];
+                back.push(`<- ${tr.upstreamReqId}`);
+                this.tracesByReqId.set(tr.downstreamReqId, back);
+            }
+        }
+    }
 
     sectionHeading(section: FormatSection): string[] {
         const out: string[] = [];
@@ -299,25 +371,47 @@ class LatexRenderer implements SectionRenderer {
         this.emittedItemInField = true;
         const lines: string[] = [];
         const id = req.explicitId || this.fallbackId(req);
-        // For feature items without a shell, use "Functional Requirement"; for group shell-list
-        // sections (e.g. Volere NFR subsections), use "Requirement" so the subsection title is
-        // not repeated verbatim on every box.
         const title = context === "feature"
-            ? (req.shell ? label : "Functional Requirement")
-            : "Requirement";
+            ? (req.shell ? label : label || "Specification")
+            : (label || "Specification");
 
+        if (this.enableAnchorTargets) {
+            const anchorName = sanitizeHyperId(`${this.targetPrefix}${id}`);
+            if (!this.emittedAnchors.has(anchorName)) {
+                this.emittedAnchors.add(anchorName);
+                lines.push(`\\hypertarget{${anchorName}}{}`);
+            }
+        }
         lines.push(`\\begin{requirementbox}{${escapeLatex(id)}}{${escapeLatex(title)}}`);
         lines.push(formatLatexText(req.shell ? req.shell.description : req.plainText));
+        const extraBullets: string[] = [];
         if (req.shell) {
             const shell = req.shell;
-            if (shell.rationale || shell.fitCriterion || shell.verificationMethod || shell.source) {
-                lines.push("\\begin{itemize}[leftmargin=*,itemsep=2pt,topsep=4pt]");
-                if (shell.rationale) lines.push(`    \\item \\textbf{Rationale:} ${formatLatexText(shell.rationale)}`);
-                if (shell.fitCriterion) lines.push(`    \\item \\textbf{Fit Criterion:} ${formatLatexText(shell.fitCriterion)}`);
-                if (shell.verificationMethod) lines.push(`    \\item \\textbf{Verification:} ${formatLatexText(shell.verificationMethod)}`);
-                if (shell.source) lines.push(`    \\item \\textbf{Source:} ${formatLatexText(shell.source)}`);
-                lines.push("\\end{itemize}");
+            if (shell.rationale) extraBullets.push(`    \\item \\textbf{Rationale:} ${formatLatexText(shell.rationale)}`);
+            if (shell.fitCriterion) extraBullets.push(`    \\item \\textbf{Fit Criterion:} ${formatLatexText(shell.fitCriterion)}`);
+            if (shell.verificationMethod) extraBullets.push(`    \\item \\textbf{Verification:} ${formatLatexText(shell.verificationMethod)}`);
+            if (shell.source) extraBullets.push(`    \\item \\textbf{Source:} ${formatLatexText(shell.source)}`);
+        }
+        if (Array.isArray(req.customAttributeEntries) && req.customAttributeEntries.length > 0) {
+            for (const attr of req.customAttributeEntries) {
+                extraBullets.push(`    \\item \\textbf{${escapeLatex(attr.label)}:} ${formatLatexText(attr.value)}`);
             }
+        }
+        const linkedRefs = this.tracesByReqId.get(id);
+        if (linkedRefs && linkedRefs.length > 0) {
+            const renderedRefs = this.enableAnchorTargets
+                ? linkedRefs.map((ref) => {
+                    const bareId = ref.replace(/^(?:<-|[A-Z_]+\s*->)\s*/, "").trim();
+                    const prefix = ref.slice(0, ref.indexOf(bareId));
+                    return `${escapeLatex(prefix)}\\hyperlink{${sanitizeHyperId(bareId)}}{\\texttt{${escapeLatex(bareId)}}}`;
+                }).join(", ")
+                : linkedRefs.map((ref) => `\\texttt{${escapeLatex(ref)}}`).join(", ");
+            extraBullets.push(`    \\item \\textbf{Connected Trace:} ${renderedRefs}`);
+        }
+        if (extraBullets.length > 0) {
+            lines.push("\\begin{itemize}[leftmargin=*,itemsep=1.5pt,topsep=4pt]");
+            lines.push(...extraBullets);
+            lines.push("\\end{itemize}");
         }
         lines.push("\\end{requirementbox}");
         lines.push("");
@@ -495,12 +589,13 @@ class LatexRenderer implements SectionRenderer {
     tableBlock(section: FormatSection, rows: AnyData[]): string[] {
         if (rows.length === 0) return this.emptyNote();
         const cols = Array.isArray(section.columns) && section.columns.length > 0
-            ? section.columns.map((c) => ({ id: c.id, label: c.label }))
-            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+            ? section.columns.map((c) => ({ id: c.id, label: c.label, weight: inferColWeight(c) }))
+            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k, weight: inferColWeight({ id: k }) }));
         if (cols.length === 0) return this.emptyNote();
         return longTable(
             cols.map((c) => c.label),
             rows.map((row) => cols.map((c) => safeField(row[c.id]))),
+            cols.map((c) => c.weight),
         );
     }
 
@@ -509,6 +604,7 @@ class LatexRenderer implements SectionRenderer {
         return longTable(
             ["Source ID", "Target ID", "Verification", "Status", "Notes"],
             rows.map((r) => [r.sourceReqId, r.targetReqId, r.verificationId, r.coverageStatus, r.notes].map(safeField)),
+            [1, 1, 1, 1, 3],
         );
     }
 }
@@ -516,45 +612,39 @@ class LatexRenderer implements SectionRenderer {
 export interface LatexExportOptions {
     diagramFiles?: Record<string, string>;
     diagramDimensions?: Record<string, DiagramBoxDimensions>;
+    suiteContext?: SuiteExportLineage;
+    organizationName?: string;
+    confidentialityLabel?: string;
+    version?: number | string;
+    baselineStatus?: string;
+    authorName?: string;
 }
 
-/**
- * Generates an exhaustive, production-grade LaTeX specification document (.tex) tailored for ANY format.
- */
-export function exportSrsToLatex(
-    data: AnalysisResult,
-    title: string,
-    formatId?: string,
-    generatedAt: Date = new Date(),
-    options: LatexExportOptions = {},
-): { tex: string; filename: string } {
-    const resolvedId = formatId || resolveFormatId(data);
-    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
-    const spec = resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined });
-    const safeTitle = (title || data.projectTitle || "SRS").trim();
-    const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
-    const anyData = data as unknown as AnyData;
-    const renderer = new LatexRenderer(acronym, options.diagramFiles, options.diagramDimensions);
-
+export function buildEditorialLatexPreamble(specTitle: string, specStandard: string, specSubtitle: string, confidentialityLabel?: string): string[] {
     const lines: string[] = [];
-
-    // Preamble
-    lines.push("% ==========================================================================");
-    lines.push(`% ${sanitizeCommentLine(spec.coverSubtitle)}: ${sanitizeCommentLine(safeTitle)}`);
-    lines.push(`% Specification Standard: ${sanitizeCommentLine(spec.name)} (${sanitizeCommentLine(spec.id.toUpperCase())})`);
-    lines.push(`% Generated with SRA (Smart Requirements Analyzer)`);
-    lines.push(`% Date: ${generatedAt.toISOString().slice(0, 10)}`);
-    lines.push("% ==========================================================================");
-    lines.push("\\documentclass[11pt,a4paper]{article}");
-    lines.push("\\usepackage[utf8]{inputenc}");
-    lines.push("\\usepackage[T1]{fontenc}");
-    lines.push("\\usepackage{lmodern}");
-    lines.push("\\usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}");
+    lines.push("\\documentclass[10.5pt,a4paper]{article}");
+    lines.push("\\usepackage{iftex}");
+    lines.push("\\ifXeTeX");
+    lines.push("  \\usepackage{fontspec}");
+    lines.push("  \\IfFileExists{./fonts/InstrumentSans-Regular.ttf}{");
+    lines.push("    \\setmainfont{InstrumentSans}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-SemiBold]");
+    lines.push("    \\newfontfamily\\displayfont{InstrumentSerif}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,ItalicFont=*-Italic]");
+    lines.push("    \\setmonofont{JetBrainsMono}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,Scale=0.86]");
+    lines.push("  }{\\newcommand{\\displayfont}{\\rmfamily}}");
+    lines.push("\\else");
+    lines.push("  \\usepackage[utf8]{inputenc}");
+    lines.push("  \\usepackage[T1]{fontenc}");
+    lines.push("  \\usepackage{lmodern}");
+    lines.push("  \\newcommand{\\displayfont}{\\rmfamily}");
+    lines.push("\\fi");
+    lines.push("\\usepackage[margin=0.92in,headheight=16pt,footskip=28pt]{geometry}");
     lines.push("\\usepackage{booktabs}");
     lines.push("\\usepackage{tabularx}");
+    lines.push("\\usepackage{longtable}");
     lines.push("\\usepackage{graphicx}");
     lines.push("\\usepackage{float}");
     lines.push("\\usepackage{tcolorbox}");
+    lines.push("\\usepackage{titlesec}");
     lines.push("\\usepackage{fancyhdr}");
     lines.push("\\usepackage{xcolor}");
     lines.push("\\usepackage{enumitem}");
@@ -564,57 +654,60 @@ export function exportSrsToLatex(
     lines.push("\\usepackage{lastpage}");
     lines.push("\\usepackage[hidelinks,plainpages=false,pdfpagelabels]{hyperref}");
     lines.push("");
-
-    // Neutral Monochrome Print Palette (zero decorative color clutter)
-    lines.push("% Neutral Monochrome Specification Palette");
-    lines.push("\\definecolor{specink}{HTML}{111111}");
-    lines.push("\\definecolor{specmuted}{HTML}{555555}");
-    lines.push("\\definecolor{specborder}{HTML}{CCCCCC}");
-    lines.push("\\definecolor{specbg}{HTML}{F7F7F7}");
+    lines.push("% Warm Editorial Specification Palette");
+    lines.push("\\definecolor{specink}{HTML}{141311}");
+    lines.push("\\definecolor{specmuted}{HTML}{6A655D}");
+    lines.push("\\definecolor{specaccent}{HTML}{2A2723}");
+    lines.push("\\definecolor{specborder}{HTML}{DCD7CC}");
+    lines.push("\\definecolor{specbg}{HTML}{FAF8F4}");
+    lines.push("\\color{specink}");
     lines.push("");
-
-    // Clean Specification Containers (breakable across pages, crisp hairline rules)
-    lines.push("\\tcbuselibrary{breakable}");
+    lines.push("\\titleformat{\\section}{\\displayfont\\Large\\color{specink}}{\\thesection}{0.6em}{}[\\vspace{2pt}{\\color{specborder}\\titlerule[0.5pt]}]");
+    lines.push("\\titleformat{\\subsection}{\\displayfont\\large\\color{specink}}{\\thesubsection}{0.5em}{}");
+    lines.push("\\titlespacing*{\\section}{0pt}{18pt}{8pt}");
+    lines.push("\\titlespacing*{\\subsection}{0pt}{12pt}{5pt}");
+    lines.push("");
+    lines.push("\\tcbuselibrary{breakable,skins}");
     lines.push("\\newtcolorbox{requirementbox}[2]{");
+    lines.push("    enhanced,");
     lines.push("    breakable,");
+    lines.push("    sharp corners,");
     lines.push("    colback=specbg,");
     lines.push("    colframe=specborder,");
-    lines.push("    colbacktitle=white,");
+    lines.push("    boxrule=0.4pt,");
+    lines.push("    borderline west={2pt}{0pt}{specaccent},");
+    lines.push("    colbacktitle=specbg,");
     lines.push("    coltitle=specink,");
-    lines.push("    fonttitle=\\bfseries\\sffamily\\small,");
-    lines.push("    title={\\texttt{#1} \\quad #2},");
-    lines.push("    boxrule=0.5pt,");
-    lines.push("    leftrule=2pt,");
-    lines.push("    arc=0pt,");
+    lines.push("    fonttitle=\\small,");
+    lines.push("    title={\\texttt{\\textbf{#1}} \\quad {\\color{specmuted}|} \\quad \\textbf{#2}},");
     lines.push("    top=7pt,");
     lines.push("    bottom=7pt,");
-    lines.push("    left=9pt,");
+    lines.push("    left=10pt,");
     lines.push("    right=9pt,");
-    lines.push("    before skip=8pt,");
-    lines.push("    after skip=8pt");
+    lines.push("    before skip=7pt,");
+    lines.push("    after skip=7pt");
     lines.push("}");
     lines.push("");
     lines.push("\\newtcolorbox{specbox}[1]{");
+    lines.push("    enhanced,");
     lines.push("    breakable,");
+    lines.push("    sharp corners,");
     lines.push("    colback=specbg,");
     lines.push("    colframe=specborder,");
-    lines.push("    colbacktitle=white,");
+    lines.push("    boxrule=0.4pt,");
+    lines.push("    borderline west={1.5pt}{0pt}{specmuted},");
+    lines.push("    colbacktitle=specbg,");
     lines.push("    coltitle=specink,");
-    lines.push("    fonttitle=\\bfseries\\sffamily\\small,");
+    lines.push("    fonttitle=\\small\\textbf,");
     lines.push("    title={#1},");
-    lines.push("    boxrule=0.5pt,");
-    lines.push("    leftrule=2pt,");
-    lines.push("    arc=0pt,");
     lines.push("    top=6pt,");
     lines.push("    bottom=6pt,");
-    lines.push("    left=9pt,");
+    lines.push("    left=10pt,");
     lines.push("    right=9pt,");
-    lines.push("    before skip=8pt,");
-    lines.push("    after skip=8pt");
+    lines.push("    before skip=7pt,");
+    lines.push("    after skip=7pt");
     lines.push("}");
     lines.push("");
-
-    // Listings Style
     lines.push("\\lstdefinestyle{sracodestyle}{");
     lines.push("    backgroundcolor=\\color{specbg},");
     lines.push("    basicstyle=\\ttfamily\\footnotesize\\color{specink},");
@@ -632,73 +725,128 @@ export function exportSrsToLatex(
     lines.push("}");
     lines.push("\\lstset{style=sracodestyle}");
     lines.push("");
-
-    // Running Headers & Footers (applied starting on main Arabic body pages)
     lines.push("\\fancyhf{}");
-    lines.push(`\\fancyhead[L]{\\small\\color{specmuted}\\textsl{${escapeLatex(safeTitle)}}}`);
-    lines.push(`\\fancyhead[R]{\\small\\color{specmuted}${escapeLatex(spec.name)}}`);
-    lines.push(`\\fancyfoot[L]{\\footnotesize\\color{specmuted}${escapeLatex(spec.coverSubtitle)}}`);
+    lines.push(`\\fancyhead[L]{\\small\\color{specmuted}${escapeLatex(specTitle)}}`);
+    lines.push(`\\fancyhead[R]{\\small\\color{specmuted}\\texttt{${escapeLatex(specStandard)}}}`);
+    lines.push(`\\fancyfoot[L]{\\footnotesize\\color{specmuted}${escapeLatex(confidentialityLabel || specSubtitle)}}`);
     lines.push("\\fancyfoot[R]{\\footnotesize\\color{specmuted}Page \\thepage\\ of \\pageref{LastPage}}");
     lines.push("\\renewcommand{\\headrulewidth}{0.4pt}");
     lines.push("\\renewcommand{\\footrulewidth}{0.4pt}");
     lines.push("");
+    return lines;
+}
+
+/**
+ * Generates an editorial specification document (.tex) tailored for ANY built-in or custom template.
+ */
+export function exportSrsToLatex(
+    data: AnalysisResult,
+    title: string,
+    formatId?: string,
+    generatedAt: Date = new Date(),
+    options: LatexExportOptions = {},
+): { tex: string; filename: string } {
+    const resolvedId = formatId || resolveFormatId(data);
+    const snapshot = (data as unknown as { formatSpecSnapshot?: FormatSpec }).formatSpecSnapshot;
+    const spec = resolveFormatSpec({ formatId: resolvedId, formatSpecSnapshot: snapshot?.id === resolvedId ? snapshot : undefined });
+    const safeTitle = (title || data.projectTitle || "SRS").trim();
+    const acronym = safeTitle.split(/\s+/).map(w => w[0]).join("").toUpperCase() || "SRA";
+    const anyData = data as unknown as AnyData;
+    const renderer = new LatexRenderer(acronym, options.diagramFiles, options.diagramDimensions, options.suiteContext);
+    const docVersion = String(options.version || anyData.version || "1.0");
+    const docDate = generatedAt.toISOString().slice(0, 10);
+
+    const lines: string[] = [];
+    lines.push("% ==========================================================================");
+    lines.push(`% ${sanitizeCommentLine(spec.coverSubtitle)}: ${sanitizeCommentLine(safeTitle)}`);
+    lines.push(`% Specification Standard: ${sanitizeCommentLine(spec.name)} (${sanitizeCommentLine(spec.id.toUpperCase())})`);
+    lines.push(`% Date: ${docDate}`);
+    lines.push("% ==========================================================================");
+    const specTitle = safeField(safeTitle);
+    const specStandard = spec.name;
+    const specSubtitle = spec.coverSubtitle;
+    lines.push(...buildEditorialLatexPreamble(specTitle, specStandard, specSubtitle, options.confidentialityLabel));
 
     lines.push("\\begin{document}");
     lines.push("");
 
-    // Formal Specification Title Page
     const coverSummary = extractCoverSummary(anyData);
-    lines.push("% --- FORMAL TITLE PAGE ---");
+    const eyebrowParts = [
+        spec.category ? `${spec.category} SPECIFICATION` : "ENGINEERING SPECIFICATION",
+        spec.name.toUpperCase(),
+        options.confidentialityLabel ? options.confidentialityLabel.toUpperCase() : null,
+    ].filter(Boolean);
+
+    lines.push("% --- EDITORIAL MASTHEAD TITLE PAGE ---");
     lines.push("\\hypersetup{pageanchor=false}");
     lines.push("\\begin{titlepage}");
-    lines.push("    \\centering");
-    lines.push("    \\vspace*{2cm}");
-    lines.push(`    {\\small\\textsc{\\color{specmuted}${escapeLatex(spec.name)}} \\par}`);
-    lines.push("    \\vspace{0.6cm}");
-    lines.push(`    {\\Huge\\bfseries\\color{specink}${escapeLatex(safeTitle)} \\par}`);
+    lines.push("    \\raggedright");
+    lines.push("    \\vspace*{1.2cm}");
+    lines.push(`    {\\footnotesize\\ttfamily\\color{specmuted}${escapeLatex(eyebrowParts.join("  /  "))} \\par}`);
     lines.push("    \\vspace{0.5cm}");
-    lines.push(`    {\\Large\\color{specmuted}${escapeLatex(spec.coverSubtitle)} \\par}`);
-    lines.push("    \\vspace{1cm}");
-    lines.push("    {\\color{specborder}\\rule{\\linewidth}{0.8pt}}\\\\[0.35cm]");
-    lines.push(`    {\\normalsize Standard: \\textbf{${escapeLatex(spec.name)}} \\quad $\\cdot$ \\quad Version 1.0.0 \\quad $\\cdot$ \\quad ${generatedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}}\\\\[0.25cm]`);
+    lines.push(`    {\\displayfont\\fontsize{30}{35}\\selectfont\\color{specink}${escapeLatex(safeTitle)} \\par}`);
+    lines.push("    \\vspace{0.35cm}");
+    lines.push(`    {\\large\\color{specmuted}${escapeLatex(spec.coverSubtitle)} \\par}`);
+    lines.push("    \\vspace{0.8cm}");
     lines.push("    {\\color{specborder}\\rule{\\linewidth}{0.8pt}}");
     if (coverSummary) {
-        lines.push("    \\vspace{1.4cm}");
-        lines.push("    \\begin{flushleft}");
-        lines.push("    \\small\\textbf{Scope Summary}\\\\[4pt]");
-        lines.push(`    \\normalsize ${formatLatexText(coverSummary)}`);
-        lines.push("    \\end{flushleft}");
+        lines.push("    \\vspace{0.9cm}");
+        lines.push("    {\\footnotesize\\ttfamily\\color{specmuted}SCOPE \\& OVERVIEW}\\par\\vspace{4pt}");
+        lines.push(`    {\\normalsize ${formatLatexText(coverSummary)}\\par}`);
     }
     lines.push("    \\vfill");
-    lines.push("    \\begin{tabularx}{0.85\\linewidth}{r X}");
+    lines.push("    \\begin{tabularx}{\\linewidth}{@{}p{0.28\\linewidth} X@{}}");
     lines.push("        \\toprule");
-    lines.push("        \\textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\\\");
-    lines.push(`        \\textbf{Specification Standard:} & ${escapeLatex(spec.name)} (${escapeLatex(spec.id.toUpperCase())}) \\\\`);
-    lines.push(`        \\textbf{Document Date:} & ${generatedAt.toISOString().slice(0, 10)} \\\\`);
+    lines.push(`        \\textbf{Specification Standard} & ${escapeLatex(spec.name)} (\\texttt{${escapeLatex(spec.id.toUpperCase())}}) \\\\`);
+    lines.push(`        \\textbf{Document Version} & v${escapeLatex(docVersion)}${options.baselineStatus ? ` (${escapeLatex(options.baselineStatus)})` : ""} \\\\`);
+    if (options.organizationName) {
+        lines.push(`        \\textbf{Organization} & ${escapeLatex(options.organizationName)} \\\\`);
+    }
+    if (options.authorName) {
+        lines.push(`        \\textbf{Prepared By} & ${escapeLatex(options.authorName)} \\\\`);
+    }
+    if (options.suiteContext) {
+        lines.push(`        \\textbf{Connected Suite} & ${escapeLatex(options.suiteContext.suiteName)} (\\texttt{${escapeLatex(options.suiteContext.slotLabel)}}) \\\\`);
+    }
+    lines.push(`        \\textbf{Issue Date} & ${generatedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })} \\\\`);
     lines.push("        \\bottomrule");
     lines.push("    \\end{tabularx}");
-    lines.push("    \\vspace{0.8cm}");
+
+    if (options.suiteContext?.connectedDocs && options.suiteContext.connectedDocs.length > 0) {
+        lines.push("    \\vspace{0.6cm}");
+        lines.push("    {\\footnotesize\\ttfamily\\color{specmuted}CONNECTED SUITE DOCUMENTS}\\par\\vspace{4pt}");
+        lines.push("    \\begin{tabularx}{\\linewidth}{@{}p{0.14\\linewidth} p{0.16\\linewidth} X l@{}}");
+        lines.push("        \\toprule");
+        lines.push("        \\textbf{Slot} & \\textbf{Category} & \\textbf{Document Title} & \\textbf{Status} \\\\");
+        lines.push("        \\midrule");
+        for (const docItem of options.suiteContext.connectedDocs) {
+            const marker = docItem.slotKey === options.suiteContext.slotKey ? " (This Doc)" : "";
+            lines.push(`        \\texttt{${escapeLatex(docItem.slotKey.toUpperCase())}} & ${escapeLatex(docItem.category)} & ${escapeLatex(docItem.title + marker)} & v${docItem.version || 1} \\\\`);
+        }
+        lines.push("        \\bottomrule");
+        lines.push("    \\end{tabularx}");
+    }
+    lines.push("    \\vspace{0.5cm}");
     lines.push("\\end{titlepage}");
     lines.push("\\hypersetup{pageanchor=true}");
     lines.push("\\pagestyle{plain}");
     lines.push("\\pagenumbering{roman}");
     lines.push("");
 
-    // Revision History & Table of Contents
     lines.push("\\section*{Document Revision History}");
     lines.push("\\addcontentsline{toc}{section}{Document Revision History}");
     lines.push("\\begin{table}[h!]");
     lines.push("\\centering");
-    lines.push("\\begin{tabularx}{\\linewidth}{l l X l}");
+    lines.push("\\begin{tabularx}{\\linewidth}{@{}p{0.14\\linewidth} p{0.16\\linewidth} X l@{}}");
     lines.push("\\toprule");
-    lines.push("\\textbf{Version} & \\textbf{Date} & \\textbf{Description of Changes} & \\textbf{Author / Source} \\\\");
+    lines.push("\\textbf{Version} & \\textbf{Date} & \\textbf{Description of Changes} & \\textbf{Author} \\\\");
     lines.push("\\midrule");
     if (Array.isArray(data.revisionHistory) && data.revisionHistory.length > 0) {
         data.revisionHistory.forEach(rev => {
             lines.push(`${escapeLatex(safeField(rev?.version))} & ${escapeLatex(safeField(rev?.date))} & ${formatLatexText(safeField(rev?.description))} & ${escapeLatex(safeField(rev?.author))} \\\\`);
         });
     } else {
-        lines.push(`1.0.0 & ${generatedAt.toISOString().slice(0, 10)} & Baseline ${escapeLatex(spec.name)} specification & SRA Engine \\\\`);
+        lines.push(`v${escapeLatex(docVersion)} & ${docDate} & ${escapeLatex(spec.name)} specification baseline & ${escapeLatex(options.authorName || options.organizationName || "Engineering Baseline")} \\\\`);
     }
     lines.push("\\bottomrule");
     lines.push("\\end{tabularx}");
@@ -710,17 +858,11 @@ export function exportSrsToLatex(
     lines.push("\\pagenumbering{arabic}");
     lines.push("");
 
-    // Specification Body derived strictly from the chosen FormatSpec
     spec.sections.forEach((section) => {
-        lines.push(...walkSection(section, anyData, renderer));
+        lines.push(...walkSection(section, anyData, renderer, spec));
     });
 
     lines.push("\\end{document}");
-
-    // Only documents with data tables load longtable, so the others come out unchanged.
-    if (lines.some((line) => line.startsWith("\\begin{longtable}"))) {
-        lines.splice(lines.indexOf("\\usepackage{tabularx}") + 1, 0, "\\usepackage{longtable}");
-    }
 
     const tex = lines.join("\n");
     const filename = `${safeTitle.replace(/\s+/g, "_")}_${spec.id.toUpperCase()}.tex`;

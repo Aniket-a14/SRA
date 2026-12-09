@@ -656,25 +656,25 @@ function AnalysisDetailContent() {
                 {/* One surface at a time, each full-width: the conversation (refinement)
                     and the document (the SRS) are separate views rather than a cramped
                     side-by-side split. */}
-                <div className="border-b border-foreground/10 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0 bg-background">
+                <div className="no-print border-b border-foreground/10 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 shrink-0 bg-background">
                     <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
                         <Button variant="ghost" size="sm" className="shrink-0 gap-1.5 px-2 text-xs" onClick={() => router.push('/analysis')}>
                             <ArrowLeft className="h-4 w-4" /> Back
                         </Button>
                         <div className="h-4 w-px bg-foreground/10 shrink-0 hidden xs:block" />
-                        <h1 className="text-sm font-semibold truncate">{projectLabel}</h1>
-                        <span className="shrink-0 px-2 py-0.5 border border-foreground/10 text-xs font-mono rounded">
+                        <h1 className="font-display text-lg tracking-tight truncate">{projectLabel}</h1>
+                        <span className="shrink-0 px-2 py-0.5 border border-border text-xs font-mono rounded-sm">
                             v{analysis.version}
                         </span>
                         {getAnalysisQualityState(analysis).isNeedsWork && (
-                            <span className="shrink-0 px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-medium rounded-full border border-amber-500/30">
+                            <span className="shrink-0 px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-medium rounded-sm border border-amber-500/30">
                                 Needs work
                             </span>
                         )}
                         {analysis.metadata?.optimized && (
-                            <span className="hidden md:inline-flex shrink-0 px-2 py-0.5 bg-green-500/10 text-green-600 text-xs rounded-full border border-green-200 items-center gap-1">
-                                <span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />
-                                KB Optimized
+                            <span className="hidden md:inline-flex shrink-0 px-2 py-0.5 bg-muted/60 text-muted-foreground text-[11px] font-mono rounded-sm border border-border items-center gap-1.5">
+                                <span className="h-1.5 w-1.5 rounded-full bg-foreground/60" />
+                                KB Indexed
                             </span>
                         )}
                     </div>
@@ -751,6 +751,7 @@ function AnalysisDetailContent() {
                                 setHasOpenedChat(true)
                                 setView('chat')
                             }}
+                            onOpenSuiteHref={(href) => router.push(href)}
                             className="h-full"
                         />
                     )}

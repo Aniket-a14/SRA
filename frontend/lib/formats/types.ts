@@ -30,6 +30,7 @@ export interface TableColumnSpec {
     type: TableColumnType;
     enumValues?: string[];
     required?: boolean;
+    widthWeight?: number;
 }
 
 /**
@@ -56,6 +57,8 @@ export interface FormatSection {
     columns?: TableColumnSpec[];
     customAttributes?: TableColumnSpec[];
     requirementModel?: RequirementModel;
+    sourceSection?: string;
+    targetSection?: string;
     appendix?: boolean;
 }
 
@@ -97,6 +100,8 @@ export interface FormatMeta {
     name: string;
     description: string;
     tier: 'detailed' | 'light';
+    category?: string;
+    idPrefix?: string;
 }
 
 /**

@@ -8,19 +8,20 @@ import { useWorkspace } from "@/lib/workspace-context"
 import { fetchProject } from "@/lib/projects-api"
 import { PromptSettings } from "@/types/project"
 import { toast } from "sonner"
-import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip, UploadCloud, Building2 } from "lucide-react"
+import { Folder, Sparkles, SlidersHorizontal, Loader2, ArrowUp, KeyRound, Users, Paperclip, UploadCloud, Building2, GitFork } from "lucide-react"
 import { ImportSrsPanel } from "@/components/analysis/import-srs-panel"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Slider } from "@/components/ui/slider"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import { buildModelOptions, type AiProviderEnum, type ModelOption } from "@/lib/models"
-import { listFormatSpecs } from "@/lib/formats"
+import { listFormatSpecs, type FormatMeta } from "@/lib/formats"
 import { runValidation, ingestBriefFile } from "@/lib/analysis-api"
-import { readApiJson, TEMPLATE_ENDPOINTS } from "@/lib/org-api"
+import { readApiJson, SUITE_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api"
+import type { BlueprintItem } from "@/components/suites/types"
 import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
@@ -41,6 +42,31 @@ const DEFAULT_SETTINGS: PromptSettings = {
 const AUTO_FORMAT_VALUE = "__default__"
 
 const FORMAT_OPTIONS = listFormatSpecs(true)
+
+const FORMAT_GROUP_ORDER: Array<{ label: string; categories: string[] }> = [
+    { label: "Core Software Specs", categories: ["SRS", "PRD"] },
+    { label: "Enterprise & Product", categories: ["BRD", "TEST"] },
+    { label: "Architecture & Design", categories: ["DS", "HLD", "LLD", "ADR", "API"] },
+    { label: "GxP & Regulated Validation", categories: ["URS", "FRS", "IQ", "OQ", "PQ", "RTM"] },
+    { label: "Risk, Compliance & Security", categories: ["IEC62304", "FMEA", "PART11", "SOC2", "THREAT"] },
+]
+
+function groupFormatsByDomain(specs: FormatMeta[]): Array<{ label: string; items: FormatMeta[] }> {
+    const used = new Set<string>()
+    const groups: Array<{ label: string; items: FormatMeta[] }> = []
+    for (const def of FORMAT_GROUP_ORDER) {
+        const items = specs.filter((s) => def.categories.includes((s.category || "").toUpperCase()))
+        if (items.length > 0) {
+            items.forEach((s) => used.add(s.id))
+            groups.push({ label: def.label, items })
+        }
+    }
+    const rest = specs.filter((s) => !used.has(s.id))
+    if (rest.length > 0) groups.push({ label: "Other Standards", items: rest })
+    return groups
+}
+
+const GROUPED_FORMAT_OPTIONS = groupFormatsByDomain(FORMAT_OPTIONS)
 
 const PROFILES = [
     { value: "default", label: "General Software (Default)" },
@@ -120,9 +146,17 @@ function NewAnalysisContent() {
     const projectId = searchParams.get("projectId")
     const urlTeamId = searchParams.get("teamId")
     const organizationIdParam = searchParams.get("organizationId")
+    const orgSlugParam = searchParams.get("orgSlug")
     const targetTeamId = !projectId ? (urlTeamId || activeTeamId || null) : null
     const [composerMode, setComposerMode] = useState<"generate" | "import">(() =>
         searchParams.get("mode") === "import" ? "import" : "generate"
+    )
+    const [generationScope, setGenerationScope] = useState<"single" | "suite">(() =>
+        searchParams.get("scope") === "suite" ? "suite" : "single"
+    )
+    const [availableBlueprints, setAvailableBlueprints] = useState<BlueprintItem[]>([])
+    const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>(() =>
+        searchParams.get("blueprint") || "urs-frs-dsw"
     )
     const targetTeam = targetTeamId
         ? teams.find((t) => t.id === targetTeamId) || (activeTeam?.id === targetTeamId ? activeTeam : null)
@@ -318,16 +352,22 @@ function NewAnalysisContent() {
         const query = effectiveOrgId
             ? `?organizationId=${encodeURIComponent(effectiveOrgId)}&includeSystem=true`
             : "?includeSystem=true"
-        authFetch(TEMPLATE_ENDPOINTS.list(query))
-            .then((res) => readApiJson<{ templates: DocumentTemplateRecord[] }>(res))
-            .then((data) => {
-                if (!cancelled && Array.isArray(data?.templates)) {
-                    setAvailableTemplates(data.templates)
-                }
-            })
-            .catch(() => {
-                // Non-fatal fallback to built-in format specs
-            })
+        const bpQuery = effectiveOrgId ? `?organizationId=${encodeURIComponent(effectiveOrgId)}` : ""
+        Promise.all([
+            authFetch(TEMPLATE_ENDPOINTS.list(query)).then((res) => readApiJson<{ templates: DocumentTemplateRecord[] }>(res)).catch(() => null),
+            authFetch(TEMPLATE_ENDPOINTS.blueprints(bpQuery)).then((res) => readApiJson<{ blueprints: BlueprintItem[] }>(res)).catch(() => null),
+        ]).then(([tplData, bpData]) => {
+            if (cancelled) return
+            if (Array.isArray(tplData?.templates)) {
+                setAvailableTemplates(tplData.templates)
+            }
+            if (Array.isArray(bpData?.blueprints) && bpData.blueprints.length > 0) {
+                setAvailableBlueprints(bpData.blueprints)
+                setSelectedBlueprintId((prev) =>
+                    bpData.blueprints.some((b) => b.id === prev) ? prev : bpData.blueprints[0].id
+                )
+            }
+        })
         return () => {
             cancelled = true
         }
@@ -429,14 +469,36 @@ function NewAnalysisContent() {
         const snapshotTeamId = targetTeamId
 
         setIsAnalyzing(true)
-        const loadingToast = toast.loading("Capturing your brief...")
+        const loadingToast = toast.loading(
+            generationScope === "suite" ? "Launching interconnected suite..." : "Capturing your brief..."
+        )
 
-        // Ask here rather than on mount: a run takes minutes and finishes in the
-        // background, so this is the moment the permission is obviously worth granting —
-        // and an unprompted request on page load is the reliable way to get denied forever.
         void requestNotificationPermission()
 
         try {
+            if (generationScope === "suite") {
+                const chainRes = await authFetch(SUITE_ENDPOINTS.generateChain(), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        name: effectiveName,
+                        blueprintId: selectedBlueprintId,
+                        ...(effectiveOrgId ? { organizationId: effectiveOrgId } : {}),
+                        ...(projectId ? { projectId } : {}),
+                        ...(snapshotTeamId ? { teamId: snapshotTeamId } : {}),
+                        systemBrief: desc,
+                        mode: "ai",
+                        modelName: selectedModel.value,
+                        modelProvider: settingsProviders[selectedModel.provider],
+                    }),
+                })
+                const chainData = await readApiJson<{ suite: { id: string } }>(chainRes)
+                toast.success("Interconnected suite generation started", { id: loadingToast })
+                await refreshWorkspaceData()
+                router.push(orgSlugParam ? `/org/${orgSlugParam}/suites/${chainData.suite.id}` : `/suites/${chainData.suite.id}`)
+                return
+            }
+
             const { format: selectedFormat, templateId: selectedTemplateId, ...restSettings } = settings
             const response = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/analyze`, {
                 method: "POST",
@@ -602,6 +664,72 @@ function NewAnalysisContent() {
                 {/* Chat-style composer — the input layer. A single focused surface: name it,
                     describe it, pick a model, send. */}
                 <div className="rounded-2xl border border-foreground/15 bg-background shadow-sm focus-within:border-foreground/30 focus-within:shadow-md transition-all">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-foreground/[0.06] px-4 py-2.5">
+                        <div className="inline-flex items-center rounded-lg border border-foreground/10 bg-muted/40 p-0.5 text-xs">
+                            <button
+                                type="button"
+                                onClick={() => setGenerationScope("single")}
+                                className={cn(
+                                    "rounded-md px-2.5 py-1 font-medium transition-colors",
+                                    generationScope === "single" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                Single Document
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setGenerationScope("suite")}
+                                className={cn(
+                                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors",
+                                    generationScope === "suite" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                <GitFork className="h-3 w-3" /> Interconnected Suite
+                            </button>
+                        </div>
+
+                        {generationScope === "suite" && (
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <Select
+                                    value={selectedBlueprintId}
+                                    onValueChange={setSelectedBlueprintId}
+                                >
+                                    <SelectTrigger size="sm" className="h-7 w-auto max-w-[260px] rounded-full border-foreground/15 text-xs">
+                                        <SelectValue placeholder="Choose suite blueprint" />
+                                    </SelectTrigger>
+                                    <SelectContent align="end" className="max-h-72">
+                                        {(availableBlueprints.length > 0 ? availableBlueprints : [
+                                            { id: "urs-frs-dsw", name: "Core Engineering Suite (URS + FRS + DSW)", nodes: [] },
+                                        ]).map((bp) => (
+                                            <SelectItem key={bp.id} value={bp.id} className="text-xs">
+                                                {bp.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                    </div>
+
+                    {generationScope === "suite" && (() => {
+                        const bp = availableBlueprints.find((b) => b.id === selectedBlueprintId)
+                        const nodes = bp?.nodes || bp?.documentsJson || []
+                        if (nodes.length === 0) return null
+                        return (
+                            <div className="flex flex-wrap items-center gap-1.5 border-b border-foreground/[0.06] bg-muted/20 px-4 py-2 text-[11px]">
+                                <span className="text-muted-foreground mr-1">Connected outputs:</span>
+                                {nodes.map((n, idx) => (
+                                    <span key={n.slotKey} className="inline-flex items-center gap-1">
+                                        {idx > 0 && <span className="text-muted-foreground/60">→</span>}
+                                        <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] font-medium">
+                                            {n.label || n.title || n.category}
+                                        </span>
+                                    </span>
+                                ))}
+                            </div>
+                        )
+                    })()}
+
                     <input
                         type="text"
                         placeholder="Name your project (optional)"
@@ -767,19 +895,33 @@ function NewAnalysisContent() {
                                                 <SelectTrigger className="h-8 text-xs">
                                                     <SelectValue />
                                                 </SelectTrigger>
-                                                <SelectContent>
+                                                <SelectContent className="max-h-80 overflow-y-auto">
                                                     <SelectItem value={AUTO_FORMAT_VALUE} className="text-xs">
                                                         Workspace / Organization Default
                                                     </SelectItem>
-                                                    {customTemplates.map((tpl) => (
-                                                        <SelectItem key={tpl.id} value={`tpl:${tpl.id}`} className="text-xs">
-                                                            {tpl.name} ({tpl.category} · Company)
-                                                        </SelectItem>
-                                                    ))}
-                                                    {FORMAT_OPTIONS.map(f => (
-                                                        <SelectItem key={f.id} value={f.id} className="text-xs">
-                                                            {f.name}
-                                                        </SelectItem>
+                                                    {customTemplates.length > 0 && (
+                                                        <SelectGroup>
+                                                            <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                                                                Organization &amp; Custom Templates
+                                                            </SelectLabel>
+                                                            {customTemplates.map((tpl) => (
+                                                                <SelectItem key={tpl.id} value={`tpl:${tpl.id}`} className="text-xs">
+                                                                    {tpl.name} ({tpl.category})
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectGroup>
+                                                    )}
+                                                    {GROUPED_FORMAT_OPTIONS.map((grp) => (
+                                                        <SelectGroup key={grp.label}>
+                                                            <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                                                                {grp.label}
+                                                            </SelectLabel>
+                                                            {grp.items.map((f) => (
+                                                                <SelectItem key={f.id} value={f.id} className="text-xs">
+                                                                    {f.name}
+                                                                </SelectItem>
+                                                            ))}
+                                                        </SelectGroup>
                                                     ))}
                                                 </SelectContent>
                                             </Select>

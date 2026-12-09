@@ -1,19 +1,31 @@
 % ==========================================================================
 % Software Requirements Specification: Golden Title
 % Specification Standard: IEEE 830-1998 (IEEE830)
-% Generated with SRA (Smart Requirements Analyzer)
 % Date: 2026-09-14
 % ==========================================================================
-\documentclass[11pt,a4paper]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage{lmodern}
-\usepackage[margin=1in,headheight=15pt,footskip=30pt]{geometry}
+\documentclass[10.5pt,a4paper]{article}
+\usepackage{iftex}
+\ifXeTeX
+  \usepackage{fontspec}
+  \IfFileExists{./fonts/InstrumentSans-Regular.ttf}{
+    \setmainfont{InstrumentSans}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,ItalicFont=*-Italic,BoldItalicFont=*-SemiBold]
+    \newfontfamily\displayfont{InstrumentSerif}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,ItalicFont=*-Italic]
+    \setmonofont{JetBrainsMono}[Path=./fonts/,Extension=.ttf,UprightFont=*-Regular,BoldFont=*-Bold,Scale=0.86]
+  }{\newcommand{\displayfont}{\rmfamily}}
+\else
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+  \newcommand{\displayfont}{\rmfamily}
+\fi
+\usepackage[margin=0.92in,headheight=16pt,footskip=28pt]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{longtable}
 \usepackage{graphicx}
 \usepackage{float}
 \usepackage{tcolorbox}
+\usepackage{titlesec}
 \usepackage{fancyhdr}
 \usepackage{xcolor}
 \usepackage{enumitem}
@@ -23,49 +35,58 @@
 \usepackage{lastpage}
 \usepackage[hidelinks,plainpages=false,pdfpagelabels]{hyperref}
 
-% Neutral Monochrome Specification Palette
-\definecolor{specink}{HTML}{111111}
-\definecolor{specmuted}{HTML}{555555}
-\definecolor{specborder}{HTML}{CCCCCC}
-\definecolor{specbg}{HTML}{F7F7F7}
+% Warm Editorial Specification Palette
+\definecolor{specink}{HTML}{141311}
+\definecolor{specmuted}{HTML}{6A655D}
+\definecolor{specaccent}{HTML}{2A2723}
+\definecolor{specborder}{HTML}{DCD7CC}
+\definecolor{specbg}{HTML}{FAF8F4}
+\color{specink}
 
-\tcbuselibrary{breakable}
+\titleformat{\section}{\displayfont\Large\color{specink}}{\thesection}{0.6em}{}[\vspace{2pt}{\color{specborder}\titlerule[0.5pt]}]
+\titleformat{\subsection}{\displayfont\large\color{specink}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{18pt}{8pt}
+\titlespacing*{\subsection}{0pt}{12pt}{5pt}
+
+\tcbuselibrary{breakable,skins}
 \newtcolorbox{requirementbox}[2]{
+    enhanced,
     breakable,
+    sharp corners,
     colback=specbg,
     colframe=specborder,
-    colbacktitle=white,
+    boxrule=0.4pt,
+    borderline west={2pt}{0pt}{specaccent},
+    colbacktitle=specbg,
     coltitle=specink,
-    fonttitle=\bfseries\sffamily\small,
-    title={\texttt{#1} \quad #2},
-    boxrule=0.5pt,
-    leftrule=2pt,
-    arc=0pt,
+    fonttitle=\small,
+    title={\texttt{\textbf{#1}} \quad {\color{specmuted}|} \quad \textbf{#2}},
     top=7pt,
     bottom=7pt,
-    left=9pt,
+    left=10pt,
     right=9pt,
-    before skip=8pt,
-    after skip=8pt
+    before skip=7pt,
+    after skip=7pt
 }
 
 \newtcolorbox{specbox}[1]{
+    enhanced,
     breakable,
+    sharp corners,
     colback=specbg,
     colframe=specborder,
-    colbacktitle=white,
+    boxrule=0.4pt,
+    borderline west={1.5pt}{0pt}{specmuted},
+    colbacktitle=specbg,
     coltitle=specink,
-    fonttitle=\bfseries\sffamily\small,
+    fonttitle=\small\textbf,
     title={#1},
-    boxrule=0.5pt,
-    leftrule=2pt,
-    arc=0pt,
     top=6pt,
     bottom=6pt,
-    left=9pt,
+    left=10pt,
     right=9pt,
-    before skip=8pt,
-    after skip=8pt
+    before skip=7pt,
+    after skip=7pt
 }
 
 \lstdefinestyle{sracodestyle}{
@@ -86,8 +107,8 @@
 \lstset{style=sracodestyle}
 
 \fancyhf{}
-\fancyhead[L]{\small\color{specmuted}\textsl{Golden Title}}
-\fancyhead[R]{\small\color{specmuted}IEEE 830-1998}
+\fancyhead[L]{\small\color{specmuted}Golden Title}
+\fancyhead[R]{\small\color{specmuted}\texttt{IEEE 830-1998}}
 \fancyfoot[L]{\footnotesize\color{specmuted}Software Requirements Specification}
 \fancyfoot[R]{\footnotesize\color{specmuted}Page \thepage\ of \pageref{LastPage}}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -95,34 +116,30 @@
 
 \begin{document}
 
-% --- FORMAL TITLE PAGE ---
+% --- EDITORIAL MASTHEAD TITLE PAGE ---
 \hypersetup{pageanchor=false}
 \begin{titlepage}
-    \centering
-    \vspace*{2cm}
-    {\small\textsc{\color{specmuted}IEEE 830-1998} \par}
-    \vspace{0.6cm}
-    {\Huge\bfseries\color{specink}Golden Title \par}
+    \raggedright
+    \vspace*{1.2cm}
+    {\footnotesize\ttfamily\color{specmuted}SRS SPECIFICATION  /  IEEE 830-1998 \par}
     \vspace{0.5cm}
-    {\Large\color{specmuted}Software Requirements Specification \par}
-    \vspace{1cm}
-    {\color{specborder}\rule{\linewidth}{0.8pt}}\\[0.35cm]
-    {\normalsize Standard: \textbf{IEEE 830-1998} \quad $\cdot$ \quad Version 1.0.0 \quad $\cdot$ \quad September 14, 2026}\\[0.25cm]
+    {\displayfont\fontsize{30}{35}\selectfont\color{specink}Golden Title \par}
+    \vspace{0.35cm}
+    {\large\color{specmuted}Software Requirements Specification \par}
+    \vspace{0.8cm}
     {\color{specborder}\rule{\linewidth}{0.8pt}}
-    \vspace{1.4cm}
-    \begin{flushleft}
-    \small\textbf{Scope Summary}\\[4pt]
-    \normalsize Provide a secure payment processing infrastructure.
-    \end{flushleft}
+    \vspace{0.9cm}
+    {\footnotesize\ttfamily\color{specmuted}SCOPE \& OVERVIEW}\par\vspace{4pt}
+    {\normalsize Provide a secure payment processing infrastructure.\par}
     \vfill
-    \begin{tabularx}{0.85\linewidth}{r X}
+    \begin{tabularx}{\linewidth}{@{}p{0.28\linewidth} X@{}}
         \toprule
-        \textbf{Prepared By:} & Smart Requirements Analyzer (SRA) \\
-        \textbf{Specification Standard:} & IEEE 830-1998 (IEEE830) \\
-        \textbf{Document Date:} & 2026-09-14 \\
+        \textbf{Specification Standard} & IEEE 830-1998 (\texttt{IEEE830}) \\
+        \textbf{Document Version} & v1.0 \\
+        \textbf{Issue Date} & September 14, 2026 \\
         \bottomrule
     \end{tabularx}
-    \vspace{0.8cm}
+    \vspace{0.5cm}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 \pagestyle{plain}
@@ -132,9 +149,9 @@
 \addcontentsline{toc}{section}{Document Revision History}
 \begin{table}[h!]
 \centering
-\begin{tabularx}{\linewidth}{l l X l}
+\begin{tabularx}{\linewidth}{@{}p{0.14\linewidth} p{0.16\linewidth} X l@{}}
 \toprule
-\textbf{Version} & \textbf{Date} & \textbf{Description of Changes} & \textbf{Author / Source} \\
+\textbf{Version} & \textbf{Date} & \textbf{Description of Changes} & \textbf{Author} \\
 \midrule
 1.0.0 & 2026-01-01 & Initial baseline & SRA Engine \\
 \bottomrule
@@ -228,13 +245,13 @@ Processes Visa and Mastercard transactions.
 \end{enumerate}
 
 \subsubsection*{Requirements Specifications}
-\begin{requirementbox}{GT-FR-1.1}{Functional Requirement}
+\begin{requirementbox}{GT-FR-1.1}{Credit Card Processing}
 The system shall validate the 16-digit card number using the Luhn algorithm.
 \end{requirementbox}
 
 \begin{requirementbox}{FR-CUSTOM-1}{Credit Card Processing}
 The system shall verify CVV with the card issuing network.
-\begin{itemize}[leftmargin=*,itemsep=2pt,topsep=4pt]
+\begin{itemize}[leftmargin=*,itemsep=1.5pt,topsep=4pt]
     \item \textbf{Rationale:} Reduces card-not-present fraud.
     \item \textbf{Fit Criterion:} 99.9\% of invalid CVVs rejected in under 500ms.
     \item \textbf{Verification:} Test

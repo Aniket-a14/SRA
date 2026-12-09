@@ -16,6 +16,10 @@ import {
     refreshSuspectTraces,
     requirementFingerprints
 } from './suiteTraceService.js';
+import {
+    syncSlotTracesBidirectional,
+    topologicalSlotOrder
+} from './suiteChainService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import {
     assertOrgAccess,
@@ -127,11 +131,19 @@ async function assertSuiteAccess(suiteId, userId, minAction = 'view') {
 
     // A suite's documents live in its project: organization membership alone does not open
     // a team-restricted project.
-    await assertProjectAccess(suite.projectId, userId, minAction === 'create' ? 'EDITOR' : 'VIEWER');
+    if (suite.projectId) {
+        await assertProjectAccess(suite.projectId, userId, minAction === 'create' ? 'EDITOR' : 'VIEWER');
+    } else if (suite.teamId) {
+        await assertTeamAccess(suite.teamId, userId, minAction === 'create' ? 'EDITOR' : 'VIEWER');
+    } else if (suite.createdById && suite.createdById !== userId) {
+        const err = new Error('Document suite not found');
+        err.statusCode = 404;
+        throw err;
+    }
     return suite;
 }
 
-export async function listSuites(userId, { organizationId = null, projectId = null } = {}) {
+export async function listSuites(userId, { organizationId = null, projectId = null, scope = 'all' } = {}) {
     if (organizationId) {
         await assertOrgAccess(organizationId, userId, 'AUDITOR');
     }
@@ -141,7 +153,11 @@ export async function listSuites(userId, { organizationId = null, projectId = nu
 
     // A listing names the suite and quotes its brief, so it follows project visibility too.
     const where = {
-        ...(organizationId ? { organizationId } : {}),
+        ...(organizationId
+            ? { organizationId }
+            : scope === 'personal'
+                ? { organizationId: null }
+                : {}),
         ...(projectId ? { projectId } : {}),
         project: projectAccessWhere(userId)
     };
@@ -173,7 +189,8 @@ export async function createSuite(userId, {
     projectId = null,
     teamId = null,
     systemBrief = '',
-    customNodes = null
+    customNodes = null,
+    slotOverrides = null
 }) {
     if (organizationId) {
         await assertOrgCapability(organizationId, userId, 'canCreateDocuments');
@@ -202,18 +219,22 @@ export async function createSuite(userId, {
     }
 
     const blueprint = await resolveSuiteBlueprint(userId, blueprintId, customNodes);
-    const nodesJson = blueprint.nodes.map((node) => ({
-        slotKey: node.slotKey,
-        label: node.label,
-        category: node.category,
-        formatId: node.defaultFormatId || 'ieee830',
-        templateId: node.templateId || null,
-        upstreamSlots: node.upstreamSlots || [],
-        traceRelation: node.traceRelation || 'DERIVES',
-        required: node.required !== false,
-        status: 'PENDING_NODE',
-        analysisId: null
-    }));
+    const overridesMap = slotOverrides && typeof slotOverrides === 'object' ? slotOverrides : {};
+    const nodesJson = blueprint.nodes.map((node) => {
+        const override = overridesMap[node.slotKey] || {};
+        return {
+            slotKey: node.slotKey,
+            label: override.label || node.label,
+            category: node.category,
+            formatId: override.formatId || node.defaultFormatId || 'ieee830',
+            templateId: override.templateId !== undefined ? override.templateId : (node.templateId || null),
+            upstreamSlots: node.upstreamSlots || [],
+            traceRelation: node.traceRelation || 'DERIVES',
+            required: node.required !== false,
+            status: 'PENDING_NODE',
+            analysisId: null
+        };
+    });
 
     const created = await prisma.$transaction(async (tx) => {
         let resolvedProjectId = projectId;
@@ -272,11 +293,14 @@ export async function getSuite(userId, suiteId) {
     const docsBySlot = latestBySlot(docsList);
 
     const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
+    const activeChain = snapshot.chainRun?.status === 'RUNNING';
     const slots = (snapshot.slots || []).map((slot) => {
         const doc = docsBySlot.get(slot.slotKey);
+        const slotIsChainState = activeChain && ['QUEUED', 'IN_PROGRESS', 'FAILED', 'BLOCKED'].includes(slot.status)
+            && (!doc || (slot.analysisId && doc.id !== slot.analysisId) || doc.status !== 'COMPLETED');
         return {
             ...slot,
-            status: doc ? doc.status : (slot.status || 'PENDING_NODE'),
+            status: slotIsChainState ? slot.status : (doc ? doc.status : (slot.status || 'PENDING_NODE')),
             analysisId: doc ? doc.id : (slot.analysisId || null),
             analysisTitle: doc?.title || null,
             version: doc?.version || null
@@ -292,6 +316,7 @@ export async function getSuite(userId, suiteId) {
         documents: docsList,
         nodesJson: snapshot,
         slots,
+        chainRun: snapshot.chainRun || null,
         suspectCount
     };
 }
@@ -397,10 +422,66 @@ function buildScaffoldDocument({ suiteName, slot, spec, upstreamReqs = [], syste
     return { doc: normalizeFormatDoc(doc, spec), seeds };
 }
 
+/**
+ * Enqueue a real AI pipeline Analysis job bound to a suite slot.
+ * Upstream suite context is injected automatically by analysisService before ProductOwnerAgent.
+ */
+export async function enqueueSuiteSlotAnalysis({
+    userId,
+    suite,
+    slot,
+    systemBrief = '',
+    settings = {},
+    previous = null,
+    effective = null
+}) {
+    const resolvedEffective = effective || await resolveEffectiveFormatSpec({
+        formatId: slot.formatId || 'ieee830',
+        templateId: slot.templateId || undefined,
+        userId
+    });
+    const spec = resolvedEffective.spec;
+    const brief = String(systemBrief || suite?.blueprintSnapshot?.systemBrief || suite?.description || suite?.name || '').trim();
+    if (!brief) {
+        const err = new Error('A system brief or description is required for AI suite generation');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const slotPrompt = `${brief}\n\n[Suite Specification Target: ${slot.label || slot.slotKey} (${spec.name})]`;
+    const { addAnalysisJob } = await import('./queueService.js');
+    const jobSettings = {
+        ...settings,
+        projectName: `${suite.name} (${slot.label || slot.slotKey})`,
+        format: spec.id,
+        ...(resolvedEffective.templateId ? { templateId: resolvedEffective.templateId } : {}),
+        ...(resolvedEffective.templateVersion ? { templateVersion: resolvedEffective.templateVersion } : {}),
+        documentCategory: slot.category || resolvedEffective.documentCategory || spec.category || 'SRS',
+        ...(suite.organizationId ? { organizationId: suite.organizationId } : {}),
+        suiteId: suite.id,
+        suiteSlotKey: slot.slotKey,
+        ...((resolvedEffective.isCustom || resolvedEffective.templateId) ? { formatSpecSnapshot: spec } : {})
+    };
+
+    const job = await addAnalysisJob(
+        userId,
+        slotPrompt,
+        suite.projectId || null,
+        jobSettings,
+        previous ? previous.id : null,
+        previous ? (previous.rootId || previous.id) : null
+    );
+
+    return { job, spec, effective: resolvedEffective };
+}
+
 export async function generateSuiteNode(userId, suiteId, slotKey, {
     templateId = null,
     formatId = null,
-    systemBriefOverride = null
+    systemBriefOverride = null,
+    mode = 'scaffold',
+    modelProvider = null,
+    modelName = null
 } = {}) {
     const suite = await assertSuiteAccess(suiteId, userId, 'create');
     const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
@@ -418,10 +499,62 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
         userId
     });
     const spec = effective.spec;
+    const docsBySlot = latestBySlot(suite.analyses || suite.documents || []);
+    const previous = docsBySlot.get(slot.slotKey) || null;
+    const brief = systemBriefOverride || snapshot.systemBrief || suite.description || '';
+
+    if (mode === 'ai') {
+        const { job } = await enqueueSuiteSlotAnalysis({
+            userId,
+            suite,
+            slot: { ...slot, formatId: spec.id, templateId: effective.templateId || slot.templateId || null },
+            systemBrief: brief || suite.name,
+            settings: {
+                ...(modelProvider ? { modelProvider } : {}),
+                ...(modelName ? { modelName } : {})
+            },
+            previous,
+            effective
+        });
+
+        const freshSuite = await prisma.analysisSuite.findUnique({ where: { id: suite.id }, select: { blueprintSnapshot: true } }).catch(() => null);
+        const currentSnap = freshSuite?.blueprintSnapshot || snapshot;
+        const nextSlots = (currentSnap.slots || slots).map((s) => {
+            if (s.slotKey !== slotKey) return s;
+            const alreadyDone = s.status === 'COMPLETED' && s.analysisId === job.id;
+            return {
+                ...s,
+                status: alreadyDone ? 'COMPLETED' : (job.status === 'FAILED' ? 'FAILED' : 'IN_PROGRESS'),
+                analysisId: job.id,
+                formatId: spec.id,
+                ...(effective.templateId ? { templateId: effective.templateId } : {})
+            };
+        });
+        await prisma.analysisSuite.update({
+            where: { id: suite.id },
+            data: { blueprintSnapshot: { ...currentSnap, slots: nextSlots } }
+        });
+
+        if (suite.organizationId) {
+            await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_NODE_GENERATED', {
+                suiteId: suite.id,
+                slotKey,
+                analysisId: job.id,
+                mode: 'ai'
+            }, 'analysis', job.id);
+        }
+
+        return {
+            analysis: job,
+            jobId: job.id,
+            slotKey,
+            specId: spec.id,
+            scaffold: false,
+            queued: job.status !== 'COMPLETED'
+        };
+    }
 
     // Collect upstream requirements from generated upstream suite slots
-    const docsBySlot = latestBySlot(suite.analyses || suite.documents || []);
-
     const upstreamSources = [];
     for (const upKey of slot.upstreamSlots || []) {
         const upDoc = docsBySlot.get(upKey);
@@ -433,7 +566,6 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
         }
     }
 
-    const brief = systemBriefOverride || snapshot.systemBrief || suite.description || '';
     const { doc: resultJson, seeds } = buildScaffoldDocument({
         suiteName: suite.name,
         slot,
@@ -441,9 +573,6 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
         upstreamReqs: upstreamSources,
         systemBrief: brief
     });
-
-    // Generating a slot again adds a version to the same document rather than a second v1.
-    const previous = docsBySlot.get(slot.slotKey) || null;
 
     const createdAnalysis = await prisma.$transaction(async (tx) => {
         const analysisId = crypto.randomUUID();
@@ -528,7 +657,9 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
         return analysis;
     });
 
-    await invalidateProjectMembersCaches(suite.projectId, userId);
+    if (suite.projectId) {
+        await invalidateProjectMembersCaches(suite.projectId, userId);
+    }
     if (suite.organizationId) {
         await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_NODE_GENERATED', {
             suiteId: suite.id,
@@ -578,6 +709,509 @@ export async function resolveSuiteTrace(userId, suiteId, traceId, { isSuspect = 
         }, 'cross_doc_trace', trace.id);
     }
     return updated;
+}
+
+/**
+ * Generate all remaining (or all requested) slots of an existing suite respecting its DAG dependencies.
+ * In `ai` mode, root/unblocked slots start immediately and downstream waves queue automatically upon completion.
+ */
+export async function generateAllRemainingNodes(userId, suiteId, {
+    mode = 'ai',
+    systemBriefOverride = null,
+    modelProvider = null,
+    modelName = null,
+    overwriteCompleted = false,
+    slotKeys = null
+} = {}) {
+    const suite = await assertSuiteAccess(suiteId, userId, 'create');
+    const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
+    const orderedSlots = topologicalSlotOrder(snapshot.slots || []);
+    const docsBySlot = latestBySlot(suite.analyses || suite.documents || []);
+    const filterSet = Array.isArray(slotKeys) && slotKeys.length > 0 ? new Set(slotKeys) : null;
+
+    const targetSlots = orderedSlots.filter((slot) => {
+        if (filterSet && !filterSet.has(slot.slotKey)) return false;
+        if (overwriteCompleted) return true;
+        const doc = docsBySlot.get(slot.slotKey);
+        return !(doc && doc.status === 'COMPLETED' && slot.status === 'COMPLETED');
+    });
+
+    if (targetSlots.length === 0) {
+        return { suite: await getSuite(userId, suite.id), queuedJobs: [], generatedSlots: [], mode };
+    }
+
+    const brief = String(systemBriefOverride || snapshot.systemBrief || suite.description || suite.name || '').trim();
+    if (mode === 'scaffold') {
+        const generatedSlots = [];
+        for (const slot of targetSlots) {
+            const gen = await generateSuiteNode(userId, suite.id, slot.slotKey, {
+                mode: 'scaffold',
+                systemBriefOverride: brief
+            });
+            generatedSlots.push(gen);
+        }
+        return {
+            suite: await getSuite(userId, suite.id),
+            generatedSlots,
+            queuedJobs: [],
+            mode: 'scaffold'
+        };
+    }
+
+    if (brief.length < 3) {
+        const err = new Error('A system brief is required to generate suite documents with AI');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    if (process.env.MOCK_AI !== 'true') {
+        const { resolveProviderKey } = await import('./providers/providerKeyService.js');
+        try {
+            await resolveProviderKey(userId, modelProvider, modelName, {
+                organizationId: suite.organizationId || null
+            });
+        } catch (keyErr) {
+            keyErr.statusCode ||= 400;
+            throw keyErr;
+        }
+    }
+
+    const targetSet = new Set(targetSlots.map((s) => s.slotKey));
+    const satisfiedBefore = new Set(
+        orderedSlots
+            .filter((s) => !targetSet.has(s.slotKey) && (docsBySlot.get(s.slotKey)?.status === 'COMPLETED' || s.status === 'COMPLETED'))
+            .map((s) => s.slotKey)
+    );
+
+    const waveZero = [];
+    const nextSlots = (snapshot.slots || []).map((s) => {
+        if (!targetSet.has(s.slotKey)) return s;
+        const readyNow = (s.upstreamSlots || []).every((up) => satisfiedBefore.has(up));
+        if (readyNow) {
+            waveZero.push(s);
+            return { ...s, status: 'IN_PROGRESS', error: undefined };
+        }
+        return { ...s, status: 'QUEUED', error: undefined };
+    });
+
+    const chainRun = {
+        id: crypto.randomUUID(),
+        status: 'RUNNING',
+        mode: 'ai',
+        userId,
+        systemBrief: brief,
+        settings: {
+            ...(modelProvider ? { modelProvider } : {}),
+            ...(modelName ? { modelName } : {})
+        },
+        targetSlotKeys: targetSlots.map((s) => s.slotKey),
+        startedAt: new Date().toISOString()
+    };
+
+    const updatedSuite = await prisma.analysisSuite.update({
+        where: { id: suite.id },
+        data: {
+            blueprintSnapshot: {
+                ...snapshot,
+                systemBrief: snapshot.systemBrief || brief,
+                slots: nextSlots,
+                chainRun
+            }
+        }
+    });
+
+    const queuedJobs = [];
+    for (const slot of waveZero) {
+        const previous = docsBySlot.get(slot.slotKey) || null;
+        try {
+            const { job } = await enqueueSuiteSlotAnalysis({
+                userId,
+                suite: { ...suite, blueprintSnapshot: updatedSuite.blueprintSnapshot || { ...snapshot, slots: nextSlots, chainRun } },
+                slot,
+                systemBrief: brief,
+                settings: chainRun.settings,
+                previous
+            });
+            queuedJobs.push({ slotKey: slot.slotKey, jobId: job.id, status: job.status });
+
+            // Save analysisId onto the slot without reverting an immediate completion
+            const fresh = await prisma.analysisSuite.findUnique({ where: { id: suite.id }, select: { blueprintSnapshot: true } }).catch(() => null);
+            const curSnap = fresh?.blueprintSnapshot || {};
+            if (Array.isArray(curSnap.slots)) {
+                await prisma.analysisSuite.update({
+                    where: { id: suite.id },
+                    data: {
+                        blueprintSnapshot: {
+                            ...curSnap,
+                            slots: curSnap.slots.map((s) => (s.slotKey === slot.slotKey && !s.analysisId ? { ...s, analysisId: job.id } : s))
+                        }
+                    }
+                }).catch(() => {});
+            }
+        } catch (err) {
+            const { syncFailedAnalysisWithSuite } = await import('./suiteChainService.js');
+            await syncFailedAnalysisWithSuite({
+                suiteId: suite.id,
+                slotKey: slot.slotKey,
+                reason: err.message || 'Failed to queue slot analysis'
+            }).catch(() => {});
+            throw err;
+        }
+    }
+
+    if (suite.organizationId) {
+        await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_CHAIN_STARTED', {
+            suiteId: suite.id,
+            targetSlotKeys: chainRun.targetSlotKeys,
+            waveZero: waveZero.map((s) => s.slotKey)
+        }, 'analysis_suite', suite.id);
+    }
+
+    return {
+        suite: await getSuite(userId, suite.id),
+        queuedJobs,
+        generatedSlots: [],
+        mode: 'ai'
+    };
+}
+
+/**
+ * Create a new interconnected suite from a single brief/input and start generating all DAG nodes.
+ */
+export async function generateSuiteChain(userId, {
+    name,
+    description = null,
+    blueprintId = 'urs-frs-dsw',
+    customNodes = null,
+    slotOverrides = null,
+    organizationId = null,
+    projectId = null,
+    teamId = null,
+    systemBrief = '',
+    mode = 'ai',
+    modelProvider = null,
+    modelName = null
+}) {
+    const createdSuite = await createSuite(userId, {
+        name,
+        description,
+        blueprintId,
+        organizationId,
+        projectId,
+        teamId,
+        systemBrief,
+        customNodes,
+        slotOverrides
+    });
+
+    return generateAllRemainingNodes(userId, createdSuite.id, {
+        mode,
+        systemBriefOverride: systemBrief,
+        modelProvider,
+        modelName,
+        overwriteCompleted: true
+    });
+}
+
+/**
+ * Derive an interconnected suite from an existing standalone completed Analysis (or attach it to a
+ * chosen blueprint slot) and optionally auto-generate all downstream suite documents.
+ */
+export async function createSuiteFromAnalysis(userId, analysisId, {
+    name = null,
+    description = null,
+    blueprintId = 'urs-frs-dsw',
+    customNodes = null,
+    sourceSlotKey = null,
+    autoGenerateRemaining = false,
+    mode = 'ai',
+    modelProvider = null,
+    modelName = null,
+    systemBrief = null
+} = {}) {
+    const { assertAnalysisAccess } = await import('../utils/ownership.js');
+    const { analysis } = await assertAnalysisAccess(analysisId, userId, 'EDITOR');
+    if (!analysis?.resultJson || (analysis.status && !['COMPLETED', 'PARTIAL'].includes(analysis.status))) {
+        const err = new Error('Complete the specification before creating a connected suite from it');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    let project = null;
+    if (analysis.projectId && typeof prisma.project?.findUnique === 'function') {
+        project = await prisma.project.findUnique({
+            where: { id: analysis.projectId },
+            select: { id: true, name: true, teamId: true, organizationId: true, team: { select: { organizationId: true } } }
+        });
+    }
+    const organizationId = project?.organizationId || project?.team?.organizationId || null;
+    const teamId = project?.teamId || null;
+
+    const blueprint = await resolveSuiteBlueprint(userId, blueprintId, customNodes);
+    const analysisFormatId = analysis.resultJson?.formatId || null;
+    const matchedSlot = (sourceSlotKey && blueprint.nodes.find((n) => n.slotKey === sourceSlotKey))
+        || blueprint.nodes.find((n) => analysisFormatId && n.defaultFormatId === analysisFormatId)
+        || blueprint.nodes.find((n) => analysis.documentCategory && n.category === analysis.documentCategory)
+        || blueprint.nodes[0];
+
+    if (!matchedSlot) {
+        const err = new Error('Selected blueprint has no valid target slot');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const derivedBrief = String(systemBrief || analysis.inputText || analysis.title || '').trim();
+    const suiteName = String(name || `${analysis.title || 'Specification'} Suite`).trim();
+    const createdSuite = await createSuite(userId, {
+        name: suiteName,
+        description: description || `Derived from "${analysis.title || 'Specification'}"`,
+        blueprintId,
+        organizationId,
+        projectId: analysis.projectId || null,
+        teamId,
+        systemBrief: derivedBrief,
+        customNodes
+    });
+
+    const suiteAfterAttach = await attachAnalysisToSuiteSlot(userId, createdSuite.id, matchedSlot.slotKey, {
+        analysisId: analysis.id
+    });
+
+    if (autoGenerateRemaining) {
+        const chainResult = await generateAllRemainingNodes(userId, createdSuite.id, {
+            mode,
+            systemBriefOverride: derivedBrief,
+            modelProvider,
+            modelName
+        });
+        return { ...chainResult, attachedSlotKey: matchedSlot.slotKey };
+    }
+
+    return {
+        suite: suiteAfterAttach,
+        attachedSlotKey: matchedSlot.slotKey,
+        queuedJobs: [],
+        generatedSlots: []
+    };
+}
+
+/**
+ * Attach an existing standalone or cross-project specification into a suite slot and automatically
+ * build cross-document requirement trace links with neighboring upstream/downstream suite docs.
+ */
+export async function attachAnalysisToSuiteSlot(userId, suiteId, slotKey, { analysisId }) {
+    const { assertAnalysisAccess } = await import('../utils/ownership.js');
+    const suite = await assertSuiteAccess(suiteId, userId, 'create');
+    const { analysis } = await assertAnalysisAccess(analysisId, userId, 'EDITOR');
+    if (!analysis?.resultJson || (analysis.status && !['COMPLETED', 'PARTIAL'].includes(analysis.status))) {
+        const err = new Error('Only completed or draft-populated specifications can be linked to a suite slot');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
+    const slots = snapshot.slots || [];
+    const slot = slots.find((s) => s.slotKey === slotKey);
+    if (!slot) {
+        const err = new Error(`Suite slot '${slotKey}' not found`);
+        err.statusCode = 404;
+        throw err;
+    }
+
+    // Tenant boundary check: org suites can only attach docs in the same organization
+    if (analysis.projectId && typeof prisma.project?.findUnique === 'function') {
+        const docProj = await prisma.project.findUnique({
+            where: { id: analysis.projectId },
+            select: { organizationId: true, team: { select: { organizationId: true } } }
+        });
+        const docOrgId = docProj?.organizationId || docProj?.team?.organizationId || null;
+        if ((suite.organizationId || null) !== docOrgId) {
+            const err = new Error('Cannot attach a document from a different workspace/organization');
+            err.statusCode = 403;
+            throw err;
+        }
+    } else if (suite.organizationId) {
+        const err = new Error('Cannot attach a personal document to an organization suite');
+        err.statusCode = 403;
+        throw err;
+    }
+
+    const attached = await prisma.analysis.update({
+        where: { id: analysis.id },
+        data: {
+            suiteId: suite.id,
+            suiteSlotKey: slotKey,
+            ...(!analysis.documentCategory && slot.category ? { documentCategory: slot.category } : {})
+        }
+    });
+
+    const nextSlots = slots.map((s) =>
+        s.slotKey === slotKey
+            ? {
+                ...s,
+                status: attached.status || 'COMPLETED',
+                analysisId: attached.id,
+                formatId: attached.resultJson?.formatId || s.formatId,
+                error: undefined
+            }
+            : s
+    );
+
+    const updatedSuite = await prisma.analysisSuite.update({
+        where: { id: suite.id },
+        data: {
+            blueprintSnapshot: {
+                ...snapshot,
+                slots: nextSlots
+            }
+        }
+    });
+
+    await syncSlotTracesBidirectional({
+        suite: { ...suite, blueprintSnapshot: updatedSuite.blueprintSnapshot || { ...snapshot, slots: nextSlots } },
+        slotKey,
+        targetAnalysis: { ...analysis, suiteId: suite.id, suiteSlotKey: slotKey }
+    });
+
+    if (suite.projectId) {
+        await invalidateProjectMembersCaches(suite.projectId, userId);
+    }
+    if (suite.organizationId) {
+        await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_NODE_ATTACHED', {
+            suiteId: suite.id,
+            slotKey,
+            analysisId: analysis.id
+        }, 'analysis', analysis.id);
+    }
+
+    return getSuite(userId, suite.id);
+}
+
+/**
+ * Create a manual CrossDocRequirementTrace link inside a suite.
+ */
+export async function createManualSuiteTrace(userId, suiteId, {
+    upstreamAnalysisId,
+    upstreamReqId,
+    downstreamAnalysisId,
+    downstreamReqId,
+    relationType = 'DERIVES'
+}) {
+    const suite = await assertSuiteAccess(suiteId, userId, 'create');
+    const docs = suite.analyses || suite.documents || [];
+    const upDoc = docs.find((d) => d.id === upstreamAnalysisId);
+    const downDoc = docs.find((d) => d.id === downstreamAnalysisId);
+    if (!upDoc || !downDoc) {
+        const err = new Error('Both upstream and downstream documents must belong to this suite');
+        err.statusCode = 400;
+        throw err;
+    }
+    if (upstreamAnalysisId === downstreamAnalysisId && upstreamReqId === downstreamReqId) {
+        const err = new Error('Cannot trace a requirement directly to itself');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const fingerprints = upDoc.resultJson ? requirementFingerprints(upDoc.resultJson) : new Map();
+    const upstreamFingerprint = fingerprints.get(upstreamReqId) || null;
+
+    let created;
+    try {
+        created = await prisma.crossDocRequirementTrace.create({
+            data: {
+                suiteId: suite.id,
+                upstreamAnalysisId,
+                upstreamReqId: String(upstreamReqId).trim(),
+                downstreamAnalysisId,
+                downstreamReqId: String(downstreamReqId).trim(),
+                relationType,
+                isSuspect: false,
+                upstreamFingerprint
+            }
+        });
+    } catch (err) {
+        if (err?.code === 'P2002') {
+            const conflict = new Error('This cross-document traceability link already exists');
+            conflict.statusCode = 409;
+            throw conflict;
+        }
+        throw err;
+    }
+
+    if (suite.organizationId) {
+        await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_TRACE_CREATED', {
+            suiteId: suite.id,
+            traceId: created.id,
+            upstreamReqId,
+            downstreamReqId,
+            relationType
+        }, 'cross_doc_trace', created.id);
+    }
+
+    return created;
+}
+
+/**
+ * Delete a CrossDocRequirementTrace link inside a suite.
+ */
+export async function deleteManualSuiteTrace(userId, suiteId, traceId) {
+    const suite = await assertSuiteAccess(suiteId, userId, 'create');
+    const trace = await prisma.crossDocRequirementTrace.findFirst({
+        where: { id: traceId, suiteId: suite.id }
+    });
+    if (!trace) {
+        const err = new Error('Trace link not found in this suite');
+        err.statusCode = 404;
+        throw err;
+    }
+
+    await prisma.crossDocRequirementTrace.delete({ where: { id: trace.id } });
+    if (suite.organizationId) {
+        await auditOrgAction(userId, suite.organizationId, 'ORG_SUITE_TRACE_DELETED', {
+            suiteId: suite.id,
+            traceId: trace.id
+        }, 'cross_doc_trace', trace.id);
+    }
+    return { deleted: true, traceId: trace.id };
+}
+
+/**
+ * Re-align a downstream suite node against suspect upstream changes, creating a new revision
+ * seeded with the exact updated upstream requirement deltas.
+ */
+export async function syncSuspectSuiteNode(userId, suiteId, slotKey, {
+    mode = 'ai',
+    modelProvider = null,
+    modelName = null,
+    guidance = null
+} = {}) {
+    const suite = await getSuite(userId, suiteId);
+    const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
+    const slot = (suite.slots || []).find((s) => s.slotKey === slotKey);
+    if (!slot) {
+        const err = new Error(`Suite slot '${slotKey}' not found`);
+        err.statusCode = 404;
+        throw err;
+    }
+
+    const suspectTraces = (suite.traces || []).filter(
+        (t) => t.isSuspect && slot.analysisId && t.downstreamAnalysisId === slot.analysisId
+    );
+    const upstreamChanges = suspectTraces.map((t) =>
+        `- ${t.upstreamReqId} -> ${t.downstreamReqId} (${t.suspectReason || 'upstream updated'})`
+    );
+
+    const baseBrief = String(snapshot.systemBrief || suite.description || suite.name || '').trim();
+    const deltaHeader = upstreamChanges.length > 0
+        ? `[SUSPECT DRIFT SYNC DIRECTIVE]\nUpdate ${slot.label} to reconcile these changed upstream requirements:\n${upstreamChanges.join('\n')}${guidance ? `\nAdditional Reviewer Guidance: ${guidance}` : ''}\n\n`
+        : (guidance ? `[REVISION DIRECTIVE]\n${guidance}\n\n` : '');
+
+    return generateSuiteNode(userId, suite.id, slotKey, {
+        mode,
+        systemBriefOverride: `${deltaHeader}${baseBrief}`,
+        modelProvider,
+        modelName
+    });
 }
 
 export const SYSTEM_BLUEPRINT_META = Object.freeze(

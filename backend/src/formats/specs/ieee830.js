@@ -4,6 +4,7 @@ export const ieee830 = {
     "name": "IEEE 830-1998",
     "description": "Classic Software Requirements Specification (6 chapters + appendices).",
     "tier": "detailed",
+    "category": "SRS",
     "legacyPipeline": true,
     "coverSubtitle": "Software Requirements Specification",
     "requirementModel": "ieee",

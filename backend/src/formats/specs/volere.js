@@ -2,8 +2,9 @@
 export const volere = {
     "id": "volere",
     "name": "Volere",
-    "description": "Robertson Volere template — use-case driven, requirement shells with fit criteria.",
+    "description": "Robertson Volere template — use-case driven, requirement shells with measurable fit criteria.",
     "tier": "detailed",
+    "category": "SRS",
     "coverSubtitle": "Requirements Specification",
     "requirementModel": "volere-shell",
     "chunks": [

@@ -290,6 +290,8 @@ export async function importExistingSrs({
     inferCustomTemplate = false,
     title = null,
     dryRun = false,
+    suiteId = null,
+    suiteSlotKey = null,
     modelProvider = null,
     modelName = null
 }) {
@@ -317,6 +319,25 @@ export async function importExistingSrs({
                 throw err;
             }
         }
+    }
+    if (!dryRun && suiteId && suiteSlotKey && typeof prisma.analysisSuite?.findUnique === 'function') {
+        const { assertSuiteAccess } = await import('./suiteService.js').catch(() => ({}));
+        const targetSuite = await prisma.analysisSuite.findUnique({
+            where: { id: suiteId },
+            select: { id: true, organizationId: true, blueprintSnapshot: true }
+        });
+        const slots = targetSuite?.blueprintSnapshot?.slots || [];
+        if (!targetSuite || !slots.some((s) => s.slotKey === suiteSlotKey)) {
+            const err = new Error(`Target suite slot '${suiteSlotKey}' not found`);
+            err.statusCode = 404;
+            throw err;
+        }
+        if ((targetSuite.organizationId || null) !== (organizationId || null)) {
+            const err = new Error('Selected suite does not belong to the target workspace/organization');
+            err.statusCode = 403;
+            throw err;
+        }
+        void assertSuiteAccess;
     }
 
     const ingested = await ingestBriefArtifact({
@@ -482,6 +503,12 @@ export async function importExistingSrs({
     });
 
     await invalidateProjectMembersCaches(created.projectId, userId);
+
+    if (suiteId && suiteSlotKey) {
+        const { attachAnalysisToSuiteSlot } = await import('./suiteService.js');
+        await attachAnalysisToSuiteSlot(userId, suiteId, suiteSlotKey, { analysisId: created.id });
+    }
+
     if (organizationId) {
         await auditOrgAction(userId, organizationId, 'ORG_DOCUMENT_IMPORTED', {
             analysisId: created.id,

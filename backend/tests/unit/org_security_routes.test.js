@@ -44,7 +44,10 @@ jest.unstable_mockModule('../../src/controllers/orgController.js', () => stubs([
     'postOrgTeam', 'postOrgTestTei', 'postTransferOwnership', 'putOrg', 'putOrgKey'
 ]));
 jest.unstable_mockModule('../../src/controllers/suiteController.js', () => stubs([
-    'getSuiteDetail', 'getSuites', 'getSuiteTraces', 'postGenerateSuiteNode', 'postResolveSuiteTrace', 'postSuite'
+    'deleteSuiteTrace', 'getSuiteDetail', 'getSuites', 'getSuiteTraces', 'postAttachSuiteNode',
+    'postCreateSuiteFromAnalysis', 'postCreateSuiteTrace', 'postGenerateAllNodes',
+    'postGenerateSuiteChain', 'postGenerateSuiteNode', 'postResolveSuiteTrace', 'postSuite',
+    'postSyncSuspectNode'
 ]));
 jest.unstable_mockModule('../../src/controllers/templateController.js', () => stubs([
     'deleteTemplate', 'getBlueprints', 'getTemplate', 'getTemplates', 'postBlueprint', 'postCompileTemplateUpload',
@@ -94,10 +97,17 @@ const EXPECTED = {
     suites: {
         'get /': 'read',
         'post /': 'write',
+        'post /generate-chain': 'write',
+        'post /from-analysis/:analysisId': 'write',
         'get /:id': 'read',
+        'post /:id/generate-all': 'write',
         'post /:id/nodes/:slotKey/generate': 'write',
+        'post /:id/nodes/:slotKey/attach': 'write',
+        'post /:id/nodes/:slotKey/sync-suspects': 'write',
         'get /:id/traces': 'read',
-        'post /:id/traces/:traceId/resolve': 'write'
+        'post /:id/traces': 'write',
+        'post /:id/traces/:traceId/resolve': 'write',
+        'delete /:id/traces/:traceId': 'write'
     },
     templates: {
         'get /': 'read',

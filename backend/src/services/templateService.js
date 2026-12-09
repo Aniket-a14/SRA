@@ -429,6 +429,73 @@ export async function archiveTemplate(userId, id) {
     return await updateTemplate(userId, id, { isArchived: true, inPlace: true });
 }
 
+const VALID_BLUEPRINT_RELATIONS = new Set(['DERIVES', 'DESIGNED_BY', 'VERIFIED_BY_IQ', 'VERIFIED_BY_OQ', 'VERIFIED_BY_PQ', 'CONSOLIDATES', 'RELATED']);
+
+export function validateBlueprintNodes(rawNodes) {
+    const nodes = Array.isArray(rawNodes) ? rawNodes : [];
+    if (nodes.length === 0) {
+        const err = new Error('Suite blueprint must include at least one document node');
+        err.statusCode = 400;
+        throw err;
+    }
+    const normalized = [];
+    const slotKeys = new Set();
+    for (const [idx, node] of nodes.entries()) {
+        const slotKey = String(node?.slotKey || `slot_${idx + 1}`).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+        if (!slotKey || slotKeys.has(slotKey)) {
+            const err = new Error(`Duplicate or invalid blueprint slotKey "${node?.slotKey || ''}"`);
+            err.statusCode = 400;
+            throw err;
+        }
+        slotKeys.add(slotKey);
+        const category = DOCUMENT_CATEGORIES.includes(node?.category) ? node.category : 'SRS';
+        const traceRelation = VALID_BLUEPRINT_RELATIONS.has(node?.traceRelation) ? node.traceRelation : undefined;
+        normalized.push({
+            slotKey,
+            label: String(node?.label || slotKey.toUpperCase()).trim(),
+            category,
+            defaultFormatId: String(node?.defaultFormatId || DEFAULT_FORMAT_ID).trim(),
+            ...(node?.templateId ? { templateId: String(node.templateId).trim() } : {}),
+            required: node?.required !== false,
+            upstreamSlots: Array.isArray(node?.upstreamSlots) ? node.upstreamSlots.map((s) => String(s).trim().toLowerCase()).filter(Boolean) : [],
+            ...(traceRelation ? { traceRelation } : {})
+        });
+    }
+
+    for (const node of normalized) {
+        for (const up of node.upstreamSlots) {
+            if (!slotKeys.has(up) || up === node.slotKey) {
+                const err = new Error(`Invalid upstreamSlot "${up}" on blueprint node "${node.slotKey}"`);
+                err.statusCode = 400;
+                throw err;
+            }
+        }
+    }
+
+    const indegree = new Map(normalized.map((n) => [n.slotKey, n.upstreamSlots.length]));
+    const dependents = new Map(normalized.map((n) => [n.slotKey, []]));
+    for (const node of normalized) {
+        for (const up of node.upstreamSlots) dependents.get(up).push(node.slotKey);
+    }
+    const queue = normalized.filter((n) => indegree.get(n.slotKey) === 0).map((n) => n.slotKey);
+    let visited = 0;
+    while (queue.length > 0) {
+        const cur = queue.shift();
+        visited += 1;
+        for (const dep of dependents.get(cur) || []) {
+            const next = indegree.get(dep) - 1;
+            indegree.set(dep, next);
+            if (next === 0) queue.push(dep);
+        }
+    }
+    if (visited !== normalized.length) {
+        const err = new Error('Suite blueprint nodes must form an acyclic DAG');
+        err.statusCode = 400;
+        throw err;
+    }
+    return normalized;
+}
+
 export async function listSuiteBlueprints(userId, { organizationId = null } = {}) {
     if (organizationId) {
         await assertOrgAccess(organizationId, userId, 'AUDITOR');
@@ -438,7 +505,13 @@ export async function listSuiteBlueprints(userId, { organizationId = null } = {}
         ? await prisma.documentSuiteBlueprint.findMany({
             where: organizationId
                 ? { organizationId }
-                : { organization: organizationAccessWhere(userId) },
+                : {
+                    OR: [
+                        { organization: organizationAccessWhere(userId) },
+                        { team: teamAccessWhere(userId) },
+                        { ownerUserId: userId, organizationId: null, teamId: null }
+                    ]
+                },
             orderBy: { createdAt: 'desc' }
         })
         : [];
@@ -454,22 +527,31 @@ export async function listSuiteBlueprints(userId, { organizationId = null } = {}
 }
 
 export async function createSuiteBlueprint(userId, data) {
-    if (!data.organizationId) {
-        const err = new Error('organizationId is required to save a custom suite blueprint');
-        err.statusCode = 400;
-        throw err;
-    }
-    await assertOrgCapability(data.organizationId, userId, 'canManageTemplates');
+    let scope = 'PERSONAL';
+    let organizationId = data.organizationId || null;
+    let teamId = data.teamId || null;
 
+    if (organizationId) {
+        await assertOrgCapability(organizationId, userId, 'canManageTemplates');
+        scope = 'ORGANIZATION';
+        teamId = null;
+    } else if (teamId) {
+        await assertTeamAccess(teamId, userId, 'EDITOR');
+        scope = 'TEAM';
+    }
+
+    const validatedNodes = validateBlueprintNodes(data.nodesJson || data.documentsJson || data.nodes || []);
     const slug = slugify(data.slug || data.name);
     const created = await prisma.documentSuiteBlueprint.create({
         data: {
-            organizationId: data.organizationId,
+            scope,
+            organizationId,
+            teamId,
             ownerUserId: userId,
-            name: data.name.trim(),
+            name: String(data.name || '').trim() || 'Custom Suite Blueprint',
             slug,
             description: data.description?.trim() || null,
-            nodesJson: data.nodesJson || data.documentsJson || data.nodes || [],
+            nodesJson: validatedNodes,
             isDefault: Boolean(data.isDefault)
         }
     });

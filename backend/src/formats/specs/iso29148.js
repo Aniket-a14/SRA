@@ -2,8 +2,9 @@
 export const iso29148 = {
     "id": "iso29148",
     "name": "ISO/IEC/IEEE 29148:2018",
-    "description": "Modern requirements-engineering standard (successor to IEEE 830).",
+    "description": "Modern requirements-engineering standard with rationale, source, and verification methods.",
     "tier": "detailed",
+    "category": "SRS",
     "coverSubtitle": "System/Software Requirements Specification",
     "requirementModel": "iso-29148",
     "chunks": [

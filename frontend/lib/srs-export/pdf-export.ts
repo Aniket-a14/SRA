@@ -2,7 +2,7 @@ import type { AnalysisResult } from "@/types/analysis";
 import { getFormatSpec, resolveFormatId } from "@/lib/formats";
 import { extractErrorMessage } from "../api-response";
 import { captureDiagrams } from "./capture";
-import { exportSrsToLatex, type DiagramBoxDimensions } from "./latex-export";
+import { exportSrsToLatex, type DiagramBoxDimensions, type SuiteExportLineage } from "./latex-export";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "";
 
@@ -14,6 +14,12 @@ export interface ExportPdfOptions {
     /** Pre-captured diagram data URLs; when omitted in a browser, diagrams are captured automatically. */
     images?: Record<string, string>;
     generatedAt?: Date;
+    suiteContext?: SuiteExportLineage;
+    organizationName?: string;
+    confidentialityLabel?: string;
+    version?: number | string;
+    baselineStatus?: string;
+    authorName?: string;
 }
 
 /** Read intrinsic pixel width/height from a PNG data URL's IHDR header. */
@@ -115,10 +121,48 @@ export async function exportSrsToPdf(
         title,
         resolvedId,
         generatedAt,
-        { diagramFiles, diagramDimensions }
+        {
+            diagramFiles,
+            diagramDimensions,
+            suiteContext: options.suiteContext,
+            organizationName: options.organizationName,
+            confidentialityLabel: options.confidentialityLabel,
+            version: options.version,
+            baselineStatus: options.baselineStatus,
+            authorName: options.authorName,
+        }
     );
     const pdfFilename = texFilename.replace(/\.tex$/i, ".pdf");
 
+    const blob = await compileLatexToPdfBlob({
+        tex,
+        filename: pdfFilename,
+        assets,
+        token,
+        authFetch,
+        errorLabel: spec.name,
+    });
+    return { blob, filename: pdfFilename, tex };
+}
+
+export async function compileLatexToPdfBlob({
+    tex,
+    filename,
+    assets = {},
+    token,
+    authFetch,
+    errorLabel = "PDF",
+}: {
+    tex: string;
+    filename: string;
+    assets?: Record<string, string>;
+    token: string;
+    authFetch?: PdfAuthFetch;
+    errorLabel?: string;
+}): Promise<Blob> {
+    if (!token) {
+        throw new Error("Authentication required to compile LaTeX to PDF");
+    }
     const fetcher = authFetch || fetch;
     const res = await fetcher(`${BACKEND_URL}/analyze/export-pdf`, {
         method: "POST",
@@ -129,7 +173,7 @@ export async function exportSrsToPdf(
         },
         body: JSON.stringify({
             tex,
-            filename: pdfFilename,
+            filename,
             ...(Object.keys(assets).length > 0 ? { assets } : {}),
         }),
     });
@@ -142,10 +186,9 @@ export async function exportSrsToPdf(
         } catch {
             // Non-JSON error body; keep status message.
         }
-        throw new Error(`${spec.name}: ${message}`);
+        throw new Error(`${errorLabel}: ${message}`);
     }
 
     const arrayBuffer = await res.arrayBuffer();
-    const blob = new Blob([arrayBuffer], { type: "application/pdf" });
-    return { blob, filename: pdfFilename, tex };
+    return new Blob([arrayBuffer], { type: "application/pdf" });
 }

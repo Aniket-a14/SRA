@@ -58,7 +58,8 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
             impactedEntities: [],
             impactedRequirements: [],
             impactedFiles: [],
-            impactedDiagrams: []
+            impactedDiagrams: [],
+            crossDocImpacts: []
         };
     }
 
@@ -221,9 +222,45 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
         }
     }
 
+    // Traverse suite CrossDocRequirementTrace links for target requirement IDs
+    const crossDocImpacts = [];
+    if (targetReqIds.size > 0 && typeof client.crossDocRequirementTrace?.findMany === 'function') {
+        const rawTraces = await client.crossDocRequirementTrace.findMany({
+            where: {
+                OR: [
+                    { upstreamAnalysisId: analysisId, upstreamReqId: { in: [...targetReqIds] } },
+                    { downstreamAnalysisId: analysisId, downstreamReqId: { in: [...targetReqIds] } }
+                ]
+            },
+            include: {
+                upstreamAnalysis: { select: { id: true, title: true, suiteSlotKey: true, documentCategory: true } },
+                downstreamAnalysis: { select: { id: true, title: true, suiteSlotKey: true, documentCategory: true } }
+            }
+        });
+        for (const tr of rawTraces || []) {
+            const isUpstreamSeed = tr.upstreamAnalysisId === analysisId;
+            const counterpart = isUpstreamSeed ? tr.downstreamAnalysis : tr.upstreamAnalysis;
+            crossDocImpacts.push({
+                traceId: tr.id,
+                suiteId: tr.suiteId,
+                direction: isUpstreamSeed ? 'downstream' : 'upstream',
+                relationType: tr.relationType,
+                isSuspect: Boolean(tr.isSuspect),
+                suspectReason: tr.suspectReason || null,
+                localReqId: isUpstreamSeed ? tr.upstreamReqId : tr.downstreamReqId,
+                targetAnalysisId: counterpart?.id || (isUpstreamSeed ? tr.downstreamAnalysisId : tr.upstreamAnalysisId),
+                targetTitle: counterpart?.title || null,
+                targetSlotKey: counterpart?.suiteSlotKey || null,
+                targetCategory: counterpart?.documentCategory || null,
+                targetReqId: isUpstreamSeed ? tr.downstreamReqId : tr.upstreamReqId
+            });
+        }
+    }
+
     return {
         analysisId,
         projectId: analysis.projectId || null,
+        suiteId: analysis.suiteId || null,
         maxDepth: depthLimit,
         disclaimer: 'These are likely effects, not proven ones. Check them before approving a change.',
         seedReqIds: seedRequirements.map((r) => r.reqId),
@@ -231,6 +268,7 @@ export async function analyzeChangeImpact({ analysisId, userId, reqIds = [], max
         impactedEntities,
         impactedRequirements,
         impactedFiles: [...fileMap.values()],
-        impactedDiagrams
+        impactedDiagrams,
+        crossDocImpacts
     };
 }

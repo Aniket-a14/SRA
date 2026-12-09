@@ -59,10 +59,20 @@ export const TEMPLATE_ENDPOINTS = {
 export const SUITE_ENDPOINTS = {
     list: (query = '') => apiUrl(`/api/v1/suites${query}`),
     create: () => apiUrl('/api/v1/suites'),
+    generateChain: () => apiUrl('/api/v1/suites/generate-chain'),
+    fromAnalysis: (analysisId: string) => apiUrl(`/api/v1/suites/from-analysis/${encodeURIComponent(analysisId)}`),
     detail: (id: string) => apiUrl(`/api/v1/suites/${encodeURIComponent(id)}`),
+    generateAll: (id: string) => apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/generate-all`),
     generateNode: (id: string, slotKey: string) =>
         apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/nodes/${encodeURIComponent(slotKey)}/generate`),
+    attachNode: (id: string, slotKey: string) =>
+        apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/nodes/${encodeURIComponent(slotKey)}/attach`),
+    syncSuspects: (id: string, slotKey: string) =>
+        apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/nodes/${encodeURIComponent(slotKey)}/sync-suspects`),
     traces: (id: string) => apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/traces`),
+    createTrace: (id: string) => apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/traces`),
+    deleteTrace: (id: string, traceId: string) =>
+        apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/traces/${encodeURIComponent(traceId)}`),
     resolveSuspect: (id: string, traceId: string) =>
         apiUrl(`/api/v1/suites/${encodeURIComponent(id)}/traces/${encodeURIComponent(traceId)}/resolve`),
 };

@@ -158,33 +158,33 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
                 // Text: Solid Black
                 svg.querySelectorAll('text').forEach(el => {
                     const htmlEl = el as unknown as HTMLElement;
-                    htmlEl.style.fill = '#000000';
-                    htmlEl.style.color = '#000000';
-                    htmlEl.style.fontFamily = 'Arial, sans-serif';
+                    htmlEl.style.fill = '#141311';
+                    htmlEl.style.color = '#141311';
+                    htmlEl.style.fontFamily = 'Instrument Sans, system-ui, sans-serif';
                 });
-                // Paths/Lines: Solid Black
+                // Paths/Lines: Warm Charcoal Ink
                 svg.querySelectorAll('path, line, polyline').forEach(el => {
                     const htmlEl = el as unknown as HTMLElement;
-                    htmlEl.style.stroke = '#000000';
-                    htmlEl.style.strokeWidth = '2px';
+                    htmlEl.style.stroke = '#1f1e1b';
+                    htmlEl.style.strokeWidth = '1.75px';
                     if (el.classList.contains('react-flow__edge-path')) {
                         htmlEl.style.fill = 'none';
                     }
                 });
-                // Nodes: White fill, Black border
+                // Nodes: Warm Paper Fill, Charcoal Border
                 svg.querySelectorAll('rect, circle, polygon').forEach(el => {
                     const fill = el.getAttribute('fill');
                     if (fill !== 'none') {
                         const htmlEl = el as unknown as HTMLElement;
-                        htmlEl.style.fill = '#ffffff';
-                        htmlEl.style.stroke = '#000000';
-                        htmlEl.style.strokeWidth = '2px';
+                        htmlEl.style.fill = '#faf9f5';
+                        htmlEl.style.stroke = '#1f1e1b';
+                        htmlEl.style.strokeWidth = '1.5px';
                     }
                 });
                 // Markers (Arrowheads)
                 svg.querySelectorAll('marker path').forEach(el => {
                     const htmlEl = el as unknown as HTMLElement;
-                    htmlEl.style.fill = '#000000';
+                    htmlEl.style.fill = '#1f1e1b';
                     htmlEl.style.stroke = 'none';
                 });
             });
@@ -202,8 +202,8 @@ export const renderMermaidDiagrams = async (data: AnalysisResult): Promise<Recor
             wrapper.querySelectorAll('div, span, p, label').forEach(el => {
                 const htmlEl = el as unknown as HTMLElement;
                 if (htmlEl.innerText && htmlEl.innerText.trim().length > 0) {
-                    htmlEl.style.color = '#000000';
-                    htmlEl.style.fontFamily = 'Arial, sans-serif';
+                    htmlEl.style.color = '#141311';
+                    htmlEl.style.fontFamily = 'Instrument Sans, system-ui, sans-serif';
                 }
             });
 

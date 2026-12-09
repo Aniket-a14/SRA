@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { getFormat } from '../formats/index.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import { decryptData } from '../utils/dataEncryption.js';
 import { assertOrgAccess, assertOrgCapability } from '../utils/ownership.js';
@@ -8,6 +9,45 @@ import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
 
 const SLA_HOURS = 48;
 const TEI_TEST_TIMEOUT_MS = 5000;
+
+export const COMPLIANCE_PROFILE_DEFAULTS = Object.freeze({
+    'GxP / 21 CFR Part 11': {
+        pinnedFormatIds: ['urs', 'frs', 'dsw', 'part11-assessment', 'iq', 'oq', 'pq', 'rtm'],
+        defaultFormatId: 'urs',
+        defaultSuiteBlueprintId: 'gamp5-validation',
+        starterFormatIds: ['urs', 'frs', 'dsw', 'part11-assessment']
+    },
+    'ISO/IEC/IEEE 29148 Enterprise': {
+        pinnedFormatIds: ['iso29148', 'urs', 'dsw', 'hld', 'master-test-plan', 'rtm'],
+        defaultFormatId: 'iso29148',
+        defaultSuiteBlueprintId: 'v-model',
+        starterFormatIds: ['urs', 'iso29148', 'dsw']
+    },
+    'HIPAA / MedTech': {
+        pinnedFormatIds: ['urs', 'iec62304-srs', 'dsw', 'fmea-risk', 'part11-assessment', 'oq', 'rtm'],
+        defaultFormatId: 'iec62304-srs',
+        defaultSuiteBlueprintId: 'medtech-iec62304',
+        starterFormatIds: ['urs', 'iec62304-srs', 'dsw', 'fmea-risk']
+    },
+    'SOC 2 SaaS': {
+        pinnedFormatIds: ['brd', 'soc2-security', 'hld', 'threat-model', 'api-contract', 'master-test-plan'],
+        defaultFormatId: 'soc2-security',
+        defaultSuiteBlueprintId: 'soc2-security-suite',
+        starterFormatIds: ['brd', 'soc2-security', 'threat-model']
+    },
+    'Agile Product': {
+        pinnedFormatIds: ['brd', 'agile-prd', 'api-contract', 'adr', 'master-test-plan'],
+        defaultFormatId: 'agile-prd',
+        defaultSuiteBlueprintId: 'agile-product-suite',
+        starterFormatIds: ['brd', 'agile-prd', 'api-contract']
+    },
+    Custom: {
+        pinnedFormatIds: ['urs', 'frs', 'dsw', 'rtm'],
+        defaultFormatId: 'urs',
+        defaultSuiteBlueprintId: 'urs-frs-dsw',
+        starterFormatIds: ['urs', 'frs', 'dsw']
+    }
+});
 
 const httpError = (statusCode, message, code = null) =>
     Object.assign(new Error(message), { statusCode, ...(code ? { code } : {}) });
@@ -127,16 +167,21 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         }
     }
 
+    const profileDefaults = COMPLIANCE_PROFILE_DEFAULTS[payload.complianceProfile] || COMPLIANCE_PROFILE_DEFAULTS.Custom;
+    const resolvedPinnedFormatIds = Array.isArray(payload.pinnedFormatIds) && payload.pinnedFormatIds.length > 0
+        ? payload.pinnedFormatIds
+        : profileDefaults.pinnedFormatIds;
+
     const incomingPolicies = {
         complianceProfile: payload.complianceProfile,
         region: payload.region,
         idPrefix: payload.idPrefix ? String(payload.idPrefix).trim().toUpperCase().slice(0, 16) : undefined,
         preferredProviders: payload.preferredProviders,
         requireOrgProviderKeys: Boolean(payload.requireOrgProviderKeys),
-        pinnedFormatIds: payload.pinnedFormatIds,
-        defaultFormatId: payload.defaultFormatId || payload.pinnedFormatIds?.[0] || organization.policies?.defaultFormatId || 'ieee830',
+        pinnedFormatIds: resolvedPinnedFormatIds,
+        defaultFormatId: payload.defaultFormatId || resolvedPinnedFormatIds?.[0] || profileDefaults.defaultFormatId || organization.policies?.defaultFormatId || 'ieee830',
         defaultTemplateId: payload.defaultTemplateId ?? null,
-        defaultSuiteBlueprintId: payload.defaultSuiteBlueprintId ?? null,
+        defaultSuiteBlueprintId: payload.defaultSuiteBlueprintId ?? profileDefaults.defaultSuiteBlueprintId ?? null,
         ...(payload.baselineRulesByCategory ? { baselineRulesByCategory: payload.baselineRulesByCategory } : {}),
         security: {
             ...(organization.policies?.security || {}),
@@ -160,13 +205,60 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         mergedPolicies.embeddings.provisioningStatus = 'PENDING_DEDICATED_TEI';
     }
 
-    const customTemplates = typeof prisma.documentTemplate?.findMany === 'function'
+    let customTemplates = typeof prisma.documentTemplate?.findMany === 'function'
         ? await prisma.documentTemplate.findMany({
             where: { organizationId: organization.id, archivedAt: null },
             orderBy: { createdAt: 'desc' },
             select: { id: true, name: true, slug: true, category: true, version: true, specJson: true }
         })
         : [];
+
+    // Seed starter organization templates tailored to the compliance profile if missing
+    if (typeof prisma.documentTemplate?.create === 'function') {
+        const existingSlugs = new Set(customTemplates.map((t) => String(t.slug || '').toLowerCase()));
+        const seeded = [];
+        for (const specId of profileDefaults.starterFormatIds || []) {
+            const starterSlug = `org-${specId}`;
+            if (existingSlugs.has(starterSlug) || existingSlugs.has(specId)) continue;
+            const builtin = getFormat(specId);
+            if (!builtin || !Array.isArray(builtin.sections)) continue;
+            try {
+                const row = await prisma.documentTemplate.create({
+                    data: {
+                        scope: 'ORGANIZATION',
+                        organizationId: organization.id,
+                        ownerUserId: userId,
+                        name: `${organization.name} ${builtin.name}`,
+                        slug: starterSlug,
+                        description: `${builtin.description} Tailored starter clone for ${payload.complianceProfile}.`,
+                        category: builtin.category || 'CUSTOM',
+                        version: 1,
+                        isPublished: true,
+                        isDefault: false,
+                        specJson: {
+                            ...builtin,
+                            id: starterSlug,
+                            name: `${organization.name} ${builtin.name}`,
+                            ...(payload.idPrefix && builtin.category === 'URS' ? { idPrefix: String(payload.idPrefix).trim().toUpperCase().slice(0, 16) } : {})
+                        },
+                        exportProfileJson: {
+                            complianceProfile: payload.complianceProfile,
+                            watermarkExports: Boolean(payload.watermarkExports),
+                            confidentialityLabel: payload.confidentialityLabel ? String(payload.confidentialityLabel).trim() : null
+                        }
+                    },
+                    select: { id: true, name: true, slug: true, category: true, version: true, specJson: true }
+                });
+                seeded.push(row);
+                existingSlugs.add(starterSlug);
+            } catch {
+                // Best-effort starter seeding; duplicate/mock create calls do not fail onboarding
+            }
+        }
+        if (seeded.length > 0) {
+            customTemplates = [...seeded, ...customTemplates];
+        }
+    }
 
     const createdTeams = [];
     const requestedTeams = [...new Set((payload.starterTeams || []).map((t) => String(t || '').trim()).filter((t) => t.length >= 2))];

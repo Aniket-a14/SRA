@@ -169,7 +169,7 @@ export const ResultsTabs = memo(function ResultsTabs({
     <section ref={sectionRef} className="pb-10">
       <Tabs defaultValue="intro" className="w-full gap-0">
         {/* Sticky compact tab bar */}
-        <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-foreground/10">
+        <div className="no-print sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-foreground/10">
           <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-1">
             <ScrollArea className="flex-1 min-w-0">
               <TabsList className="inline-flex w-max items-center justify-start gap-5 bg-transparent p-0 h-auto rounded-none border-0">

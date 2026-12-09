@@ -211,6 +211,9 @@ export interface Analysis extends AnalysisResult {
     }
     reusedFrom?: string
     promptSettings?: Record<string, unknown> | null
+    suiteId?: string | null
+    suiteSlotKey?: string | null
+    documentCategory?: string | null
     myRole?: string
     capabilities?: {
         canView?: boolean

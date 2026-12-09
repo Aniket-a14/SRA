@@ -96,17 +96,21 @@ class TypstRenderer implements SectionRenderer {
         const title = context === "feature" && !req.shell ? "Functional Requirement" : label;
         const body = escapeTypst(req.shell ? req.shell.description : req.plainText);
 
-        if (!req.shell) {
-            return [`#requirement("${id}", "${escapeTypst(title)}", [${body}])`];
+        const extraParts: string[] = [];
+        if (req.shell) {
+            const shell = req.shell;
+            if (shell.rationale) extraParts.push(`rationale: "${escapeTypst(shell.rationale)}"`);
+            if (shell.fitCriterion) extraParts.push(`fit: "${escapeTypst(shell.fitCriterion)}"`);
+            if (shell.verificationMethod) extraParts.push(`verification: "${escapeTypst(shell.verificationMethod)}"`);
         }
-
-        const shell = req.shell;
-        const rationale = shell.rationale ? `"${escapeTypst(shell.rationale)}"` : "none";
-        const fit = shell.fitCriterion ? `"${escapeTypst(shell.fitCriterion)}"` : "none";
-        const verification = shell.verificationMethod ? `"${escapeTypst(shell.verificationMethod)}"` : "none";
-        return [
-            `#requirement("${id}", "${escapeTypst(title)}", [${body}], rationale: ${rationale}, fit: ${fit}, verification: ${verification})`,
-        ];
+        const attrLine = Array.isArray(req.customAttributeEntries) && req.customAttributeEntries.length > 0
+            ? req.customAttributeEntries.map((a) => `*${escapeTypst(a.label)}:* ${escapeTypst(a.value)}`).join(" · ")
+            : "";
+        if (attrLine) {
+            extraParts.push(`attrs: [${attrLine}]`);
+        }
+        const args = extraParts.length > 0 ? `, ${extraParts.join(", ")}` : "";
+        return [`#requirement("${id}", "${escapeTypst(title)}", [${body}]${args})`];
     }
 
     afterRequirementList(): string[] {
@@ -185,8 +189,8 @@ class TypstRenderer implements SectionRenderer {
         return [
             "#table(",
             "  columns: (1fr, 2fr),",
-            "  stroke: 0.5pt + rgb(\"#cbd5e1\"),",
-            "  fill: (col, row) => if row == 0 { rgb(\"#f1f5f9\") } else { none },",
+            "  stroke: (x: none, y: 0.5pt + rgb(\"#dcd7cc\")),",
+            "  fill: (col, row) => if row == 0 { rgb(\"#f5f3ee\") } else { none },",
             "  [*Term / Acronym*], [*Definition*],",
             ...items.map((item) => `  [*${escapeTypst(String(item.term || item.name || ""))}*], [${escapeTypst(String(item.definition || item.description || ""))}],`),
             ")",
@@ -239,14 +243,14 @@ class TypstRenderer implements SectionRenderer {
     tableBlock(section: FormatSection, rows: AnyData[]): string[] {
         if (rows.length === 0) return this.emptyNote();
         const cols = Array.isArray(section.columns) && section.columns.length > 0
-            ? section.columns.map((c) => ({ id: c.id, label: c.label }))
-            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k }));
+            ? section.columns.map((c) => ({ id: c.id, label: c.label, weight: typeof c.widthWeight === "number" ? c.widthWeight : 2 }))
+            : Object.keys(rows[0] || {}).filter((k) => k !== "id" && k !== "sortKey" && k !== "deleted").map((k) => ({ id: k, label: k, weight: 2 }));
         if (cols.length === 0) return this.emptyNote();
         return [
             "#table(",
-            `  columns: (${cols.map(() => "1fr").join(", ")}),`,
-            "  stroke: 0.5pt + rgb(\"#cbd5e1\"),",
-            "  fill: (col, row) => if row == 0 { rgb(\"#f1f5f9\") } else { none },",
+            `  columns: (${cols.map((c) => `${Math.max(1, c.weight)}fr`).join(", ")}),`,
+            "  stroke: (x: none, y: 0.5pt + rgb(\"#dcd7cc\")),",
+            "  fill: (col, row) => if row == 0 { rgb(\"#f5f3ee\") } else { none },",
             `  ${cols.map((c) => `[*${escapeTypst(c.label)}*]`).join(", ")},`,
             ...rows.map((r) => `  ${cols.map((c) => `[${escapeTypst(String(r[c.id] ?? ""))}]`).join(", ")},`),
             ")",
@@ -258,9 +262,9 @@ class TypstRenderer implements SectionRenderer {
         if (rows.length === 0) return this.emptyNote();
         return [
             "#table(",
-            "  columns: (1fr, 1fr, 1fr, 1fr, 2fr),",
-            "  stroke: 0.5pt + rgb(\"#cbd5e1\"),",
-            "  fill: (col, row) => if row == 0 { rgb(\"#f1f5f9\") } else { none },",
+            "  columns: (1fr, 1fr, 1fr, 1fr, 3fr),",
+            "  stroke: (x: none, y: 0.5pt + rgb(\"#dcd7cc\")),",
+            "  fill: (col, row) => if row == 0 { rgb(\"#f5f3ee\") } else { none },",
             "  [*Source ID*], [*Target ID*], [*Verification*], [*Status*], [*Notes*],",
             ...rows.map((r) =>
                 `  [${escapeTypst(String(r.sourceReqId ?? ""))}], [${escapeTypst(String(r.targetReqId ?? ""))}], [${escapeTypst(String(r.verificationId ?? ""))}], [${escapeTypst(String(r.coverageStatus ?? ""))}], [${escapeTypst(String(r.notes ?? ""))}],`
@@ -293,52 +297,52 @@ export function exportSrsToTypst(
     // Document setup & Styling
     lines.push(`// System Requirements Specification: ${sanitizeCommentLine(safeTitle)}`);
     lines.push(`// Standard: ${sanitizeCommentLine(spec.name)} (${sanitizeCommentLine(spec.id.toUpperCase())})`);
-    lines.push(`// Generated with SRA (Smart Requirements Analyzer)`);
     lines.push("");
     lines.push("#set page(");
     lines.push("  paper: \"a4\",");
-    lines.push("  margin: (x: 2cm, y: 2.5cm),");
+    lines.push("  margin: (x: 2cm, y: 2.3cm),");
     lines.push("  header: context {");
     lines.push("    if counter(page).get().first() > 1 [");
-    lines.push(`      #text(size: 8pt, fill: rgb(\"#64748b\"), italic: true)[${escapeTypst(safeTitle)} --- ${escapeTypst(spec.name)}]`);
+    lines.push(`      #text(size: 8pt, fill: rgb(\"#6a655d\"))[${escapeTypst(safeTitle)}]`);
     lines.push("      #h(1fr)");
-    lines.push(`      #text(size: 8pt, fill: rgb(\"#64748b\"), weight: \"bold\")[${escapeTypst(spec.id.toUpperCase())}]`);
+    lines.push(`      #text(size: 8pt, fill: rgb(\"#6a655d\"), weight: \"bold\")[${escapeTypst(spec.id.toUpperCase())}]`);
     lines.push("    ]");
     lines.push("  },");
     lines.push("  footer: context {");
     lines.push("    if counter(page).get().first() > 1 [");
-    lines.push("      #text(size: 8pt, fill: rgb(\"#64748b\"))[CONFIDENTIAL]");
+    lines.push(`      #text(size: 8pt, fill: rgb(\"#6a655d\"))[${escapeTypst(spec.coverSubtitle)}]`);
     lines.push("      #h(1fr)");
-    lines.push("      #text(size: 8pt, fill: rgb(\"#64748b\"))[Page #counter(page).display()]");
+    lines.push("      #text(size: 8pt, fill: rgb(\"#6a655d\"))[Page #counter(page).display()]");
     lines.push("    ]");
     lines.push("  }");
     lines.push(")");
-    lines.push("#set text(font: \"Liberation Sans\", size: 10pt, fill: rgb(\"#0f172a\"))");
-    lines.push("#set par(justify: true, leading: 0.7em)");
+    lines.push("#set text(font: (\"Instrument Sans\", \"Liberation Sans\"), size: 10pt, fill: rgb(\"#141311\"))");
+    lines.push("#show heading.where(level: 1): set text(font: (\"Instrument Serif\", \"Georgia\"), size: 17pt, weight: \"regular\")");
+    lines.push("#set par(justify: false, leading: 0.65em)");
     lines.push("");
 
     // Requirement Callout Box Function
-    lines.push("#let requirement(id, title, body, rationale: none, fit: none, verification: none) = {");
+    lines.push("#let requirement(id, title, body, rationale: none, fit: none, verification: none, attrs: none) = {");
     lines.push("  block(");
     lines.push("    width: 100%,");
-    lines.push("    fill: rgb(\"#f8fafc\"),");
-    lines.push("    stroke: (left: 3pt + rgb(\"#6366f1\"), rest: 0.5pt + rgb(\"#e2e8f0\")),");
-    lines.push("    radius: (right: 4pt),");
+    lines.push("    fill: rgb(\"#faf8f4\"),");
+    lines.push("    stroke: (left: 2pt + rgb(\"#2a2723\"), rest: 0.5pt + rgb(\"#dcd7cc\")),");
     lines.push("    inset: (x: 10pt, y: 8pt),");
-    lines.push("    spacing: 10pt,");
+    lines.push("    spacing: 9pt,");
     lines.push("    [");
-    lines.push("      #text(size: 9pt, weight: \"bold\", fill: rgb(\"#4f46e5\"))[#id]");
+    lines.push("      #text(font: (\"JetBrains Mono\", \"monospace\"), size: 8.5pt, weight: \"bold\", fill: rgb(\"#141311\"))[#id]");
     lines.push("      #h(6pt)");
-    lines.push("      #text(weight: \"bold\")[#title]");
+    lines.push("      #text(size: 9pt, fill: rgb(\"#6a655d\"))[#title]");
     lines.push("      #v(4pt)");
     lines.push("      #body");
-    lines.push("      #if rationale != none or fit != none or verification != none [");
+    lines.push("      #if rationale != none or fit != none or verification != none or attrs != none [");
     lines.push("        #v(4pt)");
-    lines.push("        #line(length: 100%, stroke: 0.5pt + rgb(\"#e2e8f0\"))");
-    lines.push("        #text(size: 8.5pt, fill: rgb(\"#475569\"))[");
+    lines.push("        #line(length: 100%, stroke: 0.5pt + rgb(\"#dcd7cc\"))");
+    lines.push("        #text(size: 8.5pt, fill: rgb(\"#6a655d\"))[");
     lines.push("          #if rationale != none [*Rationale:* #rationale \\ ]");
     lines.push("          #if fit != none [*Fit Criterion:* #fit \\ ]");
-    lines.push("          #if verification != none [*Verification:* #verification]");
+    lines.push("          #if verification != none [*Verification:* #verification \\ ]");
+    lines.push("          #if attrs != none [#attrs]");
     lines.push("        ]");
     lines.push("      ]");
     lines.push("    ]");
@@ -346,29 +350,18 @@ export function exportSrsToTypst(
     lines.push("}");
     lines.push("");
 
-    // Cover Page
-    lines.push("// --- COVER PAGE ---");
-    lines.push("#align(center + horizon)[");
-    lines.push(`  #text(size: 24pt, weight: \"bold\")[${escapeTypst(safeTitle)}]`);
-    lines.push("  #v(8pt)");
-    lines.push(`  #text(size: 14pt, fill: rgb(\"#475569\"))[${escapeTypst(spec.coverSubtitle)}]`);
-    lines.push("  #v(20pt)");
-    lines.push("  #line(length: 60%, stroke: 1pt + rgb(\"#cbd5e1\"))");
-    lines.push("  #v(10pt)");
-    lines.push(`  #text(size: 11pt, weight: \"medium\")[*Standard:* ${escapeTypst(spec.name)} (${escapeTypst(spec.id.toUpperCase())}) --- *Version:* 1.0.0]`);
-    lines.push("  #v(10pt)");
-    lines.push("  #line(length: 60%, stroke: 1pt + rgb(\"#cbd5e1\"))");
-    lines.push("  #v(30pt)");
-    lines.push("  #block(width: 80%, fill: rgb(\"#f1f5f9\"), radius: 4pt, inset: 12pt)[");
-    lines.push("    #align(left)[");
-    lines.push("      #text(weight: \"bold\")[Executive Brief:] \\");
-    lines.push(`      This formal specification establishes the engineering and verification baseline for *${escapeTypst(safeTitle)}* according to the *${escapeTypst(spec.name)}* standard.`);
-    lines.push("    ]");
-    lines.push("  ]");
-    lines.push("  #v(50pt)");
-    lines.push("  #text(size: 10pt, fill: rgb(\"#64748b\"))[Prepared with *SRA (Smart Requirements Analyzer)*] \\");
-    lines.push(`  #text(size: 10pt, fill: rgb(\"#64748b\"))[${generatedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}]`);
-    lines.push("]");
+    // Editorial Cover Page
+    lines.push("// --- EDITORIAL COVER PAGE ---");
+    lines.push("#v(36pt)");
+    lines.push(`#text(font: (\"JetBrains Mono\", \"monospace\"), size: 8.5pt, fill: rgb(\"#6a655d\"))[${escapeTypst(spec.category ? `${spec.category.toUpperCase()} SPECIFICATION` : "ENGINEERING SPECIFICATION")}  /  ${escapeTypst(spec.name.toUpperCase())}]`);
+    lines.push("#v(12pt)");
+    lines.push(`#text(font: (\"Instrument Serif\", \"Georgia\"), size: 28pt, fill: rgb(\"#141311\"))[${escapeTypst(safeTitle)}]`);
+    lines.push("#v(6pt)");
+    lines.push(`#text(size: 13pt, fill: rgb(\"#6a655d\"))[${escapeTypst(spec.coverSubtitle)}]`);
+    lines.push("#v(16pt)");
+    lines.push("#line(length: 100%, stroke: 0.75pt + rgb(\"#dcd7cc\"))");
+    lines.push("#v(16pt)");
+    lines.push(`#text(size: 9.5pt, fill: rgb(\"#6a655d\"))[*Standard:* ${escapeTypst(spec.name)} (${escapeTypst(spec.id.toUpperCase())})  /  *Date:* ${generatedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}]`);
     lines.push("#pagebreak()");
     lines.push("");
 
@@ -379,7 +372,7 @@ export function exportSrsToTypst(
 
     // Walk all sections defined by the chosen format
     spec.sections.forEach((section) => {
-        lines.push(...walkSection(section, anyData, renderer));
+        lines.push(...walkSection(section, anyData, renderer, spec));
     });
 
     const typ = lines.join("\n");

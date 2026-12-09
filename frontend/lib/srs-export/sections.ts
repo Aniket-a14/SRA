@@ -57,7 +57,7 @@ export function systemFeaturesSection(ctx: BuildContext, chapterNum: string): Do
             if (feature.verification_files && feature.verification_files.length > 0) {
                 blocks.push(new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: "Associated Implementation Files:", bold: true })] }));
                 feature.verification_files.forEach((f) => {
-                    blocks.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: f, font: "Consolas", size: 18 })] }));
+                    blocks.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: f, font: "JetBrains Mono", size: 18 })] }));
                 });
             }
         }

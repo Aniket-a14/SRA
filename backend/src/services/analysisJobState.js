@@ -72,6 +72,13 @@ export async function failInterruptedJob(row, message, client = prisma) {
         }
     });
     if (count) {
+        const sId = row.suiteId || metadata?.promptSettings?.suiteId;
+        const sSlot = row.suiteSlotKey || metadata?.promptSettings?.suiteSlotKey;
+        if (sId && sSlot) {
+            await import('./suiteChainService.js')
+                .then((m) => m.syncFailedAnalysisWithSuite({ analysisId: row.id, suiteId: sId, slotKey: sSlot, reason: message, client }))
+                .catch(() => {});
+        }
         // These side effects report a state transition the database already committed.
         const notifications = await Promise.allSettled([
             invalidateAnalysisList(row.userId),

@@ -76,8 +76,11 @@ export default function OrgDocumentDetailPage() {
                         analysisId={analysisId}
                         token={token}
                         currentUserId={user?.id || null}
+                        organizationId={organization?.id || null}
+                        orgSlug={slug || null}
                         onRefresh={loadDoc}
                         onNavigate={(nextId) => router.push(`/org/${slug}/documents/${nextId}`)}
+                        onOpenSuiteHref={(href) => router.push(href)}
                         isFinalizing={false}
                         onFinalize={() => loadDoc()}
                         onImproveClick={() => router.push(`/analysis/${analysisId}`)}

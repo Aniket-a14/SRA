@@ -305,9 +305,10 @@ select:not([multiple]):not([size]) {
 
   body {
     background-color: #ffffff !important;
-    color: #0f172a !important;
+    color: #141311 !important;
+    font-family: var(--font-sans), 'Instrument Sans', system-ui, sans-serif !important;
     font-size: 10.5pt !important;
-    line-height: 1.6 !important;
+    line-height: 1.55 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -325,11 +326,15 @@ select:not([multiple]):not([size]) {
     display: none !important;
   }
 
-  /* Expand Document Container */
+  /* Expand Document Container & Release Scroll Locks */
   main,
   .document-canvas-container,
-  .max-w-4xl {
+  .max-w-4xl,
+  .overflow-y-auto,
+  [class*="h-[calc("] {
     max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
@@ -348,45 +353,47 @@ select:not([multiple]):not([size]) {
   }
 
   .avoid-page-break,
-  table,
   tr,
   figure,
-  .requirement-card,
-  [data-slot="card"] {
+  .requirement-card {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
   /* Typography for Print */
   h1, h2, h3, h4 {
-    color: #0f172a !important;
+    font-family: var(--font-display), 'Instrument Serif', Georgia, serif !important;
+    color: #141311 !important;
     break-after: avoid !important;
     page-break-after: avoid !important;
   }
 
   h1 {
-    font-size: 18pt !important;
-    margin-top: 24pt !important;
-    margin-bottom: 12pt !important;
-    border-bottom: 1pt solid #cbd5e1 !important;
+    font-size: 20pt !important;
+    font-weight: 400 !important;
+    margin-top: 22pt !important;
+    margin-bottom: 10pt !important;
+    border-bottom: 0.75pt solid #dcd7cc !important;
     padding-bottom: 4pt !important;
   }
 
   h2 {
-    font-size: 14pt !important;
-    margin-top: 18pt !important;
+    font-size: 15pt !important;
+    font-weight: 400 !important;
+    margin-top: 16pt !important;
     margin-bottom: 8pt !important;
   }
 
   h3 {
-    font-size: 12pt !important;
-    margin-top: 14pt !important;
+    font-size: 12.5pt !important;
+    font-weight: 400 !important;
+    margin-top: 12pt !important;
     margin-bottom: 6pt !important;
   }
 
   /* Links */
   a {
-    color: #0f172a !important;
+    color: #141311 !important;
     text-decoration: none !important;
   }
 }

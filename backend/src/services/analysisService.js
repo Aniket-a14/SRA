@@ -33,6 +33,11 @@ import { STAGE_COST_MS, PipelinePausedError } from './pipelineBudget.js';
 import { triggerReconcileInBackground } from './opportunisticReconcile.js';
 import { EvalService } from './knowledge/evalService.js';
 import { retrieveContext, formatRagContext } from './knowledge/ragService.js';
+import {
+    loadUpstreamSuiteContext,
+    syncCompletedAnalysisWithSuite,
+    syncFailedAnalysisWithSuite
+} from './suiteChainService.js';
 import { createReviewSnapshot } from '../utils/promptCompaction.js';
 import { createCooldown } from '../utils/throttle.js';
 import { withWorkerBudget } from '../utils/providerDeadline.js';
@@ -141,6 +146,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     let checkpoint = {};
     let lastSavedStage;
     let madeProgress = false;
+    let resolvedSuiteId = settings?.suiteId || null;
+    let resolvedSuiteSlotKey = settings?.suiteSlotKey || null;
     const hasCheckpointTable = Boolean(
         prisma.analysisCheckpoint
         && typeof prisma.analysisCheckpoint.findUnique === 'function'
@@ -149,7 +156,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
     if (analysisId) {
         try {
             const [existingRow, checkpointRow] = await Promise.all([
-                prisma.analysis.findUnique({ where: { id: analysisId }, select: { metadata: true, stateVersion: true } }),
+                prisma.analysis.findUnique({ where: { id: analysisId }, select: { metadata: true, stateVersion: true, suiteId: true, suiteSlotKey: true } }),
                 hasCheckpointTable
                     ? prisma.analysisCheckpoint.findUnique({ where: { analysisId }, select: { payload: true, stage: true } })
                     : Promise.resolve(null)
@@ -157,6 +164,8 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             persistedMeta = existingRow?.metadata || {};
             checkpoint = checkpointRow?.payload || persistedMeta.checkpoint || {};
             runDispatchId = persistedMeta.workerDispatchId;
+            resolvedSuiteId = existingRow?.suiteId || resolvedSuiteId || persistedMeta?.promptSettings?.suiteId || null;
+            resolvedSuiteSlotKey = existingRow?.suiteSlotKey || resolvedSuiteSlotKey || persistedMeta?.promptSettings?.suiteSlotKey || null;
             if (checkpointRow?.stage && !persistedMeta.checkpointStage) {
                 persistedMeta = { ...persistedMeta, checkpointStage: checkpointRow.stage };
             }
@@ -393,12 +402,22 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         const depth = settings.depth ?? 3;
         const strictness = settings.strictness ?? 3;
 
+        // Resolve connected upstream suite documents (if generating inside an AnalysisSuite slot)
+        const upstreamSuiteContext = (resolvedSuiteId && resolvedSuiteSlotKey)
+            ? await loadUpstreamSuiteContext({ suiteId: resolvedSuiteId, slotKey: resolvedSuiteSlotKey }).catch((err) => {
+                logger.warn({ msg: '[Suite] Could not load upstream suite context', suiteId: resolvedSuiteId, suiteSlotKey: resolvedSuiteSlotKey, error: err.message });
+                return null;
+            })
+            : null;
+        const upstreamPromptBlock = upstreamSuiteContext?.promptContextBlock || '';
+        const poInputText = upstreamPromptBlock ? `${text}\n\n${upstreamPromptBlock}` : text;
+
         // 1. PO: Define Scope (reused on resume if already checkpointed)
         let poOutput = checkpoint.poOutput;
         if (!poOutput) {
             logger.info("--> Agent: Product Owner");
             emitProgress('product_owner', 'Working out the scope and features...');
-            poOutput = await poAgent.refineIntent(text, { projectName, version: promptVersion });
+            poOutput = await poAgent.refineIntent(poInputText, { projectName, version: promptVersion });
             await checkpointAndYield({ poOutput }, 'product_owner');
         } else {
             logger.info("[Resume] Reusing checkpointed Product Owner output");
@@ -475,6 +494,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         } else {
             logger.info("[Resume] Reusing checkpointed RAG context");
         }
+        const effectiveRagContext = upstreamPromptBlock
+            ? (ragContext ? `${upstreamPromptBlock}\n\n${ragContext}` : upstreamPromptBlock)
+            : ragContext;
 
         // 3. Architect: Design System (Logical Sectional Approach)
         // Detailed formats (IEEE/ISO/Volere) run the architecture pass; light formats (Agile PRD)
@@ -546,7 +568,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             if (!srsDraft || !legacySections) {
                 const { srsShell, allFeatures, srsRequirements, srsAppendices, srsDraft: assembledDraft } = await generateSrsSections({
                     text, poOutput, archOutput, featureList, devAgent,
-                    projectName, promptVersion, profile, depth, strictness, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    projectName, promptVersion, profile, depth, strictness, ragContext: effectiveRagContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
                     concurrency: featureConcurrency,
                     resumeFrom: checkpoint.developerSections,
                     beforeSection: beforeModelSection,
@@ -609,7 +631,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             if (!srsDraft) {
                 srsDraft = await generateFormatDoc({
                     spec, text, poOutput, archOutput, devAgent,
-                    projectName, promptVersion, profile, depth, strictness, ragContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
+                    projectName, promptVersion, profile, depth, strictness, ragContext: effectiveRagContext, sleep, emitProgress, cooldownMs: AGENT_COOLDOWN_MS,
                     resumeFrom: checkpoint.formatSections,
                     beforeSection: beforeModelSection,
                     onCheckpoint: (state, stage) => checkpointAndYield({ formatSections: state }, stage)
@@ -986,6 +1008,14 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                 });
             }
             await invalidateUserAnalysesCache(userId);
+            if (resolvedSuiteId && resolvedSuiteSlotKey) {
+                await syncFailedAnalysisWithSuite({
+                    analysisId,
+                    suiteId: resolvedSuiteId,
+                    slotKey: resolvedSuiteSlotKey,
+                    reason: userFriendlyError
+                }).catch(() => {});
+            }
             emitProgress('failed', userFriendlyError, {
                 terminal: true, status: 'FAILED', resultQuality, resumable,
                 failureCode: failure.code, retryable: failure.retryable
@@ -1162,6 +1192,11 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
 
     if (transactionResult) {
         await invalidateUserAnalysesCache(userId);
+        if (resolvedSuiteId && resolvedSuiteSlotKey) {
+            await syncCompletedAnalysisWithSuite({ analysis: transactionResult.result }).catch((err) => {
+                logger.warn({ msg: '[Analysis] Non-fatal suite sync failed on completion', analysisId, suiteId: resolvedSuiteId, error: err.message });
+            });
+        }
         emitProgress(
             'completed',
             qualityOutcome.isNeedsWork ? 'Analysis finished, but needs work.' : 'Analysis complete.',

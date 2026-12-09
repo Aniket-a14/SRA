@@ -925,6 +925,8 @@ export const importSrsSchema = z.object({
         inferCustomTemplate: z.boolean().optional(),
         title: z.string().trim().max(200).nullable().optional(),
         dryRun: z.boolean().optional(),
+        suiteId: z.guid("Invalid suite ID").nullable().optional(),
+        suiteSlotKey: z.string().trim().min(1).max(64).nullable().optional(),
         modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
         modelName: z.string().trim().min(1).max(200).nullable().optional()
     }).refine((v) => Boolean(v.base64Data || v.textData), {
@@ -972,6 +974,35 @@ export const compileTemplateUploadSchema = z.object({
     })
 });
 
+const SUITE_TRACE_RELATIONS = [
+    'DERIVES',
+    'DESIGNED_BY',
+    'VERIFIED_BY_IQ',
+    'VERIFIED_BY_OQ',
+    'VERIFIED_BY_PQ',
+    'CONSOLIDATES',
+    'RELATED'
+];
+
+const suiteCustomNodeSchema = z.object({
+    slotKey: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,40}$/i, "Slot key must be alphanumeric/dashes"),
+    label: z.string().trim().min(1).max(120).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    category: z.enum(DOCUMENT_CATEGORIES).optional(),
+    templateId: z.string().trim().max(120).optional(),
+    formatId: z.string().trim().max(120).optional(),
+    dependsOn: z.array(z.string().trim().min(1).max(64)).max(12).optional(),
+    upstreamSlots: z.array(z.string().trim().min(1).max(64)).max(12).optional(),
+    traceRelation: z.enum(SUITE_TRACE_RELATIONS).optional(),
+    required: z.boolean().optional()
+});
+
+const slotOverrideSchema = z.object({
+    label: z.string().trim().min(1).max(120).optional(),
+    templateId: z.string().trim().max(120).nullable().optional(),
+    formatId: z.string().trim().max(120).optional()
+});
+
 export const createSuiteSchema = z.object({
     body: z.object({
         name: z.string().trim().min(2, "Suite name is required").max(160),
@@ -980,7 +1011,68 @@ export const createSuiteSchema = z.object({
         organizationId: z.guid("Invalid organization ID").nullable().optional(),
         projectId: z.guid("Invalid project ID").nullable().optional(),
         teamId: z.guid("Invalid team ID").nullable().optional(),
-        systemBrief: z.string().trim().max(20_000).optional()
+        systemBrief: z.string().trim().max(20_000).optional(),
+        customNodes: z.array(suiteCustomNodeSchema).min(1).max(16).nullable().optional(),
+        slotOverrides: z.record(z.string().trim().min(1).max(64), slotOverrideSchema).nullable().optional()
+    })
+});
+
+export const generateSuiteChainSchema = z.object({
+    body: z.object({
+        name: z.string().trim().min(2, "Suite name is required").max(160),
+        description: z.string().trim().max(2000).nullable().optional(),
+        blueprintId: z.string().trim().min(1).max(120).default('urs-frs-dsw'),
+        organizationId: z.guid("Invalid organization ID").nullable().optional(),
+        projectId: z.guid("Invalid project ID").nullable().optional(),
+        teamId: z.guid("Invalid team ID").nullable().optional(),
+        systemBrief: z.string().trim().min(3, "System brief is required").max(20_000),
+        mode: z.enum(['ai', 'scaffold']).default('ai'),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional(),
+        customNodes: z.array(suiteCustomNodeSchema).min(1).max(16).nullable().optional(),
+        slotOverrides: z.record(z.string().trim().min(1).max(64), slotOverrideSchema).nullable().optional()
+    })
+});
+
+export const generateAllNodesSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID")
+    }),
+    body: z.object({
+        mode: z.enum(['ai', 'scaffold']).default('ai'),
+        systemBriefOverride: z.string().trim().max(20_000).nullable().optional(),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional(),
+        overwriteCompleted: z.boolean().optional(),
+        slotKeys: z.array(z.string().trim().min(1).max(64)).max(16).nullable().optional()
+    }).optional()
+});
+
+export const createSuiteFromAnalysisSchema = z.object({
+    params: z.object({
+        analysisId: z.guid("Invalid analysis ID")
+    }),
+    body: z.object({
+        name: z.string().trim().min(2).max(160).nullable().optional(),
+        description: z.string().trim().max(2000).nullable().optional(),
+        blueprintId: z.string().trim().min(1).max(120).default('urs-frs-dsw'),
+        sourceSlotKey: z.string().trim().min(1).max(64).nullable().optional(),
+        autoGenerateRemaining: z.boolean().default(false),
+        mode: z.enum(['ai', 'scaffold']).default('ai'),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional(),
+        systemBrief: z.string().trim().max(20_000).nullable().optional(),
+        customNodes: z.array(suiteCustomNodeSchema).min(1).max(16).nullable().optional()
+    }).optional()
+});
+
+export const attachSuiteNodeSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID"),
+        slotKey: z.string().trim().min(1).max(64)
+    }),
+    body: z.object({
+        analysisId: z.guid("Invalid analysis ID")
     })
 });
 
@@ -992,8 +1084,44 @@ export const generateSuiteNodeSchema = z.object({
     body: z.object({
         templateId: z.string().trim().max(120).nullable().optional(),
         formatId: z.string().trim().max(120).nullable().optional(),
-        systemBriefOverride: z.string().trim().max(20_000).nullable().optional()
+        systemBriefOverride: z.string().trim().max(20_000).nullable().optional(),
+        mode: z.enum(['ai', 'scaffold']).default('scaffold'),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional()
     }).optional()
+});
+
+export const syncSuspectNodeSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID"),
+        slotKey: z.string().trim().min(1).max(64)
+    }),
+    body: z.object({
+        mode: z.enum(['ai', 'scaffold']).default('ai'),
+        modelProvider: z.enum(PROVIDER_INPUT_VALUES).nullable().optional(),
+        modelName: z.string().trim().min(1).max(200).nullable().optional(),
+        guidance: z.string().trim().max(4000).nullable().optional()
+    }).optional()
+});
+
+export const createSuiteTraceSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID")
+    }),
+    body: z.object({
+        upstreamAnalysisId: z.guid("Invalid upstream analysis ID"),
+        upstreamReqId: z.string().trim().min(1).max(120),
+        downstreamAnalysisId: z.guid("Invalid downstream analysis ID"),
+        downstreamReqId: z.string().trim().min(1).max(120),
+        relationType: z.enum(SUITE_TRACE_RELATIONS).default('DERIVES')
+    })
+});
+
+export const deleteSuiteTraceSchema = z.object({
+    params: z.object({
+        id: z.guid("Invalid suite ID"),
+        traceId: z.guid("Invalid trace link ID")
+    })
 });
 
 export const resolveSuiteTraceSchema = z.object({

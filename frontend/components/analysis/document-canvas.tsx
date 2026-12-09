@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Download, Sparkles, Database, Loader2, X, History, Zap, Activity, Network, MessageSquare, Table2, UploadCloud, AlertTriangle } from "lucide-react"
 import { getAnalysisQualityState } from "@/lib/analysis-quality"
-import { apiUrl, readApiJson } from "@/lib/org-api"
+import { apiUrl, readApiJson, SUITE_ENDPOINTS } from "@/lib/org-api"
 import dynamic from "next/dynamic"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -30,6 +30,7 @@ import { CliTraceabilityPanel } from "@/components/analysis/cli-traceability-pan
 import { FormatResults } from "@/components/analysis/format-results"
 import { resolveFormatId, resolveFormatSpec } from "@/lib/formats"
 import { CollabPresenceBar } from "@/components/collab/collab-presence-bar"
+import { ConnectedSuiteStrip } from "@/components/suites/connected-suite-strip"
 import { useCollabDocument } from "@/lib/collab/use-collab-document"
 import * as React from "react"
 
@@ -65,6 +66,9 @@ interface DocumentCanvasProps {
     onFinalize: (expectedContentRevision?: number) => void | Promise<void>
     onImproveClick: () => void
     onOpenChat?: () => void
+    organizationId?: string | null
+    orgSlug?: string | null
+    onOpenSuiteHref?: (href: string) => void
     className?: string
 }
 
@@ -81,6 +85,9 @@ export function DocumentCanvas({
     isFinalizing,
     onFinalize,
     onImproveClick,
+    organizationId = null,
+    orgSlug = null,
+    onOpenSuiteHref,
     className,
 }: DocumentCanvasProps) {
     const authFetch = useAuthFetch()
@@ -169,7 +176,7 @@ export function DocumentCanvas({
         <div className={cn("flex flex-col h-full bg-background", className)}>
             {/* Toolbar — every action here operates on the document itself, so it lives
                 with the document rather than in the outer page chrome. */}
-            <div className="border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-muted/5">
+            <div className="no-print border-b border-foreground/10 px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-muted/5">
                 <div className="flex items-center gap-2">
                     <CollabPresenceBar
                         peers={collab.peers}
@@ -329,13 +336,27 @@ export function DocumentCanvas({
                                     const loading = toast.loading(`Compiling ${nativeSpec.name} LaTeX to PDF...`);
                                     try {
                                         await collab.flushNow();
-                                        const [{ saveAs }, { exportSrsToPdf }] = await Promise.all([
+                                        const [{ saveAs }, { exportSrsToPdf, buildSuiteExportLineage }] = await Promise.all([
                                             import("file-saver"),
                                             import("@/lib/srs-export"),
                                         ]);
+                                        let suiteContext;
+                                        if (liveAnalysis.suiteId) {
+                                            try {
+                                                const sRes = await authFetch(SUITE_ENDPOINTS.detail(liveAnalysis.suiteId));
+                                                if (sRes.ok) {
+                                                    const sData = await readApiJson<{ suite: import("@/components/suites/types").SuiteDetail }>(sRes);
+                                                    suiteContext = buildSuiteExportLineage(sData.suite, liveAnalysis.suiteSlotKey, liveAnalysis.id);
+                                                }
+                                            } catch {
+                                                // proceed without suite context
+                                            }
+                                        }
                                         const { blob, filename } = await exportSrsToPdf(liveAnalysis, projectTitle, nativeFormatId, {
                                             token,
                                             authFetch,
+                                            version: liveAnalysis.version,
+                                            ...(suiteContext ? { suiteContext } : {}),
                                         });
                                         saveAs(blob, filename);
                                         toast.success(`${nativeSpec.name} PDF downloaded`, { id: loading });
@@ -510,6 +531,76 @@ export function DocumentCanvas({
                             >
                                 Download Complete Bundle (.zip)
                             </DropdownMenuItem>
+                            {liveAnalysis.suiteId && (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuLabel className="text-xs text-muted-foreground">
+                                        Connected Suite
+                                    </DropdownMenuLabel>
+                                    <DropdownMenuItem
+                                        disabled={isPdfExporting}
+                                        onClick={async () => {
+                                            if (isPdfExportingRef.current || !liveAnalysis.suiteId) return;
+                                            isPdfExportingRef.current = true;
+                                            setIsPdfExporting(true);
+                                            const loading = toast.loading("Compiling Combined Suite Master Dossier PDF...");
+                                            try {
+                                                await collab.flushNow();
+                                                const sRes = await authFetch(SUITE_ENDPOINTS.detail(liveAnalysis.suiteId));
+                                                const sData = await readApiJson<{ suite: import("@/components/suites/types").SuiteDetail }>(sRes);
+                                                const [{ saveAs }, { exportCombinedSuiteDossierPdf }] = await Promise.all([
+                                                    import("file-saver"),
+                                                    import("@/lib/srs-export/suite-pdf-export"),
+                                                ]);
+                                                const { blob, filename } = await exportCombinedSuiteDossierPdf(sData.suite, {
+                                                    token,
+                                                    authFetch,
+                                                });
+                                                saveAs(blob, filename);
+                                                toast.success("Master Suite Dossier PDF downloaded", { id: loading });
+                                            } catch (err) {
+                                                toast.error(err instanceof Error ? err.message : "Failed to compile Master Suite Dossier", { id: loading });
+                                            } finally {
+                                                isPdfExportingRef.current = false;
+                                                setIsPdfExporting(false);
+                                            }
+                                        }}
+                                    >
+                                        Download Master Suite Dossier (.pdf)
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        disabled={isPdfExporting}
+                                        onClick={async () => {
+                                            if (isPdfExportingRef.current || !liveAnalysis.suiteId) return;
+                                            isPdfExportingRef.current = true;
+                                            setIsPdfExporting(true);
+                                            const loading = toast.loading("Compiling all suite PDFs into ZIP...");
+                                            try {
+                                                await collab.flushNow();
+                                                const sRes = await authFetch(SUITE_ENDPOINTS.detail(liveAnalysis.suiteId));
+                                                const sData = await readApiJson<{ suite: import("@/components/suites/types").SuiteDetail }>(sRes);
+                                                const [{ saveAs }, { exportSuiteAllPdfsZip }] = await Promise.all([
+                                                    import("file-saver"),
+                                                    import("@/lib/srs-export/suite-pdf-export"),
+                                                ]);
+                                                const { blob, filename, fileCount } = await exportSuiteAllPdfsZip(sData.suite, {
+                                                    token,
+                                                    authFetch,
+                                                });
+                                                saveAs(blob, filename);
+                                                toast.success(`Downloaded ${fileCount} suite PDFs + Cross-Doc RTM`, { id: loading });
+                                            } catch (err) {
+                                                toast.error(err instanceof Error ? err.message : "Failed to export suite PDFs ZIP", { id: loading });
+                                            } finally {
+                                                isPdfExportingRef.current = false;
+                                                setIsPdfExporting(false);
+                                            }
+                                        }}
+                                    >
+                                        Download All Suite PDFs (.zip)
+                                    </DropdownMenuItem>
+                                </>
+                            )}
                         </DropdownMenuContent>
                     </DropdownMenu>
 
@@ -540,10 +631,10 @@ export function DocumentCanvas({
                         {canFinalizeDoc && (
                             <AlertDialogContent>
                                 <AlertDialogHeader>
-                                    <AlertDialogTitle>Finalize SRS analysis?</AlertDialogTitle>
+                                    <AlertDialogTitle>Finalize document baseline?</AlertDialogTitle>
                                     <AlertDialogDescription>
-                                        Once you finalize, you cannot edit or &quot;Improve&quot; this specific SRS version again.
-                                        Further changes will require performing a separate analysis.
+                                        Once finalized, this specification version is locked against edits or regeneration.
+                                        Further changes will create a new version.
                                     </AlertDialogDescription>
                                 </AlertDialogHeader>
                                 <AlertDialogFooter>
@@ -569,6 +660,16 @@ export function DocumentCanvas({
                     )}
                 </div>
             </div>
+
+            <ConnectedSuiteStrip
+                analysis={liveAnalysis}
+                token={token}
+                organizationId={organizationId}
+                documentHref={orgSlug ? (docId) => `/org/${orgSlug}/documents/${docId}` : (docId) => `/analysis/${docId}`}
+                suiteHref={orgSlug ? (sId) => `/org/${orgSlug}/suites/${sId}` : (sId) => `/suites/${sId}`}
+                onSuiteLinked={() => onRefresh?.()}
+                onOpenSuiteHref={onOpenSuiteHref}
+            />
 
             <div className="flex-1 overflow-y-auto">
                 <div className="flex flex-col gap-2 w-full">
@@ -688,7 +789,7 @@ export function DocumentCanvas({
                             </div>
                         ) : (
                             <div className="space-y-4">
-                                <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-foreground/10 px-4 sm:px-6 py-2 flex items-center justify-between gap-3">
+                                <div className="no-print sticky top-0 z-10 bg-background/95 backdrop-blur-sm border-b border-foreground/10 px-4 sm:px-6 py-2 flex items-center justify-between gap-3">
                                     <div className="inline-flex items-center gap-1 rounded-lg bg-muted/50 p-1">
                                         <button
                                             type="button"

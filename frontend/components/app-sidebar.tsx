@@ -28,6 +28,7 @@ import {
     Check,
     Building2,
     Shield,
+    GitFork,
 } from "lucide-react"
 import { ORG_ENDPOINTS } from "@/lib/org-api"
 import { canSwitchToOrganizations, writeAccountMode, writeLastOrgSlug } from "@/lib/account-mode"
@@ -275,16 +276,30 @@ export function AppSidebar({
                     </DropdownMenuContent>
                 </DropdownMenu>
 
-                <Button
-                    asChild
-                    variant="outline"
-                    className="w-full justify-start gap-2 rounded-full border-foreground/20 hover:bg-foreground/5"
-                >
-                    <Link href={activeTeamId ? `/analysis/new?teamId=${activeTeamId}` : "/analysis/new"}>
-                        <Plus className="h-4 w-4" />
-                        New analysis
+                <div className="flex flex-col gap-1.5">
+                    <Button
+                        asChild
+                        variant="outline"
+                        className="w-full justify-start gap-2 rounded-full border-foreground/20 hover:bg-foreground/5"
+                    >
+                        <Link href={activeTeamId ? `/analysis/new?teamId=${activeTeamId}` : "/analysis/new"}>
+                            <Plus className="h-4 w-4" />
+                            New analysis
+                        </Link>
+                    </Button>
+                    <Link
+                        href="/suites"
+                        className={cn(
+                            "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
+                            pathname === "/suites" || pathname?.startsWith("/suites/")
+                                ? "bg-foreground/10 text-foreground"
+                                : "text-muted-foreground hover:text-foreground hover:bg-foreground/5"
+                        )}
+                    >
+                        <GitFork className="h-3.5 w-3.5" />
+                        Document suites
                     </Link>
-                </Button>
+                </div>
 
                 {/* Quick Search, Docs & Activity Center Launcher */}
                 <div className="flex items-center gap-1.5 mt-2">

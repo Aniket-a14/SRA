@@ -1,77 +1,66 @@
 // System Requirements Specification: Golden Title
 // Standard: Volere (VOLERE)
-// Generated with SRA (Smart Requirements Analyzer)
 
 #set page(
   paper: "a4",
-  margin: (x: 2cm, y: 2.5cm),
+  margin: (x: 2cm, y: 2.3cm),
   header: context {
     if counter(page).get().first() > 1 [
-      #text(size: 8pt, fill: rgb("#64748b"), italic: true)[Golden Title --- Volere]
+      #text(size: 8pt, fill: rgb("#6a655d"))[Golden Title]
       #h(1fr)
-      #text(size: 8pt, fill: rgb("#64748b"), weight: "bold")[VOLERE]
+      #text(size: 8pt, fill: rgb("#6a655d"), weight: "bold")[VOLERE]
     ]
   },
   footer: context {
     if counter(page).get().first() > 1 [
-      #text(size: 8pt, fill: rgb("#64748b"))[CONFIDENTIAL]
+      #text(size: 8pt, fill: rgb("#6a655d"))[Requirements Specification]
       #h(1fr)
-      #text(size: 8pt, fill: rgb("#64748b"))[Page #counter(page).display()]
+      #text(size: 8pt, fill: rgb("#6a655d"))[Page #counter(page).display()]
     ]
   }
 )
-#set text(font: "Liberation Sans", size: 10pt, fill: rgb("#0f172a"))
-#set par(justify: true, leading: 0.7em)
+#set text(font: ("Instrument Sans", "Liberation Sans"), size: 10pt, fill: rgb("#141311"))
+#show heading.where(level: 1): set text(font: ("Instrument Serif", "Georgia"), size: 17pt, weight: "regular")
+#set par(justify: false, leading: 0.65em)
 
-#let requirement(id, title, body, rationale: none, fit: none, verification: none) = {
+#let requirement(id, title, body, rationale: none, fit: none, verification: none, attrs: none) = {
   block(
     width: 100%,
-    fill: rgb("#f8fafc"),
-    stroke: (left: 3pt + rgb("#6366f1"), rest: 0.5pt + rgb("#e2e8f0")),
-    radius: (right: 4pt),
+    fill: rgb("#faf8f4"),
+    stroke: (left: 2pt + rgb("#2a2723"), rest: 0.5pt + rgb("#dcd7cc")),
     inset: (x: 10pt, y: 8pt),
-    spacing: 10pt,
+    spacing: 9pt,
     [
-      #text(size: 9pt, weight: "bold", fill: rgb("#4f46e5"))[#id]
+      #text(font: ("JetBrains Mono", "monospace"), size: 8.5pt, weight: "bold", fill: rgb("#141311"))[#id]
       #h(6pt)
-      #text(weight: "bold")[#title]
+      #text(size: 9pt, fill: rgb("#6a655d"))[#title]
       #v(4pt)
       #body
-      #if rationale != none or fit != none or verification != none [
+      #if rationale != none or fit != none or verification != none or attrs != none [
         #v(4pt)
-        #line(length: 100%, stroke: 0.5pt + rgb("#e2e8f0"))
-        #text(size: 8.5pt, fill: rgb("#475569"))[
+        #line(length: 100%, stroke: 0.5pt + rgb("#dcd7cc"))
+        #text(size: 8.5pt, fill: rgb("#6a655d"))[
           #if rationale != none [*Rationale:* #rationale \ ]
           #if fit != none [*Fit Criterion:* #fit \ ]
-          #if verification != none [*Verification:* #verification]
+          #if verification != none [*Verification:* #verification \ ]
+          #if attrs != none [#attrs]
         ]
       ]
     ]
   )
 }
 
-// --- COVER PAGE ---
-#align(center + horizon)[
-  #text(size: 24pt, weight: "bold")[Golden Title]
-  #v(8pt)
-  #text(size: 14pt, fill: rgb("#475569"))[Requirements Specification]
-  #v(20pt)
-  #line(length: 60%, stroke: 1pt + rgb("#cbd5e1"))
-  #v(10pt)
-  #text(size: 11pt, weight: "medium")[*Standard:* Volere (VOLERE) --- *Version:* 1.0.0]
-  #v(10pt)
-  #line(length: 60%, stroke: 1pt + rgb("#cbd5e1"))
-  #v(30pt)
-  #block(width: 80%, fill: rgb("#f1f5f9"), radius: 4pt, inset: 12pt)[
-    #align(left)[
-      #text(weight: "bold")[Executive Brief:] \
-      This formal specification establishes the engineering and verification baseline for *Golden Title* according to the *Volere* standard.
-    ]
-  ]
-  #v(50pt)
-  #text(size: 10pt, fill: rgb("#64748b"))[Prepared with *SRA (Smart Requirements Analyzer)*] \
-  #text(size: 10pt, fill: rgb("#64748b"))[September 14, 2026]
-]
+// --- EDITORIAL COVER PAGE ---
+#v(36pt)
+#text(font: ("JetBrains Mono", "monospace"), size: 8.5pt, fill: rgb("#6a655d"))[SRS SPECIFICATION  /  VOLERE]
+#v(12pt)
+#text(font: ("Instrument Serif", "Georgia"), size: 28pt, fill: rgb("#141311"))[Golden Title]
+#v(6pt)
+#text(size: 13pt, fill: rgb("#6a655d"))[Requirements Specification]
+#v(16pt)
+#line(length: 100%, stroke: 0.75pt + rgb("#dcd7cc"))
+#v(16pt)
+#text(size: 9.5pt, fill: rgb("#6a655d"))[*Standard:* Volere (VOLERE)  /  *Date:* September 14, 2026]
 #pagebreak()
 
 #outline(title: "Table of Contents", indent: auto)
@@ -108,8 +97,8 @@ Deployed on the org's existing hosting.
 = Naming Conventions and Terminology
 #table(
   columns: (1fr, 2fr),
-  stroke: 0.5pt + rgb("#cbd5e1"),
-  fill: (col, row) => if row == 0 { rgb("#f1f5f9") } else { none },
+  stroke: (x: none, y: 0.5pt + rgb("#dcd7cc")),
+  fill: (col, row) => if row == 0 { rgb("#f5f3ee") } else { none },
   [*Term / Acronym*], [*Definition*],
   [*Shift*], [A scheduled volunteer time block.],
 )
@@ -118,14 +107,14 @@ Deployed on the org's existing hosting.
 == Shift Assignment
 Assign volunteers to open shifts.
 
-#requirement("GT-FR-1.1", "Shift Assignment", [The system shall notify a volunteer within 5 minutes of assignment.], rationale: "Timely confirmation reduces no-shows.", fit: "95% of notifications sent within 5 minutes.", verification: none)
+#requirement("GT-FR-1.1", "Shift Assignment", [The system shall notify a volunteer within 5 minutes of assignment.], rationale: "Timely confirmation reduces no-shows.", fit: "95% of notifications sent within 5 minutes.")
 
 = Non-functional Requirements
 == Look and Feel Requirements
 #requirement("GT-LOO-1", "Look and Feel Requirements", [The UI shall use the org's existing brand palette.])
 
 == Usability and Humanity Requirements
-#requirement("GT-USA-1", "Usability and Humanity Requirements", [A first-time coordinator shall complete shift setup within 10 minutes unaided.], rationale: none, fit: "90% success rate in usability testing.", verification: none)
+#requirement("GT-USA-1", "Usability and Humanity Requirements", [A first-time coordinator shall complete shift setup within 10 minutes unaided.], fit: "90% success rate in usability testing.")
 
 == Performance Requirements
 
