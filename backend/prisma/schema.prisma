@@ -52,6 +52,13 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   hasPersonalWorkspace Boolean  @default(true)
+  // Individual subscription (the $19 Team plan). PERSONAL is the free plan with a daily cap on
+  // new analyses; TEAM lifts it. Members of an organization are covered by the organization's
+  // OrganizationBilling instead, so this field is never consulted for them. planPeriodEnd is the
+  // last paid instant: a cancelled subscription keeps TEAM until then.
+  plan                 UserPlan  @default(PERSONAL)
+  planPeriodEnd        DateTime?
+  planSubscriptionId   String?   @unique
   accounts             Account[]
   analyses             Analysis[]
   apiKeys              ApiKey[]
@@ -1258,6 +1265,11 @@ model AdminAlertAcknowledgement {
 
   @@index([expiresAt])
   @@map("admin_alert_acknowledgements")
+}
+
+enum UserPlan {
+  PERSONAL
+  TEAM
 }
 
 enum OrgPlanTier {
