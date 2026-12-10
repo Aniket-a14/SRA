@@ -103,6 +103,7 @@ model User {
   platformAdminInvitesSent   PlatformAdminInvite[]     @relation("PlatformAdminInvitedBy")
   platformAdminInvitesAccepted PlatformAdminInvite[]   @relation("PlatformAdminAcceptedBy")
   adminAlertAcknowledgements AdminAlertAcknowledgement[]
+  orgCheckoutTokens          OrganizationCheckoutToken[]
 
   @@index([deletedAt])
 }
@@ -1031,8 +1032,9 @@ model Organization {
   templates    DocumentTemplate[]
   blueprints   DocumentSuiteBlueprint[]
   suites       AnalysisSuite[]
-  auditLogs    AuditLog[]
-  billing      OrganizationBilling?
+  auditLogs      AuditLog[]
+  billing        OrganizationBilling?
+  checkoutTokens OrganizationCheckoutToken[]
 
   @@index([ownerId])
   @@map("organizations")
@@ -1302,33 +1304,57 @@ enum OrgOnboardingStatus {
 }
 
 model OrganizationBilling {
-  id                 String              @id @default(uuid())
-  organizationId     String              @unique
-  planTier           OrgPlanTier         @default(TRIAL)
-  status             OrgBillingStatus    @default(TRIALING)
-  billingCycle       String?
-  seatLimit          Int                 @default(10)
-  dodoCustomerId     String?
-  dodoSubscriptionId String?             @unique
-  dodoProductId      String?
-  currentPeriodEnd   DateTime?
+  id                    String              @id @default(uuid())
+  organizationId        String              @unique
+  planTier              OrgPlanTier         @default(TRIAL)
+  status                OrgBillingStatus    @default(TRIALING)
+  billingCycle          String?
+  seatLimit             Int                 @default(10)
+  dedicatedServerRegion String?
+  dodoCustomerId        String?
+  dodoSubscriptionId    String?             @unique
+  dodoProductId         String?
+  currentPeriodEnd      DateTime?
+  // End of the period taken back by a refund or dispute while the subscription may still be live
+  // in Dodo. Prevents a late/retried webhook for that period from restoring access.
+  planRevokedThrough    DateTime?
   // End of the 7 day free trial. Only read while status is TRIALING (or there is no billing row).
   // The default stamps it at creation, and ops can move it from the portal.
-  trialEndsAt        DateTime?           @default(dbgenerated("(CURRENT_TIMESTAMP + interval '7 days')"))
-  onboardingStatus   OrgOnboardingStatus @default(NEEDS_SETUP)
-  opsNotes           String?
-  opsContactEmail    String?
-  intakeJson         Json?
-  intakeSubmittedAt  DateTime?
-  estimatedReadyAt   DateTime?
-  activatedAt        DateTime?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  trialEndsAt           DateTime?           @default(dbgenerated("(CURRENT_TIMESTAMP + interval '7 days')"))
+  onboardingStatus      OrgOnboardingStatus @default(NEEDS_SETUP)
+  opsNotes              String?
+  opsContactEmail       String?
+  intakeJson            Json?
+  intakeSubmittedAt     DateTime?
+  estimatedReadyAt      DateTime?
+  activatedAt           DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([status, onboardingStatus])
   @@map("organization_billing")
+}
+
+/// One-time token issued by the server when creating an organization Dodo checkout session.
+/// Prevents forged static-link metadata from activating an organization via webhook.
+model OrganizationCheckoutToken {
+  id                   String    @id @default(uuid())
+  organizationId       String
+  createdByUserId      String?
+  tokenHash            String    @unique
+  dodoSessionId        String?
+  expiresAt            DateTime
+  usedAt               DateTime?
+  usedBySubscriptionId String?
+  createdAt            DateTime  @default(now())
+
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdByUser User?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, expiresAt])
+  @@map("organization_checkout_tokens")
 }
 
 model BillingWebhookEvent {
