@@ -210,6 +210,45 @@ describe('Super Admin Zero-Content Organization Onboarding Ops', () => {
         expect(res.billing.seatLimit).toBe(30);
     });
 
+    it('sets up a customer by hand: records the server region, and rejects an unknown one', async () => {
+        const orgId = '11111111-1111-4111-8111-111111111111';
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio', billing: null });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 400, dedicatedServerRegion: 'EU', onboardingStatus: 'IN_PROGRESS' });
+        const out = await updateOrgBillingOps({
+            orgId,
+            patch: { planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 400, dedicatedServerRegion: 'eu', billingCycle: 'annual', onboardingStatus: 'IN_PROGRESS', opsNotes: 'Invoice 114, $9,120/yr' },
+            actorUserId: 'admin-1',
+            db: mockPrisma
+        });
+        const call = mockPrisma.organizationBilling.upsert.mock.calls.at(-1)[0];
+        expect(call.update).toMatchObject({ status: 'MANUAL', seatLimit: 400, dedicatedServerRegion: 'EU', opsNotes: 'Invoice 114, $9,120/yr' });
+        expect(call.create.dedicatedServerRegion).toBe('EU');
+        expect(out.warning).toBeUndefined();
+        expect(mockPrisma.auditLog.create.mock.calls.at(-1)[0].data.metadata).toMatchObject({ dedicatedServerRegion: 'EU' });
+
+        await expect(updateOrgBillingOps({ orgId, patch: { dedicatedServerRegion: 'MOON' }, actorUserId: 'admin-1', db: mockPrisma }))
+            .rejects.toMatchObject({ statusCode: 400 });
+        const clear = await request(app).patch(`/api/v1/admin/orgs/${orgId}/billing`).set('x-admin-role', 'FULL_ADMIN').send({ dedicatedServerRegion: null });
+        expect(clear.status).toBe(200);
+        const bad = await request(app).patch(`/api/v1/admin/orgs/${orgId}/billing`).set('x-admin-role', 'FULL_ADMIN').send({ dedicatedServerRegion: 'MOON' });
+        expect(bad.status).toBe(400);
+    });
+
+    it('warns when a plan is set by hand on an organization that still has a live Dodo subscription', async () => {
+        const orgId = '11111111-1111-4111-8111-111111111111';
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 40, onboardingStatus: 'ACTIVE' });
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio', billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_live_1', onboardingStatus: 'ACTIVE' } });
+        const live = await updateOrgBillingOps({ orgId, patch: { status: 'MANUAL', seatLimit: 40 }, actorUserId: 'admin-1', db: mockPrisma });
+        expect(live.warning).toMatch(/sub_live_1.*Cancel it in Dodo/);
+
+        // No warning when the subscription is already gone, or when the status is not MANUAL.
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio', billing: { status: 'CANCELED', dodoSubscriptionId: 'sub_live_1', onboardingStatus: 'ACTIVE' } });
+        expect((await updateOrgBillingOps({ orgId, patch: { status: 'MANUAL' }, actorUserId: 'admin-1', db: mockPrisma })).warning).toBeUndefined();
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio', billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_live_1', onboardingStatus: 'ACTIVE' } });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 40, onboardingStatus: 'ACTIVE' });
+        expect((await updateOrgBillingOps({ orgId, patch: { seatLimit: 40 }, actorUserId: 'admin-1', db: mockPrisma })).warning).toBeUndefined();
+    });
+
     it('lets ops extend a trial, rejects a bad date, and reads the trial end back in the list', async () => {
         const orgId = '11111111-1111-4111-8111-111111111111';
         mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio' });

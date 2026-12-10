@@ -6,7 +6,7 @@ import { auditAccountAction } from '../../middleware/auditLogger.js';
  * match any account, a refund, or a comped seat. Returns only what the portal needs, never the
  * email back.
  */
-export async function setUserPlanOps({ email, plan, planPeriodEnd = null, teamExtraSeats, actorUserId, db = prisma }) {
+export async function setUserPlanOps({ email, plan, planPeriodEnd = null, teamExtraSeats, note = null, actorUserId, db = prisma }) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const user = await db.user.findUnique({
         where: { email: normalizedEmail },
@@ -47,7 +47,8 @@ export async function setUserPlanOps({ email, plan, planPeriodEnd = null, teamEx
     await auditAccountAction(user.id, 'USER_PLAN_SET_BY_OPS', {
         actorUserId,
         from: { plan: user.plan, planPeriodEnd: user.planPeriodEnd },
-        to: { plan: updated.plan, planPeriodEnd: updated.planPeriodEnd }
+        to: { plan: updated.plan, planPeriodEnd: updated.planPeriodEnd, teamExtraSeats: data.teamExtraSeats },
+        ...(note ? { note: String(note).trim().slice(0, 240) } : {})
     });
 
     // A paid plan with no end date never follows webhooks again, so a subscription still on the

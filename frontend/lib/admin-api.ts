@@ -239,6 +239,7 @@ export interface AdminOrgRecord {
         status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "MANUAL";
         billingCycle: string | null;
         seatLimit: number;
+        dedicatedServerRegion?: "US" | "INDIA" | "EU" | "APAC" | null;
         currentPeriodEnd: string | null;
         trialEndsAt?: string | null;
         onboardingStatus: "NEEDS_SETUP" | "IN_PROGRESS" | "ACTIVE" | "SUSPENDED";
@@ -301,6 +302,7 @@ export const ADMIN_ENDPOINTS = {
     recoverStalled: () => apiUrl("/api/v1/admin/db/recover-stalled"),
     orgs: () => apiUrl("/api/v1/admin/orgs"),
     orgBilling: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/billing`),
+    userPlan: () => apiUrl("/api/v1/admin/users/plan"),
     orgTei: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/tei`),
     orgSetupInvite: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-invite`),
     admins: () => apiUrl("/api/v1/admin/admins"),

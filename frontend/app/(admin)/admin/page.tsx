@@ -10,6 +10,7 @@ import { Loading } from "@/components/org/ui";
 import { AdminPortalShell, type AdminTabKey } from "@/components/admin/admin-portal-shell";
 import { AttentionPanel } from "@/components/admin/attention-panel";
 import { OrgsPanel, type OrgBillingUpdateInput } from "@/components/admin/orgs-panel";
+import { CustomerSetupPanel, type OrgSetupInput, type TeamSetupInput } from "@/components/admin/customer-setup-panel";
 import { VercelPanel } from "@/components/admin/vercel-panel";
 import { GithubPanel } from "@/components/admin/github-panel";
 import { DatabasePanel } from "@/components/admin/database-panel";
@@ -28,7 +29,7 @@ import { readApiJson } from "@/lib/org-api";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 
-const VALID_TABS: AdminTabKey[] = ["attention", "orgs", "vercel", "github", "database", "admins"];
+const VALID_TABS: AdminTabKey[] = ["attention", "orgs", "setup", "vercel", "github", "database", "admins"];
 
 const ADMIN_SWR_CONFIG = {
     keepPreviousData: true,
@@ -88,7 +89,7 @@ function SuperAdminPortalInner() {
         { ...ADMIN_SWR_CONFIG, onError: handleFetchError }
     );
     const orgsQuery = useSWR<AdminOrgsOverview>(
-        ready && activeTab === "orgs" ? [ADMIN_ENDPOINTS.orgs(), token!] : null,
+        ready && (activeTab === "orgs" || activeTab === "setup") ? [ADMIN_ENDPOINTS.orgs(), token!] : null,
         (key: readonly [string, string]) => adminFetcher<AdminOrgsOverview>(key),
         { ...ADMIN_SWR_CONFIG, onError: handleFetchError }
     );
@@ -128,6 +129,7 @@ function SuperAdminPortalInner() {
     const activeQueryMap = {
         attention: attentionQuery,
         orgs: orgsQuery,
+        setup: orgsQuery,
         vercel: vercelQuery,
         github: githubQuery,
         database: dbQuery,
@@ -242,6 +244,29 @@ function SuperAdminPortalInner() {
         await Promise.all([orgsQuery.mutate(), attentionQuery.mutate()]);
     };
 
+    const handleSetupOrg = async (orgId: string, input: OrgSetupInput): Promise<string | null> => {
+        const res = await authFetch(ADMIN_ENDPOINTS.orgBilling(orgId), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+        });
+        const data = await readApiJson<{ warning?: string }>(res);
+        toast.success("Organization set up");
+        await Promise.all([orgsQuery.mutate(), attentionQuery.mutate()]);
+        return data?.warning ?? null;
+    };
+
+    const handleSetupTeam = async (input: TeamSetupInput): Promise<string | null> => {
+        const res = await authFetch(ADMIN_ENDPOINTS.userPlan(), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input),
+        });
+        const data = await readApiJson<{ warning?: string }>(res);
+        toast.success("Team set up");
+        return data?.warning ?? null;
+    };
+
     const handleProvisionOrgTei = async (orgId: string, opsManagedTeiUrl: string | null) => {
         const res = await authFetch(ADMIN_ENDPOINTS.orgTei(orgId), {
             method: "PATCH",
@@ -340,6 +365,15 @@ function SuperAdminPortalInner() {
                     onUpdateBilling={handleUpdateOrgBilling}
                     onProvisionTei={handleProvisionOrgTei}
                     onCreateSetupInvite={handleCreateOrgSetupInvite}
+                />
+            )}
+            {activeTab === "setup" && (
+                <CustomerSetupPanel
+                    data={orgs}
+                    loading={loadingTab}
+                    callerRole={callerRole}
+                    onSetupOrg={handleSetupOrg}
+                    onSetupTeam={handleSetupTeam}
                 />
             )}
             {activeTab === "vercel" && (

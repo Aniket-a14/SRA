@@ -19,6 +19,7 @@ import {
     Settings,
     Shield,
     User as UserIcon,
+    UserPlus,
     Users,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -43,7 +44,7 @@ import { cn } from "@/lib/utils";
 import type { OrganizationRecord } from "@/types/organization";
 import type { PlatformAdminRole } from "@/lib/admin-api";
 
-export type AdminTabKey = "attention" | "orgs" | "vercel" | "github" | "database" | "admins";
+export type AdminTabKey = "attention" | "orgs" | "setup" | "vercel" | "github" | "database" | "admins";
 
 interface AdminPortalShellProps {
     activeTab: AdminTabKey;
@@ -71,6 +72,7 @@ const NAV_GROUPS: Array<{
         label: "Governance",
         items: [
             { id: "orgs", label: "Org setups", icon: Building2 },
+            { id: "setup", label: "Set up customer", icon: UserPlus },
             { id: "admins", label: "Admins & invites", icon: Shield },
         ],
     },

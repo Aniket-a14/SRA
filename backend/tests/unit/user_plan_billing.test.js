@@ -1114,6 +1114,18 @@ describe('individual Team subscription (webhook)', () => {
             expect(noSub.warning).toBeUndefined();
         });
 
+        it('keeps the agreed note in the audit trail only, and caps it', async () => {
+            userFindUnique.mockResolvedValue({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            userUpdate.mockResolvedValue({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE) });
+            await setUserPlanOps({ email: 'a@b.co', plan: 'TEAM', planPeriodEnd: FUTURE, teamExtraSeats: 12, note: `  Invoice 77, $1,400/yr ${'x'.repeat(400)}`, actorUserId: 'admin-1', db: mockPrisma });
+            expect(userUpdate.mock.calls.at(-1)[0].data).not.toHaveProperty('note');
+            const audit = mockPrisma.auditLog.create.mock.calls.at(-1)[0].data;
+            expect(audit.action).toBe('USER_PLAN_SET_BY_OPS');
+            expect(audit.metadata.note.startsWith('Invoice 77, $1,400/yr')).toBe(true);
+            expect(audit.metadata.note.length).toBeLessThanOrEqual(240);
+            expect(audit.metadata.to).toMatchObject({ plan: 'TEAM', teamExtraSeats: 12 });
+        });
+
         it('sets Team with an end date, matching the email case-insensitively', async () => {
             userFindUnique.mockResolvedValue({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, deletedAt: null });
             userUpdate.mockResolvedValue({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE) });

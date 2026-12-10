@@ -85,6 +85,8 @@ const updateOrgBillingSchema = z.object({
         status: z.enum(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'MANUAL']).optional(),
         onboardingStatus: z.enum(['NEEDS_SETUP', 'ACTIVE', 'SUSPENDED']).optional(),
         seatLimit: z.number().int().min(1).max(10000).optional(),
+        // Where the customer's dedicated embedding server runs. A label for ops, never charged here.
+        dedicatedServerRegion: z.enum(['US', 'INDIA', 'EU', 'APAC']).nullable().optional(),
         billingCycle: z.string().trim().max(24).nullable().optional(),
         // Extend (or end) the 7 day trial. Only read while status is TRIALING.
         trialEndsAt: z.string().datetime().nullable().optional(),
@@ -97,7 +99,9 @@ const updateUserPlanSchema = z.object({
         email: z.string().trim().toLowerCase().email().max(254),
         plan: z.enum(['PERSONAL', 'PRO', 'TEAM']),
         planPeriodEnd: z.string().datetime().nullable().optional(),
-        teamExtraSeats: z.number().int().min(0).max(50).optional()
+        teamExtraSeats: z.number().int().min(0).max(50).optional(),
+        // What was agreed (price, invoice number). Kept in the audit trail only.
+        note: z.string().trim().max(240).nullable().optional()
     })
 });
 

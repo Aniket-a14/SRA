@@ -9,6 +9,7 @@ const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://sra-xi.vercel.a
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 const VALID_PLAN_TIERS = new Set(['TRIAL', 'TEAM', 'ORGANIZATION', 'ENTERPRISE']);
+const VALID_SERVER_REGIONS = new Set(['US', 'INDIA', 'EU', 'APAC']);
 const VALID_BILLING_STATUSES = new Set(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'MANUAL']);
 const VALID_ONBOARDING_STATUSES = new Set(['NEEDS_SETUP', 'IN_PROGRESS', 'ACTIVE', 'SUSPENDED']);
 
@@ -158,7 +159,7 @@ export async function updateOrgBillingOps({
 }) {
     const org = await db.organization.findUnique({
         where: { id: orgId },
-        select: { id: true, slug: true, policies: true, billing: { select: { onboardingStatus: true, opsContactEmail: true, intakeJson: true } } }
+        select: { id: true, slug: true, policies: true, billing: { select: { onboardingStatus: true, opsContactEmail: true, intakeJson: true, status: true, dodoSubscriptionId: true } } }
     });
     if (!org) {
         const err = new Error('Organization not found');
@@ -205,6 +206,15 @@ export async function updateOrgBillingOps({
         }
         updateData.seatLimit = seats;
     }
+    if (patch.dedicatedServerRegion !== undefined) {
+        const region = patch.dedicatedServerRegion ? String(patch.dedicatedServerRegion).toUpperCase() : null;
+        if (region !== null && !VALID_SERVER_REGIONS.has(region)) {
+            const err = new Error('Invalid dedicatedServerRegion');
+            err.statusCode = 400;
+            throw err;
+        }
+        updateData.dedicatedServerRegion = region;
+    }
     if (patch.billingCycle !== undefined) {
         updateData.billingCycle = patch.billingCycle ? String(patch.billingCycle).trim().slice(0, 24) : null;
     }
@@ -234,6 +244,7 @@ export async function updateOrgBillingOps({
             planTier: updateData.planTier || 'TRIAL',
             status: updateData.status || 'MANUAL',
             seatLimit: updateData.seatLimit ?? 10,
+            ...(updateData.dedicatedServerRegion !== undefined ? { dedicatedServerRegion: updateData.dedicatedServerRegion } : {}),
             onboardingStatus: updateData.onboardingStatus || 'ACTIVE',
             billingCycle: updateData.billingCycle ?? null,
             opsNotes: updateData.opsNotes ?? null,
@@ -269,11 +280,20 @@ export async function updateOrgBillingOps({
             planTier: billing.planTier,
             status: billing.status,
             seatLimit: billing.seatLimit,
+            dedicatedServerRegion: billing.dedicatedServerRegion || null,
             onboardingStatus: billing.onboardingStatus
         }
     });
 
-    return { organizationId: org.id, slug: org.slug, billing };
+    // A plan set by hand never follows Dodo again, so a live subscription still on the organization
+    // keeps charging the customer for a plan they now have through us. Say so at once.
+    const hadLiveSubscription = org.billing?.dodoSubscriptionId
+        && ['ACTIVE', 'PAST_DUE'].includes(org.billing.status);
+    const warning = billing.status === 'MANUAL' && hadLiveSubscription
+        ? `This organization still has Dodo subscription ${org.billing.dodoSubscriptionId}. Cancel it in Dodo, or the customer keeps paying through Dodo for a plan you now manage by hand.`
+        : null;
+
+    return { organizationId: org.id, slug: org.slug, billing, ...(warning ? { warning } : {}) };
 }
 
 /**
