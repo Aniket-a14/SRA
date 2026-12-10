@@ -317,12 +317,7 @@ export async function assertWithinPlanAllowance(userId, { db = prisma, now = new
 
     const allowance = await resolveAnalysisAllowance(userId, { db, now, organizationId, teamWorkspace });
 
-    if (allowance.blocked) {
-        const err = new Error(formatBlockedMessage(allowance.blocked));
-        err.statusCode = 402;
-        err.code = ErrorCodes.PLAN_TRIAL_ENDED;
-        throw err;
-    }
+    if (allowance.blocked) throw planBlockedError(allowance.blocked);
     if (allowance.unlimited || PERSONAL_DAILY_ANALYSES === 0) return { limited: false };
 
     const { used, nextFreeAt } = await windowUsage(userId, db, now);
@@ -336,6 +331,37 @@ export async function assertWithinPlanAllowance(userId, { db = prisma, now = new
     err.statusCode = 429;
     err.code = ErrorCodes.PLAN_LIMIT_REACHED;
     err.retryAfter = wait.seconds;
+    throw err;
+}
+
+function planBlockedError(blocked) {
+    const err = new Error(formatBlockedMessage(blocked));
+    err.statusCode = 402;
+    err.code = ErrorCodes.PLAN_TRIAL_ENDED;
+    return err;
+}
+
+export const SUITE_PLAN_MESSAGE =
+    'Document suites (URS, FRS and design documents written together and linked) are on Pro, Team and Organization. ' +
+    'The Personal plan writes one specification at a time. Upgrade to Pro to generate a suite.';
+
+/**
+ * Multi-document suites are a paid feature: a person on the Personal plan writes one document at
+ * a time. Anyone with unlimited access (Pro, a Team seat, or a paid or trialing Organization) may
+ * create and generate suites; everyone else gets 403 PLAN_003. A workspace that is blocked (trial
+ * ended, cancelled, no seat) gets the same 402 as starting an analysis. Reading, exporting and
+ * attaching to an existing suite are not gated here.
+ */
+export async function assertSuiteAllowance(userId, { db = prisma, now = new Date(), organizationId = null, teamWorkspace = null } = {}) {
+    if (process.env.NODE_ENV === 'test' && process.env.ENFORCE_PLAN_LIMITS_IN_TEST !== 'true') return;
+
+    const allowance = await resolveAnalysisAllowance(userId, { db, now, organizationId, teamWorkspace });
+    if (allowance.unlimited) return;
+    if (allowance.blocked) throw planBlockedError(allowance.blocked);
+
+    const err = new Error(SUITE_PLAN_MESSAGE);
+    err.statusCode = 403;
+    err.code = ErrorCodes.PLAN_REQUIRED;
     throw err;
 }
 

@@ -35,6 +35,8 @@ const {
     getTeamRoster,
     resolveAnalysisAllowance,
     assertWithinPlanAllowance,
+    assertSuiteAllowance,
+    SUITE_PLAN_MESSAGE,
     recordAllowanceUse,
     getPlanUsage,
     pruneAllowanceUses,
@@ -383,6 +385,55 @@ describe('plan allowance', () => {
             await expect(assertWithinPlanAllowance('u1', { db, now: NOW })).resolves.toEqual({ limited: false });
             const err = await assertWithinPlanAllowance('u1', { db, now: NOW, teamWorkspace: { ownerId: 'u1' } }).catch((e) => e);
             expect(err.statusCode).toBe(402);
+        });
+    });
+
+    describe('assertSuiteAllowance: multi-document suites are a paid feature', () => {
+        it('refuses a Personal account with 403 PLAN_003 and says what to do', async () => {
+            const err = await assertSuiteAllowance('u1', { db, now: NOW }).catch((e) => e);
+            expect(err.statusCode).toBe(403);
+            expect(err.code).toBe(ErrorCodes.PLAN_REQUIRED);
+            expect(err.message).toBe(SUITE_PLAN_MESSAGE);
+            expect(err.message).toMatch(/Upgrade to Pro/);
+        });
+
+        it('lets Pro and Team through, including the grace window', async () => {
+            for (const plan of ['PRO', 'TEAM']) {
+                userFindUnique.mockResolvedValue({ plan, planPeriodEnd: new Date(NOW.getTime() - DAY), teamExtraSeats: 0 });
+                await expect(assertSuiteAllowance('u1', { db, now: NOW })).resolves.toBeUndefined();
+            }
+        });
+
+        it('refuses a lapsed Pro whose grace window is over', async () => {
+            userFindUnique.mockResolvedValue({ plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() - 10 * DAY), teamExtraSeats: 0 });
+            const err = await assertSuiteAllowance('u1', { db, now: NOW }).catch((e) => e);
+            expect(err.code).toBe(ErrorCodes.PLAN_REQUIRED);
+        });
+
+        it('lets a paid or trialing organization through, and gives an ended one the 402 an analysis gets', async () => {
+            orgFindUnique.mockResolvedValue(org({ status: 'ACTIVE', onboardingStatus: 'ACTIVE', trialEndsAt: null }));
+            await expect(assertSuiteAllowance('u1', { db, now: NOW, organizationId: 'org-1' })).resolves.toBeUndefined();
+            orgFindUnique.mockResolvedValue(org(trialing(3)));
+            await expect(assertSuiteAllowance('u1', { db, now: NOW, organizationId: 'org-1' })).resolves.toBeUndefined();
+            orgFindUnique.mockResolvedValue(org(trialing(-1)));
+            const ended = await assertSuiteAllowance('u1', { db, now: NOW, organizationId: 'org-1' }).catch((e) => e);
+            expect(ended.statusCode).toBe(402);
+            expect(ended.code).toBe(ErrorCodes.PLAN_TRIAL_ENDED);
+        });
+
+        it('decides a shared team workspace by its owner, so a Personal person with no seat is refused', async () => {
+            userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            const err = await assertSuiteAllowance('u1', { db, now: NOW, teamWorkspace: { ownerId: 'owner-1' } }).catch((e) => e);
+            expect(err.statusCode).toBe(402);
+        });
+
+        it('is a no-op under the test environment unless enforcement is switched on', async () => {
+            delete process.env.ENFORCE_PLAN_LIMITS_IN_TEST;
+            try {
+                await expect(assertSuiteAllowance('u1', { db, now: NOW })).resolves.toBeUndefined();
+            } finally {
+                process.env.ENFORCE_PLAN_LIMITS_IN_TEST = 'true';
+            }
         });
     });
 });

@@ -134,3 +134,17 @@ export function usePlanUsage(enabled: boolean = true) {
 
     return { usage, loading, refresh }
 }
+
+/**
+ * Document suites (URS, FRS and design documents written together and linked) are on Pro, Team
+ * and Organization. True only when the plan is known and is Personal, and the suite is for
+ * the person's own workspace: inside an organization or a shared team the server decides by that
+ * workspace's plan, so the page does not guess.
+ */
+export function suiteNeedsUpgrade(
+    usage: PlanUsage | null | undefined,
+    scope: { organizationId?: string | null; teamId?: string | null } = {}
+): boolean {
+    if (!usage || scope.organizationId || scope.teamId) return false
+    return !usage.unlimited
+}

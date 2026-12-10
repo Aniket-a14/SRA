@@ -21,6 +21,7 @@ import {
     topologicalSlotOrder
 } from './suiteChainService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
+import { assertSuiteAllowance } from './planService.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -29,6 +30,31 @@ import {
     invalidateProjectMembersCaches,
     projectAccessWhere
 } from '../utils/ownership.js';
+
+/**
+ * Suites are a paid feature (see assertSuiteAllowance). The plan that decides is the one the work
+ * runs under: the organization, else the owner of a shared team workspace, else the person.
+ */
+async function assertSuitePlan(userId, { organizationId = null, projectId = null, teamId = null } = {}) {
+    if (process.env.NODE_ENV === 'test' && process.env.ENFORCE_PLAN_LIMITS_IN_TEST !== 'true') return;
+    let resolvedOrgId = organizationId;
+    let resolvedTeamId = teamId;
+    if (projectId && typeof prisma.project?.findUnique === 'function') {
+        const project = await prisma.project.findUnique({
+            where: { id: projectId },
+            select: { teamId: true, organizationId: true }
+        });
+        resolvedOrgId = resolvedOrgId || project?.organizationId || null;
+        resolvedTeamId = resolvedTeamId || project?.teamId || null;
+    }
+    let teamWorkspace = null;
+    if (resolvedTeamId && typeof prisma.team?.findUnique === 'function') {
+        const team = await prisma.team.findUnique({ where: { id: resolvedTeamId }, select: { ownerId: true, organizationId: true } });
+        if (team?.organizationId) resolvedOrgId = resolvedOrgId || team.organizationId;
+        else if (team && !resolvedOrgId) teamWorkspace = { ownerId: team.ownerId };
+    }
+    await assertSuiteAllowance(userId, { organizationId: resolvedOrgId, teamWorkspace });
+}
 
 function findBlueprintById(blueprintId) {
     return BUILTIN_SUITE_BLUEPRINTS.find((b) => b.id === blueprintId) || null;
@@ -217,6 +243,8 @@ export async function createSuite(userId, {
             }
         }
     }
+
+    await assertSuitePlan(userId, { organizationId, projectId, teamId });
 
     const blueprint = await resolveSuiteBlueprint(userId, blueprintId, customNodes);
     const overridesMap = slotOverrides && typeof slotOverrides === 'object' ? slotOverrides : {};
@@ -488,6 +516,7 @@ export async function generateSuiteNode(userId, suiteId, slotKey, {
     modelName = null
 } = {}) {
     const suite = await assertSuiteAccess(suiteId, userId, 'create');
+    await assertSuitePlan(userId, { organizationId: suite.organizationId, projectId: suite.projectId, teamId: suite.teamId });
     const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
     const slots = snapshot.slots || [];
     const slot = slots.find((s) => s.slotKey === slotKey);
@@ -728,6 +757,7 @@ export async function generateAllRemainingNodes(userId, suiteId, {
     slotKeys = null
 } = {}) {
     const suite = await assertSuiteAccess(suiteId, userId, 'create');
+    await assertSuitePlan(userId, { organizationId: suite.organizationId, projectId: suite.projectId, teamId: suite.teamId });
     const snapshot = suite.blueprintSnapshot || suite.nodesJson || {};
     const orderedSlots = topologicalSlotOrder(snapshot.slots || []);
     const docsBySlot = latestBySlot(suite.analyses || suite.documents || []);

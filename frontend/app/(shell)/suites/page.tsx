@@ -11,6 +11,8 @@ import { SUITE_ENDPOINTS } from "@/lib/org-api";
 import { PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
+import { suiteNeedsUpgrade, usePlanUsage } from "@/lib/plan-usage";
+import { SuitePlanNotice } from "@/components/suites/suite-plan-notice";
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils";
 import useSWR from "swr";
 
@@ -23,6 +25,8 @@ export default function PersonalSuitesListPage() {
         swrOptions
     );
     const suites = data?.suites || [];
+    const { usage } = usePlanUsage(Boolean(token));
+    const planLocked = suiteNeedsUpgrade(usage);
 
     return (
         <div className={PAGE_CONTAINER}>
@@ -42,6 +46,8 @@ export default function PersonalSuitesListPage() {
                     </Link>
                 </Button>
             </div>
+
+            {planLocked && <div className="mb-6"><SuitePlanNotice /></div>}
 
             <SuiteListView
                 suites={suites}

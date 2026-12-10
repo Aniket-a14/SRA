@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { describeNextSlot, describeOrgTrial, describePlanUsage, describeTrialLeft, type PlanUsage } from "@/lib/plan-usage"
+import { describeNextSlot, describeOrgTrial, describePlanUsage,
+    suiteNeedsUpgrade, describeTrialLeft, type PlanUsage } from "@/lib/plan-usage"
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z")
 const personal = (over: Partial<PlanUsage> = {}): PlanUsage => ({
@@ -68,5 +69,24 @@ describe("organization trial", () => {
         expect(describeOrgTrial({ status: "ACTIVE", trialEndsAt: inDays(-2) }, NOW)).toBeNull()
         expect(describeOrgTrial({ status: "MANUAL", trialEndsAt: inDays(2) }, NOW)).toBeNull()
         expect(describeOrgTrial(null, NOW)).toBeNull()
+    })
+})
+
+describe("suiteNeedsUpgrade", () => {
+    it("is true for a known Personal plan in the person's own workspace", () => {
+        expect(suiteNeedsUpgrade(personal())).toBe(true)
+    })
+
+    it("is false for Pro, Team, Organization and trial access", () => {
+        for (const plan of ["PRO", "TEAM", "ORGANIZATION"] as const) {
+            expect(suiteNeedsUpgrade(personal({ plan, unlimited: true, limit: null, used: null, remaining: null }))).toBe(false)
+        }
+    })
+
+    it("does not guess before the plan is known, or inside an organization or a shared team", () => {
+        expect(suiteNeedsUpgrade(null)).toBe(false)
+        expect(suiteNeedsUpgrade(undefined)).toBe(false)
+        expect(suiteNeedsUpgrade(personal(), { organizationId: "org-1" })).toBe(false)
+        expect(suiteNeedsUpgrade(personal(), { teamId: "t1" })).toBe(false)
     })
 })

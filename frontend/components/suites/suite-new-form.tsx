@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuthFetch } from "@/lib/hooks";
+import { suiteNeedsUpgrade, usePlanUsage } from "@/lib/plan-usage";
+import { SuitePlanNotice } from "./suite-plan-notice";
 import { readApiJson, SUITE_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { buildModelOptions, type AiProviderEnum } from "@/lib/models";
 import type { BlueprintItem } from "./types";
@@ -59,6 +61,8 @@ export function SuiteNewForm({
     const [selectedModelKey, setSelectedModelKey] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const { usage } = usePlanUsage(!organizationId);
+    const planLocked = suiteNeedsUpgrade(usage, { organizationId, teamId });
 
     useEffect(() => {
         let cancelled = false;
@@ -103,6 +107,7 @@ export function SuiteNewForm({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (planLocked) return;
         if (!name.trim()) {
             setError("Suite name is required.");
             return;
@@ -159,6 +164,7 @@ export function SuiteNewForm({
 
     return (
         <form onSubmit={handleSubmit} className="space-y-6">
+            {planLocked && <SuitePlanNotice />}
             {error && <Notice>{error}</Notice>}
 
             <section className={`${panelClass} space-y-5 p-6`}>
@@ -302,7 +308,7 @@ export function SuiteNewForm({
                 <Button asChild variant="outline" className={secondaryActionClass}>
                     <Link href={cancelHref}>Cancel</Link>
                 </Button>
-                <Button type="submit" className={primaryActionClass} disabled={submitting}>
+                <Button type="submit" className={primaryActionClass} disabled={submitting || planLocked}>
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                     {generationMode === "ai"
                         ? (submitting ? "Starting suite chain..." : "Generate Suite with AI")
