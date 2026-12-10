@@ -169,6 +169,79 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         }));
     });
 
+    describe('an organization that has paid only saves, it does not send a request', () => {
+        const savedBody = {
+            organizationName: 'Acme BioSystems',
+            complianceProfile: 'GxP / 21 CFR Part 11',
+            region: 'EU',
+            idPrefix: 'URS',
+            preferredProviders: ['GEMINI'],
+            indexingMode: 'lexical_only',
+            starterTeams: ['Validation QA']
+        };
+        const paid = (status = 'ACTIVE', extra = {}) =>
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status, dodoSubscriptionId: 'sub_1', opsContactEmail: null, ...extra });
+
+        it('applies the settings and teams now, asks for no contact email, and starts no 24-48h request', async () => {
+            paid('ACTIVE');
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25, estimatedReadyAt: null }));
+            const result = await submitOrgOnboarding('user-owner', 'acme-bio', savedBody);
+
+            expect(result).toMatchObject({ saved: true, onboardingStatus: 'ACTIVE', intakeSubmittedAt: null, estimatedReadyAt: null });
+            expect(result.createdTeams).toHaveLength(1);
+            expect(mockPrisma.organization.update.mock.calls[0][0].data.policies).toMatchObject({ region: 'EU', preferredProviders: ['GEMINI'] });
+
+            const { update } = mockPrisma.organizationBilling.upsert.mock.calls[0][0];
+            expect(Object.keys(update)).toEqual(['intakeJson']);
+            expect(update).not.toHaveProperty('onboardingStatus');
+            expect(update).not.toHaveProperty('estimatedReadyAt');
+            expect(mockNotifyOps).not.toHaveBeenCalled();
+            expect(mockAuditLog).toHaveBeenCalledWith('user-owner', 'org-1', 'ORG_SETTINGS_SAVED', expect.any(Object));
+        });
+
+        it('leaves a dedicated server that is still being set up in progress', async () => {
+            paid('ACTIVE');
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'IN_PROGRESS', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25, estimatedReadyAt: new Date('2026-12-12T00:00:00Z') }));
+            const result = await submitOrgOnboarding('user-owner', 'acme-bio', savedBody);
+            expect(result.onboardingStatus).toBe('IN_PROGRESS');
+            expect(result.estimatedReadyAt).toBe('2026-12-12T00:00:00.000Z');
+            expect(mockPrisma.organizationBilling.upsert.mock.calls[0][0].update).not.toHaveProperty('onboardingStatus');
+        });
+
+        it('treats a past-due paid organization the same, and keeps a contact email only if one is given', async () => {
+            paid('PAST_DUE');
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', status: 'PAST_DUE', planTier: 'ORGANIZATION', seatLimit: 25 }));
+            await submitOrgOnboarding('user-owner', 'acme-bio', { ...savedBody, opsContactEmail: 'Ops@Acme-Bio.com' });
+            expect(mockPrisma.organizationBilling.upsert.mock.calls[0][0].update).toEqual(expect.objectContaining({ opsContactEmail: 'ops@acme-bio.com' }));
+        });
+
+        it('still tells ops, with no deadline, when the owner asks us for something by hand', async () => {
+            paid('ACTIVE');
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25 }));
+            await submitOrgOnboarding('user-owner', 'acme-bio', { ...savedBody, customSetupNotes: 'Add our logo to every cover page' });
+            expect(mockNotifyOps).toHaveBeenCalledTimes(1);
+            expect(mockNotifyOps).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'ORG_SETTINGS_SAVED_WITH_NOTES', summary: expect.stringMatching(/No deadline/) }));
+            expect(mockPrisma.organizationBilling.upsert.mock.calls[0][0].update).not.toHaveProperty('onboardingStatus');
+        });
+
+        it('still sends a request (and needs the contact email) for a trial, a cancelled plan or one we run by hand', async () => {
+            for (const billing of [null, { status: 'TRIALING', dodoSubscriptionId: null }, { status: 'CANCELED', dodoSubscriptionId: 'sub_1' }, { status: 'MANUAL', dodoSubscriptionId: null }, { status: 'MANUAL', dodoSubscriptionId: 'sub_1' }, { status: 'TRIALING', dodoSubscriptionId: 'sub_1' }, { status: 'ACTIVE', dodoSubscriptionId: null }]) {
+                mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
+                await expect(submitOrgOnboarding('user-owner', 'acme-bio', savedBody)).rejects.toMatchObject({ statusCode: 400, message: /contact email/ });
+            }
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'TRIALING', dodoSubscriptionId: null, opsContactEmail: null });
+            const result = await submitOrgOnboarding('user-owner', 'acme-bio', { ...savedBody, opsContactEmail: 'platform@acme-bio.com' });
+            expect(result.onboardingStatus).toBe('IN_PROGRESS');
+            expect(result.saved).toBe(false);
+            expect(mockNotifyOps).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'ORG_ONBOARDING_SUBMITTED' }));
+        });
+
+        it('the schema accepts a save without a contact email but still rejects a malformed one', () => {
+            expect(orgOnboardingSchema.safeParse({ params: { id: 'acme-bio' }, body: { ...validOnboardingBody, opsContactEmail: undefined } }).success).toBe(true);
+            expect(orgOnboardingSchema.safeParse({ params: { id: 'acme-bio' }, body: { ...validOnboardingBody, opsContactEmail: 'nope' } }).success).toBe(false);
+        });
+    });
+
     it('enforces verified @domain restriction on invites when restrictInvitesToDomain is active', async () => {
         mockPrisma.organization.findFirst.mockResolvedValue({
             ...baseOrg,

@@ -135,7 +135,7 @@ export function buildOrgInvoice({
         setupCents = ORG_SERVER_SETUP_CENTS
         items.push({
             id: "server",
-            label: `Dedicated embedding server (${serverMeta.label})`,
+            label: `Dedicated indexing server (${serverMeta.label})`,
             quantity: 1,
             unitAmountCents: serverCents,
             amountCents: serverCents,

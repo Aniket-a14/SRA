@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import Link from "next/link";
 import { Check, CheckCircle2, Clock, FileUp, Loader2, Plus, Server, ShieldCheck, Trash2, UploadCloud } from "lucide-react";
+import { describeDedicatedServer, orgBillingHref } from "@/lib/dedicated-server";
 import { toast } from "sonner";
 import { Field, NativeSelect, Notice, primaryActionClass, secondaryActionClass, Section, StatusBadge } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
@@ -108,6 +109,14 @@ export function OrgOnboardingWizard({
 
     const existingPolicies = organization.policies || {};
     const existingIntake = initialState?.intake || organization.billing?.intakeJson || null;
+    // A dedicated server is bought in Billing. The wizard shows it when the plan has one (or when an
+    // earlier request for one is on file) and otherwise points to Billing, so it cannot be asked for
+    // here without paying.
+    const billingStatus = organization.billing?.status;
+    // Mirrors the server, which decides for real: paid through checkout means nothing to wait for.
+    const savesDirectly = Boolean(organization.billing?.hasBillingPortal && (billingStatus === "ACTIVE" || billingStatus === "PAST_DUE"));
+    const dedicatedServer = describeDedicatedServer(organization);
+    const dedicatedAvailable = dedicatedServer.owned || Boolean(existingIntake?.needsDedicatedTei);
 
     const [step, setStep] = useState(1);
     const [organizationName, setOrganizationName] = useState(
@@ -155,11 +164,11 @@ export function OrgOnboardingWizard({
 
     const [indexingMode, setIndexingMode] = useState<OrgEmbeddingMode>(
         (existingIntake?.requestedIndexingMode as OrgEmbeddingMode)
-            || existingPolicies.embeddings?.mode
+            || (dedicatedServer.owned ? "zero_third_party_tei" : existingPolicies.embeddings?.mode)
             || "lexical_only"
     );
     const [needsDedicatedTei, setNeedsDedicatedTei] = useState(
-        Boolean(existingIntake?.needsDedicatedTei ?? false)
+        Boolean(existingIntake?.needsDedicatedTei ?? false) || dedicatedServer.owned
     );
     const [privateTeiUrl, setPrivateTeiUrl] = useState(existingPolicies.embeddings?.privateTeiUrl || "");
     const [privateTeiToken, setPrivateTeiToken] = useState("");
@@ -233,6 +242,7 @@ export function OrgOnboardingWizard({
         (existingIntake?.starterTeams || ["Validation QA", "Product Engineering"]).join(", ")
     );
     const [submitting, setSubmitting] = useState(false);
+    const [savedAt, setSavedAt] = useState<string | null>(null);
     const [submittedResult, setSubmittedResult] = useState<{
         estimatedReadyAt: string;
         intakeSubmittedAt: string;
@@ -385,7 +395,7 @@ export function OrgOnboardingWizard({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!opsContactEmail.trim() || !opsContactEmail.includes("@")) {
+        if (!savesDirectly && (!opsContactEmail.trim() || !opsContactEmail.includes("@"))) {
             toast.error("Provide a valid technical setup contact email.");
             setStep(1);
             return;
@@ -417,7 +427,7 @@ export function OrgOnboardingWizard({
                 body: JSON.stringify({
                     organizationName: organizationName.trim(),
                     domain: domain.trim() || null,
-                    opsContactEmail: opsContactEmail.trim(),
+                    ...(opsContactEmail.trim() ? { opsContactEmail: opsContactEmail.trim() } : {}),
                     complianceProfile,
                     ...(complianceProfile === "Custom" || customComplianceProfile.trim()
                         ? { customComplianceProfile: customComplianceProfile.trim() || null }
@@ -454,15 +464,22 @@ export function OrgOnboardingWizard({
                     starterTeams,
                 }),
             });
-            const data = await readApiJson<{ onboarding: { estimatedReadyAt: string; intakeSubmittedAt: string } }>(res);
-            setSubmittedResult({
-                estimatedReadyAt: data.onboarding.estimatedReadyAt,
-                intakeSubmittedAt: data.onboarding.intakeSubmittedAt,
-            });
-            toast.success("Setup request sent to platform operations (24-48h turnaround)");
+            const data = await readApiJson<{ onboarding: { saved?: boolean; estimatedReadyAt: string | null; intakeSubmittedAt: string | null } }>(res);
+            if (data.onboarding.saved || !data.onboarding.intakeSubmittedAt || !data.onboarding.estimatedReadyAt) {
+                setSubmittedResult(null);
+                setSavedAt(new Date().toISOString());
+                toast.success("Settings saved. They apply right away.");
+            } else {
+                setSavedAt(null);
+                setSubmittedResult({
+                    estimatedReadyAt: data.onboarding.estimatedReadyAt,
+                    intakeSubmittedAt: data.onboarding.intakeSubmittedAt,
+                });
+                toast.success("Setup request sent to platform operations (24-48h turnaround)");
+            }
             await onSubmitted();
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Could not submit onboarding request");
+            toast.error(err instanceof Error ? err.message : savesDirectly ? "Could not save your settings" : "Could not submit onboarding request");
         } finally {
             setSubmitting(false);
         }
@@ -470,6 +487,28 @@ export function OrgOnboardingWizard({
 
     return (
         <div className="space-y-8">
+            {savedAt && (
+                <Section label="Settings saved" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-5">
+                    <div className="flex items-start gap-3" role="status">
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-600" />
+                        <div className="space-y-1 text-sm">
+                            <div className="font-medium">Your preferences for {organizationName} are saved and in effect.</div>
+                            <p className="text-xs text-muted-foreground">
+                                Nothing is waiting on us.
+                                {dedicatedServer.phase === "setting_up" ? ` ${dedicatedServer.text}` : ""}
+                            </p>
+                        </div>
+                    </div>
+                    <div className="flex gap-2">
+                        <Button asChild size="sm" variant="outline">
+                            <Link href={`/org/${organization.slug}`}>Go to Overview</Link>
+                        </Button>
+                        <Button asChild size="sm">
+                            <Link href={`/org/${organization.slug}/settings/keys`}>Configure AI keys</Link>
+                        </Button>
+                    </div>
+                </Section>
+            )}
             {submittedResult && (
                 <Section
                     label="Setup request received (24-48h turnaround)"
@@ -538,15 +577,17 @@ export function OrgOnboardingWizard({
                                     className="font-mono text-xs"
                                 />
                             </Field>
-                            <Field label="Technical contact email (for setup updates & activation)">
-                                <Input
-                                    type="email"
-                                    required
-                                    value={opsContactEmail}
-                                    onChange={(e) => setOpsContactEmail(e.target.value)}
-                                    placeholder="platform-team@acme-bio.com"
-                                />
-                            </Field>
+                            {!savesDirectly && (
+                                <Field label="Technical contact email (for setup updates & activation)">
+                                    <Input
+                                        type="email"
+                                        required
+                                        value={opsContactEmail}
+                                        onChange={(e) => setOpsContactEmail(e.target.value)}
+                                        placeholder="platform-team@acme-bio.com"
+                                    />
+                                </Field>
+                            )}
                             <Field label="Deployment & data region">
                                 <NativeSelect aria-label="Deployment region" value={region} onChange={(e) => setRegion(e.target.value as "US" | "EU" | "INDIA" | "APAC")}>
                                     {REGIONS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
@@ -742,8 +783,10 @@ export function OrgOnboardingWizard({
                             {[
                                 {
                                     id: "dedicated",
-                                    title: "SRA Dedicated Private TEI Server",
-                                    desc: "We provision an isolated indexing server for your organization in your chosen region within 24-48h.",
+                                    title: "Dedicated indexing server (we run it for you)",
+                                    desc: dedicatedServer.owned
+                                        ? `Included in your plan. ${dedicatedServer.text}`
+                                        : "An isolated indexing server that we set up and run for your organization.",
                                     mode: "zero_third_party_tei" as OrgEmbeddingMode,
                                     dedicated: true,
                                 },
@@ -779,6 +822,21 @@ export function OrgOnboardingWizard({
                                 const selected =
                                     indexingMode === opt.mode &&
                                     (opt.mode !== "zero_third_party_tei" || needsDedicatedTei === opt.dedicated);
+                                if (opt.id === "dedicated" && !dedicatedAvailable) {
+                                    // Not on the plan: this is bought, not requested.
+                                    return (
+                                        <div key={opt.id} className="flex items-start gap-3 rounded-xl border border-dashed border-border p-4 text-sm">
+                                            <Server className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
+                                            <span>
+                                                <span className="block font-medium">{opt.title}</span>
+                                                <span className="mt-0.5 block text-xs text-muted-foreground">
+                                                    {opt.desc} It is an add-on (from $299 a month plus a one-time $149 setup).{" "}
+                                                    <Link href={orgBillingHref(organization.slug)} className="underline underline-offset-2">Add it in Billing</Link>
+                                                </span>
+                                            </span>
+                                        </div>
+                                    );
+                                }
                                 return (
                                     <label
                                         key={opt.id}
@@ -1080,12 +1138,14 @@ export function OrgOnboardingWizard({
                 )}
 
                 {step === 6 && (
-                    <Section label="Step 6: Custom Requirements, Uploaded Reference Files & Submit" bodyClassName="space-y-6 p-5">
+                    <Section label={savesDirectly ? "Step 6: Custom details & save" : "Step 6: Custom Requirements, Uploaded Reference Files & Submit"} bodyClassName="space-y-6 p-5">
                         <div className="space-y-4 rounded-xl border border-border bg-muted/15 p-4">
                             <div>
-                                <div className="text-sm font-medium">Custom setup instructions &amp; reference files</div>
+                                <div className="text-sm font-medium">{savesDirectly ? "Anything you want us to do by hand (optional)" : "Custom setup instructions & reference files"}</div>
                                 <p className="text-xs text-muted-foreground">
-                                    Share any additional workflow requirements or upload any number of SOPs, architecture diagrams, security questionnaires, branding guides, or sample documents for our setup team.
+                                    {savesDirectly
+                                        ? "Your settings are saved without sending us anything. Only fill this in, or attach files, if you want our team to act on it."
+                                        : "Share any additional workflow requirements or upload any number of SOPs, architecture diagrams, security questionnaires, branding guides, or sample documents for our setup team."}
                                 </p>
                             </div>
 
@@ -1094,7 +1154,7 @@ export function OrgOnboardingWizard({
                                     rows={4}
                                     value={customSetupNotes}
                                     onChange={(e) => setCustomSetupNotes(e.target.value)}
-                                    placeholder="Tell us anything else we should tailor during your 24-48h setup (custom cover logos/headers, regulatory clauses, Jira/Linear integration, terminology glossary, custom suite chains)..."
+                                    placeholder={savesDirectly ? "For example custom cover logos or headers, regulatory clauses, Jira or Linear integration, a terminology glossary..." : "Tell us anything else we should tailor during your 24-48h setup (custom cover logos/headers, regulatory clauses, Jira/Linear integration, terminology glossary, custom suite chains)..."}
                                 />
                             </Field>
 
@@ -1178,19 +1238,19 @@ export function OrgOnboardingWizard({
                         </Field>
                         <div className="rounded-xl border border-border bg-muted/20 p-4 text-xs space-y-2">
                             <div className="flex items-center gap-2 font-medium text-foreground">
-                                <ShieldCheck className="h-4 w-4" /> Summary sent to platform operations (24-48h setup SLA)
+                                <ShieldCheck className="h-4 w-4" /> {savesDirectly ? "What will be saved" : "Summary sent to platform operations (24-48h setup SLA)"}
                             </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                 <div>
                                     Organization: {organizationName} ({region})
                                     {complianceProfile === "Custom" && customComplianceProfile ? ` · ${customComplianceProfile}` : ` · ${complianceProfile}`}
                                 </div>
-                                <div>Contact: {opsContactEmail || "Missing email"}</div>
+                                {!savesDirectly && <div>Contact: {opsContactEmail || "Missing email"}</div>}
                                 <div>
                                     AI Providers (no keys sent): {[...preferredProviders, ...otherProviders].join(", ") || "Custom"}
                                 </div>
                                 <div>
-                                    Indexing / Server: {needsDedicatedTei ? "SRA Dedicated TEI" : (customIndexingProvider || indexingMode)}
+                                    Indexing / Server: {needsDedicatedTei ? "Dedicated indexing server" : (customIndexingProvider || indexingMode)}
                                 </div>
                                 <div>Pinned Standards: {pinnedFormatIds.join(", ")}</div>
                                 <div>
@@ -1218,7 +1278,7 @@ export function OrgOnboardingWizard({
                     ) : (
                         <Button type="submit" disabled={submitting} className={primaryActionClass}>
                             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                            {submitting ? "Submitting request..." : "Submit setup request (24-48h)"}
+                            {savesDirectly ? (submitting ? "Saving..." : "Save settings") : (submitting ? "Submitting request..." : "Submit setup request (24-48h)")}
                         </Button>
                     )}
                 </div>

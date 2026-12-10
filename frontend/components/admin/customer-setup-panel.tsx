@@ -192,8 +192,8 @@ function OrgSetupForm({
                         <option value="ENTERPRISE">Enterprise</option>
                     </NativeSelect>
                 </Field>
-                <Field label="Dedicated embedding server">
-                    <NativeSelect aria-label="Dedicated embedding server" value={region} disabled={reviewing} onChange={(e) => { setRegion(e.target.value as ServerRegion | ""); setServerReady(false); }}>
+                <Field label="Dedicated indexing server">
+                    <NativeSelect aria-label="Dedicated indexing server" value={region} disabled={reviewing} onChange={(e) => { setRegion(e.target.value as ServerRegion | ""); setServerReady(false); }}>
                         <option value="">None</option>
                         {(Object.keys(REGION_LABELS) as ServerRegion[]).map((r) => <option key={r} value={r}>{REGION_LABELS[r]}</option>)}
                     </NativeSelect>

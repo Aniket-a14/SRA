@@ -14,6 +14,7 @@ import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
 import type { OrganizationRecord } from "@/types/organization";
 import { OrganizationBillingPanel } from "@/components/org/organization-billing-panel";
+import { describeDedicatedServer } from "@/lib/dedicated-server";
 
 const REGIONS = ["US", "EU", "INDIA", "APAC"] as const;
 const COMPLIANCE_PROFILES = [
@@ -70,6 +71,7 @@ function OrgGeneralSettingsForm({
 
     const billing = organization.billing;
     const onboardingStatus = billing?.onboardingStatus || "NEEDS_SETUP";
+    const dedicatedServer = describeDedicatedServer(organization);
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -118,11 +120,13 @@ function OrgGeneralSettingsForm({
                             </StatusBadge>
                         </div>
                         <p className="text-xs text-muted-foreground">
-                            {onboardingStatus === "IN_PROGRESS" && billing?.estimatedReadyAt
-                                ? `Setup request received. Estimated completion by ${new Date(billing.estimatedReadyAt).toLocaleString()} (24-48h turnaround).`
-                                : onboardingStatus === "ACTIVE"
-                                    ? "Your organization environment is fully provisioned. You can adjust any settings below or re-run onboarding."
-                                    : "Run the onboarding wizard to send your server, template, and security preferences for 24-48h setup."}
+                            {dedicatedServer.phase === "setting_up"
+                                ? dedicatedServer.text
+                                : onboardingStatus === "IN_PROGRESS" && billing?.estimatedReadyAt
+                                    ? `Setup request received. Estimated completion by ${new Date(billing.estimatedReadyAt).toLocaleString()} (24-48h turnaround).`
+                                    : onboardingStatus === "ACTIVE"
+                                        ? "Your organization environment is fully provisioned. You can adjust any settings below or re-run onboarding."
+                                        : "Use the setup wizard to tell us your templates, AI providers and security preferences. A dedicated indexing server, if you add one in Billing, is set up within 24-48 hours."}
                         </p>
                     </div>
                 </div>

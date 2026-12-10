@@ -108,7 +108,7 @@ export function buildOrgInvoice({ cycle, people, serverRegion = null, dataRegion
         setupCents = ORG_SERVER_SETUP_CENTS;
         items.push({
             id: 'server',
-            label: `Dedicated embedding server (${meta.label})`,
+            label: `Dedicated indexing server (${meta.label})`,
             quantity: 1,
             unitAmountCents: serverCents,
             amountCents: serverCents,

@@ -809,7 +809,8 @@ export const orgOnboardingSchema = z.object({
     body: z.object({
         organizationName: z.string().trim().min(2).max(120).optional(),
         domain: z.string().trim().max(120).nullable().optional(),
-        opsContactEmail: z.string().trim().email('Valid technical contact email is required'),
+        // Required for a request to our team (checked in the service); optional when a paid organization just saves.
+        opsContactEmail: z.string().trim().email('Valid technical contact email is required').optional(),
         complianceProfile: z.string().trim().min(1).max(120),
         customComplianceProfile: z.string().trim().max(500).nullable().optional(),
         region: z.enum(['US', 'EU', 'INDIA', 'APAC']),

@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
+import { describeDedicatedServer, orgBillingHref } from "@/lib/dedicated-server";
+import Link from "next/link";
 import type { OrgEmbeddingMode, OrganizationRecord } from "@/types/organization";
 
 const EMBEDDING_MODES: Array<{ value: OrgEmbeddingMode; label: string; description: string }> = [
@@ -142,9 +144,22 @@ export function OrgServersForm({
         }
     };
 
+    const dedicatedServer = describeDedicatedServer(organization);
+
     return (
         <form onSubmit={handleSave}>
             <Section id="indexing" label="Search indexing" bodyClassName="space-y-5 p-5">
+                {dedicatedServer.owned ? (
+                    <p role="status" aria-label="Dedicated indexing server" className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm">
+                        <span className="font-medium">Dedicated indexing server: {dedicatedServer.regionLabel}.</span> {dedicatedServer.text}
+                    </p>
+                ) : (
+                    <p className="text-xs text-muted-foreground">
+                        Want a server we run for you? Add a dedicated indexing server in{" "}
+                        <Link href={orgBillingHref(organization.slug)} className="underline underline-offset-2">Billing</Link>.
+                        Running your own is free: choose &ldquo;Private indexing server&rdquo; below.
+                    </p>
+                )}
                 <p className="text-sm text-muted-foreground">
                     Search and reuse work by indexing your documents. Choose where that happens. Writing a document still uses your AI provider.
                 </p>

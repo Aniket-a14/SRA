@@ -41,7 +41,7 @@ describe("Set up for this customer: Organization", () => {
     it("reviews, then sets a manual plan with exactly what was entered", async () => {
         const { onSetupOrg } = renderPanel();
         fillOrg();
-        fireEvent.change(screen.getByLabelText("Dedicated embedding server"), { target: { value: "EU" } });
+        fireEvent.change(screen.getByLabelText("Dedicated indexing server"), { target: { value: "EU" } });
         fireEvent.click(screen.getByRole("button", { name: "Review" }))
         const review = screen.getByLabelText("Review organization setup");
         expect(review.textContent).toMatch(/acme-bio/);
@@ -68,7 +68,7 @@ describe("Set up for this customer: Organization", () => {
         expect(onSetupOrg.mock.calls[0][1]).toMatchObject({ dedicatedServerRegion: null, onboardingStatus: "ACTIVE" });
 
         fillOrg("60");
-        fireEvent.change(screen.getByLabelText("Dedicated embedding server"), { target: { value: "INDIA" } });
+        fireEvent.change(screen.getByLabelText("Dedicated indexing server"), { target: { value: "INDIA" } });
         fireEvent.click(screen.getByLabelText("The server is already set up"));
         fireEvent.click(screen.getByRole("button", { name: "Review" }));
         fireEvent.click(screen.getByRole("button", { name: "Confirm set up" }));

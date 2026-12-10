@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { Field, NativeSelect, Section } from "@/components/org/ui"
@@ -21,6 +22,7 @@ import {
     type OrgTaxPreview,
 } from "@/lib/org-billing"
 import { describeCheckoutReturn, formatChargeAmount, openBillingPortal, openCheckout } from "@/lib/team-checkout"
+import { describeDedicatedServer, orgServersHref } from "@/lib/dedicated-server"
 import type { OrganizationRecord } from "@/types/organization"
 
 type Plan = { cycle: "monthly" | "annual"; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion }
@@ -92,6 +94,8 @@ export function OrganizationBillingPanel({
 
     const initialPlan = (): Plan => ({ cycle, people, serverRegion, dataRegion })
     // A past-due plan that still has a Dodo subscription is fixed in Manage billing, not by buying again.
+    const dedicatedServer = describeDedicatedServer(organization)
+    const serversHref = orgServersHref(organization.slug)
     const activePlan = status === "ACTIVE" || (status === "PAST_DUE" && Boolean(billing?.hasBillingPortal))
     const manualPlan = status === "MANUAL"
     const canStartCheckout = roleCanBill && !activePlan && !manualPlan
@@ -199,7 +203,7 @@ export function OrganizationBillingPanel({
     const planChoicesLocked = loading || planPreview !== null
 
     return (
-        <Section label="Billing" bodyClassName="space-y-5 p-5">
+        <Section id="billing" label="Billing" bodyClassName="space-y-5 p-5">
             {returned && returnedFromOrgCheckout && (
                 <p role={returned.tone === "error" ? "alert" : "status"}
                     className={`rounded-lg border px-4 py-3 text-sm ${returned.tone === "error" ? "border-destructive/40 text-destructive" : "border-foreground/15 text-foreground"}`}>
@@ -219,9 +223,15 @@ export function OrganizationBillingPanel({
                         <Summary label="Plan" value="Organization" />
                         <Summary label="Billing cycle" value={billing?.billingCycle === "annual" ? "Annual" : "Monthly"} />
                         <Summary label="People" value={`${billing?.seatLimit ?? 1} seats`} />
-                        <Summary label="Dedicated server" value={orgRegionLabel(billing?.dedicatedServerRegion)} />
+                        <Summary label="Dedicated indexing server" value={orgRegionLabel(billing?.dedicatedServerRegion)} />
                         <Summary label="Next renewal" value={formatDate(billing?.currentPeriodEnd)} />
                     </div>
+                    {dedicatedServer.owned && (
+                        <p className="text-sm text-muted-foreground">
+                            {dedicatedServer.text}{" "}
+                            <Link href={orgServersHref(organization.slug)} className="underline underline-offset-2">Manage indexing</Link>
+                        </p>
+                    )}
                     {status === "PAST_DUE" && <p className="text-sm text-amber-700">Your payment needs attention. Manage billing to update your payment details.</p>}
                     {roleCanBill && (
                         <div className="flex flex-wrap gap-2">
@@ -237,13 +247,14 @@ export function OrganizationBillingPanel({
                                         onChange={(event) => updateChoices({ people: Math.max(memberCount, Number(event.target.value) || memberCount) })}
                                         disabled={planChoicesLocked} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" />
                                 </Field>
-                                <Field label="Dedicated embedding server">
-                                    <NativeSelect aria-label="Dedicated embedding server" value={serverRegion ?? "none"}
+                                <Field label="Dedicated indexing server">
+                                    <NativeSelect aria-label="Dedicated indexing server" value={serverRegion ?? "none"}
                                         onChange={(event) => updateChoices({ serverRegion: event.target.value === "none" ? null : event.target.value as OrgRegion })}
                                         disabled={planChoicesLocked}>
                                         <option value="none">None</option>
                                         {ORG_SERVER_REGIONS.map((region) => <option key={region.id} value={region.id}>{region.label} ({formatOrgUsd(region.monthlyCents)}/month)</option>)}
                                     </NativeSelect>
+                                    <ServerHint serversHref={serversHref} />
                                 </Field>
                             </div>
                             {!planPreview ? <Button type="button" variant="outline" onClick={handleChangePlanPreview} disabled={loading || (people === billing?.seatLimit && serverRegion === (billing?.dedicatedServerRegion ?? null))}>{loading ? "Checking price..." : "Preview change"}</Button> : (
@@ -266,7 +277,7 @@ export function OrganizationBillingPanel({
                 <>
                     {status === "TRIALING" && <p className="text-sm text-muted-foreground">Your 7-day trial needs no card and uses keyword search only.</p>}
                     <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion} dataRegion={dataRegion}
-                        memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} onChange={updateChoices} />
+                        memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} serversHref={serversHref} onChange={updateChoices} />
                     {!preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
                         <div className="space-y-4 rounded-lg border border-border p-4" aria-label="Organization invoice preview">
                             <InvoiceView invoice={preview.invoice} taxPreview={preview.taxPreview} />
@@ -284,9 +295,9 @@ export function OrganizationBillingPanel({
     )
 }
 
-function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, locked, showInvoice, onChange }: {
+function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, locked, showInvoice, serversHref, onChange }: {
     cycle: Plan["cycle"]; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion
-    memberCount: number; locked: boolean; showInvoice: boolean; onChange: (change: Partial<Plan>) => void
+    memberCount: number; locked: boolean; showInvoice: boolean; serversHref: string; onChange: (change: Partial<Plan>) => void
 }) {
     const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion })
     return (
@@ -302,12 +313,13 @@ function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, loc
                         onChange={(event) => onChange({ people: Math.max(memberCount, Number(event.target.value) || memberCount) })}
                         disabled={locked} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" />
                 </Field>
-                <Field label="Dedicated embedding server">
-                    <NativeSelect aria-label="Dedicated embedding server" value={serverRegion ?? "none"}
+                <Field label="Dedicated indexing server">
+                    <NativeSelect aria-label="Dedicated indexing server" value={serverRegion ?? "none"}
                         onChange={(event) => onChange({ serverRegion: event.target.value === "none" ? null : event.target.value as OrgRegion })} disabled={locked}>
                         <option value="none">None</option>
                         {ORG_SERVER_REGIONS.map((region) => <option key={region.id} value={region.id}>{region.label} ({formatOrgUsd(cycle === "annual" ? region.annualCents : region.monthlyCents)}/{cycle === "annual" ? "year" : "month"})</option>)}
                     </NativeSelect>
+                    <ServerHint serversHref={serversHref} />
                 </Field>
                 <Field label="Data region (free, never charged)">
                     <NativeSelect aria-label="Data region" value={dataRegion} onChange={(event) => onChange({ dataRegion: event.target.value as OrgRegion })} disabled={locked}>
@@ -346,6 +358,16 @@ function InvoiceView({ invoice, taxPreview, showPreviewNote = true }: { invoice:
         <div className="flex justify-between text-muted-foreground"><span>Per period</span><span>{formatOrgUsd(invoice.recurringSubtotalCents)} {invoice.cycle === "annual" ? "per year" : "per month"}</span></div>
         {showPreviewNote && taxPreview?.nextBillingDate && <p className="text-xs text-muted-foreground">Next billing date: {formatDate(taxPreview.nextBillingDate)}</p>}
     </div>
+}
+
+/** The add-on is a server we run. Someone who already has their own does not need to buy one. */
+function ServerHint({ serversHref }: { serversHref: string }) {
+    return (
+        <span className="mt-1 block text-xs text-muted-foreground">
+            A server we run for you, for search by meaning. Already have your own? You do not need this: connect it under{" "}
+            <Link href={serversHref} className="underline underline-offset-2">Servers &amp; indexing</Link> at no charge.
+        </span>
+    )
 }
 
 function Summary({ label, value }: { label: string; value: string }) {

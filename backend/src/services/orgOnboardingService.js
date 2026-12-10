@@ -162,6 +162,23 @@ export async function getOrgOnboardingState(userId, orgIdOrSlug) {
 export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
     const { organization, role } = await assertOrgCapability(orgIdOrSlug, userId, 'canManagePolicies');
 
+    // An organization that has paid through checkout has nothing to wait for: its preferences are
+    // applied now and saved. Only an organization still waiting on us (a trial, or one we set up by
+    // hand) sends a request with a 24-48h clock. Decided here from billing, not from the request.
+    const existingBilling = typeof prisma.organizationBilling?.findUnique === 'function'
+        ? await prisma.organizationBilling.findUnique({
+            where: { organizationId: organization.id },
+            select: { status: true, dodoSubscriptionId: true, opsContactEmail: true }
+        })
+        : null;
+    const savesDirectly = Boolean(
+        existingBilling?.dodoSubscriptionId && ['ACTIVE', 'PAST_DUE'].includes(existingBilling.status)
+    );
+    const suppliedEmail = payload.opsContactEmail ? String(payload.opsContactEmail).trim().toLowerCase() : '';
+    if (!savesDirectly && !suppliedEmail) {
+        throw httpError(400, 'Valid technical contact email is required', 'VALIDATION_FAILED');
+    }
+
     if (payload.defaultTemplateId && typeof prisma.documentTemplate?.findUnique === 'function') {
         const tpl = await prisma.documentTemplate.findUnique({
             where: { id: payload.defaultTemplateId },
@@ -321,7 +338,7 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
 
     const submittedAt = new Date();
     const estimatedReadyAt = new Date(submittedAt.getTime() + SLA_HOURS * 60 * 60 * 1000);
-    const opsContactEmail = String(payload.opsContactEmail).trim().toLowerCase();
+    const opsContactEmail = suppliedEmail || existingBilling?.opsContactEmail || null;
 
     const intakeJson = {
         organizationName: payload.organizationName ? String(payload.organizationName).trim() : organization.name,
@@ -394,17 +411,19 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
                 intakeSubmittedAt: submittedAt,
                 estimatedReadyAt
             },
-            update: {
-                onboardingStatus: 'IN_PROGRESS',
-                opsContactEmail,
-                intakeJson,
-                intakeSubmittedAt: submittedAt,
-                estimatedReadyAt
-            }
+            update: savesDirectly
+                ? { ...(suppliedEmail ? { opsContactEmail: suppliedEmail } : {}), intakeJson }
+                : {
+                    onboardingStatus: 'IN_PROGRESS',
+                    opsContactEmail,
+                    intakeJson,
+                    intakeSubmittedAt: submittedAt,
+                    estimatedReadyAt
+                }
         })
     ]);
 
-    await auditOrgAction(userId, organization.id, 'ORG_ONBOARDING_SUBMITTED', {
+    await auditOrgAction(userId, organization.id, savesDirectly ? 'ORG_SETTINGS_SAVED' : 'ORG_ONBOARDING_SUBMITTED', {
         region: payload.region,
         complianceProfile: payload.complianceProfile,
         indexingMode: payload.indexingMode,
@@ -415,9 +434,18 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         createdTeamsCount: createdTeams.length
     });
 
-    void notifyPlatformOps({
-        eventType: 'ORG_ONBOARDING_SUBMITTED',
-        summary: `Onboarding setup submitted for ${organization.slug} (24-48h provisioning SLA)`,
+    // Saving needs no one on our side. A note, a file, a network detail or a custom index is a
+    // request for something by hand, so that alone reaches ops (with no 24-48h clock).
+    const asksUsForSomething = Boolean(
+        payload.customSetupNotes || payload.networkNotes || payload.customIndexingProvider
+        || payload.ssoRequested || payload.ipAllowlistNotes
+        || (Array.isArray(payload.referenceFiles) && payload.referenceFiles.length > 0)
+    );
+    if (!savesDirectly || asksUsForSomething) void notifyPlatformOps({
+        eventType: savesDirectly ? 'ORG_SETTINGS_SAVED_WITH_NOTES' : 'ORG_ONBOARDING_SUBMITTED',
+        summary: savesDirectly
+            ? `${organization.slug} saved its settings and asked us for something (notes, files or a custom setup). No deadline.`
+            : `Onboarding setup submitted for ${organization.slug} (24-48h provisioning SLA)`,
         fields: {
             orgSlug: organization.slug,
             orgName: intakeJson.organizationName,
@@ -442,9 +470,12 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
     });
 
     return {
+        saved: savesDirectly,
         onboardingStatus: billing.onboardingStatus,
-        intakeSubmittedAt: submittedAt.toISOString(),
-        estimatedReadyAt: estimatedReadyAt.toISOString(),
+        intakeSubmittedAt: savesDirectly ? null : submittedAt.toISOString(),
+        estimatedReadyAt: savesDirectly
+            ? (billing.estimatedReadyAt instanceof Date ? billing.estimatedReadyAt.toISOString() : (billing.estimatedReadyAt || null))
+            : estimatedReadyAt.toISOString(),
         intake: intakeJson,
         createdTeams
     };

@@ -79,7 +79,7 @@ describe("OrgOnboardingWizard", () => {
         expect(screen.queryByPlaceholderText(/Paste API key/i)).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-        expect(screen.getByText(/SRA Dedicated Private TEI Server/i)).toBeInTheDocument();
+        expect(screen.getByText(/Dedicated indexing server \(we run it for you\)/i)).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
         expect(screen.getByText(/Upload your own company templates/i)).toBeInTheDocument();
