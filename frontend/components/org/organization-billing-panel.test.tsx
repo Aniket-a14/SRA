@@ -79,6 +79,8 @@ describe("Organization billing panel", () => {
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
         await screen.findByRole("button", { name: "Continue to payment" })
         expect(screen.getByRole("combobox", { name: "Data region" })).toBeDisabled()
+        // One invoice on screen: the preview replaces the live one instead of stacking under it.
+        expect(screen.getAllByText("Itemized invoice")).toHaveLength(1)
         fireEvent.click(screen.getByRole("button", { name: "Continue to payment" }))
         await waitFor(() => expect(api.checkout).toHaveBeenCalledWith(expect.any(Function), "acme", plan))
         expect(api.openCheckout).toHaveBeenCalledWith("https://pay.example/checkout")

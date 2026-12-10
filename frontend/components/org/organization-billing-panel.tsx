@@ -266,7 +266,7 @@ export function OrganizationBillingPanel({
                 <>
                     {status === "TRIALING" && <p className="text-sm text-muted-foreground">Your 7-day trial needs no card and uses keyword search only.</p>}
                     <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion} dataRegion={dataRegion}
-                        memberCount={memberCount} locked={choicesLocked} onChange={updateChoices} />
+                        memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} onChange={updateChoices} />
                     {!preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
                         <div className="space-y-4 rounded-lg border border-border p-4" aria-label="Organization invoice preview">
                             <InvoiceView invoice={preview.invoice} taxPreview={preview.taxPreview} />
@@ -284,9 +284,9 @@ export function OrganizationBillingPanel({
     )
 }
 
-function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, locked, onChange }: {
+function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, locked, showInvoice, onChange }: {
     cycle: Plan["cycle"]; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion
-    memberCount: number; locked: boolean; onChange: (change: Partial<Plan>) => void
+    memberCount: number; locked: boolean; showInvoice: boolean; onChange: (change: Partial<Plan>) => void
 }) {
     const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion })
     return (
@@ -320,10 +320,12 @@ function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, loc
                     <span>{feature.label}</span><p className="mt-1 text-xs text-muted-foreground">Coming soon · $0 · Not available yet</p>
                 </div>)}
             </div>
-            <div className="rounded-lg border border-border p-4">
-                <InvoiceView invoice={invoice} taxPreview={null} showPreviewNote={false} />
-                {cycle === "annual" && <p className="mt-3 text-sm text-green-700">Save {formatOrgUsd(invoice.annualSavingsCents)} each year. Annual billing includes 2 months free.</p>}
-            </div>
+            {showInvoice && (
+                <div className="rounded-lg border border-border p-4">
+                    <InvoiceView invoice={invoice} taxPreview={null} showPreviewNote={false} />
+                    {cycle === "annual" && <p className="mt-3 text-sm text-green-700">Save {formatOrgUsd(invoice.annualSavingsCents)} each year. Annual billing includes 2 months free.</p>}
+                </div>
+            )}
         </div>
     )
 }
