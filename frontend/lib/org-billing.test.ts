@@ -12,13 +12,13 @@ const jsonResponse = (data: unknown, status = 200) => new Response(JSON.stringif
 
 describe("Organization billing price and response guards", () => {
     it("builds monthly and annual invoices, including setup only with a server", () => {
-        const monthly = buildOrgInvoice({ cycle: "monthly", people: 2, serverRegion: null, dataRegion: "EU" })
+        const monthly = buildOrgInvoice({ cycle: "monthly", people: 2, serverRegion: null })
         expect(monthly.items.map((item) => item.id)).toEqual(["base", "seats"])
         expect(monthly.recurringSubtotalCents).toBe(10300)
         expect(monthly.oneTimeSubtotalCents).toBe(0)
-        expect(monthly.dataRegion).toBe("EU")
+        expect(monthly).not.toHaveProperty("dataRegion")
 
-        const annual = buildOrgInvoice({ cycle: "annual", people: 2, serverRegion: "US", dataRegion: "INDIA" })
+        const annual = buildOrgInvoice({ cycle: "annual", people: 2, serverRegion: "US" })
         expect(annual.items.map((item) => item.id)).toEqual(["base", "seats", "server", "setup"])
         expect(annual.items.map((item) => item.amountCents)).toEqual([79000, 24000, 299000, 14900])
         expect(annual.recurringSubtotalCents).toBe(402000)
@@ -29,7 +29,7 @@ describe("Organization billing price and response guards", () => {
     it("turns missing or malformed preview fields into an ordinary error result", async () => {
         authFetch.mockResolvedValueOnce(jsonResponse({ taxPreview: null }))
         const missingInvoice = await requestOrgBillingPreview(authFetch, "acme", {
-            cycle: "monthly", people: 2, serverRegion: null, dataRegion: "US",
+            cycle: "monthly", people: 2, serverRegion: null,
         })
         expect(missingInvoice.kind).toBe("error")
 
@@ -46,7 +46,7 @@ describe("Organization billing price and response guards", () => {
 
     it("accepts only a supported server region in local invoice choices", () => {
         const invalidRegion = "moon" as OrgRegion
-        const invoice = buildOrgInvoice({ cycle: "monthly", people: 1, serverRegion: invalidRegion, dataRegion: "US" })
+        const invoice = buildOrgInvoice({ cycle: "monthly", people: 1, serverRegion: invalidRegion })
         expect(invoice.serverRegion).toBeNull()
         expect(invoice.items.some((item) => item.id === "setup")).toBe(false)
     })
@@ -74,7 +74,7 @@ describe("Organization billing price and response guards", () => {
     })
 
     it("accepts a preview whose wording differs but refuses one whose amounts differ", async () => {
-        const plan = { cycle: "monthly" as const, people: 2, serverRegion: null, dataRegion: "US" as const }
+        const plan = { cycle: "monthly" as const, people: 2, serverRegion: null }
         const invoice = buildOrgInvoice(plan)
         const reworded = { ...invoice, items: invoice.items.map((item) => ({ ...item, label: `${item.label} (renamed)` })) }
         authFetch.mockResolvedValueOnce(jsonResponse({ invoice: reworded, taxPreview: null }))
@@ -86,7 +86,7 @@ describe("Organization billing price and response guards", () => {
     })
 
     it("refuses a preview with a hidden extra line or a total that does not match its lines", async () => {
-        const plan = { cycle: "monthly" as const, people: 2, serverRegion: null, dataRegion: "US" as const }
+        const plan = { cycle: "monthly" as const, people: 2, serverRegion: null }
         const invoice = buildOrgInvoice(plan)
         const extra = { ...invoice, items: [...invoice.items, { id: "setup", label: "Extra", quantity: 1, unitAmountCents: 0, amountCents: 0, cadence: "one_time" }] }
         authFetch.mockResolvedValueOnce(jsonResponse({ invoice: extra, taxPreview: null }))

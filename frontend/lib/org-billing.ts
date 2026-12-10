@@ -29,13 +29,6 @@ export const ORG_SERVER_REGIONS: ReadonlyArray<{
     { id: "APAC", label: "Asia-Pacific", monthlyCents: 33900, annualCents: 339000 },
 ]
 
-export const ORG_DATA_REGIONS: ReadonlyArray<{ id: OrgRegion; label: string }> = [
-    { id: "US", label: "US" },
-    { id: "INDIA", label: "India" },
-    { id: "EU", label: "EU" },
-    { id: "APAC", label: "Asia-Pacific" },
-]
-
 export const ORG_SERVER_SETUP_CENTS = 14900
 
 export const ORG_COMING_SOON_FEATURES = [
@@ -57,7 +50,6 @@ export interface OrgInvoice {
     cycle: PricingBillingCycle
     people: number
     serverRegion: OrgRegion | null
-    dataRegion: OrgRegion
     currency: "USD"
     items: OrgInvoiceLineItem[]
     recurringSubtotalCents: number
@@ -96,12 +88,10 @@ export function buildOrgInvoice({
     cycle,
     people,
     serverRegion = null,
-    dataRegion = "US",
 }: {
     cycle: PricingBillingCycle
     people: number
     serverRegion?: OrgRegion | null
-    dataRegion?: OrgRegion
 }): OrgInvoice {
     const cleanPeople = clampOrgSeats(people)
     const baseUnitCents = ORG_BASE_PRICE_CENTS[cycle]
@@ -163,7 +153,6 @@ export function buildOrgInvoice({
         cycle,
         people: cleanPeople,
         serverRegion: serverMeta ? serverMeta.id : null,
-        dataRegion,
         currency: "USD",
         items,
         recurringSubtotalCents,
@@ -201,11 +190,11 @@ function isOrgRegion(value: unknown): value is OrgRegion {
 }
 
 function isValidInvoice(value: unknown, expected: {
-    cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion
+    cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null
 }): value is OrgInvoice {
     if (!isRecord(value)) return false
     if (value.cycle !== expected.cycle || value.people !== expected.people
-        || value.serverRegion !== expected.serverRegion || value.dataRegion !== expected.dataRegion
+        || value.serverRegion !== expected.serverRegion
         || value.currency !== "USD" || !Array.isArray(value.items)) return false
     const amounts = [value.recurringSubtotalCents, value.oneTimeSubtotalCents, value.subtotalCents, value.annualSavingsCents]
     if (!amounts.every((amount) => typeof amount === "number" && Number.isFinite(amount) && amount >= 0)) return false
@@ -286,7 +275,7 @@ export type OrgBillingPortalResult =
 export async function requestOrgBillingPreview(
     authFetch: AuthFetch,
     orgSlug: string,
-    opts: { cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion; billingCountry?: string | null }
+    opts: { cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null; billingCountry?: string | null }
 ): Promise<OrgBillingPreviewResult> {
     let res: Response
     try {
@@ -297,7 +286,6 @@ export async function requestOrgBillingPreview(
                 cycle: opts.cycle,
                 people: clampOrgSeats(opts.people),
                 serverRegion: opts.serverRegion,
-                dataRegion: opts.dataRegion,
                 ...(opts.billingCountry ? { billingCountry: opts.billingCountry } : {}),
             }),
         })
@@ -321,7 +309,6 @@ export async function requestOrgBillingPreview(
         cycle: opts.cycle,
         people: clampOrgSeats(opts.people),
         serverRegion: opts.serverRegion,
-        dataRegion: opts.dataRegion,
     }
     if (!isRecord(data) || !isValidInvoice(data.invoice, expected)
         || !(data.taxPreview === null || isValidTaxPreview(data.taxPreview))) {
@@ -350,7 +337,7 @@ export async function requestOrgBillingPreview(
 export async function requestOrgCheckout(
     authFetch: AuthFetch,
     orgSlug: string,
-    opts: { cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion }
+    opts: { cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null }
 ): Promise<OrgCheckoutResult> {
     let res: Response
     try {
@@ -361,7 +348,6 @@ export async function requestOrgCheckout(
                 cycle: opts.cycle,
                 people: clampOrgSeats(opts.people),
                 serverRegion: opts.serverRegion,
-                dataRegion: opts.dataRegion,
             }),
         })
     } catch {

@@ -234,12 +234,12 @@ describe('buildOrgInvoice', () => {
         }
     });
 
-    it('never charges for the data region and lists coming-soon items at $0', () => {
-        const us = buildOrgInvoice({ cycle: 'monthly', people: 3, dataRegion: 'US' });
-        const eu = buildOrgInvoice({ cycle: 'monthly', people: 3, dataRegion: 'EU' });
-        expect(eu.subtotalCents).toBe(us.subtotalCents);
-        expect(eu.dataRegion).toBe('EU');
-        expect(us.comingSoon.length).toBeGreaterThanOrEqual(3);
+    it('has no data region: the invoice does not carry one, and one sent by an older page changes nothing', () => {
+        const plain = buildOrgInvoice({ cycle: 'monthly', people: 3 });
+        const stale = buildOrgInvoice({ cycle: 'monthly', people: 3, dataRegion: 'EU' });
+        expect(plain).not.toHaveProperty('dataRegion');
+        expect(stale).toEqual(plain);
+        expect(plain.comingSoon.length).toBeGreaterThanOrEqual(3);
     });
 
     it('refuses an unknown region, cycle or people count instead of quietly dropping it', () => {

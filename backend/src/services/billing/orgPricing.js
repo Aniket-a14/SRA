@@ -71,11 +71,10 @@ export function parseOrgCycle(cycle) {
  * Data region is a label only (never changes price). Server setup ($149 once) applies only when a
  * dedicated embedding server is chosen.
  */
-export function buildOrgInvoice({ cycle, people, serverRegion = null, dataRegion = 'US' } = {}) {
+export function buildOrgInvoice({ cycle, people, serverRegion = null } = {}) {
     const resolvedCycle = parseOrgCycle(cycle);
     const resolvedPeople = parseOrgSeats(people);
     const resolvedServerRegion = normalizeOrgRegion(serverRegion);
-    const resolvedDataRegion = normalizeOrgRegion(dataRegion) || 'US';
 
     const baseUnitCents = ORG_BASE_PRICE_CENTS[resolvedCycle];
     const seatUnitCents = ORG_SEAT_PRICE_CENTS[resolvedCycle];
@@ -137,7 +136,6 @@ export function buildOrgInvoice({ cycle, people, serverRegion = null, dataRegion
         cycle: resolvedCycle,
         people: resolvedPeople,
         serverRegion: resolvedServerRegion,
-        dataRegion: resolvedDataRegion,
         currency: 'USD',
         items,
         comingSoon: ORG_COMING_SOON_ITEMS,

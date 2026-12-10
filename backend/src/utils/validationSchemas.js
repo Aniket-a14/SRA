@@ -1200,6 +1200,7 @@ export const orgBillingPreviewSchema = z.object({
         cycle: z.enum(['monthly', 'annual']),
         people: z.number().int().min(1).max(10000),
         serverRegion: z.string().trim().max(32).nullable().optional(),
+        // Ignored. Billing no longer asks for a data region; older open pages may still send one.
         dataRegion: z.string().trim().max(32).nullable().optional(),
         billingCountry: z.string().trim().min(2).max(2).nullable().optional()
     })

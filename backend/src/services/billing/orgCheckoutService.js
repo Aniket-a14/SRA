@@ -280,10 +280,10 @@ async function assertOrgCanStartCheckout(db, organization, invoice) {
 export async function previewOrgCheckout(
     userId,
     orgIdOrSlug,
-    { cycle, people, serverRegion = null, dataRegion = 'US', billingCountry = null, env = process.env, db = prisma, fetchImpl = fetch } = {}
+    { cycle, people, serverRegion = null, billingCountry = null, env = process.env, db = prisma, fetchImpl = fetch } = {}
 ) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER', db);
-    const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion });
+    const invoice = buildOrgInvoice({ cycle, people, serverRegion });
     assertWithinOrderLimit(invoice.subtotalCents, env);
     const country = normalizeCountryCode(billingCountry);
     const productCart = buildOrgProductCart(invoice, env);
@@ -328,10 +328,10 @@ export async function previewOrgCheckout(
 export async function createOrgCheckout(
     userId,
     orgIdOrSlug,
-    { cycle, people, serverRegion = null, dataRegion = 'US', env = process.env, db = prisma, fetchImpl = fetch, now = new Date() } = {}
+    { cycle, people, serverRegion = null, env = process.env, db = prisma, fetchImpl = fetch, now = new Date() } = {}
 ) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER', db);
-    const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion });
+    const invoice = buildOrgInvoice({ cycle, people, serverRegion });
     assertWithinOrderLimit(invoice.subtotalCents, env);
     const productCart = buildOrgProductCart(invoice, env);
 

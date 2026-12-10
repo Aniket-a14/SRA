@@ -9,7 +9,6 @@ import {
     buildOrgInvoice,
     formatOrgUsd,
     ORG_COMING_SOON_FEATURES,
-    ORG_DATA_REGIONS,
     ORG_SERVER_REGIONS,
     orgRegionLabel,
     requestOrgBillingPreview,
@@ -25,11 +24,10 @@ import { describeCheckoutReturn, formatChargeAmount, openBillingPortal, openChec
 import { describeDedicatedServer, orgServersHref } from "@/lib/dedicated-server"
 import type { OrganizationRecord } from "@/types/organization"
 
-type Plan = { cycle: "monthly" | "annual"; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion }
+type Plan = { cycle: "monthly" | "annual"; people: number; serverRegion: OrgRegion | null }
 type BillingPreview = { plan: Plan; invoice: OrgInvoice; taxPreview: OrgTaxPreview | null }
 type PlanPreview = Extract<Awaited<ReturnType<typeof requestOrgPlanPreview>>, { kind: "preview" }> & { plan: Pick<Plan, "people" | "serverRegion"> }
 
-const DEFAULT_REGION: OrgRegion = "US"
 const noSubscription = () => () => {}
 // After paying, Dodo's webhook activates the Organization. Look again every few seconds for ~2 minutes.
 const ACTIVATION_POLL_MS = 5000
@@ -50,7 +48,6 @@ export function OrganizationBillingPanel({
     const [cycle, setCycle] = useState<Plan["cycle"]>("monthly")
     const [people, setPeople] = useState(Math.max(memberCount, billing?.seatLimit ?? memberCount))
     const [serverRegion, setServerRegion] = useState<OrgRegion | null>(billing?.dedicatedServerRegion ?? null)
-    const [dataRegion, setDataRegion] = useState<OrgRegion>(organization.policies?.region ?? DEFAULT_REGION)
     const [preview, setPreview] = useState<BillingPreview | null>(null)
     const [planPreview, setPlanPreview] = useState<PlanPreview | null>(null)
     const [loading, setLoading] = useState(false)
@@ -92,7 +89,7 @@ export function OrganizationBillingPanel({
         return () => clearInterval(timer)
     }, [awaitingActivation])
 
-    const initialPlan = (): Plan => ({ cycle, people, serverRegion, dataRegion })
+    const initialPlan = (): Plan => ({ cycle, people, serverRegion })
     // A past-due plan that still has a Dodo subscription is fixed in Manage billing, not by buying again.
     const dedicatedServer = describeDedicatedServer(organization)
     const serversHref = orgServersHref(organization.slug)
@@ -108,7 +105,6 @@ export function OrganizationBillingPanel({
         if (change.cycle) setCycle(change.cycle)
         if (change.people !== undefined) setPeople(change.people)
         if (change.serverRegion !== undefined) setServerRegion(change.serverRegion)
-        if (change.dataRegion) setDataRegion(change.dataRegion)
     }
 
     const handlePreview = async () => {
@@ -276,7 +272,7 @@ export function OrganizationBillingPanel({
             ) : (
                 <>
                     {status === "TRIALING" && <p className="text-sm text-muted-foreground">Your 7-day trial needs no card and uses keyword search only.</p>}
-                    <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion} dataRegion={dataRegion}
+                    <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion}
                         memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} serversHref={serversHref} onChange={updateChoices} />
                     {!preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
                         <div className="space-y-4 rounded-lg border border-border p-4" aria-label="Organization invoice preview">
@@ -295,11 +291,11 @@ export function OrganizationBillingPanel({
     )
 }
 
-function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, locked, showInvoice, serversHref, onChange }: {
-    cycle: Plan["cycle"]; people: number; serverRegion: OrgRegion | null; dataRegion: OrgRegion
+function PlanChoices({ cycle, people, serverRegion, memberCount, locked, showInvoice, serversHref, onChange }: {
+    cycle: Plan["cycle"]; people: number; serverRegion: OrgRegion | null
     memberCount: number; locked: boolean; showInvoice: boolean; serversHref: string; onChange: (change: Partial<Plan>) => void
 }) {
-    const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion })
+    const invoice = buildOrgInvoice({ cycle, people, serverRegion })
     return (
         <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -320,11 +316,6 @@ function PlanChoices({ cycle, people, serverRegion, dataRegion, memberCount, loc
                         {ORG_SERVER_REGIONS.map((region) => <option key={region.id} value={region.id}>{region.label} ({formatOrgUsd(cycle === "annual" ? region.annualCents : region.monthlyCents)}/{cycle === "annual" ? "year" : "month"})</option>)}
                     </NativeSelect>
                     <ServerHint serversHref={serversHref} />
-                </Field>
-                <Field label="Data region (free, never charged)">
-                    <NativeSelect aria-label="Data region" value={dataRegion} onChange={(event) => onChange({ dataRegion: event.target.value as OrgRegion })} disabled={locked}>
-                        {ORG_DATA_REGIONS.map((region) => <option key={region.id} value={region.id}>{region.label}</option>)}
-                    </NativeSelect>
                 </Field>
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -375,11 +366,11 @@ function Summary({ label, value }: { label: string; value: string }) {
 }
 
 function invoiceMatchesPlan(invoice: OrgInvoice, plan: Plan) {
-    return invoice.cycle === plan.cycle && invoice.people === plan.people && invoice.serverRegion === plan.serverRegion && invoice.dataRegion === plan.dataRegion
+    return invoice.cycle === plan.cycle && invoice.people === plan.people && invoice.serverRegion === plan.serverRegion
 }
 
 function samePlan(a: Plan, b: Plan) {
-    return a.cycle === b.cycle && a.people === b.people && a.serverRegion === b.serverRegion && a.dataRegion === b.dataRegion
+    return a.cycle === b.cycle && a.people === b.people && a.serverRegion === b.serverRegion
 }
 
 function describeOrgCharge(charge: PlanPreview["immediateCharge"]): string {

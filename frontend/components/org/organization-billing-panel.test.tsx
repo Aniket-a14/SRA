@@ -58,7 +58,7 @@ describe("Organization billing panel", () => {
     })
 
     it("locks choices during and after preview, refuses mismatched preview, and checks out exact choices", async () => {
-        const plan = { cycle: "annual" as const, people: 5, serverRegion: "APAC" as const, dataRegion: "EU" as const }
+        const plan = { cycle: "annual" as const, people: 5, serverRegion: "APAC" as const }
         const invoice = buildOrgInvoice(plan)
         let resolvePreview!: (value: unknown) => void
         api.billingPreview.mockReturnValueOnce(new Promise((resolve) => { resolvePreview = resolve }))
@@ -68,9 +68,8 @@ describe("Organization billing panel", () => {
         fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
         fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
         fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "APAC" } })
-        fireEvent.change(screen.getByRole("combobox", { name: "Data region" }), { target: { value: "EU" } })
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
-        expect(screen.getByRole("combobox", { name: "Data region" })).toBeDisabled()
+        expect(screen.getByRole("combobox", { name: "Dedicated indexing server" })).toBeDisabled()
         resolvePreview({ kind: "preview", invoice: { ...invoice, people: 4 }, taxPreview: null })
         await screen.findByRole("alert")
         expect(screen.queryByRole("button", { name: "Continue to payment" })).toBeNull()
@@ -78,7 +77,10 @@ describe("Organization billing panel", () => {
         api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: null })
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
         await screen.findByRole("button", { name: "Continue to payment" })
-        expect(screen.getByRole("combobox", { name: "Data region" })).toBeDisabled()
+        expect(screen.getByRole("combobox", { name: "Dedicated indexing server" })).toBeDisabled()
+        // Billing has no data-region choice: it is not a purchase, and nothing here would act on it.
+        expect(screen.queryByRole("combobox", { name: "Data region" })).toBeNull()
+        expect(screen.queryByText(/data region/i)).toBeNull()
         // One invoice on screen: the preview replaces the live one instead of stacking under it.
         expect(screen.getAllByText("Itemized invoice")).toHaveLength(1)
         fireEvent.click(screen.getByRole("button", { name: "Continue to payment" }))
@@ -224,7 +226,7 @@ describe("Organization checkout return", () => {
     })
 
     it("shows no tax and labels the total before tax until Dodo knows the billing country", async () => {
-        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null, dataRegion: "US" as const }
+        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null }
         const invoice = buildOrgInvoice(plan)
         const unknownCountry = { subtotalCents: invoice.subtotalCents, discountCents: 0, taxCents: 0, totalCents: invoice.subtotalCents, currency: "USD", billingCountry: null, nextBillingDate: null }
         api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: unknownCountry })
@@ -251,7 +253,7 @@ describe("Organization checkout return", () => {
     })
 
     it("makes the buttons usable again when the page comes back from the payment page", async () => {
-        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null, dataRegion: "US" as const }
+        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null }
         const invoice = buildOrgInvoice(plan)
         api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: null })
         api.checkout.mockResolvedValueOnce({ kind: "redirect", url: "https://pay.example/c" })

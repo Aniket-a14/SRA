@@ -317,7 +317,6 @@ export const postOrgBillingPreview = async (req, res, next) => {
             cycle: req.body?.cycle,
             people: req.body?.people,
             serverRegion: req.body?.serverRegion ?? null,
-            dataRegion: req.body?.dataRegion ?? 'US',
             billingCountry: req.body?.billingCountry ?? null
         });
         return successResponse(res, result);
@@ -331,8 +330,7 @@ export const postOrgBillingCheckout = async (req, res, next) => {
         const result = await createOrgCheckout(req.user.userId, req.params.id, {
             cycle: req.body?.cycle,
             people: req.body?.people,
-            serverRegion: req.body?.serverRegion ?? null,
-            dataRegion: req.body?.dataRegion ?? 'US'
+            serverRegion: req.body?.serverRegion ?? null
         });
         return successResponse(res, result);
     } catch (error) {
