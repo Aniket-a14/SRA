@@ -1,4 +1,4 @@
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 
 const mockNotifyOps = jest.fn(async () => ({ sentWebhook: true, sentEmail: true }));
 const mockNotifyActivated = jest.fn(async () => ({ sent: true }));
@@ -65,7 +65,7 @@ jest.unstable_mockModule('../../src/services/superAdmin/opsNotifier.js', () => (
 }));
 
 const { orgOnboardingSchema } = await import('../../src/utils/validationSchemas.js');
-const { createOrgInvite } = await import('../../src/services/orgService.js');
+const { createOrgInvite, getOrganization } = await import('../../src/services/orgService.js');
 const { getOrgOnboardingState, submitOrgOnboarding, testOrgTeiConnection } = await import('../../src/services/orgOnboardingService.js');
 const { updateOrgBillingOps } = await import('../../src/services/superAdmin/orgOpsService.js');
 
@@ -224,6 +224,23 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             expect(mockPrisma.organizationBilling.upsert.mock.calls[0][0].update).not.toHaveProperty('onboardingStatus');
         });
 
+        it.each([
+            ['custom indexing notes', { customIndexingNotes: 'Use our Qdrant cluster' }],
+            ['the custom index mode', { indexingMode: 'custom' }],
+            ['security approvals', { customSecurityApprovals: ['Security / AppSec sign-off required'] }],
+            ['approval notes', { customApprovalNotes: 'Two approvers for IQ' }],
+            ['provider notes', { otherProvidersNotes: 'We also use Mistral' }],
+            ['prefix notes', { customPrefixNotes: 'Per-site prefixes' }]
+        ])('pages ops when a paid org asks for something by hand through %s, naming no contact', async (_label, extra) => {
+            paid('ACTIVE');
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25 }));
+            await submitOrgOnboarding('user-owner', 'acme-bio', { ...savedBody, ...extra });
+            expect(mockNotifyOps).toHaveBeenCalledWith(expect.objectContaining({
+                eventType: 'ORG_SETTINGS_SAVED_WITH_NOTES',
+                fields: expect.objectContaining({ setupContact: 'none given' })
+            }));
+        });
+
         it('still sends a request (and needs the contact email) for a trial, a cancelled plan or one we run by hand', async () => {
             for (const billing of [null, { status: 'TRIALING', dodoSubscriptionId: null }, { status: 'CANCELED', dodoSubscriptionId: 'sub_1' }, { status: 'MANUAL', dodoSubscriptionId: null }, { status: 'MANUAL', dodoSubscriptionId: 'sub_1' }, { status: 'TRIALING', dodoSubscriptionId: 'sub_1' }, { status: 'ACTIVE', dodoSubscriptionId: null }]) {
                 mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
@@ -260,6 +277,54 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         });
         const ok = await createOrgInvite('user-owner', 'acme-bio', { role: 'MEMBER', email: 'alice@acme-bio.com' });
         expect(ok.invite.email).toBe('alice@acme-bio.com');
+    });
+
+    describe('seats are enforced for an organization that paid through checkout', () => {
+        const counts = (members, invites) => {
+            mockPrisma.organizationMember.count.mockResolvedValue(members);
+            mockPrisma.organizationInvite.count.mockResolvedValue(invites);
+            mockPrisma.organizationInvite.create.mockResolvedValue({ id: 'inv-1', organizationId: 'org-1', email: 'a@acme-bio.com', role: 'MEMBER', expiresAt: new Date() });
+        };
+        const invite = () => createOrgInvite('user-owner', 'acme-bio', { role: 'MEMBER', email: 'a@acme-bio.com' });
+        afterEach(() => { delete process.env.BILLING_ENFORCE_SEATS; });
+
+        it('refuses the invite that would pass the people they bought, even with the global switch off', async () => {
+            counts(2, 1);
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 3, status: 'ACTIVE', dodoSubscriptionId: 'sub_1' });
+            await expect(invite()).rejects.toMatchObject({ statusCode: 403, code: 'SEAT_LIMIT_REACHED' });
+            counts(2, 0);
+            await expect(invite()).resolves.toBeTruthy();
+        });
+
+        it('treats a past-due paid organization the same', async () => {
+            counts(3, 0);
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 3, status: 'PAST_DUE', dodoSubscriptionId: 'sub_1' });
+            await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+        });
+
+        it('leaves a trial, a hand-managed or a cancelled plan alone unless the global switch is on', async () => {
+            counts(5, 5);
+            for (const billing of [{ seatLimit: 3, status: 'TRIALING', dodoSubscriptionId: null }, { seatLimit: 3, status: 'MANUAL', dodoSubscriptionId: null }, { seatLimit: 3, status: 'CANCELED', dodoSubscriptionId: 'sub_1' }, { seatLimit: 3, status: 'ACTIVE', dodoSubscriptionId: null }]) {
+                mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
+                await expect(invite()).resolves.toBeTruthy();
+            }
+            process.env.BILLING_ENFORCE_SEATS = 'true';
+            await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+        });
+    });
+
+    it('exposes a paid flag that is the same for every role, and never the subscription id', async () => {
+        mockPrisma.organization.findFirst.mockResolvedValue({ ...baseOrg, members: [{ id: 'm2', userId: 'user-admin', role: 'ADMIN' }] });
+        const billingRow = { planTier: 'ORGANIZATION', status: 'ACTIVE', billingCycle: 'monthly', seatLimit: 5, dedicatedServerRegion: null, dodoSubscriptionId: 'sub_secret', onboardingStatus: 'ACTIVE' };
+        mockPrisma.organization.findUnique.mockResolvedValue({ ...baseOrg, billing: billingRow, _count: { members: 2, teams: 0, projects: 0, templates: 0, suites: 0 } });
+        for (const userId of ['user-owner', 'user-admin']) {
+            const out = await getOrganization(userId, 'acme-bio');
+            expect(out.billing.paidViaCheckout).toBe(true);
+            expect(out.billing).not.toHaveProperty('dodoSubscriptionId');
+            expect(out.billing.hasBillingPortal).toBe(userId === 'user-owner');
+        }
+        mockPrisma.organization.findUnique.mockResolvedValue({ ...baseOrg, billing: { ...billingRow, status: 'TRIALING', dodoSubscriptionId: null }, _count: { members: 2, teams: 0, projects: 0, templates: 0, suites: 0 } });
+        expect((await getOrganization('user-owner', 'acme-bio')).billing.paidViaCheckout).toBe(false);
     });
 
     it('tests customer TEI server connectivity with SSRF protection', async () => {

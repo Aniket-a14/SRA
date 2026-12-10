@@ -31,6 +31,13 @@ describe("describeDedicatedServer", () => {
         expect(idle.text).toMatch(/Choose "Private indexing server"/)
     })
 
+    it("does not count a cancelled plan or a trial as having a server, even if a region is still on file", () => {
+        for (const status of ["CANCELED", "TRIALING"]) {
+            expect(describeDedicatedServer(org({ status, dedicatedServerRegion: "EU" }))).toMatchObject({ owned: false, phase: "none" })
+        }
+        expect(describeDedicatedServer(org({ status: "MANUAL", dedicatedServerRegion: "EU" }))).toMatchObject({ owned: true })
+    })
+
     it("builds the two links every page shares", () => {
         expect(orgBillingHref("acme bio")).toBe("/org/acme%20bio/settings#billing")
         expect(orgServersHref("acme-bio")).toBe("/org/acme-bio/settings/servers")

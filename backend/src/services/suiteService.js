@@ -169,6 +169,11 @@ async function assertSuiteAccess(suiteId, userId, minAction = 'view') {
     return suite;
 }
 
+/** The plan check for writing a suite's documents from outside this service (POST /analyze). */
+export async function assertSuiteGenerationAllowed(userId, suite) {
+    await assertSuitePlan(userId, { organizationId: suite?.organizationId, projectId: suite?.projectId, teamId: suite?.teamId });
+}
+
 export async function listSuites(userId, { organizationId = null, projectId = null, scope = 'all' } = {}) {
     if (organizationId) {
         await assertOrgAccess(organizationId, userId, 'AUDITOR');

@@ -26,6 +26,8 @@ import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 import { PlanUsageNotice } from "@/components/plan-usage-notice"
+import { SuitePlanNotice } from "@/components/suites/suite-plan-notice"
+import { suiteNeedsUpgrade, usePlanUsage } from "@/lib/plan-usage"
 import { extractErrorMessage } from "@/lib/api-response"
 import type { DocumentTemplateRecord } from "@/types/organization"
 
@@ -143,6 +145,7 @@ function NewAnalysisContent() {
     const searchParams = useSearchParams()
     const { token, user } = useAuth()
     const { activeTeam, activeTeamId, teams, refreshWorkspaceData } = useWorkspace()
+    const { usage: planUsage } = usePlanUsage()
     const authFetch = useAuthFetch()
     const projectId = searchParams.get("projectId")
     const urlTeamId = searchParams.get("teamId")
@@ -316,6 +319,8 @@ function NewAnalysisContent() {
     }, [projectId, token, authFetch, initialFormat, initialTemplateId])
 
     const effectiveOrgId = organizationIdParam || contextProject?.organizationId || null
+    // Suites are on paid plans. Inside an organization or shared team the server decides by that workspace.
+    const suiteLocked = suiteNeedsUpgrade(planUsage, { organizationId: effectiveOrgId, teamId: targetTeamId })
 
     useEffect(() => {
         if (!token) return
@@ -465,6 +470,10 @@ function NewAnalysisContent() {
         const length = Math.max(desc.length, serializedBriefLength(desc, effectiveName))
         if (length > MAX_BRIEF_LENGTH) {
             toast.error(`Your brief exceeds the 50,000-character generation limit (${length.toLocaleString()} characters). Shorten your brief or remove an attachment before starting analysis.`)
+            return
+        }
+        if (generationScope === "suite" && suiteLocked) {
+            toast.error("Document suites are on Pro, Team and Organization. Switch to a single document, or upgrade to Pro.")
             return
         }
         const attachedArtifactIds = attachedArtifacts.flatMap(a => a.artifactId ? [a.artifactId] : [])
@@ -693,6 +702,7 @@ function NewAnalysisContent() {
                             </button>
                         </div>
 
+                        {generationScope === "suite" && suiteLocked && <div className="basis-full"><SuitePlanNotice /></div>}
                         {generationScope === "suite" && (
                             <div className="flex flex-wrap items-center gap-2 min-w-0">
                                 <Select

@@ -184,6 +184,8 @@ export interface OrganizationBillingSummary {
     seatLimit: number;
     dedicatedServerRegion?: 'US' | 'INDIA' | 'EU' | 'APAC' | null;
     hasBillingPortal?: boolean;
+    /** Paid through checkout (active or past due with a subscription). The same for every role. */
+    paidViaCheckout?: boolean;
     currentPeriodEnd?: string | null;
     trialEndsAt?: string | null;
     onboardingStatus: OrgOnboardingStatus;

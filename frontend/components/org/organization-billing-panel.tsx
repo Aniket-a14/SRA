@@ -93,7 +93,7 @@ export function OrganizationBillingPanel({
     // A past-due plan that still has a Dodo subscription is fixed in Manage billing, not by buying again.
     const dedicatedServer = describeDedicatedServer(organization)
     const serversHref = orgServersHref(organization.slug)
-    const activePlan = status === "ACTIVE" || (status === "PAST_DUE" && Boolean(billing?.hasBillingPortal))
+    const activePlan = status === "ACTIVE" || (status === "PAST_DUE" && Boolean(billing?.paidViaCheckout))
     const manualPlan = status === "MANUAL"
     const canStartCheckout = roleCanBill && !activePlan && !manualPlan
 
@@ -239,21 +239,22 @@ export function OrganizationBillingPanel({
                         <div className="space-y-3 border-t border-border pt-4">
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <Field label="People (cannot be below current member count)">
-                                    <input aria-label="People" type="number" min={memberCount} max={10000} value={people}
-                                        onChange={(event) => updateChoices({ people: Math.max(memberCount, Number(event.target.value) || memberCount) })}
+                                    <input aria-label="People" type="number" min={memberCount} max={10000} value={people || ""}
+                                        onChange={(event) => updateChoices({ people: parsePeople(event.target.value) })}
                                         disabled={planChoicesLocked} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" />
+                                    {peopleError(people, memberCount) && <span role="alert" className="mt-1 block text-xs text-destructive">{peopleError(people, memberCount)}</span>}
                                 </Field>
                                 <Field label="Dedicated indexing server">
                                     <NativeSelect aria-label="Dedicated indexing server" value={serverRegion ?? "none"}
                                         onChange={(event) => updateChoices({ serverRegion: event.target.value === "none" ? null : event.target.value as OrgRegion })}
                                         disabled={planChoicesLocked}>
                                         <option value="none">None</option>
-                                        {ORG_SERVER_REGIONS.map((region) => <option key={region.id} value={region.id}>{region.label} ({formatOrgUsd(region.monthlyCents)}/month)</option>)}
+                                        {ORG_SERVER_REGIONS.map((region) => <option key={region.id} value={region.id}>{region.label} ({billing?.billingCycle === "annual" ? `${formatOrgUsd(region.annualCents)}/year` : `${formatOrgUsd(region.monthlyCents)}/month`})</option>)}
                                     </NativeSelect>
                                     <ServerHint serversHref={serversHref} />
                                 </Field>
                             </div>
-                            {!planPreview ? <Button type="button" variant="outline" onClick={handleChangePlanPreview} disabled={loading || (people === billing?.seatLimit && serverRegion === (billing?.dedicatedServerRegion ?? null))}>{loading ? "Checking price..." : "Preview change"}</Button> : (
+                            {!planPreview ? <Button type="button" variant="outline" onClick={handleChangePlanPreview} disabled={loading || !validPeople(people, memberCount) || (people === billing?.seatLimit && serverRegion === (billing?.dedicatedServerRegion ?? null))}>{loading ? "Checking price..." : "Preview change"}</Button> : (
                                 <div className="space-y-3 rounded-lg border border-border p-4" aria-label="Confirm organization plan change">
                                     <p className="text-sm font-medium">{describeOrgCharge(planPreview.immediateCharge)}</p>
                                     {planPreview.setupFee && planPreview.setupFee.amountCents > 0 && (
@@ -274,7 +275,7 @@ export function OrganizationBillingPanel({
                     {status === "TRIALING" && <p className="text-sm text-muted-foreground">Your 7-day trial needs no card and uses keyword search only.</p>}
                     <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion}
                         memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} serversHref={serversHref} onChange={updateChoices} />
-                    {!preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
+                    {!preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading || !validPeople(people, memberCount)}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
                         <div className="space-y-4 rounded-lg border border-border p-4" aria-label="Organization invoice preview">
                             <InvoiceView invoice={preview.invoice} taxPreview={preview.taxPreview} />
                             <div className="flex flex-wrap gap-2">
@@ -305,9 +306,10 @@ function PlanChoices({ cycle, people, serverRegion, memberCount, locked, showInv
                     </NativeSelect>
                 </Field>
                 <Field label={`People (at least ${memberCount} current members)`}>
-                    <input aria-label="People" type="number" min={memberCount} max={10000} value={people}
-                        onChange={(event) => onChange({ people: Math.max(memberCount, Number(event.target.value) || memberCount) })}
+                    <input aria-label="People" type="number" min={memberCount} max={10000} value={people || ""}
+                        onChange={(event) => onChange({ people: parsePeople(event.target.value) })}
                         disabled={locked} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" />
+                    {peopleError(people, memberCount) && <span role="alert" className="mt-1 block text-xs text-destructive">{peopleError(people, memberCount)}</span>}
                 </Field>
                 <Field label="Dedicated indexing server">
                     <NativeSelect aria-label="Dedicated indexing server" value={serverRegion ?? "none"}
@@ -367,6 +369,23 @@ function Summary({ label, value }: { label: string; value: string }) {
 
 function invoiceMatchesPlan(invoice: OrgInvoice, plan: Plan) {
     return invoice.cycle === plan.cycle && invoice.people === plan.people && invoice.serverRegion === plan.serverRegion
+}
+
+/** What was typed, as a whole number. Not clamped: "12" is typed as "1" then "12", and "1" must not jump to the minimum. */
+function parsePeople(raw: string): number {
+    const n = Math.trunc(Number(raw))
+    return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+function peopleError(people: number, memberCount: number): string | null {
+    if (people <= 0) return null
+    if (people < memberCount) return `At least ${memberCount} (your current members).`
+    if (people > 10000) return "At most 10,000."
+    return null
+}
+
+function validPeople(people: number, memberCount: number): boolean {
+    return people >= memberCount && people <= 10000
 }
 
 function samePlan(a: Plan, b: Plan) {

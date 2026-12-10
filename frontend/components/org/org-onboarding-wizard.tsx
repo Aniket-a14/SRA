@@ -830,7 +830,9 @@ export function OrgOnboardingWizard({
                                                 <span className="block font-medium">{opt.title}</span>
                                                 <span className="mt-0.5 block text-xs text-muted-foreground">
                                                     {opt.desc} It is an add-on (from $299 a month plus a one-time $149 setup).{" "}
-                                                    <Link href={orgBillingHref(organization.slug)} className="underline underline-offset-2">Add it in Billing</Link>
+                                                    {organization.billing?.status === "MANUAL"
+                                                        ? "Your plan is managed by our team, so contact us to add one."
+                                                        : <Link href={orgBillingHref(organization.slug)} className="underline underline-offset-2">Add it in Billing</Link>}
                                                 </span>
                                             </span>
                                         </div>

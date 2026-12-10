@@ -234,6 +234,30 @@ describe('Super Admin Zero-Content Organization Onboarding Ops', () => {
         expect(bad.status).toBe(400);
     });
 
+    it('the admin route accepts what the Set up customer form sends (a server not yet set up is IN_PROGRESS)', async () => {
+        const orgId = '11111111-1111-4111-8111-111111111111';
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio', billing: null });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 400, dedicatedServerRegion: 'EU', onboardingStatus: 'IN_PROGRESS' });
+        const formBody = { planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 400, billingCycle: 'annual', dedicatedServerRegion: 'EU', onboardingStatus: 'IN_PROGRESS', opsNotes: 'Invoice 114' };
+        const ok = await request(app).patch(`/api/v1/admin/orgs/${orgId}/billing`).set('x-admin-role', 'FULL_ADMIN').send(formBody);
+        expect(ok.status).toBe(200);
+        expect(mockPrisma.organizationBilling.upsert.mock.calls.at(-1)[0].update.onboardingStatus).toBe('IN_PROGRESS');
+        const bad = await request(app).patch(`/api/v1/admin/orgs/${orgId}/billing`).set('x-admin-role', 'FULL_ADMIN').send({ onboardingStatus: 'DONE' });
+        expect(bad.status).toBe(400);
+    });
+
+    it('keeps the agreed note for an organization in the audit trail, so the next edit cannot erase it', async () => {
+        const orgId = '11111111-1111-4111-8111-111111111111';
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: orgId, slug: 'acme-bio', billing: null });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 40, onboardingStatus: 'ACTIVE' });
+        await updateOrgBillingOps({ orgId, patch: { status: 'MANUAL', opsNotes: `  Invoice 114, $9,120 a year ${'x'.repeat(400)}` }, actorUserId: 'admin-1', db: mockPrisma });
+        const note = mockPrisma.auditLog.create.mock.calls.at(-1)[0].data.metadata.note;
+        expect(note.startsWith('Invoice 114, $9,120 a year')).toBe(true);
+        expect(note.length).toBeLessThanOrEqual(240);
+        await updateOrgBillingOps({ orgId, patch: { seatLimit: 41 }, actorUserId: 'admin-1', db: mockPrisma });
+        expect(mockPrisma.auditLog.create.mock.calls.at(-1)[0].data.metadata).not.toHaveProperty('note');
+    });
+
     it('warns when a plan is set by hand on an organization that still has a live Dodo subscription', async () => {
         const orgId = '11111111-1111-4111-8111-111111111111';
         mockPrisma.organizationBilling.upsert.mockResolvedValue({ organizationId: orgId, planTier: 'ORGANIZATION', status: 'MANUAL', seatLimit: 40, onboardingStatus: 'ACTIVE' });

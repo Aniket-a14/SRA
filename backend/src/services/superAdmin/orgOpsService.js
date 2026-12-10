@@ -281,7 +281,8 @@ export async function updateOrgBillingOps({
             status: billing.status,
             seatLimit: billing.seatLimit,
             dedicatedServerRegion: billing.dedicatedServerRegion || null,
-            onboardingStatus: billing.onboardingStatus
+            onboardingStatus: billing.onboardingStatus,
+            ...(patch.opsNotes ? { note: String(patch.opsNotes).trim().slice(0, 240) } : {})
         }
     });
 

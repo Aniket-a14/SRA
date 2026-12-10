@@ -436,11 +436,11 @@ export async function createOrgCheckout(
 async function prepareOrgPlanChange(
     userId,
     orgIdOrSlug,
-    { people, serverRegion = null, env = process.env, db = prisma, fetchImpl = fetch } = {}
+    { people, serverRegion, env = process.env, db = prisma, fetchImpl = fetch } = {}
 ) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER', db);
     const resolvedPeople = parseOrgSeats(people);
-    const resolvedServerRegion = normalizeOrgRegion(serverRegion);
+    const requestedServerRegion = serverRegion === undefined ? undefined : normalizeOrgRegion(serverRegion);
 
     if (!isDodoApiConfigured(env)) {
         throw billingError('Organization plan changes are not available yet.', 503, ErrorCodes.BILLING_NOT_CONFIGURED);
@@ -491,6 +491,8 @@ async function prepareOrgPlanChange(
     const currentAddons = Array.isArray(subscription?.addons) ? subscription.addons : [];
     const currentPeople = resolveOrgSeatsFromAddons(currentAddons, env);
     const currentServerRegion = resolveOrgServerRegionFromAddons(currentAddons, env);
+    // Not named: keep what the plan has. A client that only changes people must not remove the server.
+    const resolvedServerRegion = requestedServerRegion === undefined ? currentServerRegion : requestedServerRegion;
     if (currentPeople === resolvedPeople && currentServerRegion === resolvedServerRegion) {
         throw billingError('Your plan already has these people and this server. Change one of them first.', 409, ErrorCodes.VALIDATION_FAILED);
     }
@@ -544,7 +546,7 @@ async function prepareOrgPlanChange(
 export async function previewOrgPlanChange(
     userId,
     orgIdOrSlug,
-    { people, serverRegion = null, env = process.env, db = prisma, fetchImpl = fetch } = {}
+    { people, serverRegion, env = process.env, db = prisma, fetchImpl = fetch } = {}
 ) {
     const { billing, subscription, cycle, people: resolvedPeople, serverRegion: resolvedRegion, setupFee, changeBody } =
         await prepareOrgPlanChange(userId, orgIdOrSlug, { people, serverRegion, env, db, fetchImpl });
@@ -574,7 +576,7 @@ export async function previewOrgPlanChange(
 export async function changeOrgPlan(
     userId,
     orgIdOrSlug,
-    { people, serverRegion = null, env = process.env, db = prisma, fetchImpl = fetch } = {}
+    { people, serverRegion, env = process.env, db = prisma, fetchImpl = fetch } = {}
 ) {
     const { organization, billing, cycle, people: resolvedPeople, serverRegion: resolvedRegion, setupFee, changeBody } =
         await prepareOrgPlanChange(userId, orgIdOrSlug, { people, serverRegion, env, db, fetchImpl });

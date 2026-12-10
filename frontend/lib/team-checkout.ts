@@ -415,7 +415,8 @@ export function describeCheckoutReturn(params: URLSearchParams): { tone: "succes
     if (!planName) return null
     const status = (params.get("status") || "").toLowerCase()
     if (["failed", "cancelled", "canceled", "expired"].includes(status)) {
-        return { tone: "error", text: "Your payment did not go through, so nothing was charged. You can try again from the pricing page." }
+        const where = params.get("billing") === "organization" ? "from Billing below" : "from the pricing page"
+        return { tone: "error", text: `Your payment did not go through, so nothing was charged. You can try again ${where}.` }
     }
     if (status === "succeeded" || status === "active") {
         return {

@@ -231,3 +231,12 @@ describe("Pro, extra seats, and Pro -> Team helpers", () => {
             .resolves.toEqual({ kind: "redirect", url: "https://checkout.dodopayments.com/pay_seats" })
     })
 })
+
+describe("describeCheckoutReturn: where to try again", () => {
+    it("sends an Organization buyer back to Billing, and Team and Pro buyers to the pricing page", () => {
+        const failed = (billing: string) => describeCheckoutReturn(new URLSearchParams(`billing=${billing}&status=failed`))?.text
+        expect(failed("organization")).toMatch(/try again from Billing below\.$/)
+        expect(failed("team")).toMatch(/try again from the pricing page\.$/)
+        expect(failed("pro")).toMatch(/try again from the pricing page\.$/)
+    })
+})

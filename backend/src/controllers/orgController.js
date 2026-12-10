@@ -342,7 +342,8 @@ export const postOrgPlanPreview = async (req, res, next) => {
     try {
         const result = await previewOrgPlanChange(req.user.userId, req.params.id, {
             people: req.body?.people,
-            serverRegion: req.body?.serverRegion ?? null
+            // Left out means keep the server the plan has; null means remove it.
+            serverRegion: req.body?.serverRegion
         });
         return successResponse(res, result);
     } catch (error) {
@@ -354,7 +355,7 @@ export const postOrgPlanChange = async (req, res, next) => {
     try {
         const result = await changeOrgPlan(req.user.userId, req.params.id, {
             people: req.body?.people,
-            serverRegion: req.body?.serverRegion ?? null
+            serverRegion: req.body?.serverRegion
         });
         return successResponse(res, result);
     } catch (error) {

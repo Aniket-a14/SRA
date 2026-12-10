@@ -30,7 +30,8 @@ const formatDate = (value: string) => {
 export function describeDedicatedServer(
     organization: Pick<OrganizationRecord, "billing" | "policies"> | null | undefined
 ): DedicatedServerView {
-    const region = organization?.billing?.dedicatedServerRegion || null
+    const status = organization?.billing?.status
+    const region = status === "CANCELED" || status === "TRIALING" ? null : organization?.billing?.dedicatedServerRegion || null
     if (!region) return { owned: false, phase: "none", regionLabel: null, inUse: false, text: "" }
 
     const label = REGION_LABELS[region] || region
@@ -71,6 +72,5 @@ export const orgServersHref = (slug: string) => `/org/${encodeURIComponent(slug)
  * preferences are saved and applied at once. The server makes the same call from billing.
  */
 export function savesSetupDirectly(organization: Pick<OrganizationRecord, "billing"> | null | undefined): boolean {
-    const billing = organization?.billing
-    return Boolean(billing?.hasBillingPortal && (billing.status === "ACTIVE" || billing.status === "PAST_DUE"))
+    return Boolean(organization?.billing?.paidViaCheckout)
 }

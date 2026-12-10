@@ -435,10 +435,17 @@ export async function applyOrgPlanEvent(
         let nextActivatedAt = existingBilling?.activatedAt || null;
         let serverProvisioningNotice = null;
 
+        // A first activation is a purchase through a checkout token, or a first-ever grant with no
+        // subscription on file yet. A plan that already has its subscription (past due and paying
+        // again, or a cancelled one renewing) is a recovery: it changes the status and nothing else,
+        // so a server that exists is not provisioned twice and onboarding is not rewound.
         const isInitialActivation = activationSource === 'token'
-            || (transition.eventCategory === 'ACTIVATED' && existingBilling?.status !== 'ACTIVE');
+            || (transition.eventCategory === 'ACTIVATED'
+                && existingBilling?.status !== 'ACTIVE'
+                && !existingBilling?.dodoSubscriptionId);
 
-        if (isInitialActivation) {
+        // An organization ops suspended stays suspended until ops lift it.
+        if (isInitialActivation && existingBilling?.onboardingStatus !== 'SUSPENDED') {
             if (dedicatedServerRegion) {
                 nextOnboardingStatus = 'IN_PROGRESS';
                 nextEstimatedReadyAt = new Date(now.getTime() + SLA_HOURS * 60 * 60 * 1000);

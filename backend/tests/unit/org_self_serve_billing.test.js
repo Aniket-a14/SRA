@@ -11,6 +11,7 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: { audit
 const { buildOrgInvoice } = await import('../../src/services/billing/orgPricing.js');
 const {
     createOrgCheckout,
+    createOrgBillingPortal,
     previewOrgCheckout,
     previewOrgPlanChange,
     changeOrgPlan,
@@ -58,7 +59,7 @@ const priceCart = (cart = []) => cart.reduce((sum, item) => {
 const OTHER_ORG_KEYS = ['DODO_PRODUCT_ORG_IDS', 'DODO_PRODUCT_ENTERPRISE_ID'];
 
 /** In-memory stand-in for the Prisma calls these services make. */
-function makeDb({ ownerId = 'owner-1', members = 1, billing = null } = {}) {
+function makeDb({ ownerId = 'owner-1', members = 1, billing = null, roster = [] } = {}) {
     const state = {
         org: { id: 'org-1', slug: 'acme', ownerId },
         billing: billing ? { id: 'bill-1', organizationId: 'org-1', planRevokedThrough: null, ...billing } : null,
@@ -79,7 +80,7 @@ function makeDb({ ownerId = 'owner-1', members = 1, billing = null } = {}) {
         organization: {
             findFirst: jest.fn(async ({ where }) => {
                 const match = where.OR.some((c) => c.id === state.org.id || c.slug === state.org.slug);
-                return match ? { ...state.org, members: [] } : null;
+                return match ? { ...state.org, members: roster } : null;
             }),
             findUnique: jest.fn(async ({ where }) => (where.id === state.org.id ? { id: state.org.id, slug: state.org.slug } : null))
         },
@@ -644,6 +645,76 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
         db.billingWebhookEvent.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'ev1', organizationId: 'org-1' });
         const out = await webhook(db, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: raw } }, f.fetchImpl, 'evt_same');
         expect(out).toMatchObject({ processed: true, deduplicated: true, organizationId: 'org-1' });
+    });
+});
+
+describe('review round 2', () => {
+    const ACTIVE = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null };
+
+    it.each(['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER', 'AUDITOR'])('refuses a %s at every billing call, before any token or Dodo call', async (role) => {
+        const db = makeDb({ billing: ACTIVE, roster: [{ userId: 'u-role', role }] });
+        const f = makeFetch({ subscription: liveSub() });
+        const base = { env: process.env, db, fetchImpl: f.fetchImpl, now: NOW };
+        const calls = [
+            () => previewOrgCheckout('u-role', 'acme', { cycle: 'monthly', people: 5, ...base }),
+            () => createOrgCheckout('u-role', 'acme', { cycle: 'monthly', people: 5, ...base }),
+            () => previewOrgPlanChange('u-role', 'acme', { people: 9, ...base }),
+            () => changeOrgPlan('u-role', 'acme', { people: 9, ...base }),
+            () => createOrgBillingPortal('u-role', 'acme', base),
+        ];
+        for (const call of calls) await expect(call()).rejects.toMatchObject({ statusCode: 403 });
+        expect(f.log.dodo).toHaveLength(0);
+        expect(db.state.tokens).toHaveLength(0);
+    });
+
+    it('keeps the server when a plan change names only people, and removes it only when told to', async () => {
+        const withServer = liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 7 }, { addon_id: 'adn_eu', quantity: 1 }] });
+        const billing = { ...ACTIVE, dedicatedServerRegion: 'EU' };
+        const keep = makeFetch({ subscription: withServer });
+        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 9, env: process.env, db: makeDb({ billing }), fetchImpl: keep.fetchImpl });
+        expect(out.serverRegion).toBe('EU');
+        expect(out.setupFee).toBeNull();
+        const sent = keep.log.dodo.find((c) => c.url.includes('/change-plan/preview')).body.addons;
+        expect(sent).toEqual([{ addon_id: 'adn_seat', quantity: 9 }, { addon_id: 'adn_eu', quantity: 1 }]);
+
+        const drop = makeFetch({ subscription: withServer });
+        const removed = await changeOrgPlan('owner-1', 'acme', { people: 9, serverRegion: null, env: process.env, db: makeDb({ billing }), fetchImpl: drop.fetchImpl });
+        expect(removed.serverRegion).toBeNull();
+        expect(drop.log.dodo.find((c) => c.url.endsWith('/change-plan')).body.addons).toEqual([{ addon_id: 'adn_seat', quantity: 9 }]);
+    });
+
+    describe('a plan that already has its subscription only changes status when it pays again', () => {
+        const tracked = (extra = {}) => ({ ...ACTIVE, status: 'PAST_DUE', dedicatedServerRegion: 'EU', onboardingStatus: 'ACTIVE', currentPeriodEnd: new Date(NOW.getTime() - 86400000), ...extra });
+        const euSub = () => liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 7 }, { addon_id: 'adn_eu', quantity: 1 }] });
+
+        it.each(['subscription.active', 'payment.succeeded'])('does not rewind onboarding or page ops to provision a server that exists (%s)', async (eventType) => {
+            const db = makeDb({ billing: tracked() });
+            const f = makeFetch({ subscription: euSub() });
+            await webhook(db, eventType, { subscription_id: 'sub_org_1', product_id: 'pdt_org', product_cart: [{ product_id: 'pdt_org' }] }, f.fetchImpl);
+            expect(db.state.billing).toMatchObject({ status: 'ACTIVE', onboardingStatus: 'ACTIVE', dedicatedServerRegion: 'EU' });
+            expect(db.state.billing.estimatedReadyAt).toBeUndefined();
+            expect(f.log.ops.join('\n')).not.toMatch(/Provision dedicated/);
+        });
+
+        it('never un-suspends an organization ops suspended, on a past-due recovery or a fresh purchase', async () => {
+            const recovering = makeDb({ billing: tracked({ dedicatedServerRegion: null, onboardingStatus: 'SUSPENDED' }) });
+            await webhook(recovering, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org' }, makeFetch({ subscription: liveSub() }).fetchImpl);
+            expect(recovering.state.billing).toMatchObject({ status: 'ACTIVE', onboardingStatus: 'SUSPENDED' });
+
+            const buying = makeDb({ billing: { status: 'TRIALING', dodoSubscriptionId: null, dodoProductId: null, seatLimit: 10, dedicatedServerRegion: null, onboardingStatus: 'SUSPENDED' } });
+            const raw = await buyAndGetToken(buying);
+            await webhook(buying, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: raw } }, makeFetch({ subscription: liveSub() }).fetchImpl);
+            expect(buying.state.billing).toMatchObject({ status: 'ACTIVE', onboardingStatus: 'SUSPENDED' });
+        });
+
+        it('still provisions a server on a first purchase and on a trial that had no subscription', async () => {
+            const db = makeDb();
+            const raw = await buyAndGetToken(db, { serverRegion: 'EU' });
+            const f = makeFetch({ subscription: euSub() });
+            await webhook(db, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: raw } }, f.fetchImpl);
+            expect(db.state.billing).toMatchObject({ status: 'ACTIVE', onboardingStatus: 'IN_PROGRESS' });
+            expect(f.log.ops.join('\n')).toMatch(/Provision dedicated embedding server in EU/);
+        });
     });
 });
 

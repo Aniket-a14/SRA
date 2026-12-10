@@ -404,7 +404,7 @@ export async function getOrganization(userId, orgIdOrSlug) {
                             billingCycle: true,
                             seatLimit: true,
                             dedicatedServerRegion: true,
-                            dodoSubscriptionId: role === 'OWNER',
+                            dodoSubscriptionId: true,
                             currentPeriodEnd: true,
                             trialEndsAt: true,
                             onboardingStatus: true,
@@ -437,6 +437,9 @@ export async function getOrganization(userId, orgIdOrSlug) {
         const { dodoSubscriptionId, ...billingRest } = rawBilling;
         safeBilling = {
             ...billingRest,
+            // Whether this organization paid through checkout. The same for every role, so every page
+            // can tell a paid organization from one still waiting on us.
+            paidViaCheckout: Boolean(dodoSubscriptionId) && ['ACTIVE', 'PAST_DUE'].includes(billingRest.status),
             hasBillingPortal: role === 'OWNER' && Boolean(dodoSubscriptionId)
         };
     }
@@ -701,12 +704,18 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
         throw httpError(400, `An email address is required to invite someone as ${role}`, 'INVITE_EMAIL_REQUIRED');
     }
 
-    if (process.env.BILLING_ENFORCE_SEATS === 'true' && typeof prisma.organizationBilling?.findUnique === 'function') {
+    // People are what an organization pays for. Seats are always enforced for one that paid through
+    // checkout; for the rest, BILLING_ENFORCE_SEATS decides (off by default).
+    const seatBilling = typeof prisma.organizationBilling?.findUnique === 'function'
+        ? await prisma.organizationBilling.findUnique({
+            where: { organizationId: organization.id },
+            select: { seatLimit: true, status: true, dodoSubscriptionId: true }
+        })
+        : null;
+    const paidViaCheckout = Boolean(seatBilling?.dodoSubscriptionId) && ['ACTIVE', 'PAST_DUE'].includes(seatBilling?.status);
+    if ((process.env.BILLING_ENFORCE_SEATS === 'true' || paidViaCheckout) && typeof prisma.organizationBilling?.findUnique === 'function') {
         const [billing, membersCount, pendingInvitesCount] = await Promise.all([
-            prisma.organizationBilling.findUnique({
-                where: { organizationId: organization.id },
-                select: { seatLimit: true }
-            }),
+            Promise.resolve(seatBilling),
             prisma.organizationMember.count({ where: { organizationId: organization.id } }),
             prisma.organizationInvite.count({
                 where: { organizationId: organization.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }

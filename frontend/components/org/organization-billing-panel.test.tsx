@@ -36,7 +36,7 @@ function organization(
         myRole: "OWNER", capabilities: {} as OrganizationRecord["capabilities"], _count: { members: 3, teams: 0, projects: 0, templates: 0, suites: 0, analyses: 0 },
         policies: { region: "US" },
         billing: { planTier: "ORGANIZATION", status, seatLimit: 10, billingCycle: "annual", dedicatedServerRegion: null,
-            hasBillingPortal: true, onboardingStatus: "ACTIVE", trialEndsAt: "2027-01-01", ...billing },
+            hasBillingPortal: true, paidViaCheckout: status === "ACTIVE" || status === "PAST_DUE", onboardingStatus: "ACTIVE", trialEndsAt: "2027-01-01", ...billing },
     }
 }
 
@@ -150,7 +150,7 @@ describe("Organization billing panel", () => {
     })
 
     it("lets a past-due organization without a subscription buy, but sends one with a subscription to Manage billing", () => {
-        const noSub = render(<OrganizationBillingPanel organization={organization("PAST_DUE", { hasBillingPortal: false })} onRefresh={vi.fn()} />)
+        const noSub = render(<OrganizationBillingPanel organization={organization("PAST_DUE", { hasBillingPortal: false, paidViaCheckout: false })} onRefresh={vi.fn()} />)
         expect(screen.getByRole("button", { name: "Preview invoice" })).toBeTruthy()
         expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull()
         noSub.unmount()

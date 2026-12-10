@@ -57,7 +57,7 @@ jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', (
     resolveProviderKey: jest.fn(async () => ({ provider: 'openai', apiKey: 'k' }))
 }));
 
-const { createSuite, generateSuiteChain, createSuiteFromAnalysis, generateSuiteNode, generateAllRemainingNodes, syncSuspectSuiteNode, getSuite, listSuites } =
+const { createSuite, generateSuiteChain, createSuiteFromAnalysis, generateSuiteNode, generateAllRemainingNodes, syncSuspectSuiteNode, getSuite, listSuites, assertSuiteGenerationAllowed } =
     await import('../../src/services/suiteService.js');
 const { ErrorCodes } = await import('../../src/utils/errorCodes.js');
 
@@ -116,6 +116,17 @@ describe('suite plan gate', () => {
         expect(err.statusCode).toBe(403);
         expect(err.code).toBe(ErrorCodes.PLAN_REQUIRED);
         expect(writes).toEqual([]);
+    });
+
+    it('applies the same rule to writing into a suite through POST /analyze', async () => {
+        const err = await refused(() => assertSuiteGenerationAllowed('u1', { organizationId: null, projectId: null, teamId: null }));
+        expect(err.statusCode).toBe(403);
+        expect(err.code).toBe(ErrorCodes.PLAN_REQUIRED);
+        users.u1 = proUser;
+        await expect(assertSuiteGenerationAllowed('u1', { organizationId: null, projectId: null, teamId: null })).resolves.toBeUndefined();
+        await expect(assertSuiteGenerationAllowed('u1', { organizationId: 'org-1' })).resolves.toBeUndefined();
+        const ended = await refused(() => assertSuiteGenerationAllowed('u1', { organizationId: 'org-2' }));
+        expect(ended.statusCode).toBe(402);
     });
 
     it('lets Pro create a suite, and reading or listing suites is never gated', async () => {

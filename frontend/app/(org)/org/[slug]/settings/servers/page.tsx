@@ -155,8 +155,10 @@ export function OrgServersForm({
                     </p>
                 ) : (
                     <p className="text-xs text-muted-foreground">
-                        Want a server we run for you? Add a dedicated indexing server in{" "}
-                        <Link href={orgBillingHref(organization.slug)} className="underline underline-offset-2">Billing</Link>.
+                        Want a server we run for you?{" "}
+                        {organization.billing?.status === "MANUAL"
+                            ? "Your plan is managed by our team, so contact us to add one."
+                            : <>Add a dedicated indexing server in <Link href={orgBillingHref(organization.slug)} className="underline underline-offset-2">Billing</Link>.</>}{" "}
                         Running your own is free: choose &ldquo;Private indexing server&rdquo; below.
                     </p>
                 )}

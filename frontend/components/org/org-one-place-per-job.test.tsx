@@ -21,7 +21,7 @@ const org = (billing: Partial<NonNullable<OrganizationRecord["billing"]>> = {}, 
 } as OrganizationRecord);
 
 const paid = (extra: Partial<NonNullable<OrganizationRecord["billing"]>> = {}, policies: OrganizationRecord["policies"] = {}) =>
-    org({ planTier: "ORGANIZATION", status: "ACTIVE", hasBillingPortal: true, onboardingStatus: "ACTIVE", billingCycle: "monthly", ...extra }, policies);
+    org({ planTier: "ORGANIZATION", status: "ACTIVE", hasBillingPortal: true, paidViaCheckout: true, onboardingStatus: "ACTIVE", billingCycle: "monthly", ...extra }, policies);
 
 const next = () => fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 const toStep = (n: number) => { for (let i = 1; i < n; i += 1) next(); };
@@ -101,7 +101,7 @@ describe("Setup wizard: an organization that has paid saves, it does not submit 
     });
 
     it("does not treat a cancelled plan, a hand-managed one or a trial as paid", () => {
-        for (const billing of [{ status: "CANCELED", hasBillingPortal: true }, { status: "MANUAL", hasBillingPortal: false }, { status: "TRIALING", hasBillingPortal: false }, { status: "ACTIVE", hasBillingPortal: false }] as const) {
+        for (const billing of [{ status: "CANCELED", paidViaCheckout: false }, { status: "MANUAL", paidViaCheckout: false }, { status: "TRIALING", paidViaCheckout: false }, { status: "ACTIVE", paidViaCheckout: false }] as const) {
             const { unmount } = renderWizard(org({ ...billing }));
             expect(screen.getByPlaceholderText("platform-team@acme-bio.com")).toBeTruthy();
             unmount();
@@ -159,3 +159,79 @@ describe("Billing: the server add-on explains itself and links to where it is us
         expect(screen.queryByRole("link", { name: "Manage indexing" })).toBeNull();
     });
 });
+
+describe("Review fixes: the paid rule is the same for every role, and the copy fits each plan", () => {
+    it("lets an ADMIN of a paid organization (who has no billing portal) save the wizard directly too", () => {
+        const asAdmin = paid({ hasBillingPortal: false })
+        asAdmin.myRole = "ADMIN"
+        renderWizard(asAdmin)
+        expect(screen.queryByPlaceholderText("platform-team@acme-bio.com")).toBeNull()
+        toStep(6)
+        expect(screen.getByRole("button", { name: "Save settings" })).toBeTruthy()
+    })
+
+    it("shows a past-due paid organization's plan, not the checkout form, to someone who is not the owner", () => {
+        const asAdmin = org({ status: "PAST_DUE", hasBillingPortal: false, paidViaCheckout: true })
+        asAdmin.myRole = "ADMIN"
+        render(<OrganizationBillingPanel organization={asAdmin} onRefresh={vi.fn()} />)
+        expect(screen.queryByRole("button", { name: "Preview invoice" })).toBeNull()
+        expect(screen.getByText("Only the Organization owner can manage billing.")).toBeTruthy()
+    })
+
+    it("does not say a cancelled plan still has its server", () => {
+        render(<OrgServersForm organization={org({ status: "CANCELED", dedicatedServerRegion: "EU", paidViaCheckout: false })} refresh={vi.fn(async () => {})} />)
+        expect(screen.queryByRole("status", { name: "Dedicated indexing server" })).toBeNull()
+    })
+
+    it("tells an organization we run by hand to contact us, instead of sending them to a Billing page with no purchase", () => {
+        const manual = org({ status: "MANUAL", paidViaCheckout: false, hasBillingPortal: false })
+        const wizard = renderWizard(manual)
+        toStep(3)
+        expect(screen.getByText(/Your plan is managed by our team, so contact us to add one/)).toBeTruthy()
+        expect(screen.queryByRole("link", { name: "Add it in Billing" })).toBeNull()
+        wizard.unmount()
+        render(<OrgServersForm organization={manual} refresh={vi.fn(async () => {})} />)
+        expect(screen.getByText(/Your plan is managed by our team, so contact us to add one/)).toBeTruthy()
+        expect(screen.queryByRole("link", { name: "Billing" })).toBeNull()
+    })
+
+    it("shows an annual subscriber yearly server prices when changing the plan", () => {
+        render(<OrganizationBillingPanel organization={paid({ billingCycle: "annual" })} onRefresh={vi.fn()} />)
+        const options = Array.from(screen.getByRole("combobox", { name: "Dedicated indexing server" }).querySelectorAll("option")).map((o) => o.textContent)
+        expect(options).toContain("US ($2,990.00/year)")
+        expect(options.join(" ")).not.toMatch(/\/month/)
+    })
+
+    it("does the same when changing an active plan: typing is never clamped, and Preview change waits for a valid number", () => {
+        render(<OrganizationBillingPanel organization={paid({ seatLimit: 10 })} onRefresh={vi.fn()} />)
+        const input = screen.getByRole("spinbutton", { name: "People" }) as HTMLInputElement
+        const preview = screen.getByRole("button", { name: "Preview change" }) as HTMLButtonElement
+        fireEvent.change(input, { target: { value: "1" } })
+        expect(input.value).toBe("1")
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 3/)
+        expect(preview.disabled).toBe(true)
+        fireEvent.change(input, { target: { value: "12" } })
+        expect(input.value).toBe("12")
+        expect(preview.disabled).toBe(false)
+    })
+
+    it("lets you type 12 into People without it jumping to the minimum, and waits for a valid number before pricing", () => {
+        render(<OrganizationBillingPanel organization={org()} onRefresh={vi.fn()} />)
+        const input = screen.getByRole("spinbutton", { name: "People" }) as HTMLInputElement
+        const preview = screen.getByRole("button", { name: "Preview invoice" }) as HTMLButtonElement
+        fireEvent.change(input, { target: { value: "1" } })
+        expect(input.value).toBe("1")
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 3 \(your current members\)/)
+        expect(preview.disabled).toBe(true)
+        fireEvent.change(input, { target: { value: "12" } })
+        expect(input.value).toBe("12")
+        expect(screen.queryByRole("alert")).toBeNull()
+        expect(preview.disabled).toBe(false)
+        fireEvent.change(input, { target: { value: "" } })
+        expect(input.value).toBe("")
+        expect(preview.disabled).toBe(true)
+        fireEvent.change(input, { target: { value: "10001" } })
+        expect(screen.getByRole("alert").textContent).toMatch(/At most 10,000/)
+        expect(preview.disabled).toBe(true)
+    })
+})

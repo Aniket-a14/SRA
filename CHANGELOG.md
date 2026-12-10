@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Organization Plan
+- **Changed** invites for an organization that has paid to stop at the number of people it bought, and fixed the setup page, billing page and admin setup form for organizations that are past due, suspended or set up by hand.
 - **Changed** the dedicated indexing server to be added in one place, Billing. Servers & indexing and the setup wizard now show its status instead of offering it again, and an organization that has paid saves its setup settings straight away instead of sending a request to us.
 - **Added** Organization checkout: owners choose people, an optional dedicated embedding server and monthly or annual billing, see an itemized price, pay, and the organization is ready without waiting on us.
 

@@ -438,7 +438,10 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
     // request for something by hand, so that alone reaches ops (with no 24-48h clock).
     const asksUsForSomething = Boolean(
         payload.customSetupNotes || payload.networkNotes || payload.customIndexingProvider
+        || payload.customIndexingNotes || payload.indexingMode === 'custom'
         || payload.ssoRequested || payload.ipAllowlistNotes
+        || payload.otherProvidersNotes || payload.customPrefixNotes || payload.customApprovalNotes
+        || (Array.isArray(payload.customSecurityApprovals) && payload.customSecurityApprovals.length > 0)
         || (Array.isArray(payload.referenceFiles) && payload.referenceFiles.length > 0)
     );
     if (!savesDirectly || asksUsForSomething) void notifyPlatformOps({
@@ -450,7 +453,7 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             orgSlug: organization.slug,
             orgName: intakeJson.organizationName,
             domain: intakeJson.domain || 'none',
-            setupContact: opsContactEmail,
+            setupContact: opsContactEmail || 'none given',
             planTier: billing.planTier,
             billingStatus: billing.status,
             region: payload.region,

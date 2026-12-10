@@ -1,3 +1,4 @@
+import { assertSuiteGenerationAllowed } from '../services/suiteService.js';
 import { getUserAnalyses, getAnalysisById, getAnalysisHistory, deleteAnalysis as deleteAnalysisService, createDraftAnalysis } from '../services/analysisService.js';
 import { processChat, processChatStream } from '../services/chatService.js';
 import { addAnalysisJob, enqueueGraphExtraction, getJobStatus, resumeAnalysisJob } from '../services/queueService.js';
@@ -126,6 +127,8 @@ export const analyze = async (req, res, next) => {
             if (suiteRow.organizationId) {
                 await assertOrgCapability(suiteRow.organizationId, req.user.userId, 'canCreateDocuments');
             }
+            // Writing into a suite is suite generation: the same paid-plan rule as the suite routes.
+            await assertSuiteGenerationAllowed(req.user.userId, suiteRow);
             if (suiteRow.projectId) {
                 await assertProjectAccess(suiteRow.projectId, req.user.userId, 'EDITOR');
                 if (req.body.projectId && req.body.projectId !== suiteRow.projectId) {

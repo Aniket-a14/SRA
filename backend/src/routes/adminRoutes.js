@@ -83,7 +83,7 @@ const updateOrgBillingSchema = z.object({
     body: z.object({
         planTier: z.enum(['TRIAL', 'TEAM', 'ORGANIZATION', 'ENTERPRISE']).optional(),
         status: z.enum(['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'MANUAL']).optional(),
-        onboardingStatus: z.enum(['NEEDS_SETUP', 'ACTIVE', 'SUSPENDED']).optional(),
+        onboardingStatus: z.enum(['NEEDS_SETUP', 'IN_PROGRESS', 'ACTIVE', 'SUSPENDED']).optional(),
         seatLimit: z.number().int().min(1).max(10000).optional(),
         // Where the customer's dedicated embedding server runs. A label for ops, never charged here.
         dedicatedServerRegion: z.enum(['US', 'INDIA', 'EU', 'APAC']).nullable().optional(),

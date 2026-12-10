@@ -101,6 +101,11 @@ jest.unstable_mockModule('../../src/services/knowledge/reuseService.js', () => (
     findReuseCandidate: jest.fn(async () => ({ found: false }))
 }));
 
+// The real suite service, with only the plan rule replaceable, so a refusal can be asserted.
+const assertSuiteGenerationAllowed = jest.fn(async () => {});
+const realSuiteService = await import('../../src/services/suiteService.js');
+jest.unstable_mockModule('../../src/services/suiteService.js', () => ({ ...realSuiteService, assertSuiteGenerationAllowed }));
+
 const { analyze, autoFixValidationIssue } = await import('../../src/controllers/analysisController.js');
 const { createOrgSchema, updateOrgSchema } = await import('../../src/utils/validationSchemas.js');
 
@@ -242,6 +247,23 @@ describe('writing into a suite', () => {
         const { error } = await call(queued({ suiteId: 's-loose', projectId: 'p-org2' }));
 
         expect(error).toMatchObject({ statusCode: 403 });
+    });
+
+    it('applies the paid-plan rule for suites before anything is queued, and passes the suite\'s own scope', async () => {
+        assertSuiteGenerationAllowed.mockRejectedValueOnce(Object.assign(new Error('Document suites are on Pro, Team and Organization.'), { statusCode: 403, code: 'PLAN_003' }));
+        const { error } = await call(queued({ suiteId: 's-org', suiteSlotKey: 'urs' }));
+
+        expect(error).toMatchObject({ statusCode: 403, code: 'PLAN_003' });
+        expect(addAnalysisJob).not.toHaveBeenCalled();
+        expect(assertSuiteGenerationAllowed).toHaveBeenCalledWith('member', expect.objectContaining({ id: 's-org', organizationId: 'org-1' }));
+
+        await call(queued({ suiteId: 's-org', suiteSlotKey: 'urs' }));
+        expect(addAnalysisJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not run the suite plan rule for an ordinary single document', async () => {
+        await call(queued({}));
+        expect(assertSuiteGenerationAllowed).not.toHaveBeenCalled();
     });
 
     it('requires access to the suite\'s project, not only organization membership', async () => {
