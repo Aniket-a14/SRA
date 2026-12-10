@@ -31,7 +31,8 @@ const {
     assertWithinPlanAllowance,
     recordAllowanceUse,
     getPlanUsage,
-    pruneAllowanceUses
+    pruneAllowanceUses,
+    isTeamActive
 } = await import('../../src/services/planService.js');
 const { ErrorCodes } = await import('../../src/utils/errorCodes.js');
 
@@ -59,6 +60,17 @@ describe('plan allowance', () => {
     it('caps Personal at 3 a day and trials last 7 days', () => {
         expect(PERSONAL_DAILY_ANALYSES).toBe(3);
         expect(TRIAL_DAYS).toBe(7);
+    });
+
+    describe('isTeamActive', () => {
+        it('is active while paid, through the two day grace, and with no end date; never for Personal', () => {
+            expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY) }, NOW)).toBe(true);
+            expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: hoursAgo(47) }, NOW)).toBe(true);
+            expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: hoursAgo(49) }, NOW)).toBe(false);
+            expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: null }, NOW)).toBe(true);
+            expect(isTeamActive({ plan: 'PERSONAL', planPeriodEnd: null }, NOW)).toBe(false);
+            expect(isTeamActive(null, NOW)).toBe(false);
+        });
     });
 
     describe('evaluateOrgAccess', () => {

@@ -12,7 +12,7 @@ const mockPrisma = {
 };
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: mockPrisma }));
 
-const { applyUserPlanEvent, isIndividualTeamPayload } = await import('../../src/services/billing/userPlanBilling.js');
+const { applyUserPlanEvent, isIndividualTeamPayload, payloadProductIds } = await import('../../src/services/billing/userPlanBilling.js');
 const { processDodoWebhookEvent } = await import('../../src/services/billing/dodoWebhookService.js');
 const { setUserPlanOps } = await import('../../src/services/superAdmin/userPlanOpsService.js');
 
@@ -32,28 +32,28 @@ describe('individual Team subscription (webhook)', () => {
         jest.clearAllMocks();
         process.env.DODO_PRODUCT_TEAM_ID = 'prod_team';
         process.env.DODO_PRODUCT_TEAM_ANNUAL_ID = 'prod_team_annual';
+        process.env.DODO_PRODUCT_ORG_IDS = 'prod_org';
+        mockPrisma.organizationBilling.upsert.mockReset();
         mockPrisma.$transaction.mockImplementation(async (cb) => cb(mockPrisma));
         mockPrisma.billingWebhookEvent.findUnique.mockResolvedValue(null);
         mockPrisma.organization.findUnique.mockResolvedValue(null);
         mockPrisma.organization.findFirst.mockResolvedValue(null);
         mockPrisma.organizationBilling.findUnique.mockResolvedValue(null);
-        userFindUnique.mockResolvedValue(null);
-        userUpdate.mockResolvedValue({});
+        userFindUnique.mockReset().mockResolvedValue(null);
+        userUpdate.mockReset().mockResolvedValue({});
     });
 
     describe('isIndividualTeamPayload', () => {
         it('is true only for the Team product, never by default', () => {
-            expect(isIndividualTeamPayload({ product_id: 'prod_team' }, {}, process.env)).toBe(true);
-            expect(isIndividualTeamPayload({ product_id: 'prod_team_annual' }, {}, process.env)).toBe(true);
-            expect(isIndividualTeamPayload({ product_id: 'prod_other' }, {}, process.env)).toBe(false);
-            expect(isIndividualTeamPayload({}, {}, process.env)).toBe(false);
-            expect(isIndividualTeamPayload({ product_id: 'prod_team' }, { planTier: 'ORGANIZATION' }, process.env)).toBe(false);
-            expect(isIndividualTeamPayload({}, { planTier: 'team' }, process.env)).toBe(true);
+            expect(isIndividualTeamPayload({ product_id: 'prod_team' }, process.env)).toBe(true);
+            expect(isIndividualTeamPayload({ product_id: 'prod_team_annual' }, process.env)).toBe(true);
+            expect(isIndividualTeamPayload({ product_id: 'prod_other' }, process.env)).toBe(false);
+            expect(isIndividualTeamPayload({}, process.env)).toBe(false);
         });
 
         it('does not match when the product id env var is unset', () => {
-            expect(isIndividualTeamPayload({ product_id: 'undefined' }, {}, {})).toBe(false);
-            expect(isIndividualTeamPayload({ product_id: '' }, {}, {})).toBe(false);
+            expect(isIndividualTeamPayload({ product_id: 'undefined' }, {})).toBe(false);
+            expect(isIndividualTeamPayload({ product_id: '' }, {})).toBe(false);
         });
     });
 
@@ -70,12 +70,35 @@ describe('individual Team subscription (webhook)', () => {
             userFindUnique.mockResolvedValueOnce(null) // by subscription id
                 .mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
             const out = await run('subscription.active');
-            expect(userFindUnique).toHaveBeenLastCalledWith(expect.objectContaining({ where: { email: 'buyer@example.com' } }));
+            expect(userFindUnique.mock.calls[1][0].where).toEqual({ email: 'buyer@example.com' });
             expect(userUpdate).toHaveBeenCalledWith({
                 where: { id: 'u1' },
                 data: { plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1' }
             });
             expect(out).toMatchObject({ matched: true, userId: 'u1', plan: 'TEAM', action: 'GRANT' });
+        });
+
+        it('matches the user id the checkout carried before anything else, even with another email', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u9', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.active',
+                data: teamData({ customer: { email: 'someone-else@example.com' } }),
+                metadata: { userId: 'u9' },
+                now: NOW
+            });
+            expect(userFindUnique.mock.calls[0][0].where).toEqual({ id: 'u9' });
+            expect(userFindUnique.mock.calls.map((c) => c[0].where)).not.toContainEqual({ email: 'someone-else@example.com' });
+            expect(out).toMatchObject({ matched: true, userId: 'u9', plan: 'TEAM' });
+        });
+
+        it('falls back to the subscription id when the checkout user id no longer exists', async () => {
+            userFindUnique.mockResolvedValueOnce(null)
+                .mockResolvedValueOnce({ id: 'u2', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1' });
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.renewed', data: teamData(), metadata: { userId: 'gone' }, now: NOW
+            });
+            expect(userFindUnique.mock.calls[1][0].where).toEqual({ planSubscriptionId: 'sub_1' });
+            expect(out).toMatchObject({ matched: true, userId: 'u2' });
         });
 
         it('prefers the stored subscription id over the email on later events', async () => {
@@ -86,11 +109,72 @@ describe('individual Team subscription (webhook)', () => {
             expect(userUpdate.mock.calls[0][0].data.planPeriodEnd).toEqual(new Date(FUTURE));
         });
 
-        it('does not take a subscription id that already belongs to this account under another id', async () => {
+        it('tracks the new subscription when the account had an older one', async () => {
             userFindUnique.mockResolvedValueOnce(null)
-                .mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_old', deletedAt: null });
+                .mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(PAST), planSubscriptionId: 'sub_old', deletedAt: null });
             await run('subscription.active');
-            expect(userUpdate.mock.calls[0][0].data).not.toHaveProperty('planSubscriptionId');
+            expect(userUpdate).toHaveBeenCalledTimes(1);
+            expect(userUpdate.mock.calls[0][0].data.planSubscriptionId).toBe('sub_1');
+        });
+
+        it('moves a subscription id from another account to the account the checkout named, instead of crashing on the unique column', async () => {
+            // Event 1 had no metadata and was matched by email to u-other; event 2 names the buyer.
+            userFindUnique
+                .mockResolvedValueOnce({ id: 'u-buyer', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null })
+                .mockResolvedValueOnce({ id: 'u-other', plan: 'TEAM', planPeriodEnd: new Date(FUTURE) });
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.renewed', data: teamData(), metadata: { userId: 'u-buyer' }, now: NOW
+            });
+            // The old holder loses the Team this subscription paid for: one payment, one account.
+            expect(userUpdate.mock.calls[0][0]).toEqual({ where: { id: 'u-other' }, data: { planSubscriptionId: null, plan: 'PERSONAL', planPeriodEnd: null } });
+            expect(userUpdate.mock.calls[1][0]).toEqual({
+                where: { id: 'u-buyer' },
+                data: { plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1' }
+            });
+            expect(out).toMatchObject({ matched: true, userId: 'u-buyer' });
+
+            // An old holder with Team granted by ops keeps it; only the subscription moves.
+            userFindUnique
+                .mockResolvedValueOnce({ id: 'u-buyer', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null })
+                .mockResolvedValueOnce({ id: 'u-ops', plan: 'TEAM', planPeriodEnd: null });
+            await applyUserPlanEvent(mockPrisma, { eventType: 'subscription.renewed', data: teamData(), metadata: { userId: 'u-buyer' }, now: NOW });
+            expect(userUpdate.mock.calls[2][0]).toEqual({ where: { id: 'u-ops' }, data: { planSubscriptionId: null } });
+        });
+
+        it('ignores the expiry of an old subscription while the account pays for a newer one', async () => {
+            // Regression: sub_1 lapsed, the buyer paid for sub_2, then sub_1 expired late.
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_2', deletedAt: null });
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.expired', data: teamData({ subscription_id: 'sub_1' }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ matched: true, plan: 'TEAM', action: 'EXPIRE', stale: true });
+
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(PAST), planSubscriptionId: 'sub_2', deletedAt: null });
+            await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.cancelled', data: teamData({ subscription_id: 'sub_1' }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('does not let a cancellation without a subscription id end the plan', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(PAST), planSubscriptionId: 'sub_1', deletedAt: null });
+            await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.cancelled', data: teamData({ subscription_id: undefined }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('skips a soft-deleted account found by subscription id', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: new Date() });
+            await expect(run('subscription.renewed')).resolves.toEqual({ matched: false, action: 'GRANT' });
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('recognises the Team product inside a payment product_cart', () => {
+            expect(isIndividualTeamPayload({ product_cart: [{ product_id: 'prod_team_annual', quantity: 1 }] }, process.env)).toBe(true);
+            expect(isIndividualTeamPayload({ product_cart: [{ product_id: 'prod_other' }] }, process.env)).toBe(false);
+            expect(payloadProductIds({ product_id: 'a', product_cart: [{ product_id: 'b' }, null, {}] })).toEqual(['a', 'b']);
         });
 
         it('ignores an account that is scheduled for deletion', async () => {
@@ -105,11 +189,22 @@ describe('individual Team subscription (webhook)', () => {
             expect(userUpdate).not.toHaveBeenCalled();
         });
 
-        it('keeps Team through the paid period after a cancellation', async () => {
+        it('keeps Team through the paid period after a cancellation scheduled for the period end', async () => {
             userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1' });
-            const out = await run('subscription.cancelled');
+            const out = await run('subscription.cancelled', teamData({ cancel_at_next_billing_date: true }));
             expect(userUpdate).not.toHaveBeenCalled();
             expect(out).toMatchObject({ matched: true, plan: 'TEAM', action: 'CANCEL' });
+        });
+
+        it('ends Team at once on an immediate cancellation (ops cancel and refund), but never an ops grant', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1' });
+            const out = await run('subscription.cancelled', teamData({ cancel_at_next_billing_date: false }));
+            expect(userUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { plan: 'PERSONAL', planPeriodEnd: null } });
+            expect(out).toMatchObject({ plan: 'PERSONAL' });
+
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1' });
+            await run('subscription.cancelled', teamData({ cancel_at_next_billing_date: false }));
+            expect(userUpdate).toHaveBeenCalledTimes(1);
         });
 
         it('returns to Personal on cancellation once the period is over, and on expiry at once', async () => {
@@ -117,9 +212,118 @@ describe('individual Team subscription (webhook)', () => {
             await run('subscription.cancelled');
             expect(userUpdate).toHaveBeenLastCalledWith({ where: { id: 'u1' }, data: { plan: 'PERSONAL', planPeriodEnd: null } });
 
-            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1' });
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(PAST), planSubscriptionId: 'sub_1' });
             await run('subscription.expired');
-            expect(userUpdate).toHaveBeenLastCalledWith({ where: { id: 'u1' }, data: { plan: 'PERSONAL', planPeriodEnd: null } });
+            expect(userUpdate).toHaveBeenLastCalledWith({ where: { id: 'u1' }, data: { plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null } });
+        });
+
+        it('keeps Team when the tracked subscription expires with paid time left, and stops tracking it', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1' });
+            const out = await run('subscription.expired');
+            expect(userUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { planSubscriptionId: null } });
+            expect(out).toMatchObject({ plan: 'TEAM' });
+        });
+
+        it('leaves the account alone for a second paid subscription and reports both ids', async () => {
+            // Regression: each grant moved tracking, so cancelling the tracked one could end a
+            // plan the other still paid for. Then the duplicate's annual period was merged into the
+            // account, and its refund (ignored: untracked) could never take that year back.
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+            const yearLater = '2027-12-09T12:00:00.000Z';
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.active', data: teamData({ subscription_id: 'sub_2', next_billing_date: yearLater }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ duplicateSubscription: true, subscriptionId: 'sub_2', trackedSubscriptionId: 'sub_1', plan: 'TEAM' });
+
+            // Ops refund and cancel sub_2: untracked, so ignored, and the account still ends with sub_1.
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+            await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.cancelled', data: teamData({ subscription_id: 'sub_2', cancel_at_next_billing_date: false }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('never shortens a paid period when an older event arrives late', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date('2027-03-01T00:00:00Z'), planSubscriptionId: 'sub_1', deletedAt: null });
+            await run('subscription.renewed', teamData({ next_billing_date: FUTURE }));
+            expect(userUpdate.mock.calls[0][0].data.planPeriodEnd).toEqual(new Date('2027-03-01T00:00:00Z'));
+        });
+
+        it('never lets payer-set metadata make a payload Team or set the plan length', async () => {
+            // Regression: a static Dodo payment link accepts metadata_* query parameters, so a
+            // buyer could add planTier=TEAM to any product, or billingCycle=annual to the monthly
+            // one, and get a year of Team.
+            const forged = { userId: 'u1', planTier: 'TEAM', billingCycle: 'annual' };
+            await expect(applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.active', data: teamData({ product_id: 'prod_some_other' }), metadata: forged, now: NOW
+            })).resolves.toBeNull();
+            expect(userFindUnique).not.toHaveBeenCalled();
+
+            // The monthly product with a forged cycle: Team runs to Dodo's next_billing_date only.
+            const monthEnd = '2027-01-09T12:00:00.000Z';
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.active', data: teamData({ next_billing_date: monthEnd }), metadata: forged, now: NOW
+            });
+            expect(userUpdate.mock.calls[0][0].data.planPeriodEnd).toEqual(new Date(monthEnd));
+        });
+
+        it('ignores payment events: they carry no period, and the subscription event does the work', async () => {
+            // Regression: payment.succeeded granted a provisional period that outlived the real
+            // one, and a payment retried after expiry brought a dead subscription back.
+            const payment = { subscription_id: 'sub_1', product_cart: [{ product_id: 'prod_team' }], customer: { email: 'b@example.com' } };
+            for (const eventType of ['payment.succeeded', 'payment.failed']) {
+                await expect(applyUserPlanEvent(mockPrisma, { eventType, data: payment, metadata: { userId: 'u1' }, now: NOW })).resolves.toBeNull();
+            }
+            expect(userFindUnique).not.toHaveBeenCalled();
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('does not bring an expired subscription back when an old event is retried late', async () => {
+            // sub_a expired (PERSONAL, untracked); its renewal is redelivered with a period already over.
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.renewed', data: teamData({ subscription_id: 'sub_a', next_billing_date: PAST }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ matched: true, plan: 'PERSONAL', stale: true });
+
+            // Nor take over tracking while another subscription is still paid.
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: null, deletedAt: null });
+            await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.renewed', data: teamData({ subscription_id: 'sub_a', next_billing_date: PAST }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('grants nothing for a subscription event with no readable period, and flags it for ops', async () => {
+            for (const next_billing_date of [undefined, 'not-a-date']) {
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+                const out = await applyUserPlanEvent(mockPrisma, {
+                    eventType: 'subscription.active', data: teamData({ next_billing_date }), metadata: { userId: 'u1' }, now: NOW
+                });
+                expect(out).toMatchObject({ matched: true, plan: 'PERSONAL', missingPeriod: true });
+            }
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('keeps Team granted by ops (no end date) when its tracked subscription is cancelled or expires', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+            const cancelled = await run('subscription.cancelled');
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(cancelled).toMatchObject({ plan: 'TEAM' });
+
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+            const expired = await run('subscription.expired');
+            expect(userUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { planSubscriptionId: null } });
+            expect(expired).toMatchObject({ plan: 'TEAM' });
+        });
+
+        it('leaves Team granted by ops (no end date) open-ended when a subscription starts', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            await run('subscription.active');
+            expect(userUpdate.mock.calls.at(-1)[0].data.planPeriodEnd).toBeNull();
         });
 
         it('leaves the plan alone when a payment fails or the subscription goes on hold', async () => {
@@ -147,19 +351,284 @@ describe('individual Team subscription (webhook)', () => {
             expect(userUpdate).toHaveBeenCalledTimes(1);
         });
 
-        it('does not touch user plans when the purchase resolves to an organization', async () => {
-            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-1', slug: 'acme' });
+        it('does not touch user plans when an organization product checkout names an organization', async () => {
+            mockPrisma.organization.findUnique.mockResolvedValue({ id: 'org-1', slug: 'acme' });
             mockPrisma.organizationBilling.upsert.mockResolvedValue({
-                planTier: 'TEAM', status: 'ACTIVE', seatLimit: 10, onboardingStatus: 'NEEDS_SETUP'
+                planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 10, onboardingStatus: 'NEEDS_SETUP'
             });
             const out = await processDodoWebhookEvent({
                 eventId: 'evt_2',
                 eventType: 'subscription.active',
-                payload: { data: teamData() },
+                payload: { data: teamData({ product_id: 'prod_org', metadata: { organizationId: 'org-1' } }) },
                 db: mockPrisma,
                 fetchImpl
             });
             expect(out.organizationId).toBe('org-1');
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('never activates an organization from a Team product, whatever metadata the payer added', async () => {
+            // Regression: the $19 Team static link with metadata_organizationId and
+            // metadata_planTier=ENTERPRISE made the organization ACTIVE on ENTERPRISE.
+            mockPrisma.organization.findUnique.mockResolvedValue({ id: 'org-1', slug: 'acme' });
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ organization: { id: 'org-1', slug: 'acme' } });
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_10',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ metadata: { organizationId: 'org-1', planTier: 'ENTERPRISE', userId: 'u1' } }) },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(mockPrisma.organization.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ userPlanMatched: true, organizationId: null });
+            expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'u1' } }));
+        });
+
+        it('never activates an organization from a Team subscription payment carrying organization metadata', async () => {
+            // Regression: a subscription payment names no product (Dodo leaves product_cart empty),
+            // so the Team guard could not fire and metadata_organizationId with
+            // metadata_planTier=ENTERPRISE and metadata_seats=10000 activated the organization.
+            mockPrisma.organization.findUnique.mockResolvedValue({ id: 'org-attacker', slug: 'attacker' });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_12',
+                eventType: 'payment.succeeded',
+                payload: { data: {
+                    subscription_id: 'sub_team_1', product_cart: null, customer: { email: 'buyer@example.com' },
+                    metadata: { organizationId: 'org-attacker', organizationSlug: 'attacker', planTier: 'ENTERPRISE', seats: '10000' }
+                } },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(mockPrisma.organization.findUnique).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ ignored: true, organizationId: null });
+        });
+
+        it('activates no organization by webhook while no organization product is configured (billed by hand)', async () => {
+            delete process.env.DODO_PRODUCT_ORG_IDS;
+            mockPrisma.organization.findUnique.mockResolvedValue({ id: 'org-1', slug: 'acme' });
+            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_13',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ product_id: 'prod_org', metadata: { organizationId: 'org-1' } }) },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ ignored: true, organizationId: null });
+        });
+
+        it('takes an organization tier and seats from the product and quantity, never from payer metadata', async () => {
+            mockPrisma.organization.findUnique.mockResolvedValue({ id: 'org-1', slug: 'acme' });
+            mockPrisma.organizationBilling.upsert.mockResolvedValue({ planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 10, onboardingStatus: 'NEEDS_SETUP' });
+            await processDodoWebhookEvent({
+                eventId: 'evt_14',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ product_id: 'prod_org', quantity: 1, metadata: { organizationId: 'org-1', planTier: 'ENTERPRISE', seats: '10000', seatLimit: '10000' } }) },
+                db: mockPrisma,
+                fetchImpl
+            });
+            const { create, update } = mockPrisma.organizationBilling.upsert.mock.calls[0][0];
+            expect(create).toMatchObject({ planTier: 'ORGANIZATION', seatLimit: 10 });
+            expect(update).toMatchObject({ planTier: 'ORGANIZATION', seatLimit: 10 });
+
+            process.env.DODO_PRODUCT_ENTERPRISE_ID = 'prod_ent';
+            try {
+                await processDodoWebhookEvent({
+                    eventId: 'evt_15',
+                    eventType: 'subscription.active',
+                    payload: { data: teamData({ product_id: 'prod_ent', quantity: 40, metadata: { organizationId: 'org-1' } }) },
+                    db: mockPrisma,
+                    fetchImpl
+                });
+                expect(mockPrisma.organizationBilling.upsert.mock.calls[1][0].create).toMatchObject({ planTier: 'ENTERPRISE', seatLimit: 40 });
+            } finally {
+                delete process.env.DODO_PRODUCT_ENTERPRISE_ID;
+            }
+        });
+
+        it('reports a second subscription on an account with Team granted by ops instead of moving tracking', async () => {
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+            const out = await applyUserPlanEvent(mockPrisma, {
+                eventType: 'subscription.active', data: teamData({ subscription_id: 'sub_2' }), metadata: { userId: 'u1' }, now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ duplicateSubscription: true, trackedSubscriptionId: 'sub_1', subscriptionId: 'sub_2' });
+        });
+
+        it('ignores a Team subscription that older code linked to an organization', async () => {
+            // Regression: the link alone let each Team payment reopen and re-activate the organization.
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ dodoProductId: 'prod_team', organization: { id: 'org-1', slug: 'acme' } });
+            for (const eventType of ['payment.succeeded', 'payment.failed']) {
+                const out = await processDodoWebhookEvent({
+                    eventId: `evt_16_${eventType}`, eventType,
+                    payload: { data: { subscription_id: 'sub_legacy', product_cart: null } },
+                    db: mockPrisma, fetchImpl
+                });
+                expect(out).toMatchObject({ ignored: true, organizationId: null });
+            }
+            // A link with no stored product (made by a payment event) is not trusted either.
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ dodoProductId: null, organization: { id: 'org-1', slug: 'acme' } });
+            await processDodoWebhookEvent({ eventId: 'evt_16c', eventType: 'payment.succeeded', payload: { data: { subscription_id: 'sub_legacy' } }, db: mockPrisma, fetchImpl });
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+        });
+
+        it('keeps the stored organization tier when a payment names no product', async () => {
+            // Regression: every renewal payment reset an ENTERPRISE organization to ORGANIZATION.
+            mockPrisma.organizationBilling.findUnique
+                .mockResolvedValueOnce({ dodoProductId: 'prod_org', organization: { id: 'org-1', slug: 'acme' } })
+                .mockResolvedValueOnce({ id: 'b1', seatLimit: 40, onboardingStatus: 'ACTIVE', planTier: 'ENTERPRISE' });
+            mockPrisma.organizationBilling.upsert.mockResolvedValue({ planTier: 'ENTERPRISE', status: 'ACTIVE', seatLimit: 40, onboardingStatus: 'ACTIVE' });
+            await processDodoWebhookEvent({ eventId: 'evt_17', eventType: 'payment.succeeded', payload: { data: { subscription_id: 'sub_org' } }, db: mockPrisma, fetchImpl });
+            const { update } = mockPrisma.organizationBilling.upsert.mock.calls[0][0];
+            expect(update).toMatchObject({ planTier: 'ENTERPRISE', seatLimit: 40, status: 'ACTIVE' });
+            expect(update).not.toHaveProperty('dodoProductId');
+        });
+
+        it('tells ops both subscription ids for a duplicate Team purchase', async () => {
+            const saved = { url: process.env.ADMIN_ALERT_WEBHOOK_URL, force: process.env.OPS_NOTIFIER_FORCE_TEST };
+            process.env.ADMIN_ALERT_WEBHOOK_URL = 'https://ops.example.com/hook';
+            process.env.OPS_NOTIFIER_FORCE_TEST = 'true';
+            const opsFetch = jest.fn(async () => ({ ok: true, status: 200 }));
+            try {
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+                await processDodoWebhookEvent({
+                    eventId: 'evt_11',
+                    eventType: 'subscription.active',
+                    payload: { data: teamData({ subscription_id: 'sub_2', metadata: { userId: 'u1' } }) },
+                    db: mockPrisma,
+                    fetchImpl: opsFetch
+                });
+                expect(userUpdate).not.toHaveBeenCalled();
+                const sent = opsFetch.mock.calls.map((c) => JSON.parse(c[1].body));
+                expect(sent).toContainEqual(expect.objectContaining({
+                    eventType: 'USER_PLAN_DUPLICATE_SUBSCRIPTION',
+                    fields: expect.objectContaining({ userId: 'u1', trackedSubscriptionId: 'sub_1', duplicateSubscriptionId: 'sub_2' })
+                }));
+            } finally {
+                for (const [key, value] of [['ADMIN_ALERT_WEBHOOK_URL', saved.url], ['OPS_NOTIFIER_FORCE_TEST', saved.force]]) {
+                    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+                }
+            }
+        });
+
+        it('credits a Team buyer who owns an organization to their own account, not the organization', async () => {
+            // Regression: the email fallback used to find the buyer's organization and activate
+            // its billing, so the buyer stayed on Personal after paying.
+            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_4',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ metadata: { userId: 'u1', planTier: 'TEAM' } }) },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(mockPrisma.organization.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ userPlanMatched: true, organizationId: null });
+            expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'u1' } }));
+        });
+
+        it('leaves a Team renewal payment to the subscription event, and never sends it to the buyer organization', async () => {
+            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_6',
+                eventType: 'payment.succeeded',
+                payload: { data: { subscription_id: 'sub_1', customer: { email: 'buyer@example.com' }, product_cart: [{ product_id: 'prod_team', quantity: 1 }] } },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(mockPrisma.organization.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ ignored: true, organizationId: null });
+        });
+
+        it('tells ops when a Team subscription event has no readable period', async () => {
+            const saved = { url: process.env.ADMIN_ALERT_WEBHOOK_URL, force: process.env.OPS_NOTIFIER_FORCE_TEST };
+            process.env.ADMIN_ALERT_WEBHOOK_URL = 'https://ops.example.com/hook';
+            process.env.OPS_NOTIFIER_FORCE_TEST = 'true';
+            const opsFetch = jest.fn(async () => ({ ok: true, status: 200 }));
+            try {
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+                await processDodoWebhookEvent({
+                    eventId: 'evt_9',
+                    eventType: 'subscription.active',
+                    payload: { data: teamData({ next_billing_date: undefined, metadata: { userId: 'u1' } }) },
+                    db: mockPrisma,
+                    fetchImpl: opsFetch
+                });
+                expect(userUpdate).not.toHaveBeenCalled();
+                const sent = opsFetch.mock.calls.map((c) => JSON.parse(c[1].body));
+                expect(sent).toContainEqual(expect.objectContaining({ eventType: 'USER_PLAN_MISSING_PERIOD', fields: expect.objectContaining({ userId: 'u1' }) }));
+            } finally {
+                for (const [key, value] of [['ADMIN_ALERT_WEBHOOK_URL', saved.url], ['OPS_NOTIFIER_FORCE_TEST', saved.force]]) {
+                    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+                }
+            }
+        });
+
+        it('never guesses an organization by email for a subscription payment, even one not stored on anyone yet', async () => {
+            // Regression: payment.succeeded first, with no product and no metadata, used to bind
+            // the Team subscription to the buyer's organization for good.
+            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_7',
+                eventType: 'payment.succeeded',
+                payload: { data: { subscription_id: 'sub_new', customer: { email: 'buyer@example.com' } } },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(mockPrisma.organization.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ ignored: true, organizationId: null });
+
+            // The subscription event that follows names Team and goes to the buyer.
+            userFindUnique.mockResolvedValueOnce(null)
+                .mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
+            const next = await processDodoWebhookEvent({
+                eventId: 'evt_7b',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ subscription_id: 'sub_new' }) },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(next).toMatchObject({ userPlanMatched: true, organizationId: null });
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+        });
+
+        it('never guesses an organization by email for a subscription event whose subscription belongs to a user', async () => {
+            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
+            userFindUnique.mockResolvedValueOnce({ id: 'u1' });
+            await processDodoWebhookEvent({
+                eventId: 'evt_8',
+                eventType: 'subscription.on_hold',
+                payload: { data: { subscription_id: 'sub_1', product_id: 'prod_org', customer: { email: 'buyer@example.com' } } },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(userFindUnique.mock.calls[0][0].where).toEqual({ planSubscriptionId: 'sub_1' });
+            expect(mockPrisma.organization.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+        });
+
+        it('still matches a non-Team purchase to the organization its buyer owns', async () => {
+            mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
+            mockPrisma.organizationBilling.upsert.mockResolvedValue({
+                planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 10, onboardingStatus: 'NEEDS_SETUP'
+            });
+            const out = await processDodoWebhookEvent({
+                eventId: 'evt_5',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ product_id: 'prod_org' }) },
+                db: mockPrisma,
+                fetchImpl
+            });
+            expect(out.organizationId).toBe('org-owned');
             expect(userUpdate).not.toHaveBeenCalled();
         });
 

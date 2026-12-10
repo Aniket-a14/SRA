@@ -11,9 +11,16 @@ import { TokenUsageObservatory } from "@/components/token-usage-observatory"
 import { AuditLogViewer } from "@/components/audit-log-viewer"
 import { useAuth } from "@/lib/auth-context"
 import { redirect } from "next/navigation"
+import { useSyncExternalStore } from "react"
+import { describeCheckoutReturn } from "@/lib/team-checkout"
+
+const noSubscription = () => () => {}
 
 export default function SettingsPage() {
     const { user, isLoading } = useAuth()
+    // The query string is only known in the browser; the server render sees none.
+    const search = useSyncExternalStore(noSubscription, () => window.location.search, () => "")
+    const checkoutNote = describeCheckoutReturn(new URLSearchParams(search))
 
     if (!isLoading && !user) {
         redirect("/auth/login")
@@ -24,6 +31,19 @@ export default function SettingsPage() {
     return (
         <div className={PAGE_CONTAINER}>
             <h1 className={`${PAGE_TITLE} mb-8 sm:mb-10`}>Settings</h1>
+
+            {checkoutNote && (
+                <p
+                    role={checkoutNote.tone === "error" ? "alert" : "status"}
+                    className={`${PAGE_COLUMN} mb-8 rounded-lg border px-4 py-3 text-sm ${
+                        checkoutNote.tone === "error"
+                            ? "border-destructive/40 text-destructive"
+                            : "border-foreground/15 text-foreground"
+                    }`}
+                >
+                    {checkoutNote.text}
+                </p>
+            )}
 
             <div className={`${PAGE_COLUMN} space-y-8 sm:space-y-10`}>
                 <div className="min-w-0 space-y-4">

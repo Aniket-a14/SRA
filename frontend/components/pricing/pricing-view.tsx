@@ -149,36 +149,20 @@ export function PricingView() {
                             </div>
 
                             <div className="mt-8 pt-6 border-t border-foreground/10 space-y-2.5">
-                                {action.external ? (
-                                    <Button
-                                        asChild
-                                        className={`w-full rounded-full h-11 ${
-                                            tier.highlight
-                                                ? "bg-foreground text-background hover:bg-foreground/90"
-                                                : "bg-foreground/90 text-background hover:bg-foreground"
-                                        }`}
-                                    >
-                                        <a href={action.href} target="_blank" rel="noopener noreferrer">
-                                            {tier.ctaLabel}
-                                            <ArrowUpRight className="w-4 h-4 ml-2" />
-                                        </a>
-                                    </Button>
-                                ) : (
-                                    <Button
-                                        asChild
-                                        variant={tier.highlight ? "default" : "outline"}
-                                        className={`w-full rounded-full h-11 ${
-                                            tier.highlight
-                                                ? "bg-foreground text-background hover:bg-foreground/90"
-                                                : "border-foreground/25 hover:bg-foreground/5"
-                                        }`}
-                                    >
-                                        <Link href={action.href}>
-                                            {tier.ctaLabel}
-                                            <ArrowUpRight className="w-4 h-4 ml-2" />
-                                        </Link>
-                                    </Button>
-                                )}
+                                <Button
+                                    asChild
+                                    variant={tier.highlight ? "default" : "outline"}
+                                    className={`w-full rounded-full h-11 ${
+                                        tier.highlight
+                                            ? "bg-foreground text-background hover:bg-foreground/90"
+                                            : "border-foreground/25 hover:bg-foreground/5"
+                                    }`}
+                                >
+                                    <Link href={action.href}>
+                                        {tier.ctaLabel}
+                                        <ArrowUpRight className="w-4 h-4 ml-2" />
+                                    </Link>
+                                </Button>
 
                                 {tier.id === "organization" && (
                                     <div className="text-center">

@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
+import { withNext } from "@/lib/auth-next"
 import { useSearchParams } from "next/navigation"
 import { Building2, Loader2, User } from "lucide-react"
 import { toast } from "sonner"
@@ -595,7 +596,7 @@ function LoginContent() {
                     {mode === "personal" ? (
                         <>
                             Don&apos;t have an account?{" "}
-                            <Link href="/auth/signup" className="text-foreground hover:underline underline-offset-4 font-medium">
+                            <Link href={withNext("/auth/signup", searchParams.get("next"))} className="text-foreground hover:underline underline-offset-4 font-medium">
                                 Sign up
                             </Link>
                         </>

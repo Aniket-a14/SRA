@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
+import { withNext } from "@/lib/auth-next"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
 import { authEndpoint, startOAuth, type OAuthProvider } from "@/lib/auth-endpoints"
@@ -11,7 +12,11 @@ import { Label } from "@/components/ui/label"
 import { toast } from "sonner"
 import { Loader2 } from "lucide-react"
 
+const noSubscription = () => () => {}
+
 export default function SignupPage() {
+    // Keep where the visitor was going (for example the Team checkout) when they switch to sign-in.
+    const next = useSyncExternalStore(noSubscription, () => new URLSearchParams(window.location.search).get("next"), () => null)
     const [name, setName] = useState("")
     const [email, setEmail] = useState("")
     const [password, setPassword] = useState("")
@@ -160,7 +165,7 @@ export default function SignupPage() {
 
                 <p className="text-center text-sm text-muted-foreground mt-6">
                     Already have an account?{" "}
-                    <Link href="/auth/login" className="text-foreground hover:underline underline-offset-4 font-medium">
+                    <Link href={withNext("/auth/login", next)} className="text-foreground hover:underline underline-offset-4 font-medium">
                         Sign in
                     </Link>
                 </p>

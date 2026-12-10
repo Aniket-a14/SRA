@@ -4,6 +4,7 @@ import { listQuotaStates } from '../services/providers/modelQuotaService.js';
 import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 import { getPlanUsage } from '../services/planService.js';
+import { createTeamCheckout } from '../services/billing/dodoCheckoutService.js';
 
 /**
  * Per-model quota state, so the picker can grey out a spent model and Settings can show what
@@ -26,6 +27,19 @@ export const getModelQuota = async (req, res, next) => {
 export const getPlan = async (req, res, next) => {
     try {
         return successResponse(res, await getPlanUsage(req.user.userId));
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Starts a Team checkout for the signed-in user and returns Dodo's hosted checkout URL. The
+ * session carries the user id, so the webhook credits this account whatever email is paid with.
+ */
+export const startTeamCheckout = async (req, res, next) => {
+    try {
+        const result = await createTeamCheckout(req.user.userId, { cycle: req.body?.cycle });
+        return successResponse(res, result);
     } catch (error) {
         next(error);
     }

@@ -74,6 +74,16 @@ export function evaluateOrgAccess(org, now = new Date()) {
  */
 
 /**
+ * Team counts as active while paid, through the grace window after the period end, and with no
+ * end date at all (granted by ops). Checkout and the analysis allowance both use this rule.
+ */
+export function isTeamActive(user, now = new Date()) {
+    if (user?.plan !== 'TEAM') return false;
+    if (!user.planPeriodEnd) return true;
+    return new Date(user.planPeriodEnd).getTime() + TEAM_GRACE_MS > now.getTime();
+}
+
+/**
  * @param {string} userId
  * @param {{ db?: typeof prisma, now?: Date, organizationId?: string | null }} [opts]
  *   organizationId: the organization the analysis is for. Work inside an organization is decided
@@ -94,7 +104,7 @@ export async function resolveAnalysisAllowance(userId, { db = prisma, now = new 
         where: { id: userId },
         select: { plan: true, planPeriodEnd: true }
     });
-    if (user?.plan === 'TEAM' && (!user.planPeriodEnd || user.planPeriodEnd.getTime() + TEAM_GRACE_MS > now.getTime())) {
+    if (isTeamActive(user, now)) {
         return { unlimited: true, source: 'team', trialEndsAt: null, blocked: null };
     }
 

@@ -39,33 +39,23 @@ describe("PricingView & Pricing Catalog", () => {
         expect(byId("organization").highlights.join(" ")).toMatch(/7 day free trial/);
         expect(byId("organization").priceNote).toMatch(/7 day free trial/);
         // A fixed-price checkout would contradict "priced to your needs".
-        expect(byId("organization").checkoutUrls).toBeUndefined();
+        expect(byId("organization").upgradePath).toBeUndefined();
     });
 
-    it("routes Organization CTA to self-serve org registration and supports Dodo checkout URL overrides", () => {
+    it("routes Organization to self-serve registration and Team to the in-app upgrade for the chosen cycle", () => {
         render(<PricingView />);
 
         const orgLink = screen.getByRole("link", { name: /Create Organization workspace/i });
         expect(orgLink.getAttribute("href")).toBe("/auth/login?mode=org&action=register");
 
-        const teamTier = PRICING_TIERS.find((t) => t.id === "team")!;
-        const fallback = resolveTierAction({ ...teamTier, checkoutUrls: {} }, "monthly");
-        expect(fallback).toEqual({ href: "/auth/signup", external: false, checkoutConfigured: false });
+        // Annual is the default cycle; switching updates the Team link.
+        const teamLink = () => screen.getByRole("link", { name: /Get started with Team/i });
+        expect(teamLink().getAttribute("href")).toBe("/settings/upgrade?cycle=annual");
+        expect(teamLink().getAttribute("target")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Monthly" }));
+        expect(teamLink().getAttribute("href")).toBe("/settings/upgrade?cycle=monthly");
 
-        const configured = resolveTierAction(
-            {
-                ...teamTier,
-                checkoutUrls: {
-                    monthly: "https://checkout.dodopayments.com/buy/team-m",
-                    annual: "https://checkout.dodopayments.com/buy/team-a",
-                },
-            },
-            "annual"
-        );
-        expect(configured).toEqual({
-            href: "https://checkout.dodopayments.com/buy/team-a",
-            external: true,
-            checkoutConfigured: true,
-        });
+        const personal = PRICING_TIERS.find((t) => t.id === "personal")!;
+        expect(resolveTierAction(personal, "monthly")).toEqual({ href: personal.fallbackHref });
     });
 });

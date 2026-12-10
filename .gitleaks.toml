@@ -23,4 +23,8 @@ regexes = [
   '''ci-bruno-jwt-secret-at-least-32-characters-long''',
   '''ci-bruno-encryption-key-16char''',
   '''test-secret-key-min-32-chars-long-enough''',
+  # Alert dedupe label (fingerprint: 'auth:failure-spike-1h') in the git history of
+  # backend/src/services/superAdmin/attentionService.js. The "auth" prefix makes generic-api-key
+  # read the label after the colon as a key; it is a fixed string, not a credential.
+  '''^failure-spike-1h$''',
 ]

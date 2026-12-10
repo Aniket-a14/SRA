@@ -31,6 +31,18 @@ export function sanitizeError(error, context = {}) {
         return { message: error.message, code: ErrorCodes.AI_QUOTA_EXCEEDED, statusCode: 429, retryable: false };
     }
 
+    // Our own errors marked `exposeToClient` (billing checkout 502/503) keep their code and
+    // message even at 5xx: they never carry provider text, and API clients switch on the code.
+    // Not http-errors' `expose`, which body-parser sets on every 4xx it throws.
+    if (error.exposeToClient === true && typeof error.statusCode === 'number' && error.statusCode >= 400) {
+        return {
+            message: error.message,
+            code: error.code || ErrorCodes.INTERNAL_ERROR,
+            statusCode: error.statusCode,
+            retryable: error.statusCode >= 500
+        };
+    }
+
     // Anything our own code threw with a statusCode < 500 is a deliberate,
     // client-actionable message (missing key, bad input, not found) — never raw
     // provider text at this point in the codebase.

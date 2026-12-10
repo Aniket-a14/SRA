@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import prisma from '../../config/prisma.js';
 import { auditOrgAction, auditAccountAction } from '../../middleware/auditLogger.js';
 import { notifyPlatformOps } from '../superAdmin/opsNotifier.js';
-import { applyUserPlanEvent } from './userPlanBilling.js';
+import { applyUserPlanEvent, isIndividualTeamPayload, payloadProductIds } from './userPlanBilling.js';
 
 const REPLAY_TOLERANCE_SECONDS = 300;
 
@@ -27,7 +27,8 @@ function decodeStandardSecret(rawSecret) {
 
 /**
  * Verifies Dodo Payments Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`)
- * as well as direct `x-dodo-signature` HMAC-SHA256 headers using timing-safe comparisons.
+ * with timing-safe comparisons. This is the only scheme Dodo signs with; a bare body HMAC is not
+ * accepted, because it carries no timestamp and so could be replayed.
  */
 export function verifyDodoWebhookSignature({ rawBody, headers = {}, secret = process.env.DODO_PAYMENTS_WEBHOOK_SECRET } = {}) {
     const cleanSecret = String(secret || '').trim();
@@ -52,36 +53,38 @@ export function verifyDodoWebhookSignature({ rawBody, headers = {}, secret = pro
         const keyBytes = decodeStandardSecret(cleanSecret);
         const expectedB64 = crypto.createHmac('sha256', keyBytes).update(signedPayload).digest('base64');
         const candidates = String(webhookSig).split(/\s+/).filter(Boolean);
+        // Each entry is "<version>,<signature>"; Dodo signs with v1 only.
         return candidates.some((part) => {
-            const [, sigValue] = part.includes(',') ? part.split(',', 2) : ['v1', part];
-            return safeEqualText(sigValue, expectedB64);
+            const [version, sigValue] = part.split(',', 2);
+            return version === 'v1' && safeEqualText(sigValue, expectedB64);
         });
-    }
-
-    // 2. Fallback direct HMAC-SHA256 header (`x-dodo-signature`)
-    const directSig = normalizedHeaders['x-dodo-signature'];
-    if (directSig) {
-        const cleanedSig = String(directSig).replace(/^sha256=/i, '').trim();
-        const expectedHex = crypto.createHmac('sha256', cleanSecret).update(bodyText).digest('hex');
-        return safeEqualText(cleanedSig.toLowerCase(), expectedHex.toLowerCase());
     }
 
     return false;
 }
 
-function resolvePlanTierFromPayload(data = {}, metadata = {}) {
-    const rawTier = String(metadata.planTier || metadata.plan_tier || '').trim().toUpperCase();
-    if (['TRIAL', 'TEAM', 'ORGANIZATION', 'ENTERPRISE'].includes(rawTier)) {
-        return rawTier;
-    }
-    const productId = String(data.product_id || data.productId || '').trim();
-    if (productId && [process.env.DODO_PRODUCT_TEAM_ID, process.env.DODO_PRODUCT_TEAM_ANNUAL_ID].includes(productId)) {
-        return 'TEAM';
-    }
-    if (productId && [process.env.DODO_PRODUCT_ENTERPRISE_ID].includes(productId)) {
-        return 'ENTERPRISE';
-    }
-    return 'ORGANIZATION';
+function configuredIds(...values) {
+    return values.flatMap((v) => String(v || '').split(',')).map((id) => id.trim()).filter(Boolean);
+}
+
+/**
+ * Products that may activate an organization. Organizations are billed by hand (ops use
+ * PATCH /admin/orgs/:orgId/billing), so this is empty unless an organization product is created
+ * in Dodo and listed in DODO_PRODUCT_ORG_IDS (comma separated) or DODO_PRODUCT_ENTERPRISE_ID.
+ */
+function orgProductIds() {
+    return configuredIds(process.env.DODO_PRODUCT_ORG_IDS, process.env.DODO_PRODUCT_ENTERPRISE_ID);
+}
+
+/**
+ * The tier comes from the product only: a static payment link lets the payer set metadata.
+ * Null when the payload names no product (a subscription payment), so the stored tier stays.
+ */
+function resolvePlanTierFromPayload(data = {}) {
+    const named = payloadProductIds(data);
+    if (named.length === 0) return null;
+    const enterprise = configuredIds(process.env.DODO_PRODUCT_ENTERPRISE_ID);
+    return named.some((id) => enterprise.includes(id)) ? 'ENTERPRISE' : 'ORGANIZATION';
 }
 
 function mapEventTransition(eventType) {
@@ -101,7 +104,28 @@ function mapEventTransition(eventType) {
     return null;
 }
 
-async function resolveTargetOrganization(tx, { metadata = {}, data = {} }) {
+async function resolveTargetOrganization(tx, { metadata = {}, data = {}, eventType = '' }) {
+    // A Team product is a personal plan. It never activates an organization, whatever the
+    // metadata says: a static Dodo payment link lets the payer add metadata_organizationId.
+    if (isIndividualTeamPayload(data)) return null;
+
+    // A subscription already linked to an organization: this is how its payments, which name no
+    // product, find the org. The link counts only when it was made for an organization product;
+    // older code could link a Team subscription to an organization, and those links are ignored.
+    const allowed = orgProductIds();
+    const subId = data.subscription_id || data.subscriptionId || null;
+    if (subId) {
+        const billing = await tx.organizationBilling.findUnique({
+            where: { dodoSubscriptionId: String(subId) },
+            select: { dodoProductId: true, organization: { select: { id: true, slug: true } } }
+        });
+        if (billing?.organization && allowed.includes(String(billing.dodoProductId || ''))) return billing.organization;
+    }
+
+    // Anything else must name an organization product. A subscription payment names no product
+    // at all (Dodo leaves product_cart empty), so it can never reach an organization by metadata.
+    if (!payloadProductIds(data).some((id) => allowed.includes(id))) return null;
+
     const orgId = metadata.organizationId || metadata.organization_id || null;
     if (orgId) {
         const org = await tx.organization.findUnique({
@@ -120,17 +144,16 @@ async function resolveTargetOrganization(tx, { metadata = {}, data = {} }) {
         if (org) return org;
     }
 
-    const subId = data.subscription_id || data.subscriptionId || null;
-    if (subId) {
-        const billing = await tx.organizationBilling.findUnique({
-            where: { dodoSubscriptionId: String(subId) },
-            select: { organization: { select: { id: true, slug: true } } }
-        });
-        if (billing?.organization) return billing.organization;
-    }
-
+    // An organization product with no organization named: fall back to the buyer's own
+    // organization by email, unless the payload is for a person (it carries a user id, or its
+    // subscription already belongs to a user) or is a subscription payment, which its
+    // subscription events place instead.
     const customerEmail = data.customer?.email || metadata.email || null;
-    if (customerEmail) {
+    const subscriptionPayment = Boolean(subId) && String(eventType || '').trim().toLowerCase().startsWith('payment.');
+    const forUser = subscriptionPayment
+        || Boolean(metadata.userId || metadata.user_id)
+        || Boolean(subId && await tx.user.findUnique({ where: { planSubscriptionId: String(subId) }, select: { id: true } }));
+    if (customerEmail && !forUser) {
         const org = await tx.organization.findFirst({
             where: { owner: { email: String(customerEmail).trim().toLowerCase() } },
             orderBy: { createdAt: 'desc' },
@@ -173,7 +196,7 @@ export async function processDodoWebhookEvent({
             return { deduplicated: true, organizationId: existingEvent.organizationId };
         }
 
-        const targetOrg = await resolveTargetOrganization(tx, { metadata, data });
+        const targetOrg = await resolveTargetOrganization(tx, { metadata, data, eventType: resolvedType });
         await tx.billingWebhookEvent.create({
             data: {
                 provider: 'DODO',
@@ -203,12 +226,18 @@ export async function processDodoWebhookEvent({
 
         const existingBilling = await tx.organizationBilling.findUnique({
             where: { organizationId: targetOrg.id },
-            select: { id: true, seatLimit: true, onboardingStatus: true }
+            select: { id: true, seatLimit: true, onboardingStatus: true, planTier: true }
         });
 
-        const parsedSeats = Number(data.quantity || metadata.seatLimit || metadata.seats || existingBilling?.seatLimit || 10);
+        // Seats are what was paid for (quantity on a per-seat product), never payer metadata.
+        // A quantity of 1 (a flat price) keeps the seats ops set.
+        const paidSeats = Number(data.quantity);
+        const parsedSeats = Number.isFinite(paidSeats) && paidSeats > 1 ? paidSeats : Number(existingBilling?.seatLimit || 10);
         const seatLimit = Number.isFinite(parsedSeats) && parsedSeats > 0 ? Math.min(Math.round(parsedSeats), 10000) : 10;
-        const planTier = resolvePlanTierFromPayload(data, metadata);
+        const namedTier = resolvePlanTierFromPayload(data);
+        // Stored so later payments on this subscription, which name no product, can be checked.
+        const orgProductId = payloadProductIds(data).find((id) => orgProductIds().includes(id)) || null;
+        const planTier = namedTier || existingBilling?.planTier || 'ORGANIZATION';
         const periodEndRaw = data.next_billing_date || data.current_period_end || null;
         const currentPeriodEnd = periodEndRaw && !Number.isNaN(Date.parse(periodEndRaw)) ? new Date(periodEndRaw) : undefined;
         const cycle = data.payment_frequency_interval ? String(data.payment_frequency_interval).toLowerCase() : undefined;
@@ -223,7 +252,7 @@ export async function processDodoWebhookEvent({
                 seatLimit,
                 dodoCustomerId: data.customer?.customer_id || data.customer_id || null,
                 dodoSubscriptionId: data.subscription_id || null,
-                dodoProductId: data.product_id || null,
+                dodoProductId: orgProductId,
                 currentPeriodEnd: currentPeriodEnd || null,
                 onboardingStatus: 'NEEDS_SETUP'
             },
@@ -236,7 +265,7 @@ export async function processDodoWebhookEvent({
                     ? { dodoCustomerId: String(data.customer?.customer_id || data.customer_id) }
                     : {}),
                 ...(data.subscription_id ? { dodoSubscriptionId: String(data.subscription_id) } : {}),
-                ...(data.product_id ? { dodoProductId: String(data.product_id) } : {}),
+                ...(orgProductId ? { dodoProductId: orgProductId } : {}),
                 ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
                 ...(transition.eventCategory === 'ACTIVATED' && !existingBilling
                     ? { onboardingStatus: 'NEEDS_SETUP' }
@@ -266,7 +295,33 @@ export async function processDodoWebhookEvent({
     if (outcome.userPlan) {
         const { matched, userId, action } = outcome.userPlan;
         if (matched) {
-            await auditAccountAction(userId, `USER_PLAN_${action}`, { eventId: resolvedEventId, eventType: resolvedType });
+            const changedNothing = outcome.userPlan.stale || outcome.userPlan.missingPeriod || outcome.userPlan.duplicateSubscription;
+            await auditAccountAction(userId, `USER_PLAN_${action}${changedNothing ? '_IGNORED' : ''}`, { eventId: resolvedEventId, eventType: resolvedType });
+            if (outcome.userPlan.duplicateSubscription) {
+                // Two paid Team subscriptions on one account: one is likely a mistake to refund.
+                // The second one's period was not added to the account.
+                await notifyPlatformOps({
+                    eventType: 'USER_PLAN_DUPLICATE_SUBSCRIPTION',
+                    summary: 'An account paid for a second Team subscription while the tracked one is still active. Cancel and refund the duplicate (duplicateSubscriptionId) in Dodo; Team follows only the tracked subscription.',
+                    fields: {
+                        eventId: resolvedEventId,
+                        eventType: resolvedType,
+                        userId,
+                        trackedSubscriptionId: outcome.userPlan.trackedSubscriptionId,
+                        duplicateSubscriptionId: outcome.userPlan.subscriptionId
+                    },
+                    fetchImpl
+                });
+            }
+            if (outcome.userPlan.missingPeriod) {
+                // Dodo always sends next_billing_date; without it no plan length can be trusted.
+                await notifyPlatformOps({
+                    eventType: 'USER_PLAN_MISSING_PERIOD',
+                    summary: 'A Team subscription event had no readable billing period, so Team was not turned on. Check it in Dodo and activate the account manually.',
+                    fields: { eventId: resolvedEventId, eventType: resolvedType, userId },
+                    fetchImpl
+                });
+            }
         } else if (action === 'GRANT') {
             // Paid but no account carries the checkout email. No customer details are sent to
             // ops, only the event id; they match it in the Dodo dashboard and use

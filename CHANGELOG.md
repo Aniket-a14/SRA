@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Team Checkout
+- **Added** Team checkout: the Team button on the pricing page opens checkout for the signed-in account, and Settings shows the result when the buyer comes back.
+- **Changed** how plan updates from the payment provider are applied to Team accounts and organizations.
+- **Removed** the payment link on the organization settings page; organization plans are arranged with us.
+
 ### Plans, Trial and Daily Limit
 - **Added** a daily cap on the free Personal plan: 3 new analyses in any 24 hours (`backend/src/services/planService.js`, tunable with `PERSONAL_DAILY_ANALYSES`, `0` turns it off). Enforced inside the job-creation transaction under a per-user lock, after the duplicate check. Refusals are HTTP 429 with error code `PLAN_001` and a `Retry-After`.
 - **Added** the usage ledger (`AnalysisAllowanceUse`, migration `20261209170000`). Each accepted generation writes one row in the same transaction as the document, so deleting a document no longer gives the slot back. A run that ends FAILED does not count. One suite run counts once: the first document charges the allowance, the rest of that run and its later waves do not. Edits, chat changes, refinements, imports and drafts never count. Rows are pruned after two days.

@@ -31,6 +31,7 @@ const { notifyPlatformOps } = await import('../../src/services/superAdmin/opsNot
 describe('Dodo Payments Webhook & Ops Notifier', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        process.env.DODO_PRODUCT_ORG_IDS = 'prod_org';
         mockPrisma.$transaction.mockImplementation(async (cb) => cb(mockPrisma));
         mockPrisma.auditLog.create.mockResolvedValue({});
     });
@@ -79,6 +80,18 @@ describe('Dodo Payments Webhook & Ops Notifier', () => {
                 secret
             })
         ).toBe(false);
+
+        // Only the v1 scheme counts: an unknown version or a signature with no version is refused.
+        for (const header of [`v9,${sigB64}`, sigB64, `v1,${sigB64}x`]) {
+            expect(verifyDodoWebhookSignature({ rawBody, headers: { 'webhook-id': webhookId, 'webhook-timestamp': nowTs, 'webhook-signature': header }, secret })).toBe(false);
+        }
+        expect(verifyDodoWebhookSignature({ rawBody, headers: { 'webhook-id': webhookId, 'webhook-timestamp': nowTs, 'webhook-signature': `v1a,xyz v1,${sigB64}` }, secret })).toBe(true);
+
+        // A bare body HMAC carries no timestamp, so it could be replayed forever. Dodo never
+        // signs that way; it is refused even when the HMAC is right.
+        const bareHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+        expect(verifyDodoWebhookSignature({ rawBody, headers: { 'x-dodo-signature': bareHex }, secret })).toBe(false);
+        expect(verifyDodoWebhookSignature({ rawBody, headers: { 'x-dodo-signature': `sha256=${bareHex}` }, secret })).toBe(false);
     });
 
     it('processes subscription.active once, deduplicates repeats, and handles payment.failed / cancelled', async () => {
@@ -100,8 +113,9 @@ describe('Dodo Payments Webhook & Ops Notifier', () => {
             payload: {
                 data: {
                     subscription_id: 'sub_999',
+                    product_id: 'prod_org',
                     quantity: 25,
-                    metadata: { organizationId: 'org-1', planTier: 'ORGANIZATION' }
+                    metadata: { organizationId: 'org-1' }
                 }
             },
             db: mockPrisma
@@ -124,8 +138,10 @@ describe('Dodo Payments Webhook & Ops Notifier', () => {
         expect(dup).toMatchObject({ processed: true, deduplicated: true });
         expect(mockPrisma.organizationBilling.upsert).toHaveBeenCalledTimes(1);
 
-        // Payment failed transitions to PAST_DUE
+        // Payment failed transitions to PAST_DUE. A subscription payment names no product, so it
+        // finds the organization through the subscription the activation linked.
         mockPrisma.billingWebhookEvent.findUnique.mockResolvedValueOnce(null);
+        mockPrisma.organizationBilling.findUnique.mockResolvedValueOnce({ dodoProductId: 'prod_org', organization: { id: 'org-1', slug: 'acme-bio' } });
         mockPrisma.organizationBilling.upsert.mockResolvedValueOnce({
             organizationId: 'org-1',
             planTier: 'ORGANIZATION',
@@ -136,7 +152,7 @@ describe('Dodo Payments Webhook & Ops Notifier', () => {
         const failed = await processDodoWebhookEvent({
             eventId: 'evt_fail_1',
             eventType: 'payment.failed',
-            payload: { data: { metadata: { organizationId: 'org-1' } } },
+            payload: { data: { subscription_id: 'sub_999' } },
             db: mockPrisma
         });
         expect(failed).toMatchObject({ processed: true, billingStatus: 'PAST_DUE' });

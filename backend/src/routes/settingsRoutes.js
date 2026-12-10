@@ -1,5 +1,5 @@
 import express from 'express';
-import { getProviderKeys, putProviderKey, removeProviderKey, verifyProviderKey, refreshProviderKeyModels, getModelQuota, getPlan } from '../controllers/settingsController.js';
+import { getProviderKeys, putProviderKey, removeProviderKey, verifyProviderKey, refreshProviderKeyModels, getModelQuota, getPlan, startTeamCheckout } from '../controllers/settingsController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { providerKeyBodySchema, providerParamSchema, verifyProviderKeySchema } from '../utils/validationSchemas.js';
@@ -15,6 +15,8 @@ router.get('/provider-keys', getProviderKeys);
 // Read-only view of what is left; no scope gate, since it discloses no credential.
 router.get('/model-quota', getModelQuota);
 router.get('/plan', getPlan);
+// Starting a checkout charges nothing by itself; the buyer still confirms on Dodo's page.
+router.post('/billing/checkout', startTeamCheckout);
 router.post('/provider-keys/verify', requireScope('admin'), validate(verifyProviderKeySchema), verifyProviderKey);
 router.put('/provider-keys', requireScope('admin'), validate(providerKeyBodySchema), putProviderKey);
 router.post('/provider-keys/:provider/refresh', requireScope('admin'), validate(providerParamSchema), refreshProviderKeyModels);

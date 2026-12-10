@@ -8,6 +8,7 @@ const mockDiscoverModels = jest.fn();
 const mockListQuotaStates = jest.fn();
 const mockAssertProjectAccess = jest.fn();
 const mockGetPlanUsage = jest.fn();
+const mockCreateTeamCheckout = jest.fn();
 
 jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertProjectAccess: mockAssertProjectAccess,
@@ -37,12 +38,16 @@ jest.unstable_mockModule('../../src/services/planService.js', () => ({
     getPlanUsage: mockGetPlanUsage,
 }));
 
+jest.unstable_mockModule('../../src/services/billing/dodoCheckoutService.js', () => ({
+    createTeamCheckout: mockCreateTeamCheckout,
+}));
+
 jest.unstable_mockModule('../../src/services/providers/modelQuotaService.js', () => ({
     listQuotaStates: mockListQuotaStates,
 }));
 
 const {
-    getModelQuota, getPlan, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
+    getModelQuota, getPlan, startTeamCheckout, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
 } = await import('../../src/controllers/settingsController.js');
 
 function makeReq({ body = {}, params = {}, query = {}, userId = 'user-1' } = {}) {
@@ -237,5 +242,32 @@ describe('getPlan', () => {
         const next = jest.fn();
         await getPlan(makeReq(), makeRes(), next);
         expect(next).toHaveBeenCalledWith(boom);
+    });
+});
+
+describe('settingsController.startTeamCheckout', () => {
+    beforeEach(() => mockCreateTeamCheckout.mockReset());
+
+    it('starts a checkout for the caller with the requested cycle and returns the URL', async () => {
+        mockCreateTeamCheckout.mockResolvedValue({ checkoutUrl: 'https://checkout.example/s/1', sessionId: 's1' });
+        const res = makeRes();
+        await startTeamCheckout(makeReq({ userId: 'user-7', body: { cycle: 'annual' } }), res, jest.fn());
+        expect(mockCreateTeamCheckout).toHaveBeenCalledWith('user-7', { cycle: 'annual' });
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json.mock.calls[0][0].data).toEqual({ checkoutUrl: 'https://checkout.example/s/1', sessionId: 's1' });
+    });
+
+    it('never takes the user id from the request body', async () => {
+        mockCreateTeamCheckout.mockResolvedValue({ checkoutUrl: 'u', sessionId: 's' });
+        await startTeamCheckout(makeReq({ userId: 'user-7', body: { cycle: 'monthly', userId: 'victim' } }), makeRes(), jest.fn());
+        expect(mockCreateTeamCheckout.mock.calls[0][0]).toBe('user-7');
+    });
+
+    it('passes service errors to the error handler', async () => {
+        const err = Object.assign(new Error('already on Team'), { statusCode: 409 });
+        mockCreateTeamCheckout.mockRejectedValue(err);
+        const next = jest.fn();
+        await startTeamCheckout(makeReq({ body: { cycle: 'monthly' } }), makeRes(), next);
+        expect(next).toHaveBeenCalledWith(err);
     });
 });

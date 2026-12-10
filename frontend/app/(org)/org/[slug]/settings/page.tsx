@@ -70,10 +70,6 @@ function OrgGeneralSettingsForm({
     const billing = organization.billing;
     const onboardingStatus = billing?.onboardingStatus || "NEEDS_SETUP";
     const activeSeats = (organization._count?.members ?? 0) + (organization.invites?.length ?? 0);
-    const checkoutBase = (process.env.NEXT_PUBLIC_DODO_ORG_MONTHLY_URL || "").trim();
-    const checkoutHref = checkoutBase && checkoutBase.startsWith("https://")
-        ? `${checkoutBase}${checkoutBase.includes("?") ? "&" : "?"}metadata_organizationId=${encodeURIComponent(organization.id)}&metadata_organizationSlug=${encodeURIComponent(organization.slug)}`
-        : null;
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -232,14 +228,9 @@ function OrgGeneralSettingsForm({
                     </div>
                     <p className="text-xs text-muted-foreground">
                         Using {activeSeats} of {billing?.seatLimit ?? 10} seats.
-                        {checkoutHref ? " Upgrade or manage billing below." : " Self-serve checkout activates once billing approval finishes."}
+                        {" Your plan and seats are agreed with us, so contact the SRA team to change them."}
                     </p>
                 </div>
-                {checkoutHref && organization.capabilities?.canManagePolicies && (
-                    <Button asChild size="sm" variant="outline">
-                        <a href={checkoutHref} target="_blank" rel="noreferrer">Upgrade plan</a>
-                    </Button>
-                )}
             </Section>
         </div>
     );

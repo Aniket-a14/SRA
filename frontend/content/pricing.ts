@@ -16,10 +16,8 @@ export interface PricingTier {
     highlight?: boolean;
     ctaLabel: string;
     fallbackHref: string;
-    checkoutUrls?: {
-        monthly?: string;
-        annual?: string;
-    };
+    /** In-app page that signs the buyer in and opens a Dodo checkout for the chosen cycle. */
+    upgradePath?: string;
     highlights: string[];
 }
 
@@ -36,19 +34,12 @@ export interface PricingFaq {
     answer: string;
 }
 
-const cleanEnvUrl = (raw?: string): string | undefined => {
-    const trimmed = raw?.trim();
-    return trimmed && (trimmed.startsWith("https://") || trimmed.startsWith("http://"))
-        ? trimmed
-        : undefined;
-};
-
 /**
- * Editable pricing catalog & Dodo Payments checkout link hooks.
+ * Editable pricing catalog.
  *
- * Set NEXT_PUBLIC_DODO_TEAM_MONTHLY_URL / NEXT_PUBLIC_DODO_TEAM_ANNUAL_URL and
- * (or paste checkout links directly below) once Dodo Payments onboarding finishes.
- * Organization has no checkout link: it is priced to the customer during setup.
+ * Team is bought through /settings/upgrade, which asks the backend for a Dodo Payments checkout
+ * session tied to the signed-in account. Organization has no checkout: it is priced to the
+ * customer during setup.
  */
 export const PRICING_TIERS: PricingTier[] = [
     {
@@ -81,10 +72,7 @@ export const PRICING_TIERS: PricingTier[] = [
         highlight: true,
         ctaLabel: "Get started with Team",
         fallbackHref: "/auth/signup",
-        checkoutUrls: {
-            monthly: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_TEAM_MONTHLY_URL),
-            annual: cleanEnvUrl(process.env.NEXT_PUBLIC_DODO_TEAM_ANNUAL_URL),
-        },
+        upgradePath: "/settings/upgrade",
         highlights: [
             "Everything in Personal, with unlimited analyses",
             "Shared projects and invites, with live editing together",
@@ -170,10 +158,9 @@ export const PRICING_FAQS: PricingFaq[] = [
 export function resolveTierAction(
     tier: PricingTier,
     cycle: PricingBillingCycle
-): { href: string; external: boolean; checkoutConfigured: boolean } {
-    const checkoutUrl = cycle === "annual" ? tier.checkoutUrls?.annual : tier.checkoutUrls?.monthly;
-    if (checkoutUrl) {
-        return { href: checkoutUrl, external: true, checkoutConfigured: true };
+): { href: string } {
+    if (tier.upgradePath) {
+        return { href: `${tier.upgradePath}?cycle=${cycle}` };
     }
-    return { href: tier.fallbackHref, external: false, checkoutConfigured: false };
+    return { href: tier.fallbackHref };
 }
