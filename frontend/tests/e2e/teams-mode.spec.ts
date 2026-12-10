@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type Page } from "@playwright/test"
 import { makeProject, mockAuth, mockProjectsList, mockRecentAnalyses, MOCK_USER } from "./mocks"
 
 const json = (body: unknown, status = 200) => ({
@@ -6,6 +6,21 @@ const json = (body: unknown, status = 200) => ({
     contentType: "application/json",
     body: JSON.stringify(body),
 })
+
+// Only a Team owner can create a team (Personal is personal only).
+async function mockTeamPlan(page: Page) {
+    await page.route("**/settings/plan", (route) => {
+        if (route.request().resourceType() === "document") return route.fallback()
+        return route.fulfill(json({
+            success: true,
+            data: {
+                plan: "TEAM", unlimited: true, limit: null, used: null, remaining: null, resetsAt: null,
+                hasBillingPortal: true,
+                teamSeats: { used: 1, limit: 5, extraSeats: 0, viewersUsed: 0, viewersLimit: 20 },
+            },
+        }))
+    })
+}
 
 const OWNER_CAPS = {
     canView: true,
@@ -31,6 +46,7 @@ test.describe("Teams Mode workspaces and fragment invites", () => {
 
         await mockAuth(page)
         await mockRecentAnalyses(page, [])
+        await mockTeamPlan(page)
 
         await page.route("**/teams", async (route) => {
             if (route.request().resourceType() === "document") return route.fallback()
@@ -169,6 +185,7 @@ test.describe("Teams Mode workspaces and fragment invites", () => {
 
         await mockAuth(page)
         await mockRecentAnalyses(page, [])
+        await mockTeamPlan(page)
         await mockProjectsList(page, [])
 
         await page.route("**/teams", (route) => {
