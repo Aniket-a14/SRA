@@ -43,6 +43,7 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                     status: true,
                     billingCycle: true,
                     seatLimit: true,
+                    dedicatedServerRegion: true,
                     currentPeriodEnd: true,
                     trialEndsAt: true,
                     onboardingStatus: true,
@@ -73,6 +74,7 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
             status: 'TRIALING',
             billingCycle: null,
             seatLimit: 10,
+            dedicatedServerRegion: null,
             currentPeriodEnd: null,
             onboardingStatus: 'NEEDS_SETUP',
             opsNotes: null,
@@ -93,6 +95,7 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                 status: billing.status,
                 billingCycle: billing.billingCycle || null,
                 seatLimit: billing.seatLimit,
+                dedicatedServerRegion: billing.dedicatedServerRegion || null,
                 currentPeriodEnd:
                     billing.currentPeriodEnd instanceof Date
                         ? billing.currentPeriodEnd.toISOString()

@@ -56,7 +56,7 @@ export const PRICING_TIERS: PricingTier[] = [
         ctaLabel: "Start free",
         fallbackHref: "/auth/signup",
         highlights: [
-            "3 analyses a day, in any of 23 built-in document types",
+            "3 analyses a day, one document at a time, in any of 23 built-in document types",
             "Use your own Gemini, OpenAI, Claude, Grok or Groq key",
             "Every draft checked against your notes and quality-scored before you read it",
             "Download as PDF, Word, Excel, Markdown, LaTeX and more, or open in Overleaf",
@@ -78,6 +78,7 @@ export const PRICING_TIERS: PricingTier[] = [
         upgradePlan: "pro",
         highlights: [
             "Everything in Personal, with unlimited analyses",
+            "Document suites: a URS, FRS and design documents written together and linked",
             "Solo workspace for 1 person (upgrade to Team anytime for shared teams)",
             "GitHub Issues sync and change impact checks",
             "Learns from your finalised documents",
@@ -111,16 +112,18 @@ export const PRICING_TIERS: PricingTier[] = [
         name: "Organization",
         badge: "Governed",
         tagline: "For regulated companies that need sign-off, roles and an audit trail.",
-        monthlyPrice: 0,
-        annualPrice: 0,
-        customPriceLabel: "Custom",
-        priceNote: "7 day free trial, then priced to your needs",
-        unit: "based on seats and scope",
+        monthlyPrice: 79,
+        annualPrice: 79,
+        customPriceLabel: "From $79/month",
+        priceNote: "7 day free trial, no card needed",
+        unit: "plus $12/person/month",
         ctaLabel: "Create Organization workspace",
         fallbackHref: "/auth/login?mode=org&action=register",
         highlights: [
             "Everything in Team, across many teams in one place, with unlimited analyses",
-            "7 day free trial, no card needed",
+            "$79/month base plan plus $12 per person each month",
+            "Dedicated server from $299/month, plus a one-time $149 setup charge when selected",
+            "Annual billing includes 2 months free",
             "Six roles, from Owner to Auditor",
             "Ready-made document sets: validation, medical device, security, architecture",
             "Your company templates, applied to every document",
@@ -132,6 +135,7 @@ export const PRICING_TIERS: PricingTier[] = [
 export const PRICING_COMPARISON: ComparisonRow[] = [
     { category: "Specification & AI", feature: "New analyses per day", personal: "3", pro: "Unlimited", team: "Unlimited", organization: "Unlimited" },
     { category: "Specification & AI", feature: "23 built-in document types, including validation, design, test and security", personal: true, pro: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "Document suites: URS, FRS and design documents written together", personal: false, pro: true, team: true, organization: true },
     { category: "Specification & AI", feature: "Check against your notes and quality score on every draft", personal: true, pro: true, team: true, organization: true },
     { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", pro: "Your keys", team: "Your keys", organization: "Yours or company keys" },
     { category: "Specification & AI", feature: "Your own Word or PDF templates", personal: "Private", pro: "Private", team: "Shared with the team", organization: "Company-wide" },
@@ -162,7 +166,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How are paid plans billed?",
         answer:
-            "Pro is $19 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 20% on both plans through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
+            "Pro is $19 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 20% on both plans. Organization starts at $79 a month plus $12 per person, with dedicated servers from $299 a month and a one-time $149 setup charge when selected. Organization annual billing includes 2 months free. Payments go through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices.",
     },
     {
         question: "How does the Organization trial work?",
@@ -172,7 +176,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "What counts as an analysis?",
         answer:
-            "Each time you start generating a document, or generate a new version of one in full, that is one analysis. Editing, commenting, asking for changes in the chat, refining a section, importing a document and saving drafts do not count. Personal allows 3 in any 24 hours, and the next slot opens 24 hours after the oldest one. Deleting a document does not give a slot back, and a run that fails does not use one. Generating a whole document set counts as one.",
+            "Each time you start generating a document, or generate a new version of one in full, that is one analysis. Editing, commenting, asking for changes in the chat, refining a section, importing a document and saving drafts do not count. Personal allows 3 in any 24 hours, and the next slot opens 24 hours after the oldest one. Deleting a document does not give a slot back, and a run that fails does not use one. Generating a whole document set (Pro, Team and Organization) counts as one.",
     },
     {
         question: "Can one account use both personal and organization workspaces?",

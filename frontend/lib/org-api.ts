@@ -49,6 +49,16 @@ export const ORG_ENDPOINTS = {
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/onboarding/files`),
     testTei: (idOrSlug: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/servers/test-tei`),
+    billingPreview: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/preview`),
+    billingCheckout: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/checkout`),
+    billingPlanPreview: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/plan/preview`),
+    billingPlanChange: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/plan`),
+    billingPortal: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/portal`),
 };
 
 export const TEMPLATE_ENDPOINTS = {

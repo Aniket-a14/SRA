@@ -41,7 +41,8 @@ jest.unstable_mockModule('../../src/controllers/orgController.js', () => stubs([
     'deleteDetachTeam', 'deleteOrgInvite', 'deleteOrgKey', 'deleteOrgMember', 'destroyOrg', 'getAttachableTeams',
     'getOrg', 'getOrgAuditLogs', 'getOrgDocuments', 'getOrgKeys', 'getOrgOnboarding', 'getOrgProjects', 'getOrgs', 'patchOrgMember',
     'postAcceptOrgInvite', 'postAttachTeam', 'postLeaveOrg', 'postOrg', 'postOrgInvite', 'postOrgOnboarding', 'postOrgOnboardingFile', 'postOrgProject',
-    'postOrgTeam', 'postOrgTestTei', 'postTransferOwnership', 'putOrg', 'putOrgKey'
+    'postOrgTeam', 'postOrgTestTei', 'postTransferOwnership', 'putOrg', 'putOrgKey',
+    'postOrgBillingCheckout', 'postOrgBillingPortal', 'postOrgBillingPreview', 'postOrgPlanChange', 'postOrgPlanPreview'
 ]));
 jest.unstable_mockModule('../../src/controllers/suiteController.js', () => stubs([
     'deleteSuiteTrace', 'getSuiteDetail', 'getSuites', 'getSuiteTraces', 'postAttachSuiteNode',
@@ -93,7 +94,12 @@ const EXPECTED = {
         'get /:id/onboarding': 'read',
         'post /:id/onboarding': 'admin',
         'post /:id/onboarding/files': 'admin',
-        'post /:id/servers/test-tei': 'admin'
+        'post /:id/servers/test-tei': 'admin',
+        'post /:id/billing/preview': 'admin',
+        'post /:id/billing/checkout': 'admin',
+        'post /:id/billing/plan/preview': 'admin',
+        'post /:id/billing/plan': 'admin',
+        'post /:id/billing/portal': 'admin'
     },
     suites: {
         'get /': 'read',

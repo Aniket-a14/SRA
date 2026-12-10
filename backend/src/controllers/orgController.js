@@ -26,6 +26,13 @@ import {
 } from '../services/providers/providerKeyService.js';
 import { discoverModels, ModelDiscoveryError } from '../services/providers/modelDiscovery.js';
 import { getOrgOnboardingState, submitOrgOnboarding, testOrgTeiConnection, uploadOrgOnboardingFile } from '../services/orgOnboardingService.js';
+import {
+    changeOrgPlan,
+    createOrgBillingPortal,
+    createOrgCheckout,
+    previewOrgCheckout,
+    previewOrgPlanChange
+} from '../services/billing/orgCheckoutService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import { assertOrgCapability } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
@@ -299,6 +306,68 @@ export const postOrgTestTei = async (req, res, next) => {
     try {
         const result = await testOrgTeiConnection(req.user.userId, req.params.id, req.body || {});
         return successResponse(res, result, result.reachable ? 'Indexing server reachable' : 'Indexing server unreachable');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgBillingPreview = async (req, res, next) => {
+    try {
+        const result = await previewOrgCheckout(req.user.userId, req.params.id, {
+            cycle: req.body?.cycle,
+            people: req.body?.people,
+            serverRegion: req.body?.serverRegion ?? null,
+            dataRegion: req.body?.dataRegion ?? 'US',
+            billingCountry: req.body?.billingCountry ?? null
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgBillingCheckout = async (req, res, next) => {
+    try {
+        const result = await createOrgCheckout(req.user.userId, req.params.id, {
+            cycle: req.body?.cycle,
+            people: req.body?.people,
+            serverRegion: req.body?.serverRegion ?? null,
+            dataRegion: req.body?.dataRegion ?? 'US'
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgPlanPreview = async (req, res, next) => {
+    try {
+        const result = await previewOrgPlanChange(req.user.userId, req.params.id, {
+            people: req.body?.people,
+            serverRegion: req.body?.serverRegion ?? null
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgPlanChange = async (req, res, next) => {
+    try {
+        const result = await changeOrgPlan(req.user.userId, req.params.id, {
+            people: req.body?.people,
+            serverRegion: req.body?.serverRegion ?? null
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgBillingPortal = async (req, res, next) => {
+    try {
+        const result = await createOrgBillingPortal(req.user.userId, req.params.id);
+        return successResponse(res, result);
     } catch (error) {
         next(error);
     }

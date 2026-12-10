@@ -394,12 +394,17 @@ export function openCheckout(url: string, location: Pick<Location, "replace"> = 
  * becomes "plan", which Settings shows without naming a plan.
  */
 export function checkoutReturnTarget(params: URLSearchParams, plan?: string): string {
-    const billing = plan === "pro" || plan === "team" ? plan : "plan"
+    const billing = plan === "pro" || plan === "team" || plan === "organization" ? plan : "plan"
     const status = (params.get("status") || "").toLowerCase().replace(/[^a-z_]/g, "").slice(0, 40)
     return `/settings?billing=${billing}${status ? `&status=${status}` : ""}`
 }
 
-const RETURN_PLAN_NAMES = new Map([["pro", "Pro"], ["team", "Team"], ["plan", "Your new plan"]])
+const RETURN_PLAN_NAMES = new Map([
+    ["pro", "Pro"],
+    ["team", "Team"],
+    ["organization", "Organization"],
+    ["plan", "Your new plan"],
+])
 
 /**
  * What to tell a buyer who comes back from Dodo to /settings?billing=team. Dodo adds a status to

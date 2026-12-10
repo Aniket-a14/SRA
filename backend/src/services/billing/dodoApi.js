@@ -150,6 +150,20 @@ export async function previewDodoSubscriptionPlanChange(subscriptionId, body, { 
 }
 
 /**
+ * Previews a checkout session via `POST /checkouts/preview`
+ * (see Dodo docs: api-reference/checkout-sessions/preview.md) to compute taxes and totals.
+ */
+export async function previewDodoCheckoutSession(body, { errorMessage = 'Could not preview checkout totals right now.', ...opts } = {}) {
+    return dodoJsonRequest('/checkouts/preview', {
+        method: 'POST',
+        body,
+        context: 'dodo checkout preview',
+        errorMessage,
+        ...opts
+    });
+}
+
+/**
  * Creates a Customer Portal session (`POST /customers/{customer_id}/customer-portal/session`)
  * with `return_url` passed as a query parameter per Dodo's REST API.
  */

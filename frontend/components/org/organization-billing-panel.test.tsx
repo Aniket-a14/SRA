@@ -1,0 +1,268 @@
+import React from "react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { buildOrgInvoice, orgCheckoutReturnTarget } from "@/lib/org-billing"
+import { describeCheckoutReturn } from "@/lib/team-checkout"
+import { OrganizationBillingPanel } from "@/components/org/organization-billing-panel"
+import type { OrganizationRecord } from "@/types/organization"
+
+const api = vi.hoisted(() => ({
+    billingPreview: vi.fn(), checkout: vi.fn(), planPreview: vi.fn(), planChange: vi.fn(), portal: vi.fn(),
+    openCheckout: vi.fn(),
+}))
+
+vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => vi.fn() }))
+vi.mock("@/lib/team-checkout", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/lib/team-checkout")>()
+    return { ...actual, openCheckout: api.openCheckout }
+})
+vi.mock("@/lib/org-billing", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/lib/org-billing")>()
+    return { ...actual,
+        requestOrgBillingPreview: api.billingPreview,
+        requestOrgCheckout: api.checkout,
+        requestOrgPlanPreview: api.planPreview,
+        requestOrgPlanChange: api.planChange,
+        requestOrgBillingPortal: api.portal,
+    }
+})
+
+function organization(
+    status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "MANUAL" = "TRIALING",
+    billing: Partial<NonNullable<OrganizationRecord["billing"]>> = {},
+): OrganizationRecord {
+    return {
+        id: "org-1", name: "Acme", slug: "acme", domain: null, ownerId: "owner", createdAt: "", updatedAt: "",
+        myRole: "OWNER", capabilities: {} as OrganizationRecord["capabilities"], _count: { members: 3, teams: 0, projects: 0, templates: 0, suites: 0, analyses: 0 },
+        policies: { region: "US" },
+        billing: { planTier: "ORGANIZATION", status, seatLimit: 10, billingCycle: "annual", dedicatedServerRegion: null,
+            hasBillingPortal: true, onboardingStatus: "ACTIVE", trialEndsAt: "2027-01-01", ...billing },
+    }
+}
+
+describe("Organization billing panel", () => {
+    it("shows monthly and annual itemized totals and keeps coming-soon features unavailable", () => {
+        const { rerender } = render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        expect(screen.getByText("Organization base plan")).toBeTruthy()
+        expect(screen.getByText("$79.00")).toBeTruthy()
+        expect(screen.getByText("Your 7-day trial needs no card and uses keyword search only.")).toBeTruthy()
+        for (const label of ["SSO / SAML", "IP allowlist", "Custom index (Qdrant or Pinecone)"]) {
+            expect(screen.getByText(label)).toBeTruthy()
+        }
+        expect(screen.getAllByText(/Coming soon/)).toHaveLength(3)
+        expect(screen.queryByRole("checkbox", { name: /SSO|allowlist|index/i })).toBeNull()
+
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        rerender(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        expect(screen.getAllByText(/2 months free/).length).toBeGreaterThan(0)
+    })
+
+    it("locks choices during and after preview, refuses mismatched preview, and checks out exact choices", async () => {
+        const plan = { cycle: "annual" as const, people: 5, serverRegion: "APAC" as const, dataRegion: "EU" as const }
+        const invoice = buildOrgInvoice(plan)
+        let resolvePreview!: (value: unknown) => void
+        api.billingPreview.mockReturnValueOnce(new Promise((resolve) => { resolvePreview = resolve }))
+        api.checkout.mockResolvedValueOnce({ kind: "redirect", url: "https://pay.example/checkout" })
+        api.openCheckout.mockClear()
+        render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated embedding server" }), { target: { value: "APAC" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Data region" }), { target: { value: "EU" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
+        expect(screen.getByRole("combobox", { name: "Data region" })).toBeDisabled()
+        resolvePreview({ kind: "preview", invoice: { ...invoice, people: 4 }, taxPreview: null })
+        await screen.findByRole("alert")
+        expect(screen.queryByRole("button", { name: "Continue to payment" })).toBeNull()
+
+        api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: null })
+        fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
+        await screen.findByRole("button", { name: "Continue to payment" })
+        expect(screen.getByRole("combobox", { name: "Data region" })).toBeDisabled()
+        fireEvent.click(screen.getByRole("button", { name: "Continue to payment" }))
+        await waitFor(() => expect(api.checkout).toHaveBeenCalledWith(expect.any(Function), "acme", plan))
+        expect(api.openCheckout).toHaveBeenCalledWith("https://pay.example/checkout")
+    })
+
+    it("previews active plan changes, confirms the previewed values, and shows due-today copy", async () => {
+        api.planPreview.mockResolvedValueOnce({ kind: "preview", cycle: "annual", people: 11, seatLimit: 11,
+            serverRegion: "US", immediateCharge: { amount: 0, currency: "USD", tax: null, customerCredits: 0 }, nextBillingDate: null })
+        api.planChange.mockResolvedValueOnce({ kind: "pending", people: 11, seatLimit: 11, serverRegion: "US" })
+        const refresh = vi.fn()
+        render(<OrganizationBillingPanel organization={organization("ACTIVE")} onRefresh={refresh} />)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "11" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated embedding server" }), { target: { value: "US" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview change" }))
+        expect(await screen.findByText("Nothing is due today.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+        await waitFor(() => expect(api.planChange).toHaveBeenCalledWith(expect.any(Function), "acme", { people: 11, serverRegion: "US" }))
+        await waitFor(() => expect(refresh).toHaveBeenCalled())
+        expect(await screen.findByText(/change to 11 people is being applied/i)).toBeTruthy()
+    })
+
+    it("shows the manual billing message and directs past-due owners to Manage billing", () => {
+        const manual = render(<OrganizationBillingPanel organization={organization("MANUAL")} onRefresh={vi.fn()} />)
+        expect(screen.getByText("Billing for this Organization is handled by the SRA team.")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull()
+        manual.unmount()
+
+        render(<OrganizationBillingPanel organization={organization("PAST_DUE")} onRefresh={vi.fn()} />)
+        expect(screen.getByText(/payment needs attention/i)).toBeTruthy()
+        expect(screen.getByRole("button", { name: "Manage billing" })).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull()
+    })
+
+    it("names Organization on the checkout return and sends buyers to its settings", () => {
+        const returnCopy = describeCheckoutReturn(new URLSearchParams("billing=organization&status=succeeded"))
+        expect(returnCopy?.text).toContain("Organization")
+        expect(orgCheckoutReturnTarget("acme", new URLSearchParams("status=succeeded&email=buyer%40example.com")))
+            .toBe("/org/acme/settings?billing=organization&status=succeeded")
+    })
+
+    it("tells the owner the $149 server setup is billed separately when a plan change adds a server", async () => {
+        api.planPreview.mockResolvedValueOnce({ kind: "preview", cycle: "monthly", people: 10, seatLimit: 10,
+            serverRegion: "EU", immediateCharge: { amount: 32900, currency: "USD", tax: null, customerCredits: 0 },
+            setupFee: { amountCents: 14900, currency: "USD" }, nextBillingDate: null })
+        api.planChange.mockResolvedValueOnce({ kind: "pending", people: 10, seatLimit: 10, serverRegion: "EU",
+            setupFee: { amountCents: 14900, currency: "USD" } })
+        render(<OrganizationBillingPanel organization={organization("ACTIVE")} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated embedding server" }), { target: { value: "EU" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview change" }))
+        expect(await screen.findByText(/Server setup: \$149\.00 one time\. Our team bills this separately/)).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
+        expect(await screen.findByText(/\$149\.00 server setup is billed separately by our team/)).toBeTruthy()
+    })
+
+    it("hides the setup line when no server is added and keeps Preview change off for a no-op", async () => {
+        api.planPreview.mockResolvedValueOnce({ kind: "preview", cycle: "monthly", people: 12, seatLimit: 12,
+            serverRegion: null, immediateCharge: { amount: 0, currency: "USD", tax: null, customerCredits: 0 },
+            setupFee: null, nextBillingDate: null })
+        render(<OrganizationBillingPanel organization={organization("ACTIVE")} onRefresh={vi.fn()} />)
+        expect((screen.getByRole("button", { name: "Preview change" }) as HTMLButtonElement).disabled).toBe(true)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "12" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview change" }))
+        await screen.findByText("Nothing is due today.")
+        expect(screen.queryByText(/Server setup/)).toBeNull()
+    })
+
+    it("lets a past-due organization without a subscription buy, but sends one with a subscription to Manage billing", () => {
+        const noSub = render(<OrganizationBillingPanel organization={organization("PAST_DUE", { hasBillingPortal: false })} onRefresh={vi.fn()} />)
+        expect(screen.getByRole("button", { name: "Preview invoice" })).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull()
+        noSub.unmount()
+        render(<OrganizationBillingPanel organization={organization("PAST_DUE")} onRefresh={vi.fn()} />)
+        expect(screen.queryByRole("button", { name: "Preview invoice" })).toBeNull()
+    })
+
+    it("only lets the owner act, and says so to everyone else", () => {
+        const viewer = organization()
+        viewer.myRole = "ADMIN"
+        render(<OrganizationBillingPanel organization={viewer} onRefresh={vi.fn()} />)
+        expect((screen.getByRole("button", { name: "Preview invoice" }) as HTMLButtonElement).disabled).toBe(true)
+        expect(screen.getByText("Only the Organization owner can manage billing.")).toBeTruthy()
+    })
+})
+
+describe("Organization checkout return", () => {
+    afterEach(() => {
+        vi.useRealTimers()
+        window.history.replaceState({}, "", "/")
+    })
+
+    it("shows the payment note and keeps checking until the organization is active", async () => {
+        vi.useFakeTimers()
+        window.history.replaceState({}, "", "/org/acme/settings?billing=organization&status=succeeded")
+        const refresh = vi.fn()
+        const { rerender } = render(<OrganizationBillingPanel organization={organization("TRIALING")} onRefresh={refresh} />)
+        expect(screen.getByRole("status").textContent).toMatch(/Organization turns on as soon as the payment is confirmed/)
+        expect(refresh).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(refresh).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(10000)
+        expect(refresh).toHaveBeenCalledTimes(3)
+
+        rerender(<OrganizationBillingPanel organization={organization("ACTIVE")} onRefresh={refresh} />)
+        expect(screen.getByRole("status").textContent).toBe("Thank you. Your Organization plan is active.")
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(refresh).toHaveBeenCalledTimes(3)
+    })
+
+    it("stops checking after about two minutes", async () => {
+        vi.useFakeTimers()
+        window.history.replaceState({}, "", "/org/acme/settings?billing=organization&status=processing")
+        const refresh = vi.fn()
+        render(<OrganizationBillingPanel organization={organization("TRIALING")} onRefresh={refresh} />)
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+        expect(refresh).toHaveBeenCalledTimes(24)
+    })
+
+    it("tells the buyer when confirmation is taking long instead of going quiet", async () => {
+        vi.useFakeTimers()
+        window.history.replaceState({}, "", "/org/acme/settings?billing=organization&status=processing")
+        render(<OrganizationBillingPanel organization={organization("TRIALING")} onRefresh={vi.fn()} />)
+        expect(screen.queryByText(/Still waiting for the payment/)).toBeNull()
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60 * 1000 + 1000) })
+        expect(screen.getByText(/Still waiting for the payment to be confirmed/)).toBeTruthy()
+    })
+
+    it("shows a failed payment as an alert and does not poll", async () => {
+        vi.useFakeTimers()
+        window.history.replaceState({}, "", "/org/acme/settings?billing=organization&status=failed")
+        const refresh = vi.fn()
+        render(<OrganizationBillingPanel organization={organization("TRIALING")} onRefresh={refresh} />)
+        expect(screen.getByRole("alert").textContent).toMatch(/did not go through/)
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(refresh).not.toHaveBeenCalled()
+    })
+
+    it("shows nothing for a Team or Pro return on the organization page", () => {
+        window.history.replaceState({}, "", "/org/acme/settings?billing=team&status=succeeded")
+        render(<OrganizationBillingPanel organization={organization("TRIALING")} onRefresh={vi.fn()} />)
+        expect(screen.queryByRole("status")).toBeNull()
+    })
+
+    it("shows no tax and labels the total before tax until Dodo knows the billing country", async () => {
+        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null, dataRegion: "US" as const }
+        const invoice = buildOrgInvoice(plan)
+        const unknownCountry = { subtotalCents: invoice.subtotalCents, discountCents: 0, taxCents: 0, totalCents: invoice.subtotalCents, currency: "USD", billingCountry: null, nextBillingDate: null }
+        api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: unknownCountry })
+        const { unmount } = render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "monthly" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "3" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
+        await screen.findByRole("button", { name: "Continue to payment" })
+        const dialog = screen.getByLabelText("Organization invoice preview")
+        expect(dialog.textContent).toMatch(/Due today \(before tax\)/)
+        expect(dialog.textContent).toMatch(/Tax is added at checkout/)
+        expect(dialog.textContent).not.toMatch(/\bTax\$/)
+        unmount()
+
+        api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: { ...unknownCountry, taxCents: 900, totalCents: invoice.subtotalCents + 900, billingCountry: "DE" } })
+        render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "monthly" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "3" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
+        await screen.findByRole("button", { name: "Continue to payment" })
+        const taxed = screen.getByLabelText("Organization invoice preview").textContent || ""
+        expect(taxed).toMatch(/Tax\$9\.00/)
+        expect(taxed).toMatch(/Due today\$/)
+    })
+
+    it("makes the buttons usable again when the page comes back from the payment page", async () => {
+        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null, dataRegion: "US" as const }
+        const invoice = buildOrgInvoice(plan)
+        api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: null })
+        api.checkout.mockResolvedValueOnce({ kind: "redirect", url: "https://pay.example/c" })
+        render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "monthly" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "3" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
+        fireEvent.click(await screen.findByRole("button", { name: "Continue to payment" }))
+        await screen.findByRole("button", { name: "Opening payment..." })
+        const back = new Event("pageshow") as Event & { persisted: boolean }
+        back.persisted = true
+        window.dispatchEvent(back)
+        expect(await screen.findByRole("button", { name: "Continue to payment" })).toBeTruthy()
+        expect((screen.getByRole("button", { name: "Continue to payment" }) as HTMLButtonElement).disabled).toBe(false)
+    })
+})

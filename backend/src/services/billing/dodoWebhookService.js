@@ -9,9 +9,16 @@ import {
     applyUserRefundOrDisputeEvent,
     isIndividualTeamPayload,
     isRefundOrDisputeEvent,
-    payloadProductIds,
     resolveIndividualPlanFromPayload
 } from './userPlanBilling.js';
+import {
+    applyOrgPlanEvent,
+    applyOrgRefundOrDisputeEvent,
+    isOrgProductPayload,
+    orgRefundOrDisputeOpsSummary,
+    orgUnmatchedActivationSummary,
+    resolveTargetOrganization
+} from './orgPlanBilling.js';
 
 const REPLAY_TOLERANCE_SECONDS = 300;
 
@@ -70,108 +77,6 @@ export function verifyDodoWebhookSignature({ rawBody, headers = {}, secret = pro
     }
 
     return false;
-}
-
-function configuredIds(...values) {
-    return values.flatMap((v) => String(v || '').split(',')).map((id) => id.trim()).filter(Boolean);
-}
-
-/**
- * Products that may activate an organization. Organizations are billed by hand (ops use
- * PATCH /admin/orgs/:orgId/billing), so this is empty unless an organization product is created
- * in Dodo and listed in DODO_PRODUCT_ORG_IDS (comma separated) or DODO_PRODUCT_ENTERPRISE_ID.
- */
-function orgProductIds() {
-    return configuredIds(process.env.DODO_PRODUCT_ORG_IDS, process.env.DODO_PRODUCT_ENTERPRISE_ID);
-}
-
-/**
- * The tier comes from the product only: a static payment link lets the payer set metadata.
- * Null when the payload names no product (a subscription payment), so the stored tier stays.
- */
-function resolvePlanTierFromPayload(data = {}) {
-    const named = payloadProductIds(data);
-    if (named.length === 0) return null;
-    const enterprise = configuredIds(process.env.DODO_PRODUCT_ENTERPRISE_ID);
-    return named.some((id) => enterprise.includes(id)) ? 'ENTERPRISE' : 'ORGANIZATION';
-}
-
-function mapEventTransition(eventType) {
-    const normalized = String(eventType || '').trim().toLowerCase();
-    if (normalized === 'subscription.active' || normalized === 'payment.succeeded') {
-        return { status: 'ACTIVE', auditAction: 'ORG_BILLING_ACTIVATED', eventCategory: 'ACTIVATED' };
-    }
-    if (normalized === 'subscription.renewed') {
-        return { status: 'ACTIVE', auditAction: 'ORG_BILLING_RENEWED', eventCategory: 'RENEWED' };
-    }
-    if (normalized === 'subscription.on_hold' || normalized === 'payment.failed') {
-        return { status: 'PAST_DUE', auditAction: 'ORG_BILLING_PAYMENT_FAILED', eventCategory: 'PAYMENT_FAILED' };
-    }
-    if (normalized === 'subscription.cancelled' || normalized === 'subscription.expired') {
-        return { status: 'CANCELED', auditAction: 'ORG_BILLING_CANCELED', eventCategory: 'CANCELED' };
-    }
-    return null;
-}
-
-async function resolveTargetOrganization(tx, { metadata = {}, data = {}, eventType = '', env = process.env }) {
-    // A Team product is a personal plan. It never activates an organization, whatever the
-    // metadata says: a static Dodo payment link lets the payer add metadata_organizationId.
-    if (isIndividualTeamPayload(data, env)) return null;
-
-    // A subscription already linked to an organization: this is how its payments, which name no
-    // product, find the org. The link counts only when it was made for an organization product;
-    // older code could link a Team subscription to an organization, and those links are ignored.
-    const allowed = orgProductIds();
-    const subId = data.subscription_id || data.subscriptionId || null;
-    if (subId) {
-        const billing = await tx.organizationBilling.findUnique({
-            where: { dodoSubscriptionId: String(subId) },
-            select: { dodoProductId: true, organization: { select: { id: true, slug: true } } }
-        });
-        if (billing?.organization && allowed.includes(String(billing.dodoProductId || ''))) return billing.organization;
-    }
-
-    // Anything else must name an organization product. A subscription payment names no product
-    // at all (Dodo leaves product_cart empty), so it can never reach an organization by metadata.
-    if (!payloadProductIds(data).some((id) => allowed.includes(id))) return null;
-
-    const orgId = metadata.organizationId || metadata.organization_id || null;
-    if (orgId) {
-        const org = await tx.organization.findUnique({
-            where: { id: String(orgId) },
-            select: { id: true, slug: true }
-        });
-        if (org) return org;
-    }
-
-    const orgSlug = metadata.organizationSlug || metadata.organization_slug || null;
-    if (orgSlug) {
-        const org = await tx.organization.findUnique({
-            where: { slug: String(orgSlug) },
-            select: { id: true, slug: true }
-        });
-        if (org) return org;
-    }
-
-    // An organization product with no organization named: fall back to the buyer's own
-    // organization by email, unless the payload is for a person (it carries a user id, or its
-    // subscription already belongs to a user) or is a subscription payment, which its
-    // subscription events place instead.
-    const customerEmail = data.customer?.email || metadata.email || null;
-    const subscriptionPayment = Boolean(subId) && String(eventType || '').trim().toLowerCase().startsWith('payment.');
-    const forUser = subscriptionPayment
-        || Boolean(metadata.userId || metadata.user_id)
-        || Boolean(subId && await tx.user.findUnique({ where: { planSubscriptionId: String(subId) }, select: { id: true } }));
-    if (customerEmail && !forUser) {
-        const org = await tx.organization.findFirst({
-            where: { owner: { email: String(customerEmail).trim().toLowerCase() } },
-            orderBy: { createdAt: 'desc' },
-            select: { id: true, slug: true }
-        });
-        if (org) return org;
-    }
-
-    return null;
 }
 
 function formatPlanLabel(plan) {
@@ -265,9 +170,52 @@ export async function processDodoWebhookEvent({
         } else {
             verifiedSubscriptionStatus = null;
         }
+    } else if (!isIndividualTeamPayload(data, env)) {
+        const subId = String(data.subscription_id || data.subscriptionId || '').trim() || null;
+        const hasCheckoutToken = Boolean(metadata?.checkoutToken || metadata?.checkout_token);
+        // payment.succeeded is verified for a purchase (token) and for a tracked subscription, so a
+        // late payment event cannot turn a cancelled organization plan back on.
+        const shouldReadOrgSub = Boolean(
+            subId && (
+                ['subscription.active', 'subscription.renewed', 'subscription.plan_changed', 'payment.succeeded'].includes(normalizedType)
+            )
+        );
+        if (shouldReadOrgSub) {
+            const linkedOrg = typeof db.organizationBilling?.findUnique === 'function'
+                ? await db.organizationBilling.findUnique({
+                    where: { dodoSubscriptionId: subId },
+                    select: { id: true }
+                })
+                : null;
+            const newOrgCandidate = isOrgProductPayload(data, env) && hasCheckoutToken;
+            if (linkedOrg || newOrgCandidate) {
+                const subscription = await getDodoSubscription(subId, { env, fetchImpl });
+                verifiedSubscription = subscription;
+                verifiedSubscriptionStatus = String(subscription?.status || '').trim().toLowerCase() || null;
+            }
+        }
     }
 
-    const outcome = await db.$transaction(async (tx) => {
+    let outcome;
+    try {
+        outcome = await runWebhookTransaction();
+    } catch (error) {
+        // Two deliveries of one event can both pass the read below before either writes. The loser
+        // fails on the event's unique id and rolls back whole; its work is already done by the winner.
+        if (error?.code === 'P2002' && typeof db.billingWebhookEvent?.findUnique === 'function') {
+            const already = await db.billingWebhookEvent.findUnique({
+                where: { externalEventId: resolvedEventId },
+                select: { id: true, organizationId: true }
+            });
+            if (already) {
+                return { processed: true, deduplicated: true, ignored: false, organizationId: already.organizationId };
+            }
+        }
+        throw error;
+    }
+
+    async function runWebhookTransaction() {
+        return db.$transaction(async (tx) => {
         const existingEvent = await tx.billingWebhookEvent.findUnique({
             where: { externalEventId: resolvedEventId },
             select: { id: true, organizationId: true }
@@ -277,14 +225,6 @@ export async function processDodoWebhookEvent({
         }
 
         if (isRefundOrDispute) {
-            await tx.billingWebhookEvent.create({
-                data: {
-                    provider: 'DODO',
-                    externalEventId: resolvedEventId,
-                    eventType: resolvedType,
-                    organizationId: null
-                }
-            });
             const refundOrDispute = await applyUserRefundOrDisputeEvent(tx, {
                 eventType: resolvedType,
                 data,
@@ -293,10 +233,43 @@ export async function processDodoWebhookEvent({
                 now,
                 env
             });
-            return { deduplicated: false, ignored: false, organizationId: null, refundOrDispute };
+            const orgRefundOrDispute = refundOrDispute?.matched
+                ? null
+                : await applyOrgRefundOrDisputeEvent(tx, {
+                    eventType: resolvedType,
+                    data,
+                    subscriptionId,
+                    subscription: verifiedSubscription,
+                    now,
+                    env
+                });
+            await tx.billingWebhookEvent.create({
+                data: {
+                    provider: 'DODO',
+                    externalEventId: resolvedEventId,
+                    eventType: resolvedType,
+                    organizationId: orgRefundOrDispute?.matched ? orgRefundOrDispute.organizationId : null
+                }
+            });
+            return {
+                deduplicated: false,
+                ignored: false,
+                organizationId: orgRefundOrDispute?.matched ? orgRefundOrDispute.organizationId : null,
+                ...(refundOrDispute?.matched || !orgRefundOrDispute?.matched ? { refundOrDispute } : {}),
+                ...(orgRefundOrDispute?.matched ? { orgRefundOrDispute } : {})
+            };
         }
 
-        const targetOrg = await resolveTargetOrganization(tx, { metadata, data, eventType: resolvedType, env });
+        const resolvedTarget = await resolveTargetOrganization(tx, {
+            metadata,
+            data,
+            authoritative: verifiedSubscription,
+            eventType: resolvedType,
+            verifiedSubscriptionStatus,
+            now,
+            env
+        });
+        const targetOrg = resolvedTarget?.organization || null;
         await tx.billingWebhookEvent.create({
             data: {
                 provider: 'DODO',
@@ -305,6 +278,10 @@ export async function processDodoWebhookEvent({
                 organizationId: targetOrg?.id || null
             }
         });
+
+        if (resolvedTarget?.unmatchedActivation) {
+            return { deduplicated: false, ignored: true, organizationId: null, orgSlug: null, unmatchedOrgActivation: resolvedTarget.unmatchedActivation };
+        }
 
         // A Pro or Team purchase that is not tied to an organization belongs to the buyer's own account.
         if (!targetOrg) {
@@ -320,76 +297,59 @@ export async function processDodoWebhookEvent({
             if (userPlan) {
                 return { deduplicated: false, ignored: false, organizationId: null, userPlan };
             }
-        }
-
-        const transition = mapEventTransition(resolvedType);
-        if (!transition || !targetOrg) {
             return {
                 deduplicated: false,
                 ignored: true,
-                organizationId: targetOrg?.id || null,
-                orgSlug: targetOrg?.slug || null
+                organizationId: null,
+                orgSlug: null
             };
         }
 
-        const existingBilling = await tx.organizationBilling.findUnique({
-            where: { organizationId: targetOrg.id },
-            select: { id: true, seatLimit: true, onboardingStatus: true, planTier: true }
+        const orgOutcome = await applyOrgPlanEvent(tx, {
+            targetOrg,
+            activationSource: resolvedTarget.activationSource,
+            eventType: resolvedType,
+            data,
+            verifiedSubscription,
+            verifiedSubscriptionStatus,
+            now,
+            env
         });
-
-        // Seats are what was paid for (quantity on a per-seat product), never payer metadata.
-        // A quantity of 1 (a flat price) keeps the seats ops set.
-        const paidSeats = Number(data.quantity);
-        const parsedSeats = Number.isFinite(paidSeats) && paidSeats > 1 ? paidSeats : Number(existingBilling?.seatLimit || 10);
-        const seatLimit = Number.isFinite(parsedSeats) && parsedSeats > 0 ? Math.min(Math.round(parsedSeats), 10000) : 10;
-        const namedTier = resolvePlanTierFromPayload(data);
-        // Stored so later payments on this subscription, which name no product, can be checked.
-        const orgProductId = payloadProductIds(data).find((id) => orgProductIds().includes(id)) || null;
-        const planTier = namedTier || existingBilling?.planTier || 'ORGANIZATION';
-        const periodEndRaw = data.next_billing_date || data.current_period_end || null;
-        const currentPeriodEnd = periodEndRaw && !Number.isNaN(Date.parse(periodEndRaw)) ? new Date(periodEndRaw) : undefined;
-        const cycle = data.payment_frequency_interval ? String(data.payment_frequency_interval).toLowerCase() : undefined;
-
-        const billing = await tx.organizationBilling.upsert({
-            where: { organizationId: targetOrg.id },
-            create: {
+        if (!orgOutcome) {
+            return {
+                deduplicated: false,
+                ignored: true,
                 organizationId: targetOrg.id,
-                planTier,
-                status: transition.status,
-                billingCycle: cycle || null,
-                seatLimit,
-                dodoCustomerId: data.customer?.customer_id || data.customer_id || null,
-                dodoSubscriptionId: data.subscription_id || null,
-                dodoProductId: orgProductId,
-                currentPeriodEnd: currentPeriodEnd || null,
-                onboardingStatus: 'NEEDS_SETUP'
-            },
-            update: {
-                planTier,
-                status: transition.status,
-                ...(cycle ? { billingCycle: cycle } : {}),
-                seatLimit,
-                ...(data.customer?.customer_id || data.customer_id
-                    ? { dodoCustomerId: String(data.customer?.customer_id || data.customer_id) }
-                    : {}),
-                ...(data.subscription_id ? { dodoSubscriptionId: String(data.subscription_id) } : {}),
-                ...(orgProductId ? { dodoProductId: orgProductId } : {}),
-                ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
-                ...(transition.eventCategory === 'ACTIVATED' && !existingBilling
-                    ? { onboardingStatus: 'NEEDS_SETUP' }
-                    : {})
-            }
-        });
+                orgSlug: targetOrg.slug
+            };
+        }
 
         return {
             deduplicated: false,
-            ignored: false,
-            organizationId: targetOrg.id,
-            orgSlug: targetOrg.slug,
-            transition,
-            billing
+            ignored: Boolean(orgOutcome.ignored),
+            organizationId: orgOutcome.organizationId,
+            orgSlug: orgOutcome.orgSlug,
+            orgOutcome
         };
     });
+    }
+
+    if (outcome.unmatchedOrgActivation) {
+        const unmatched = outcome.unmatchedOrgActivation;
+        logger.warn({ msg: 'paid organization subscription not activated', reason: unmatched.reason, eventType: resolvedType });
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_ACTIVATION_UNMATCHED',
+            summary: orgUnmatchedActivationSummary(unmatched),
+            fields: {
+                eventId: resolvedEventId,
+                eventType: resolvedType,
+                reason: unmatched.reason,
+                ...(unmatched.subscriptionId ? { subscriptionId: unmatched.subscriptionId } : {}),
+                ...(unmatched.organizationId ? { organizationId: unmatched.organizationId } : {})
+            },
+            fetchImpl
+        });
+    }
 
     if (outcome.deduplicated || outcome.ignored) {
         return {
@@ -397,6 +357,44 @@ export async function processDodoWebhookEvent({
             deduplicated: Boolean(outcome.deduplicated),
             ignored: Boolean(outcome.ignored),
             organizationId: outcome.organizationId
+        };
+    }
+
+    if (outcome.orgRefundOrDispute) {
+        const rd = outcome.orgRefundOrDispute;
+        const baseFields = {
+            eventId: resolvedEventId,
+            eventType: resolvedType,
+            orgSlug: rd.orgSlug,
+            ...(paymentId ? { paymentId } : {}),
+            ...(subscriptionId ? { subscriptionId } : {}),
+            ...(data.refund_id ? { refundId: String(data.refund_id) } : {}),
+            ...(data.dispute_id ? { disputeId: String(data.dispute_id) } : {})
+        };
+        await auditOrgAction(
+            null,
+            rd.organizationId,
+            `ORG_PLAN_${rd.action}${rd.ignored ? '_IGNORED' : ''}`,
+            baseFields
+        );
+        if (rd.notifyOps) {
+            const periodNote = subscriptionReadFailed
+                ? ' Dodo could not be read for this subscription, so a renewal not yet seen here may still restore access until the subscription is cancelled.'
+                : '';
+            await notifyPlatformOps({
+                eventType: `ORG_PLAN_${rd.action}`,
+                summary: orgRefundOrDisputeOpsSummary(rd.opsKind, resolvedType, subscriptionId, rd.orgSlug) + periodNote,
+                fields: { ...baseFields, organizationId: rd.organizationId },
+                fetchImpl
+            });
+        }
+        return {
+            processed: true,
+            deduplicated: false,
+            ignored: false,
+            organizationId: rd.organizationId,
+            billingStatus: rd.status,
+            planTier: rd.planTier
         };
     }
 
@@ -554,38 +552,146 @@ export async function processDodoWebhookEvent({
         };
     }
 
-    await auditOrgAction(null, outcome.organizationId, outcome.transition.auditAction, {
+    const orgRes = outcome.orgOutcome;
+    const auditAction = orgRes.unchanged
+        ? `${orgRes.transition.auditAction}_IGNORED`
+        : orgRes.transition.auditAction;
+    await auditOrgAction(null, orgRes.organizationId, auditAction, {
         eventId: resolvedEventId,
         eventType: resolvedType,
-        planTier: outcome.billing.planTier,
-        status: outcome.billing.status,
-        seatLimit: outcome.billing.seatLimit
+        planTier: orgRes.billing?.planTier || 'ORGANIZATION',
+        status: orgRes.billing?.status || orgRes.transition.status,
+        seatLimit: orgRes.billing?.seatLimit ?? 10,
+        ...(orgRes.billing?.dedicatedServerRegion ? { dedicatedServerRegion: orgRes.billing.dedicatedServerRegion } : {})
     });
 
-    await notifyPlatformOps({
-        eventType: outcome.transition.auditAction,
-        summary:
-            outcome.transition.eventCategory === 'PAYMENT_FAILED'
-                ? `Payment failed / PAST_DUE for ${outcome.orgSlug}`
-                : outcome.transition.eventCategory === 'CANCELED'
-                    ? `Subscription canceled for ${outcome.orgSlug}`
-                    : `Billing ${outcome.billing.status} for ${outcome.orgSlug} (${outcome.billing.planTier}, ${outcome.billing.seatLimit} seats)`,
-        fields: {
-            orgSlug: outcome.orgSlug,
-            planTier: outcome.billing.planTier,
-            billingStatus: outcome.billing.status,
-            seatLimit: outcome.billing.seatLimit,
-            onboardingStatus: outcome.billing.onboardingStatus
-        },
-        fetchImpl
-    });
+    if (orgRes.replacedSubscriptionId) {
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_REPLACED_SUBSCRIPTION',
+            summary: `Organization ${orgRes.orgSlug} was activated by a new subscription while an earlier one (${orgRes.replacedSubscriptionId}) was still on file. Check that earlier subscription in Dodo and cancel it if it is still live, so it does not keep renewing.`,
+            fields: {
+                eventId: resolvedEventId,
+                eventType: resolvedType,
+                orgSlug: orgRes.orgSlug,
+                replacedSubscriptionId: orgRes.replacedSubscriptionId,
+                ...(subscriptionId ? { subscriptionId } : {})
+            },
+            fetchImpl
+        });
+    }
+    if (orgRes.addonsUnreadable) {
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_ADDONS_UNREADABLE',
+            summary: `Organization ${orgRes.orgSlug} was activated but Dodo's subscription did not list its add-ons, so seats (${orgRes.billing?.seatLimit}) and server were kept as they were. Check what was bought in Dodo and set them by hand.`,
+            fields: { eventId: resolvedEventId, eventType: resolvedType, orgSlug: orgRes.orgSlug, ...(subscriptionId ? { subscriptionId } : {}) },
+            fetchImpl
+        });
+    }
+
+    if (orgRes.inactiveSubscription) {
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_GRANT_SKIPPED',
+            summary: `An Organization activation for ${orgRes.orgSlug} was skipped because Dodo reports the subscription as "${orgRes.subscriptionStatus || 'unknown'}".`,
+            fields: {
+                eventId: resolvedEventId,
+                eventType: resolvedType,
+                orgSlug: orgRes.orgSlug,
+                ...(orgRes.subscriptionId ? { subscriptionId: orgRes.subscriptionId } : {})
+            },
+            fetchImpl
+        });
+    } else if (orgRes.duplicateSubscription) {
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_DUPLICATE_SUBSCRIPTION',
+            summary: `Organization ${orgRes.orgSlug} paid for a second subscription while the tracked one is still active. Cancel and refund the duplicate in Dodo.`,
+            fields: {
+                eventId: resolvedEventId,
+                eventType: resolvedType,
+                orgSlug: orgRes.orgSlug,
+                trackedSubscriptionId: orgRes.trackedSubscriptionId,
+                duplicateSubscriptionId: orgRes.subscriptionId
+            },
+            fetchImpl
+        });
+    } else if (orgRes.revokedSubscriptionActive) {
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_REVOKED_SUBSCRIPTION_ACTIVE',
+            summary: `An Organization subscription for ${orgRes.orgSlug} whose access was ended by a refund or dispute is still active in Dodo (${resolvedType}). Access was not restored. Cancel the subscription in Dodo.`,
+            fields: {
+                eventId: resolvedEventId,
+                eventType: resolvedType,
+                orgSlug: orgRes.orgSlug,
+                ...(orgRes.subscriptionId ? { subscriptionId: orgRes.subscriptionId } : {})
+            },
+            fetchImpl
+        });
+    } else if (orgRes.opsGrantConflict && orgRes.notifyOpsGrant) {
+        await notifyPlatformOps({
+            eventType: 'ORG_PLAN_OPS_GRANT_SUBSCRIPTION',
+            summary: `Organization ${orgRes.orgSlug} has manual ops-managed billing and received a Dodo subscription (${resolvedType}). Billing was left unchanged; reconcile in Dodo.`,
+            fields: {
+                eventId: resolvedEventId,
+                eventType: resolvedType,
+                orgSlug: orgRes.orgSlug,
+                ...(orgRes.subscriptionId ? { subscriptionId: orgRes.subscriptionId } : {})
+            },
+            fetchImpl
+        });
+    } else if (!orgRes.unchanged) {
+        await notifyPlatformOps({
+            eventType: orgRes.transition.auditAction,
+            summary:
+                orgRes.transition.eventCategory === 'PAYMENT_FAILED'
+                    ? `Payment failed / PAST_DUE for ${orgRes.orgSlug}`
+                    : orgRes.transition.eventCategory === 'CANCELED'
+                        ? `Subscription canceled for ${orgRes.orgSlug}`
+                        : `Billing ${orgRes.billing.status} for ${orgRes.orgSlug} (${orgRes.billing.planTier}, ${orgRes.billing.seatLimit} seats${orgRes.billing.dedicatedServerRegion ? `, dedicated server ${orgRes.billing.dedicatedServerRegion}` : ''})`,
+            fields: {
+                orgSlug: orgRes.orgSlug,
+                planTier: orgRes.billing.planTier,
+                billingStatus: orgRes.billing.status,
+                seatLimit: orgRes.billing.seatLimit,
+                onboardingStatus: orgRes.billing.onboardingStatus,
+                ...(orgRes.billing.dedicatedServerRegion ? { serverRegion: orgRes.billing.dedicatedServerRegion } : {})
+            },
+            fetchImpl
+        });
+
+        if (orgRes.serverProvisioningNotice?.action === 'PROVISION') {
+            await notifyPlatformOps({
+                eventType: 'ORG_DEDICATED_SERVER_PROVISIONING_REQUIRED',
+                summary: `Provision dedicated embedding server in ${orgRes.serverProvisioningNotice.region} for ${orgRes.orgSlug} (48h SLA).${orgRes.serverProvisioningNotice.setupBilledSeparately ? ' The server was added after purchase: bill the $149 setup separately.' : ''}`,
+                fields: {
+                    orgSlug: orgRes.orgSlug,
+                    organizationId: orgRes.organizationId,
+                    region: orgRes.serverProvisioningNotice.region,
+                    ...(orgRes.serverProvisioningNotice.setupBilledSeparately ? { setupBilledSeparately: true } : {}),
+                    ...(orgRes.serverProvisioningNotice.previousRegion ? { previousRegion: orgRes.serverProvisioningNotice.previousRegion } : {}),
+                    seatLimit: orgRes.billing.seatLimit,
+                    ...(orgRes.billing.estimatedReadyAt ? { estimatedReadyAt: new Date(orgRes.billing.estimatedReadyAt).toISOString() } : {})
+                },
+                fetchImpl
+            });
+        } else if (orgRes.serverProvisioningNotice?.action === 'REMOVED') {
+            await notifyPlatformOps({
+                eventType: 'ORG_DEDICATED_SERVER_REMOVED',
+                summary: `Dedicated embedding server (${orgRes.serverProvisioningNotice.previousRegion}) removed from plan for ${orgRes.orgSlug}.`,
+                fields: {
+                    orgSlug: orgRes.orgSlug,
+                    organizationId: orgRes.organizationId,
+                    previousRegion: orgRes.serverProvisioningNotice.previousRegion
+                },
+                fetchImpl
+            });
+        }
+    }
 
     return {
         processed: true,
         deduplicated: false,
         ignored: false,
-        organizationId: outcome.organizationId,
-        billingStatus: outcome.billing.status,
-        planTier: outcome.billing.planTier
+        organizationId: orgRes.organizationId,
+        billingStatus: orgRes.billing?.status || orgRes.transition.status,
+        planTier: orgRes.billing?.planTier || 'ORGANIZATION'
     };
 }

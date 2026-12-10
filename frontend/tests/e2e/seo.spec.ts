@@ -117,8 +117,8 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
     await expect(page.getByText("$19", { exact: true })).toBeVisible();
     await expect(page.getByText("$49", { exact: true })).toBeVisible();
     await expect(page.getByText("per month").first()).toBeVisible();
-    await expect(page.getByText("Custom", { exact: true })).toBeVisible();
-    await expect(page.getByText("7 day free trial, then priced to your needs")).toBeVisible();
+    await expect(page.getByText("From $79/month", { exact: true })).toBeVisible();
+    await expect(page.getByText("7 day free trial, no card needed")).toBeVisible();
     await expect(page.getByText(/3 analyses a day/i).first()).toBeVisible();
     const orgCta = page.getByRole("link", { name: /Create Organization workspace/i });
     await expect(orgCta).toHaveAttribute("href", "/auth/login?mode=org&action=register");

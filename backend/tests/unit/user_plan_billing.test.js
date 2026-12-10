@@ -5,6 +5,7 @@ const userUpdate = jest.fn();
 const mockPrisma = {
     organization: { findUnique: jest.fn(), findFirst: jest.fn() },
     organizationBilling: { findUnique: jest.fn(), upsert: jest.fn() },
+    organizationCheckoutToken: { findUnique: jest.fn(), updateMany: jest.fn() },
     billingWebhookEvent: { findUnique: jest.fn(), create: jest.fn() },
     user: { findUnique: userFindUnique, update: userUpdate },
     // Stateful enough for "once per subscription": findFirst sees rows that create wrote.
@@ -50,6 +51,9 @@ describe('individual Team subscription (webhook)', () => {
         mockPrisma.organization.findUnique.mockResolvedValue(null);
         mockPrisma.organization.findFirst.mockResolvedValue(null);
         mockPrisma.organizationBilling.findUnique.mockResolvedValue(null);
+        // A live, unused checkout token for org-1, as createOrgCheckout stores it.
+        mockPrisma.organizationCheckoutToken.findUnique.mockResolvedValue({ id: 'tok_1', organizationId: 'org-1', usedAt: null, expiresAt: new Date('2099-01-01') });
+        mockPrisma.organizationCheckoutToken.updateMany.mockResolvedValue({ count: 1 });
         userFindUnique.mockReset().mockResolvedValue(null);
         userUpdate.mockReset().mockResolvedValue({});
         mockPrisma.auditLog.rows.length = 0;
@@ -392,7 +396,7 @@ describe('individual Team subscription (webhook)', () => {
             const out = await processDodoWebhookEvent({
                 eventId: 'evt_2',
                 eventType: 'subscription.active',
-                payload: { data: teamData({ product_id: 'prod_org', metadata: { organizationId: 'org-1' } }) },
+                payload: { data: teamData({ product_id: 'prod_org', metadata: { organizationId: 'org-1', checkoutToken: 'raw_tok' } }) },
                 db: mockPrisma,
                 fetchImpl
             });
@@ -460,7 +464,7 @@ describe('individual Team subscription (webhook)', () => {
             await processDodoWebhookEvent({
                 eventId: 'evt_14',
                 eventType: 'subscription.active',
-                payload: { data: teamData({ product_id: 'prod_org', quantity: 1, metadata: { organizationId: 'org-1', planTier: 'ENTERPRISE', seats: '10000', seatLimit: '10000' } }) },
+                payload: { data: teamData({ product_id: 'prod_org', quantity: 1, metadata: { organizationId: 'org-1', checkoutToken: 'raw_tok', planTier: 'ENTERPRISE', seats: '10000', seatLimit: '10000' } }) },
                 db: mockPrisma,
                 fetchImpl
             });
@@ -473,7 +477,7 @@ describe('individual Team subscription (webhook)', () => {
                 await processDodoWebhookEvent({
                     eventId: 'evt_15',
                     eventType: 'subscription.active',
-                    payload: { data: teamData({ product_id: 'prod_ent', quantity: 40, metadata: { organizationId: 'org-1' } }) },
+                    payload: { data: teamData({ product_id: 'prod_ent', quantity: 40, metadata: { organizationId: 'org-1', checkoutToken: 'raw_tok' } }) },
                     db: mockPrisma,
                     fetchImpl
                 });
@@ -512,6 +516,7 @@ describe('individual Team subscription (webhook)', () => {
         it('keeps the stored organization tier when a payment names no product', async () => {
             // Regression: every renewal payment reset an ENTERPRISE organization to ORGANIZATION.
             mockPrisma.organizationBilling.findUnique
+                .mockResolvedValueOnce({ id: 'b1' }) // the tracked-subscription lookup that decides whether Dodo is read
                 .mockResolvedValueOnce({ dodoProductId: 'prod_org', organization: { id: 'org-1', slug: 'acme' } })
                 .mockResolvedValueOnce({ id: 'b1', seatLimit: 40, onboardingStatus: 'ACTIVE', planTier: 'ENTERPRISE' });
             mockPrisma.organizationBilling.upsert.mockResolvedValue({ planTier: 'ENTERPRISE', status: 'ACTIVE', seatLimit: 40, onboardingStatus: 'ACTIVE' });
@@ -693,16 +698,14 @@ describe('individual Team subscription (webhook)', () => {
                 db: mockPrisma,
                 fetchImpl
             });
-            expect(userFindUnique.mock.calls[0][0].where).toEqual({ planSubscriptionId: 'sub_1' });
             expect(mockPrisma.organization.findFirst).not.toHaveBeenCalled();
             expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
         });
 
-        it('still matches a non-Team purchase to the organization its buyer owns', async () => {
+        it('never activates an organization by its buyer email: an organization purchase needs a checkout token', async () => {
+            // Was: an organization product with no organization named fell back to the buyer's own
+            // organization by email. Activation now needs the server-issued checkout token.
             mockPrisma.organization.findFirst.mockResolvedValue({ id: 'org-owned', slug: 'mine' });
-            mockPrisma.organizationBilling.upsert.mockResolvedValue({
-                planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 10, onboardingStatus: 'NEEDS_SETUP'
-            });
             const out = await processDodoWebhookEvent({
                 eventId: 'evt_5',
                 eventType: 'subscription.active',
@@ -710,7 +713,9 @@ describe('individual Team subscription (webhook)', () => {
                 db: mockPrisma,
                 fetchImpl
             });
-            expect(out.organizationId).toBe('org-owned');
+            expect(mockPrisma.organization.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+            expect(out).toMatchObject({ ignored: true, organizationId: null });
             expect(userUpdate).not.toHaveBeenCalled();
         });
 
@@ -1050,7 +1055,7 @@ describe('individual Team subscription (webhook)', () => {
             expect(mockPrisma.billingWebhookEvent.create).not.toHaveBeenCalled();
         });
 
-        it('notifies ops and touches no user or organization when no user tracks the subscription', async () => {
+        it('notifies ops and changes no user or organization when nobody tracks the subscription', async () => {
             await withOpsWebhook(async () => {
                 const dodoFetch = mockDodoAndOpsFetch({ payment: { payment_id: 'pay_org', subscription_id: 'sub_org' } });
                 const out = await processDodoWebhookEvent({
@@ -1063,7 +1068,8 @@ describe('individual Team subscription (webhook)', () => {
                 });
                 expect(out).toMatchObject({ processed: true, userPlanMatched: false, organizationId: null });
                 expect(userUpdate).not.toHaveBeenCalled();
-                expect(mockPrisma.organizationBilling.findUnique).not.toHaveBeenCalled();
+                // Looked up as a possible organization subscription, found none, changed nothing.
+                expect(mockPrisma.organizationBilling.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { dodoSubscriptionId: 'sub_org' } }));
                 expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
                 expect(dodoFetch.mock.calls.some((c) => c[0] === 'https://ops.example.com/hook')).toBe(true);
             });

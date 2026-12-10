@@ -182,6 +182,8 @@ export interface OrganizationBillingSummary {
     status: 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELED' | 'MANUAL';
     billingCycle?: string | null;
     seatLimit: number;
+    dedicatedServerRegion?: 'US' | 'INDIA' | 'EU' | 'APAC' | null;
+    hasBillingPortal?: boolean;
     currentPeriodEnd?: string | null;
     trialEndsAt?: string | null;
     onboardingStatus: OrgOnboardingStatus;

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Organization Plan
+- **Added** Organization checkout: owners choose people, an optional dedicated embedding server and monthly or annual billing, see an itemized price, pay, and the organization is ready without waiting on us.
+
+### Document Suites
+- **Changed** document suites (a URS, FRS and design documents written together and linked) to need Pro, Team or Organization. The free Personal plan writes one specification at a time; the New suite page explains this and links to Pro. Existing suites stay readable and exportable.
+
 ### Pro & Team Workspaces
 - **Added** the Pro plan: unlimited analyses for one person.
 - **Changed** Team into a shared workspace for up to 5 people who write and edit, with viewers included and room to add more people.

@@ -10,6 +10,10 @@ const mockPrisma = {
         findUnique: jest.fn(),
         upsert: jest.fn()
     },
+    organizationCheckoutToken: {
+        findUnique: jest.fn(),
+        updateMany: jest.fn()
+    },
     billingWebhookEvent: {
         findUnique: jest.fn(),
         create: jest.fn()
@@ -101,6 +105,10 @@ describe('Dodo Payments Webhook & Ops Notifier', () => {
         mockPrisma.organization.findUnique.mockResolvedValue({ id: 'org-1', slug: 'acme-bio' });
         mockPrisma.billingWebhookEvent.create.mockResolvedValue({ id: 'evt-1' });
         mockPrisma.organizationBilling.findUnique.mockResolvedValue(null);
+        mockPrisma.organizationCheckoutToken.findUnique.mockResolvedValue({ id: 'tok_1', organizationId: 'org-1', usedAt: null, expiresAt: new Date('2099-01-01') });
+        mockPrisma.organizationCheckoutToken.updateMany.mockResolvedValue({ count: 1 });
+        process.env.DODO_PAYMENTS_API_KEY = 'dodo_test_fake';
+        const fetchImpl = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_999', status: 'active', product_id: 'prod_org', quantity: 25 }) }));
         mockPrisma.organizationBilling.upsert.mockResolvedValue({
             organizationId: 'org-1',
             planTier: 'ORGANIZATION',
@@ -117,10 +125,11 @@ describe('Dodo Payments Webhook & Ops Notifier', () => {
                     subscription_id: 'sub_999',
                     product_id: 'prod_org',
                     quantity: 25,
-                    metadata: { organizationId: 'org-1' }
+                    metadata: { organizationId: 'org-1', checkoutToken: 'raw_tok' }
                 }
             },
-            db: mockPrisma
+            db: mockPrisma,
+            fetchImpl
         });
         expect(first).toMatchObject({
             processed: true,

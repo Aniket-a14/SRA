@@ -12,6 +12,9 @@ import {
     orgOnboardingFileSchema,
     orgOnboardingSchema,
     orgParamSchema,
+    orgBillingCheckoutSchema,
+    orgBillingPreviewSchema,
+    orgPlanChangeSchema,
     orgProviderKeySchema,
     orgTestTeiSchema,
     updateOrgMemberRoleSchema,
@@ -40,6 +43,11 @@ import {
     postOrgInvite,
     postOrgOnboarding,
     postOrgOnboardingFile,
+    postOrgBillingCheckout,
+    postOrgBillingPortal,
+    postOrgBillingPreview,
+    postOrgPlanChange,
+    postOrgPlanPreview,
     postOrgProject,
     postOrgTeam,
     postOrgTestTei,
@@ -87,5 +95,11 @@ router.get('/:id/onboarding', requireScope('read'), validate(orgParamSchema), ge
 router.post('/:id/onboarding', requireScope('admin'), validate(orgOnboardingSchema), postOrgOnboarding);
 router.post('/:id/onboarding/files', requireScope('admin'), validate(orgOnboardingFileSchema), postOrgOnboardingFile);
 router.post('/:id/servers/test-tei', requireScope('admin'), validate(orgTestTeiSchema), postOrgTestTei);
+
+router.post('/:id/billing/preview', requireScope('admin'), validate(orgBillingPreviewSchema), postOrgBillingPreview);
+router.post('/:id/billing/checkout', requireScope('admin'), validate(orgBillingCheckoutSchema), postOrgBillingCheckout);
+router.post('/:id/billing/plan/preview', requireScope('admin'), validate(orgPlanChangeSchema), postOrgPlanPreview);
+router.post('/:id/billing/plan', requireScope('admin'), validate(orgPlanChangeSchema), postOrgPlanChange);
+router.post('/:id/billing/portal', requireScope('admin'), validate(orgParamSchema), postOrgBillingPortal);
 
 export default router;

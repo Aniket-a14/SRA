@@ -403,6 +403,8 @@ export async function getOrganization(userId, orgIdOrSlug) {
                             status: true,
                             billingCycle: true,
                             seatLimit: true,
+                            dedicatedServerRegion: true,
+                            dodoSubscriptionId: role === 'OWNER',
                             currentPeriodEnd: true,
                             trialEndsAt: true,
                             onboardingStatus: true,
@@ -429,9 +431,18 @@ export async function getOrganization(userId, orgIdOrSlug) {
 
     const analysesCount = await countOrgDocuments(organization.id, userId);
 
-    const { brandingJson, policies: fullPolicies, ...fullRest } = full;
+    const { brandingJson, policies: fullPolicies, billing: rawBilling, ...fullRest } = full;
+    let safeBilling = rawBilling;
+    if (rawBilling && typeof rawBilling === 'object') {
+        const { dodoSubscriptionId, ...billingRest } = rawBilling;
+        safeBilling = {
+            ...billingRest,
+            hasBillingPortal: role === 'OWNER' && Boolean(dodoSubscriptionId)
+        };
+    }
     return {
         ...fullRest,
+        ...(rawBilling !== undefined ? { billing: safeBilling } : {}),
         policies: sanitizeOrgPolicies(fullPolicies),
         branding: brandingJson ?? null,
         _count: {

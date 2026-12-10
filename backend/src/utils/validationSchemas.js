@@ -1192,3 +1192,32 @@ export const resolveSuiteTraceSchema = z.object({
         isSuspect: z.boolean().default(false)
     }).optional()
 });
+
+export const orgBillingPreviewSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        cycle: z.enum(['monthly', 'annual']),
+        people: z.number().int().min(1).max(10000),
+        serverRegion: z.string().trim().max(32).nullable().optional(),
+        dataRegion: z.string().trim().max(32).nullable().optional(),
+        billingCountry: z.string().trim().min(2).max(2).nullable().optional()
+    })
+});
+
+export const orgBillingCheckoutSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        cycle: z.enum(['monthly', 'annual']),
+        people: z.number().int().min(1).max(10000),
+        serverRegion: z.string().trim().max(32).nullable().optional(),
+        dataRegion: z.string().trim().max(32).nullable().optional()
+    })
+});
+
+export const orgPlanChangeSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        people: z.number().int().min(1).max(10000),
+        serverRegion: z.string().trim().max(32).nullable().optional()
+    })
+});

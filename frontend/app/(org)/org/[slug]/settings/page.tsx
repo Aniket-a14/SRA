@@ -13,6 +13,7 @@ import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
 import type { OrganizationRecord } from "@/types/organization";
+import { OrganizationBillingPanel } from "@/components/org/organization-billing-panel";
 
 const REGIONS = ["US", "EU", "INDIA", "APAC"] as const;
 const COMPLIANCE_PROFILES = [
@@ -69,7 +70,6 @@ function OrgGeneralSettingsForm({
 
     const billing = organization.billing;
     const onboardingStatus = billing?.onboardingStatus || "NEEDS_SETUP";
-    const activeSeats = (organization._count?.members ?? 0) + (organization.invites?.length ?? 0);
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -218,20 +218,7 @@ function OrgGeneralSettingsForm({
                 </Section>
             </form>
 
-            <Section id="plan" label="Plan & seats" bodyClassName="flex flex-wrap items-center justify-between gap-4 p-5">
-                <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-medium">{billing?.planTier || "TRIAL"}</span>
-                        <StatusBadge tone={billing?.status === "ACTIVE" || billing?.status === "MANUAL" ? "success" : billing?.status === "PAST_DUE" ? "warning" : "neutral"}>
-                            {billing?.status || "TRIALING"}
-                        </StatusBadge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                        Using {activeSeats} of {billing?.seatLimit ?? 10} seats.
-                        {" Your plan and seats are agreed with us, so contact the SRA team to change them."}
-                    </p>
-                </div>
-            </Section>
+            <OrganizationBillingPanel organization={organization} onRefresh={() => refresh({ silent: true })} />
         </div>
     );
 }
