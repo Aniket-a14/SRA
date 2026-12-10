@@ -78,6 +78,12 @@ describe("Setup wizard: an organization that has paid saves, it does not submit 
         expect(screen.queryByText(/24-48h turnaround/)).toBeNull();
     });
 
+    it("names the last step Save, not Submit, once the org has paid", () => {
+        renderWizard(paid());
+        expect(screen.getByRole("button", { name: /Custom Details & Save/ })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Custom Details, Files & Submit/ })).toBeNull();
+    });
+
     it("mentions a dedicated server that is still being set up after saving", async () => {
         mockAuthFetch.mockResolvedValue(new Response(JSON.stringify({ success: true, data: { onboarding: { saved: true, intakeSubmittedAt: null, estimatedReadyAt: "2026-12-12T10:00:00Z" } } }), { status: 201, headers: { "Content-Type": "application/json" } }));
         renderWizard(paid({ dedicatedServerRegion: "INDIA" }));

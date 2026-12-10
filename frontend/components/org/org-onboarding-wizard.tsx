@@ -3,7 +3,7 @@
 import React, { useRef, useState } from "react";
 import Link from "next/link";
 import { Check, CheckCircle2, Clock, FileUp, Loader2, Plus, Server, ShieldCheck, Trash2, UploadCloud } from "lucide-react";
-import { describeDedicatedServer, orgBillingHref } from "@/lib/dedicated-server";
+import { describeDedicatedServer, orgBillingHref, savesSetupDirectly } from "@/lib/dedicated-server";
 import { toast } from "sonner";
 import { Field, NativeSelect, Notice, primaryActionClass, secondaryActionClass, Section, StatusBadge } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
@@ -112,9 +112,8 @@ export function OrgOnboardingWizard({
     // A dedicated server is bought in Billing. The wizard shows it when the plan has one (or when an
     // earlier request for one is on file) and otherwise points to Billing, so it cannot be asked for
     // here without paying.
-    const billingStatus = organization.billing?.status;
     // Mirrors the server, which decides for real: paid through checkout means nothing to wait for.
-    const savesDirectly = Boolean(organization.billing?.hasBillingPortal && (billingStatus === "ACTIVE" || billingStatus === "PAST_DUE"));
+    const savesDirectly = savesSetupDirectly(organization);
     const dedicatedServer = describeDedicatedServer(organization);
     const dedicatedAvailable = dedicatedServer.owned || Boolean(existingIntake?.needsDedicatedTei);
 
@@ -556,7 +555,7 @@ export function OrgOnboardingWizard({
                             }`}
                         >
                             {completed ? <Check className="h-3 w-3" /> : <span className="font-mono">{item.id}</span>}
-                            {item.title}
+                            {savesDirectly && item.id === 6 ? "Custom Details & Save" : item.title}
                         </button>
                     );
                 })}

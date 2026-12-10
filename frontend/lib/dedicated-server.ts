@@ -65,3 +65,12 @@ export function describeDedicatedServer(
 /** Where each job lives, so every page links to the same place. */
 export const orgBillingHref = (slug: string) => `/org/${encodeURIComponent(slug)}/settings#billing`
 export const orgServersHref = (slug: string) => `/org/${encodeURIComponent(slug)}/settings/servers`
+
+/**
+ * An organization that has paid through checkout has nothing to wait on us for: its setup
+ * preferences are saved and applied at once. The server makes the same call from billing.
+ */
+export function savesSetupDirectly(organization: Pick<OrganizationRecord, "billing"> | null | undefined): boolean {
+    const billing = organization?.billing
+    return Boolean(billing?.hasBillingPortal && (billing.status === "ACTIVE" || billing.status === "PAST_DUE"))
+}

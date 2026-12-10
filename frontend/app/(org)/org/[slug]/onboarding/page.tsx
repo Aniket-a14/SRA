@@ -1,5 +1,6 @@
 "use client";
 
+import { savesSetupDirectly } from "@/lib/dedicated-server";
 import React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -30,7 +31,9 @@ export default function OrgOnboardingPage() {
             organization={organization}
             organizations={organizations}
             title="Organization setup"
-            subtitle="Choose your AI providers, indexing server, standards, templates, and security rules. Custom setup completes within 24-48 hours."
+            subtitle={savesSetupDirectly(organization)
+                ? "Choose your AI providers, indexing server, standards, templates, and security rules. Saved settings apply right away."
+                : "Choose your AI providers, indexing server, standards, templates, and security rules. Custom setup completes within 24-48 hours."}
             actions={
                 organization && (
                     <Button asChild variant="outline" className={secondaryActionClass}>

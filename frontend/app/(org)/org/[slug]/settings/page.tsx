@@ -14,7 +14,7 @@ import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
 import type { OrganizationRecord } from "@/types/organization";
 import { OrganizationBillingPanel } from "@/components/org/organization-billing-panel";
-import { describeDedicatedServer } from "@/lib/dedicated-server";
+import { describeDedicatedServer, savesSetupDirectly } from "@/lib/dedicated-server";
 
 const REGIONS = ["US", "EU", "INDIA", "APAC"] as const;
 const COMPLIANCE_PROFILES = [
@@ -35,7 +35,7 @@ export default function OrgGeneralSettingsPage() {
             organization={organization}
             organizations={organizations}
             title="Organization settings"
-            subtitle="Workspace identity, 24-48h setup provisioning status, and plan allocation."
+            subtitle="Workspace identity, setup status, and your plan."
         >
             {loading || !organization ? (
                 <Loading label="Loading organization settings" />
@@ -133,7 +133,7 @@ function OrgGeneralSettingsForm({
                 {organization.capabilities?.canManagePolicies && (
                     <Button asChild size="sm" variant="outline">
                         <Link href={`/org/${organization.slug}/onboarding`}>
-                            {onboardingStatus === "NEEDS_SETUP" ? "Start setup wizard" : "Update onboarding request"}
+                            {onboardingStatus === "NEEDS_SETUP" ? "Start setup wizard" : savesSetupDirectly(organization) ? "Update setup preferences" : "Update onboarding request"}
                         </Link>
                     </Button>
                 )}
