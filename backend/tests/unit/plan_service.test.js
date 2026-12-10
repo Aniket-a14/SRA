@@ -8,6 +8,7 @@ process.env.ENFORCE_PLAN_LIMITS_IN_TEST = 'true';
 const userFindUnique = jest.fn();
 const orgFindMany = jest.fn();
 const orgFindUnique = jest.fn();
+const teamMemberFindMany = jest.fn();
 const useFindMany = jest.fn();
 const useCreate = jest.fn();
 const useDeleteMany = jest.fn();
@@ -15,6 +16,7 @@ const analysisFindMany = jest.fn();
 const db = {
     user: { findUnique: userFindUnique },
     organization: { findMany: orgFindMany, findUnique: orgFindUnique },
+    teamMember: { findMany: teamMemberFindMany },
     analysisAllowanceUse: { findMany: useFindMany, create: useCreate, deleteMany: useDeleteMany },
     analysis: { findMany: analysisFindMany }
 };
@@ -24,15 +26,21 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: db }));
 const {
     PERSONAL_DAILY_ANALYSES,
     PLAN_WINDOW_MS,
+    TEAM_BASE_SEATS,
     TEAM_GRACE_MS,
+    TEAM_VIEWER_CAP,
     TRIAL_DAYS,
+    countTeamSeatsUsed,
     evaluateOrgAccess,
+    getTeamRoster,
     resolveAnalysisAllowance,
     assertWithinPlanAllowance,
     recordAllowanceUse,
     getPlanUsage,
     pruneAllowanceUses,
-    isTeamActive
+    isTeamActive,
+    isTeamPlanActive,
+    teamSeatHolders
 } = await import('../../src/services/planService.js');
 const { ErrorCodes } = await import('../../src/utils/errorCodes.js');
 
@@ -49,6 +57,7 @@ describe('plan allowance', () => {
         userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null });
         orgFindMany.mockResolvedValue([]);
         orgFindUnique.mockResolvedValue(null);
+        teamMemberFindMany.mockResolvedValue([]);
         useFindMany.mockResolvedValue([]);
         analysisFindMany.mockResolvedValue([]);
     });
@@ -63,13 +72,23 @@ describe('plan allowance', () => {
     });
 
     describe('isTeamActive', () => {
-        it('is active while paid, through the two day grace, and with no end date; never for Personal', () => {
+        it('is active for PRO and TEAM while paid, through grace, and with no end date; never for Personal', () => {
             expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY) }, NOW)).toBe(true);
+            expect(isTeamActive({ plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() + DAY) }, NOW)).toBe(true);
             expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: hoursAgo(47) }, NOW)).toBe(true);
+            expect(isTeamActive({ plan: 'PRO', planPeriodEnd: hoursAgo(47) }, NOW)).toBe(true);
             expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: hoursAgo(49) }, NOW)).toBe(false);
+            expect(isTeamActive({ plan: 'PRO', planPeriodEnd: hoursAgo(49) }, NOW)).toBe(false);
             expect(isTeamActive({ plan: 'TEAM', planPeriodEnd: null }, NOW)).toBe(true);
+            expect(isTeamActive({ plan: 'PRO', planPeriodEnd: null }, NOW)).toBe(true);
             expect(isTeamActive({ plan: 'PERSONAL', planPeriodEnd: null }, NOW)).toBe(false);
             expect(isTeamActive(null, NOW)).toBe(false);
+        });
+
+        it('isTeamPlanActive is true only for TEAM, never for PRO or PERSONAL', () => {
+            expect(isTeamPlanActive({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY) }, NOW)).toBe(true);
+            expect(isTeamPlanActive({ plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() + DAY) }, NOW)).toBe(false);
+            expect(isTeamPlanActive({ plan: 'PERSONAL', planPeriodEnd: null }, NOW)).toBe(false);
         });
     });
 
@@ -150,7 +169,7 @@ describe('plan allowance', () => {
             expect(err.statusCode).toBe(429);
             expect(err.code).toBe(ErrorCodes.PLAN_LIMIT_REACHED);
             expect(err.message).toMatch(/3 analyses for today on the Personal plan/);
-            expect(err.message).toMatch(/Upgrade to Team for unlimited analyses/);
+            expect(err.message).toMatch(/Upgrade to Pro for unlimited analyses, or to Team to work with others\./);
             expect(err.retryAfter).toBe(4 * 3600);
             expect(err.message).toMatch(/about 4 hours/);
         });
@@ -246,11 +265,28 @@ describe('plan allowance', () => {
             await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ used: 1, remaining: 2, resetsAt: null });
         });
 
-        it('reports unlimited for Team, and the trial end for a trial organization', async () => {
-            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: null });
-            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'TEAM', unlimited: true, limit: null, hasBillingPortal: false });
-            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY), planSubscriptionId: 'sub_1' });
-            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'TEAM', unlimited: true, hasBillingPortal: true });
+        it('reports unlimited for Pro and Team (with seat/viewer counts), and the trial end for a trial organization', async () => {
+            userFindUnique.mockResolvedValue({ plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() + DAY), planSubscriptionId: 'sub_pro', teamExtraSeats: 0 });
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({
+                plan: 'PRO', unlimited: true, limit: null, hasBillingPortal: true, teamSeats: null
+            });
+
+            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: null, teamExtraSeats: 0 });
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({
+                plan: 'TEAM', unlimited: true, limit: null, hasBillingPortal: false,
+                teamSeats: { used: 1, limit: 5, extraSeats: 0, viewersUsed: 0, viewersLimit: 20 }
+            });
+            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY), planSubscriptionId: 'sub_1', teamExtraSeats: 2 });
+            teamMemberFindMany.mockResolvedValue([
+                { userId: 'u2', role: 'EDITOR' },
+                { userId: 'u3', role: 'VIEWER' }
+            ]);
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({
+                plan: 'TEAM', unlimited: true, hasBillingPortal: true,
+                teamSeats: { used: 2, limit: 7, extraSeats: 2, viewersUsed: 1, viewersLimit: 20 }
+            });
+            teamMemberFindMany.mockResolvedValue([]);
+
             // Team revoked by a refund or dispute: the subscription is still tracked and may renew,
             // so the customer keeps the way to cancel it.
             userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1' });
@@ -267,6 +303,86 @@ describe('plan allowance', () => {
             useDeleteMany.mockResolvedValue({ count: 4 });
             await expect(pruneAllowanceUses({ db, now: NOW })).resolves.toBe(4);
             expect(useDeleteMany.mock.calls[0][0].where.createdAt.lt).toEqual(new Date(NOW.getTime() - 2 * PLAN_WINDOW_MS));
+        });
+    });
+
+    describe('Team shared workspace seats, viewers and join-date ordering', () => {
+        it('counts mixed roles across teams, keeps Viewer+Editor as one seat, and counts distinct Viewers once', async () => {
+            teamMemberFindMany.mockResolvedValue([
+                { userId: 'u2', role: 'VIEWER' },
+                { userId: 'u3', role: 'ADMIN' },
+                { userId: 'u2', role: 'EDITOR' }, // u2 is Viewer in team 1 and Editor in team 2 -> takes a seat (at u2's first join position), not a viewer place
+                { userId: 'u4', role: 'VIEWER' },
+                { userId: 'u4', role: 'VIEWER' }, // u4 is Viewer in two teams -> counted once
+                { userId: 'u5', role: 'EDITOR' }
+            ]);
+
+            const roster = await getTeamRoster('owner-1', { db });
+            expect(TEAM_BASE_SEATS).toBe(5);
+            expect(TEAM_VIEWER_CAP).toBe(20);
+            expect(roster.seatHolders).toEqual(['owner-1', 'u2', 'u3', 'u5']);
+            expect(roster.viewers).toEqual(['u4']);
+            expect(roster.seatsUsed).toBe(4);
+            expect(roster.viewersUsed).toBe(1);
+            await expect(countTeamSeatsUsed('owner-1', { db })).resolves.toBe(4);
+            expect(teamMemberFindMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: { team: { ownerId: 'owner-1', organizationId: null }, userId: { not: 'owner-1' } },
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+            }));
+        });
+
+        it('orders seat holders by join date and unlocks extra seats when paid', async () => {
+            teamMemberFindMany.mockResolvedValue([
+                { userId: 'u2', role: 'EDITOR' },
+                { userId: 'u3', role: 'ADMIN' },
+                { userId: 'u4', role: 'EDITOR' },
+                { userId: 'u5', role: 'EDITOR' },
+                { userId: 'u6', role: 'EDITOR' },
+                { userId: 'u7', role: 'EDITOR' }
+            ]);
+
+            // Base 5 seats: owner + u2..u5 are covered; u6 is 6th -> refused 402
+            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY), teamExtraSeats: 0, deletedAt: null });
+            await expect(assertWithinPlanAllowance('u5', { db, now: NOW, teamWorkspace: { ownerId: 'owner-1' } }))
+                .resolves.toEqual({ limited: false });
+            const denied6 = await assertWithinPlanAllowance('u6', { db, now: NOW, teamWorkspace: { ownerId: 'owner-1' } }).catch((e) => e);
+            expect(denied6.statusCode).toBe(402);
+            expect(denied6.code).toBe(ErrorCodes.PLAN_TRIAL_ENDED);
+            expect(denied6.message).toMatch(/5 seats/);
+
+            // With 1 extra seat (limit 6): u6 is covered, u7 is refused 402
+            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY), teamExtraSeats: 1, deletedAt: null });
+            await expect(assertWithinPlanAllowance('u6', { db, now: NOW, teamWorkspace: { ownerId: 'owner-1' } }))
+                .resolves.toEqual({ limited: false });
+            const denied7 = await assertWithinPlanAllowance('u7', { db, now: NOW, teamWorkspace: { ownerId: 'owner-1' } }).catch((e) => e);
+            expect(denied7.statusCode).toBe(402);
+            expect(denied7.message).toMatch(/6 seats/);
+
+            await expect(teamSeatHolders('owner-1', { db, limit: 6 })).resolves.toEqual(['owner-1', 'u2', 'u3', 'u4', 'u5', 'u6']);
+        });
+
+        it('refuses new analyses in a shared workspace when owner is lapsed, Pro, Personal, or deleted', async () => {
+            teamMemberFindMany.mockResolvedValue([{ userId: 'u2', role: 'EDITOR' }]);
+            for (const ownerRow of [
+                null,
+                { plan: 'PERSONAL', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null },
+                { plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() + DAY), teamExtraSeats: 0, deletedAt: null },
+                { plan: 'TEAM', planPeriodEnd: hoursAgo(49), teamExtraSeats: 0, deletedAt: null },
+                { plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: NOW }
+            ]) {
+                userFindUnique.mockResolvedValue(ownerRow);
+                const err = await assertWithinPlanAllowance('u2', { db, now: NOW, teamWorkspace: { ownerId: 'owner-1' } }).catch((e) => e);
+                expect(err.statusCode).toBe(402);
+                expect(err.code).toBe(ErrorCodes.PLAN_TRIAL_ENDED);
+                expect(err.message).toMatch(/Team plan is not active/);
+            }
+        });
+
+        it('lets Pro cover the buyer for personal work, while blocking Pro as a team workspace owner', async () => {
+            userFindUnique.mockResolvedValue({ plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() + DAY), teamExtraSeats: 0, deletedAt: null });
+            await expect(assertWithinPlanAllowance('u1', { db, now: NOW })).resolves.toEqual({ limited: false });
+            const err = await assertWithinPlanAllowance('u1', { db, now: NOW, teamWorkspace: { ownerId: 'u1' } }).catch((e) => e);
+            expect(err.statusCode).toBe(402);
         });
     });
 });

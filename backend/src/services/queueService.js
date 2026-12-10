@@ -222,10 +222,18 @@ export const addAnalysisJob = async (userId, text, projectId, settings, parentId
         let allowance = { limited: false };
         if (chargeAllowance) {
             await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`plan-allowance:${userId}`}, 0))::text AS locked`;
-            allowance = await assertWithinPlanAllowance(userId, {
-                db: tx,
-                organizationId: settings?.organizationId || null
-            });
+            // A project in a team outside any organization is a shared workspace: whether it may
+            // start analyses is decided by the team owner's Team plan, not the requester's.
+            const organizationId = settings?.organizationId || null;
+            let teamWorkspace = null;
+            if (!organizationId && normalizedProjectId) {
+                const project = await tx.project.findUnique({
+                    where: { id: normalizedProjectId },
+                    select: { team: { select: { ownerId: true, organizationId: true } } }
+                });
+                if (project?.team && !project.team.organizationId) teamWorkspace = { ownerId: project.team.ownerId };
+            }
+            allowance = await assertWithinPlanAllowance(userId, { db: tx, organizationId, teamWorkspace });
         }
 
         const templateFields = {

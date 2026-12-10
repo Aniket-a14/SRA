@@ -1,22 +1,37 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 
 const userFindUnique = jest.fn();
-const mockPrisma = { user: { findUnique: userFindUnique } };
+const teamMemberFindMany = jest.fn();
+const mockPrisma = {
+    user: { findUnique: userFindUnique },
+    teamMember: { findMany: teamMemberFindMany }
+};
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: mockPrisma }));
 
 const {
+    changeTeamExtraSeats,
     createTeamCheckout,
     createBillingPortal,
+    previewProToTeamUpgrade,
+    previewTeamExtraSeats,
     resolveDodoApiBase,
+    isCheckoutConfigured,
     isTeamCheckoutConfigured,
-    teamProductFor
+    proProductFor,
+    teamProductFor,
+    teamSeatAddonFor,
+    upgradeProToTeam
 } = await import('../../src/services/billing/dodoCheckoutService.js');
 
 const NOW = new Date('2026-12-10T12:00:00.000Z');
 const ENV = {
     DODO_PAYMENTS_API_KEY: 'dodo_live_fake',
+    DODO_PRODUCT_PRO_ID: 'pdt_pro_month',
+    DODO_PRODUCT_PRO_ANNUAL_ID: 'pdt_pro_year',
     DODO_PRODUCT_TEAM_ID: 'pdt_month',
     DODO_PRODUCT_TEAM_ANNUAL_ID: 'pdt_year',
+    DODO_ADDON_TEAM_SEAT_ID: 'adn_seat_month',
+    DODO_ADDON_TEAM_SEAT_ANNUAL_ID: 'adn_seat_year',
     FRONTEND_URL: 'https://app.example.com/'
 };
 const buyer = { id: 'u1', email: 'buyer@example.com', name: 'Buyer', plan: 'PERSONAL', planPeriodEnd: null, deletedAt: null };
@@ -28,6 +43,7 @@ describe('Dodo Team checkout', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         userFindUnique.mockResolvedValue(buyer);
+        teamMemberFindMany.mockResolvedValue([]);
         fetchImpl = jest.fn().mockResolvedValue(okResponse());
     });
 
@@ -45,7 +61,7 @@ describe('Dodo Team checkout', () => {
         expect(body).toEqual({
             product_cart: [{ product_id: 'pdt_month', quantity: 1 }],
             customer: { email: 'buyer@example.com', name: 'Buyer' },
-            return_url: 'https://app.example.com/settings/upgrade/done',
+            return_url: 'https://app.example.com/settings/upgrade/done/team',
             cancel_url: 'https://app.example.com/pricing',
             metadata: { userId: 'u1', planTier: 'TEAM', billingCycle: 'monthly' }
         });
@@ -231,6 +247,309 @@ describe('Dodo Team checkout', () => {
             errorHandler(err, { id: 'req-2' }, res, jest.fn());
             expect(res.status).toHaveBeenCalledWith(409);
             expect(res.json.mock.calls[0][0]).toMatchObject({ errorCode: 'BILL_004' });
+        });
+    });
+
+    describe('Pro checkout, Team add-on seats, Pro->Team upgrade, and team-seats endpoint', () => {
+        it('creates Pro monthly and annual checkout sessions and rejects extra seats on Pro', async () => {
+            await run({ plan: 'pro', cycle: 'monthly' });
+            expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toMatchObject({
+                product_cart: [{ product_id: 'pdt_pro_month', quantity: 1 }],
+                metadata: { userId: 'u1', planTier: 'PRO', billingCycle: 'monthly' }
+            });
+
+            expect(JSON.parse(fetchImpl.mock.calls[0][1].body).return_url).toBe('https://app.example.com/settings/upgrade/done/pro');
+
+            await run({ plan: 'pro', cycle: 'annual' });
+            expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toMatchObject({
+                product_cart: [{ product_id: 'pdt_pro_year', quantity: 1 }],
+                metadata: { userId: 'u1', planTier: 'PRO', billingCycle: 'annual' }
+            });
+
+            expect(proProductFor('monthly', ENV)).toBe('pdt_pro_month');
+            expect(proProductFor('annual', ENV)).toBe('pdt_pro_year');
+            expect(isCheckoutConfigured('pro', 'monthly', ENV)).toBe(true);
+            await expect(run({ plan: 'pro', cycle: 'monthly', extraSeats: 2 })).rejects.toMatchObject({ statusCode: 400 });
+        });
+
+        it('attaches the matching monthly or annual extra-seat add-on to Team checkout when extraSeats > 0', async () => {
+            await run({ plan: 'team', cycle: 'monthly', extraSeats: 3 });
+            expect(JSON.parse(fetchImpl.mock.calls[0][1].body).product_cart).toEqual([{
+                product_id: 'pdt_month',
+                quantity: 1,
+                addons: [{ addon_id: 'adn_seat_month', quantity: 3 }]
+            }]);
+
+            await run({ plan: 'team', cycle: 'annual', extraSeats: 4 });
+            expect(JSON.parse(fetchImpl.mock.calls[1][1].body).product_cart).toEqual([{
+                product_id: 'pdt_year',
+                quantity: 1,
+                addons: [{ addon_id: 'adn_seat_year', quantity: 4 }]
+            }]);
+
+            expect(teamSeatAddonFor('monthly', ENV)).toBe('adn_seat_month');
+            await expect(run({ plan: 'team', cycle: 'monthly', extraSeats: 51 })).rejects.toMatchObject({ statusCode: 400 });
+            await expect(run({ plan: 'team', cycle: 'monthly', extraSeats: -1 })).rejects.toMatchObject({ statusCode: 400 });
+            await expect(run({ plan: 'team', cycle: 'monthly', extraSeats: 2, env: { ...ENV, DODO_ADDON_TEAM_SEAT_ID: '' } }))
+                .rejects.toMatchObject({ statusCode: 503, code: 'BILL_001' });
+        });
+
+        it('refuses org-mode accounts and active Pro/Team duplicate checkouts', async () => {
+            userFindUnique.mockResolvedValue({ ...buyer, hasPersonalWorkspace: false });
+            await expect(run({ plan: 'pro', cycle: 'monthly' })).rejects.toMatchObject({ statusCode: 403 });
+
+            userFindUnique.mockResolvedValue({ ...buyer, plan: 'PRO', planPeriodEnd: new Date('2027-01-01T00:00:00Z'), planSubscriptionId: 'sub_pro' });
+            await expect(run({ plan: 'pro', cycle: 'monthly' })).rejects.toMatchObject({ statusCode: 409, code: 'BILL_002' });
+            await expect(run({ plan: 'team', cycle: 'monthly' })).rejects.toMatchObject({ statusCode: 409, code: 'BILL_002' });
+
+            // Active Team cannot buy Pro in checkout (must cancel in Manage billing)
+            userFindUnique.mockResolvedValue({ ...buyer, plan: 'TEAM', planPeriodEnd: new Date('2027-01-01T00:00:00Z'), planSubscriptionId: 'sub_team' });
+            await expect(run({ plan: 'pro', cycle: 'monthly' })).rejects.toMatchObject({ statusCode: 409, code: 'BILL_002' });
+        });
+
+        it('upgrades an active Pro subscriber to Team via change-plan using the subscription cycle and keep-cycle proration', async () => {
+            // Annual Pro user requesting monthly is still upgraded to annual Team (no annual->monthly downgrade)
+            userFindUnique.mockResolvedValue({
+                ...buyer,
+                plan: 'PRO',
+                planPeriodEnd: new Date('2027-01-01T00:00:00Z'),
+                planSubscriptionId: 'sub_pro_1'
+            });
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ subscription_id: 'sub_pro_1', status: 'active', product_id: 'pdt_pro_year' })
+                })
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+
+            const out = await upgradeProToTeam('u1', { cycle: 'monthly', extraSeats: 2, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(out).toEqual({ upgraded: true, cycle: 'annual', extraSeats: 2, paymentLink: null });
+            expect(fetchImpl).toHaveBeenCalledTimes(2);
+            expect(fetchImpl.mock.calls[0][0]).toBe('https://live.dodopayments.com/subscriptions/sub_pro_1');
+            const [url, init] = fetchImpl.mock.calls[1];
+            expect(url).toBe('https://live.dodopayments.com/subscriptions/sub_pro_1/change-plan');
+            expect(init.method).toBe('POST');
+            expect(JSON.parse(init.body)).toEqual({
+                product_id: 'pdt_year',
+                quantity: 1,
+                proration_billing_mode: 'prorated_immediately_keep_cycle',
+                effective_at: 'immediately',
+                on_payment_failure: 'prevent_change',
+                addons: [{ addon_id: 'adn_seat_year', quantity: 2 }]
+            });
+        });
+
+        it('refuses Pro->Team upgrade or preview when Dodo subscription is inactive or not a Pro product', async () => {
+            userFindUnique.mockResolvedValue({
+                ...buyer,
+                plan: 'PRO',
+                planPeriodEnd: new Date('2027-01-01T00:00:00Z'),
+                planSubscriptionId: 'sub_pro_1'
+            });
+
+            for (const sub of [
+                { subscription_id: 'sub_pro_1', status: 'on_hold', product_id: 'pdt_pro_month' },
+                { subscription_id: 'sub_pro_1', status: 'cancelled', product_id: 'pdt_pro_year' },
+                { subscription_id: 'sub_pro_1', status: 'active', product_id: 'pdt_other' },
+                { subscription_id: 'sub_pro_1', status: 'active', product_id: 'pdt_month' }
+            ]) {
+                fetchImpl = jest.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () => sub });
+                await expect(upgradeProToTeam('u1', { extraSeats: 0, env: ENV, db: mockPrisma, fetchImpl, now: NOW }))
+                    .rejects.toMatchObject({ statusCode: 409, code: 'BILL_004' });
+                expect(fetchImpl).toHaveBeenCalledTimes(1);
+            }
+        });
+
+        it('previews Pro->Team upgrade via change-plan/preview and returns paymentLink when change-plan returns one', async () => {
+            userFindUnique.mockResolvedValue({
+                ...buyer,
+                plan: 'PRO',
+                planPeriodEnd: new Date('2027-01-01T00:00:00Z'),
+                planSubscriptionId: 'sub_pro_m'
+            });
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        subscription_id: 'sub_pro_m',
+                        status: 'active',
+                        product_id: 'pdt_pro_month',
+                        next_billing_date: '2027-01-10T00:00:00Z'
+                    })
+                })
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        immediate_charge: {
+                            summary: { total_amount: 1500, currency: 'USD', tax: 0, customer_credits: 0 }
+                        },
+                        new_plan: { next_billing_date: '2027-01-10T00:00:00Z' }
+                    })
+                });
+
+            const preview = await previewProToTeamUpgrade('u1', { extraSeats: 1, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(preview).toEqual({
+                cycle: 'monthly',
+                extraSeats: 1,
+                seatLimit: 6,
+                immediateCharge: { amount: 1500, currency: 'USD', tax: 0, customerCredits: 0 },
+                nextBillingDate: '2027-01-10T00:00:00Z'
+            });
+            expect(fetchImpl.mock.calls[1][0]).toBe('https://live.dodopayments.com/subscriptions/sub_pro_m/change-plan/preview');
+            expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({
+                product_id: 'pdt_month',
+                quantity: 1,
+                proration_billing_mode: 'prorated_immediately_keep_cycle',
+                effective_at: 'immediately',
+                on_payment_failure: 'prevent_change',
+                addons: [{ addon_id: 'adn_seat_month', quantity: 1 }]
+            });
+
+            // Change-plan returning a payment_link marks upgraded: false and exposes paymentLink
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ subscription_id: 'sub_pro_m', status: 'active', product_id: 'pdt_pro_month' })
+                })
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ payment_link: 'https://checkout.dodopayments.com/pay_123' })
+                });
+            const withLink = await upgradeProToTeam('u1', { extraSeats: 0, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(withLink).toEqual({
+                upgraded: false,
+                cycle: 'monthly',
+                extraSeats: 0,
+                paymentLink: 'https://checkout.dodopayments.com/pay_123'
+            });
+        });
+
+        it('updates Team extra seats via change-plan and refuses lowering below seats in use', async () => {
+            userFindUnique.mockResolvedValue({
+                ...buyer,
+                plan: 'TEAM',
+                planPeriodEnd: new Date('2027-01-01T00:00:00Z'),
+                planSubscriptionId: 'sub_team_1',
+                teamExtraSeats: 3
+            });
+            // 7 seats currently in use (owner + 6 members)
+            teamMemberFindMany.mockResolvedValue([
+                { userId: 'u2', role: 'EDITOR' },
+                { userId: 'u3', role: 'EDITOR' },
+                { userId: 'u4', role: 'ADMIN' },
+                { userId: 'u5', role: 'EDITOR' },
+                { userId: 'u6', role: 'EDITOR' },
+                { userId: 'u7', role: 'EDITOR' }
+            ]);
+
+            // Lowering to 0 extraSeats (5 limit) -> 7 - 5 = 2 people must be removed first
+            const tooLow = await changeTeamExtraSeats('u1', { extraSeats: 0, env: ENV, db: mockPrisma, fetchImpl, now: NOW }).catch((e) => e);
+            expect(tooLow.statusCode).toBe(409);
+            expect(tooLow.message).toMatch(/7 seats/);
+            expect(tooLow.message).toMatch(/Remove 2 people/);
+            expect(fetchImpl).not.toHaveBeenCalled();
+
+            // Raising to 4 extraSeats (9 limit) calls GET subscription then change-plan
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_team_1', status: 'active', product_id: 'pdt_month' }) })
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+
+            const raised = await changeTeamExtraSeats('u1', { extraSeats: 4, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(raised).toEqual({ extraSeats: 4, seatLimit: 9, paymentLink: null });
+            expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({
+                product_id: 'pdt_month',
+                quantity: 1,
+                proration_billing_mode: 'prorated_immediately_keep_cycle',
+                effective_at: 'immediately',
+                on_payment_failure: 'prevent_change',
+                addons: [{ addon_id: 'adn_seat_month', quantity: 4 }]
+            });
+
+            // Clearing extra seats back to 0 when <= 5 used sends addons: []
+            teamMemberFindMany.mockResolvedValue([]);
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_team_1', status: 'active', product_id: 'pdt_year' }) })
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+            const cleared = await changeTeamExtraSeats('u1', { extraSeats: 0, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(cleared).toEqual({ extraSeats: 0, seatLimit: 5, paymentLink: null });
+            expect(JSON.parse(fetchImpl.mock.calls[1][1].body).addons).toEqual([]);
+        });
+
+        it('previews a seat change through change-plan/preview and never calls change-plan', async () => {
+            userFindUnique.mockResolvedValue({
+                ...buyer,
+                plan: 'TEAM',
+                planPeriodEnd: new Date('2027-01-01T00:00:00Z'),
+                planSubscriptionId: 'sub_team_1',
+                teamExtraSeats: 0
+            });
+            teamMemberFindMany.mockResolvedValue([]);
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_team_1', status: 'active', product_id: 'pdt_month', next_billing_date: '2027-01-01T00:00:00Z' }) })
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ immediate_charge: { summary: { total_amount: 1290, currency: 'USD', tax: 0, customer_credits: 0 } } })
+                });
+
+            const preview = await previewTeamExtraSeats('u1', { extraSeats: 2, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(preview).toEqual({
+                cycle: 'monthly',
+                extraSeats: 2,
+                seatLimit: 7,
+                immediateCharge: { amount: 1290, currency: 'USD', tax: 0, customerCredits: 0 },
+                nextBillingDate: '2027-01-01T00:00:00Z'
+            });
+            expect(fetchImpl).toHaveBeenCalledTimes(2);
+            expect(fetchImpl.mock.calls[1][0]).toBe('https://live.dodopayments.com/subscriptions/sub_team_1/change-plan/preview');
+            expect(fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/change-plan'))).toBe(false);
+            expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({
+                product_id: 'pdt_month',
+                quantity: 1,
+                proration_billing_mode: 'prorated_immediately_keep_cycle',
+                effective_at: 'immediately',
+                on_payment_failure: 'prevent_change',
+                addons: [{ addon_id: 'adn_seat_month', quantity: 2 }]
+            });
+
+            // Dodo gives no amount: say so (null), never invent one
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_team_1', status: 'active', product_id: 'pdt_month' }) })
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+            const unknown = await previewTeamExtraSeats('u1', { extraSeats: 1, env: ENV, db: mockPrisma, fetchImpl, now: NOW });
+            expect(unknown.immediateCharge).toBeNull();
+
+            // Same checks as the real change: below seats in use is refused before Dodo is called
+            teamMemberFindMany.mockResolvedValue([1, 2, 3, 4, 5, 6].map((n) => ({ userId: `m${n}`, role: 'EDITOR' })));
+            fetchImpl = jest.fn();
+            await expect(previewTeamExtraSeats('u1', { extraSeats: 0, env: ENV, db: mockPrisma, fetchImpl, now: NOW }))
+                .rejects.toMatchObject({ statusCode: 409 });
+            await expect(previewTeamExtraSeats('u1', { env: ENV, db: mockPrisma, fetchImpl, now: NOW }))
+                .rejects.toMatchObject({ statusCode: 400 });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it('refuses upgrades, seat changes and their previews on an ops-granted plan, before calling Dodo', async () => {
+            fetchImpl = jest.fn();
+            userFindUnique.mockResolvedValue({ ...buyer, plan: 'PRO', planPeriodEnd: null, planSubscriptionId: 'sub_left_over' });
+            for (const call of [upgradeProToTeam, previewProToTeamUpgrade]) {
+                const err = await call('u1', { extraSeats: 0, env: ENV, db: mockPrisma, fetchImpl, now: NOW }).catch((e) => e);
+                expect(err).toMatchObject({ statusCode: 409, code: 'BILL_004' });
+                expect(err.message).toMatch(/set up by our team/);
+            }
+            userFindUnique.mockResolvedValue({ ...buyer, plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_left_over', teamExtraSeats: 0 });
+            teamMemberFindMany.mockResolvedValue([]);
+            for (const call of [changeTeamExtraSeats, previewTeamExtraSeats]) {
+                const err = await call('u1', { extraSeats: 2, env: ENV, db: mockPrisma, fetchImpl, now: NOW }).catch((e) => e);
+                expect(err).toMatchObject({ statusCode: 409, code: 'BILL_004' });
+                expect(err.message).toMatch(/set up by our team/);
+            }
+            expect(fetchImpl).not.toHaveBeenCalled();
         });
     });
 });

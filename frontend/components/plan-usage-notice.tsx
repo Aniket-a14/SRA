@@ -21,7 +21,7 @@ export function PlanUsageNotice({ usage: provided }: { usage?: PlanUsage | null 
             <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 px-3 py-2 text-xs">
                 <span>{notice.text}</span>
                 <Link href="/pricing" className="font-medium underline underline-offset-2">
-                    Upgrade to Team for unlimited analyses
+                    Upgrade to Pro for unlimited analyses
                 </Link>
             </div>
         )

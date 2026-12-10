@@ -11,6 +11,7 @@ import { ArrowUpRight, Check, Folder, Plus, Users, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthFetch } from "@/lib/hooks";
 import { createAuthFetcher, swrOptions } from "@/lib/swr-utils";
+import { usePlanUsage } from "@/lib/plan-usage";
 import { createTeam } from "@/lib/teams-api";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { TeamSummary } from "@/types/team";
@@ -21,6 +22,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function TeamsPage() {
     const { token, isLoading: authLoading } = useAuth();
+    const { usage } = usePlanUsage(Boolean(token) && !authLoading);
+    const canCreateTeam = usage?.plan === "TEAM";
+    const showTeamUpgradeHint = Boolean(usage && usage.plan !== "TEAM");
     const {
         activeTeamId,
         isTeamsMode,
@@ -106,17 +110,28 @@ export default function TeamsPage() {
                                 Switch to Personal
                             </Button>
                         )}
-                        <Button
-                            type="button"
-                            onClick={() => setIsCreating(true)}
-                            className="gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90"
-                        >
-                            <Plus className="h-4 w-4" /> New team
-                        </Button>
+                        {canCreateTeam && (
+                            <Button
+                                type="button"
+                                onClick={() => setIsCreating(true)}
+                                className="gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90"
+                            >
+                                <Plus className="h-4 w-4" /> New team
+                            </Button>
+                        )}
                     </div>
                 </div>
 
-                {isCreating && (
+                {showTeamUpgradeHint && (
+                    <p className="mt-4 text-sm text-muted-foreground">
+                        Shared workspaces come with the Team plan.{" "}
+                        <Link href="/pricing" className="underline underline-offset-4 text-foreground">
+                            See pricing
+                        </Link>
+                    </p>
+                )}
+
+                {canCreateTeam && isCreating && (
                     <form
                         onSubmit={handleCreateTeam}
                         className="mt-6 rounded-xl border border-border bg-card/50 p-4 space-y-3"
@@ -181,13 +196,22 @@ export default function TeamsPage() {
                             <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
                                 Create a team to organize shared projects and invite teammates with granular roles.
                             </p>
-                            <Button
-                                type="button"
-                                onClick={() => setIsCreating(true)}
-                                className="mt-5 gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90"
-                            >
-                                <Plus className="h-4 w-4" /> New team
-                            </Button>
+                            {canCreateTeam ? (
+                                <Button
+                                    type="button"
+                                    onClick={() => setIsCreating(true)}
+                                    className="mt-5 gap-2 rounded-lg bg-foreground text-background hover:bg-foreground/90"
+                                >
+                                    <Plus className="h-4 w-4" /> New team
+                                </Button>
+                            ) : showTeamUpgradeHint ? (
+                                <p className="mt-4 text-sm text-muted-foreground">
+                                    Shared workspaces come with the Team plan.{" "}
+                                    <Link href="/pricing" className="underline underline-offset-4 text-foreground">
+                                        See pricing
+                                    </Link>
+                                </p>
+                            ) : null}
                         </div>
                     ) : (
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

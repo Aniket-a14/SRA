@@ -27,7 +27,7 @@ jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
 const respond = (req, res) => res.status(200).json({ handler: true });
 jest.unstable_mockModule('../../src/controllers/settingsController.js', () => Object.fromEntries([
     'getProviderKeys', 'putProviderKey', 'removeProviderKey', 'verifyProviderKey', 'refreshProviderKeyModels',
-    'getModelQuota', 'getPlan', 'startTeamCheckout', 'startBillingPortal'
+    'getModelQuota', 'getPlan', 'startTeamCheckout', 'startBillingPortal', 'previewUpgradeToTeam', 'upgradeToTeam', 'previewTeamSeats', 'updateTeamSeats'
 ].map((n) => [n, respond])));
 
 const { default: settingsRoutes } = await import('../../src/routes/settingsRoutes.js');
@@ -53,5 +53,28 @@ describe('settings billing routes', () => {
     it('still lets any authenticated caller start a checkout', async () => {
         const res = await request(app).post('/api/settings/billing/checkout').set('x-scopes', 'read');
         expect(res.status).toBe(200);
+    });
+
+    it.each([['read'], ['read,write'], ['']])('refuses team-seats, upgrade, and upgrade/preview to a key with scopes "%s"', async (scopes) => {
+        const seatsRes = await request(app).post('/api/settings/billing/team-seats').set('x-scopes', scopes);
+        expect(seatsRes.status).toBe(403);
+        const seatsPreviewRes = await request(app).post('/api/settings/billing/team-seats/preview').set('x-scopes', scopes);
+        expect(seatsPreviewRes.status).toBe(403);
+        expect(seatsPreviewRes.body.handler).toBeUndefined();
+        const previewRes = await request(app).post('/api/settings/billing/upgrade/preview').set('x-scopes', scopes);
+        expect(previewRes.status).toBe(403);
+        const upgRes = await request(app).post('/api/settings/billing/upgrade').set('x-scopes', scopes);
+        expect(upgRes.status).toBe(403);
+    });
+
+    it('allows team-seats, upgrade, and upgrade/preview for an admin key or signed-in session', async () => {
+        const seatsRes = await request(app).post('/api/settings/billing/team-seats').set('x-scopes', 'read,write,admin');
+        expect(seatsRes.status).toBe(200);
+        const seatsPreviewRes = await request(app).post('/api/settings/billing/team-seats/preview').set('x-scopes', 'read,write,admin');
+        expect(seatsPreviewRes.status).toBe(200);
+        const previewRes = await request(app).post('/api/settings/billing/upgrade/preview').set('x-scopes', 'read,write,admin');
+        expect(previewRes.status).toBe(200);
+        const upgRes = await request(app).post('/api/settings/billing/upgrade').set('x-scopes', 'read,write,admin');
+        expect(upgRes.status).toBe(200);
     });
 });

@@ -127,4 +127,33 @@ describe("new analysis composer brief attachments", () => {
         expect(mocks.fetch.mock.calls.filter(([url]) => url.endsWith("/analyze"))).toHaveLength(0)
         expect(notes).toHaveValue(hugeNotes)
     })
+
+    test("displays the exact server 402 error message when starting an analysis is refused", async () => {
+        const refusal = "All 5 seats on this Team plan are in use."
+        mocks.fetch.mockImplementation(async (url: string) => {
+            if (url.endsWith("/settings/provider-keys")) {
+                return {
+                    ok: true,
+                    json: async () => [{ provider: "GEMINI", isActive: true, availableModels: [{ id: "test-model", label: "Test model" }] }],
+                }
+            }
+            return {
+                ok: false,
+                status: 402,
+                statusText: "Payment Required",
+                json: async () => ({ success: false, message: refusal }),
+            }
+        })
+
+        render(<NewAnalysisPage />)
+        const notes = screen.getByPlaceholderText("Describe what the system should do…")
+        fireEvent.change(notes, { target: { value: "Design an aerospace flight controller" } })
+        const submitBtn = screen.getByRole("button", { name: "Start analysis" })
+        await waitFor(() => expect(submitBtn).not.toBeDisabled())
+        fireEvent.click(submitBtn)
+
+        const alert = await screen.findByRole("alert")
+        expect(alert.textContent).toContain(refusal)
+        expect(mocks.error).toHaveBeenCalledWith(refusal, expect.anything())
+    })
 })

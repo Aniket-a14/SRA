@@ -22,7 +22,7 @@ describe("PlanUsageNotice", () => {
     it("shows an alert with an upgrade link once the day is used up", () => {
         render(<PlanUsageNotice usage={{ plan: "PERSONAL", unlimited: false, limit: 3, used: 3, remaining: 0, resetsAt: new Date(Date.now() + 3 * 3600_000).toISOString() }} />)
         expect(screen.getByRole("alert").textContent).toContain("used your 3 analyses for today")
-        expect(screen.getByRole("link", { name: /Upgrade to Team for unlimited analyses/ }).getAttribute("href")).toBe("/pricing")
+        expect(screen.getByRole("link", { name: /Upgrade to Pro for unlimited analyses/ }).getAttribute("href")).toBe("/pricing")
     })
 
     it("tells a trial member when the trial ends", () => {

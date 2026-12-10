@@ -155,6 +155,12 @@ describe("Teams Mode Frontend UI & WorkspaceContext", () => {
         ];
 
         mockFetchFn.mockImplementation(async (url: string, init?: RequestInit) => {
+            if (url.endsWith("/settings/plan")) {
+                return new Response(JSON.stringify({
+                    success: true,
+                    data: { plan: "TEAM", unlimited: true, limit: null, used: null, remaining: null, resetsAt: null },
+                }), { status: 200 });
+            }
             if (url.endsWith("/teams") && (!init?.method || init.method === "GET")) {
                 return new Response(JSON.stringify({ success: true, data: teams }), { status: 200 });
             }

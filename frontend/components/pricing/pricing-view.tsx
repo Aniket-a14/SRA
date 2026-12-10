@@ -83,7 +83,7 @@ export function PricingView() {
             </div>
 
             {/* Tier Cards */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-10">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 mt-10">
                 {PRICING_TIERS.map((tier) => {
                     const price = cycle === "annual" ? tier.annualPrice : tier.monthlyPrice;
                     const action = resolveTierAction(tier, cycle);
@@ -127,7 +127,7 @@ export function PricingView() {
                                             {tier.unit}
                                         </span>
                                     </div>
-                                    <p className="text-xs font-mono text-muted-foreground mt-2 h-4">
+                                    <p className="text-xs font-mono text-muted-foreground mt-2 min-h-[1rem]">
                                         {tier.priceNote
                                             ? tier.priceNote
                                             : cycle === "annual" && tier.annualSavingsNote
@@ -201,14 +201,17 @@ export function PricingView() {
                 </div>
 
                 <div className="overflow-x-auto border border-foreground/10">
-                    <table className="w-full text-left border-collapse min-w-[640px]">
+                    <table className="w-full text-left border-collapse min-w-[760px]">
                         <thead>
                             <tr className="border-b border-foreground/15 bg-foreground/[0.02]">
-                                <th className="py-4 px-5 font-mono text-xs uppercase tracking-wider text-muted-foreground w-[44%]">
+                                <th className="py-4 px-5 font-mono text-xs uppercase tracking-wider text-muted-foreground w-[36%]">
                                     Capability
                                 </th>
                                 <th className="py-4 px-4 font-mono text-xs uppercase tracking-wider text-center">
                                     Personal
+                                </th>
+                                <th className="py-4 px-4 font-mono text-xs uppercase tracking-wider text-center">
+                                    Pro
                                 </th>
                                 <th className="py-4 px-4 font-mono text-xs uppercase tracking-wider text-center">
                                     Team
@@ -225,7 +228,7 @@ export function PricingView() {
                                     <Fragment key={category}>
                                         <tr>
                                             <td
-                                                colSpan={4}
+                                                colSpan={5}
                                                 className="py-3 px-5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground bg-foreground/[0.03] border-b border-foreground/10"
                                             >
                                                 {category}
@@ -241,6 +244,9 @@ export function PricingView() {
                                                 </td>
                                                 <td className="py-3.5 px-4 text-center">
                                                     <CellValue value={row.personal} />
+                                                </td>
+                                                <td className="py-3.5 px-4 text-center">
+                                                    <CellValue value={row.pro} />
                                                 </td>
                                                 <td className="py-3.5 px-4 text-center">
                                                     <CellValue value={row.team} />

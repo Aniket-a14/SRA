@@ -203,6 +203,7 @@ function NewAnalysisContent() {
         missing?: boolean;
     } | null>(null)
     const [isAnalyzing, setIsAnalyzing] = useState(false)
+    const [submitError, setSubmitError] = useState<string | null>(null)
     const [isIngesting, setIsIngesting] = useState(false)
     const [attachedArtifacts, setAttachedArtifacts] = useState<BriefAttachment[]>([])
     const briefText = useMemo(() => composeBrief(description, attachedArtifacts), [description, attachedArtifacts])
@@ -470,6 +471,7 @@ function NewAnalysisContent() {
         const snapshotTeamId = targetTeamId
 
         setIsAnalyzing(true)
+        setSubmitError(null)
         const loadingToast = toast.loading(
             generationScope === "suite" ? "Launching interconnected suite..." : "Capturing your brief..."
         )
@@ -575,7 +577,9 @@ function NewAnalysisContent() {
                 throw new Error("Unexpected response from server.")
             }
         } catch (error: unknown) {
-            toast.error(error instanceof Error ? error.message : "Failed to initialize analysis", { id: loadingToast })
+            const message = error instanceof Error ? error.message : "Failed to initialize analysis"
+            setSubmitError(message)
+            toast.error(message, { id: loadingToast })
         } finally {
             setIsAnalyzing(false)
         }
@@ -1102,6 +1106,12 @@ function NewAnalysisContent() {
                 </div>
 
                 <PlanUsageNotice />
+
+                {submitError && (
+                    <p role="alert" className="mt-3 rounded-xl border border-destructive/40 px-3 py-2 text-xs text-destructive">
+                        {submitError}
+                    </p>
+                )}
 
                 {keysError && (
                     <div role="alert" className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 px-3 py-2 text-xs">

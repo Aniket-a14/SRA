@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import prisma from '../../config/prisma.js';
+import logger from '../../config/logger.js';
 import { auditOrgAction, auditAccountAction } from '../../middleware/auditLogger.js';
 import { notifyPlatformOps } from '../superAdmin/opsNotifier.js';
 import { getDodoPayment, getDodoSubscription } from './dodoApi.js';
@@ -8,7 +9,8 @@ import {
     applyUserRefundOrDisputeEvent,
     isIndividualTeamPayload,
     isRefundOrDisputeEvent,
-    payloadProductIds
+    payloadProductIds,
+    resolveIndividualPlanFromPayload
 } from './userPlanBilling.js';
 
 const REPLAY_TOLERANCE_SECONDS = 300;
@@ -172,20 +174,30 @@ async function resolveTargetOrganization(tx, { metadata = {}, data = {}, eventTy
     return null;
 }
 
-function refundOrDisputeOpsSummary(opsKind, resolvedType, subscriptionId) {
+function formatPlanLabel(plan) {
+    if (plan === 'PRO') return 'Pro';
+    if (plan === 'TEAM') return 'Team';
+    return 'Pro/Team';
+}
+
+function refundOrDisputeOpsSummary(opsKind, resolvedType, subscriptionId, planTier) {
+    const label = formatPlanLabel(planTier);
     if (opsKind === 'FULL_REFUND') {
-        return `Full refund for Team user; cancel subscription ${subscriptionId} in Dodo.`;
+        return `Full refund for ${label} user; cancel subscription ${subscriptionId} in Dodo.`;
     }
     if (opsKind === 'PARTIAL_REFUND') {
-        return 'Partial refund for Team user; Team access kept.';
+        return `Partial refund for ${label} user; ${label} access kept.`;
     }
     if (opsKind === 'REFUND_FAILED') {
-        return 'Refund failed for Team user; Team access kept.';
+        return `Refund failed for ${label} user; ${label} access kept.`;
     }
     if (opsKind === 'DISPUTE_OPENED') {
-        return `Dispute update (${resolvedType}) for Team user; Team access revoked.`;
+        return `Dispute update (${resolvedType}) for ${label} user; ${label} access revoked.`;
     }
-    return `Dispute closed (${resolvedType}) for Team user; Team access stays revoked.`;
+    if (opsKind === 'DISPUTE_UNRECOGNIZED_PRODUCT') {
+        return `Dispute resolved (${resolvedType}) for subscription ${subscriptionId}, but its product is not a configured Pro or Team plan; account was not restored.`;
+    }
+    return `Dispute closed (${resolvedType}) for ${label} user; ${label} access stays revoked.`;
 }
 
 /**
@@ -218,6 +230,7 @@ export async function processDodoWebhookEvent({
     let paymentId = null;
     let subscriptionId = null;
     let verifiedSubscription = null;
+    let subscriptionReadFailed = false;
     let verifiedSubscriptionStatus;
 
     const isRefundOrDispute = isRefundOrDisputeEvent(normalizedType);
@@ -228,15 +241,26 @@ export async function processDodoWebhookEvent({
             subscriptionId = String(payment?.subscription_id || payment?.subscriptionId || '').trim() || null;
         }
         if (subscriptionId && (normalizedType === 'dispute.won' || normalizedType === 'dispute.cancelled')) {
+            // Restoring access needs Dodo's word that the subscription is live: fail and retry.
             verifiedSubscription = await getDodoSubscription(subscriptionId, { env, fetchImpl });
+        } else if (subscriptionId) {
+            // Ending access must not wait on this read. It only adds Dodo's period end to the
+            // revoked mark (a renewal whose webhook is late); without it the stored end is used.
+            try {
+                verifiedSubscription = await getDodoSubscription(subscriptionId, { env, fetchImpl });
+            } catch (error) {
+                subscriptionReadFailed = true;
+                logger.warn({ msg: 'dodo subscription read failed during refund or dispute', eventType: normalizedType, error: error?.message });
+            }
         }
     } else if (
-        (normalizedType === 'subscription.active' || normalizedType === 'subscription.renewed')
+        ['subscription.active', 'subscription.renewed', 'subscription.plan_changed'].includes(normalizedType)
         && isIndividualTeamPayload(data, env)
     ) {
         const subId = String(data.subscription_id || data.subscriptionId || '').trim() || null;
         if (subId) {
             const subscription = await getDodoSubscription(subId, { env, fetchImpl });
+            verifiedSubscription = subscription;
             verifiedSubscriptionStatus = String(subscription?.status || '').trim().toLowerCase() || null;
         } else {
             verifiedSubscriptionStatus = null;
@@ -266,7 +290,8 @@ export async function processDodoWebhookEvent({
                 data,
                 subscriptionId,
                 subscription: verifiedSubscription,
-                now
+                now,
+                env
             });
             return { deduplicated: false, ignored: false, organizationId: null, refundOrDispute };
         }
@@ -281,14 +306,16 @@ export async function processDodoWebhookEvent({
             }
         });
 
-        // A Team purchase that is not tied to an organization belongs to the buyer's own account.
+        // A Pro or Team purchase that is not tied to an organization belongs to the buyer's own account.
         if (!targetOrg) {
             const userPlan = await applyUserPlanEvent(tx, {
                 eventType: resolvedType,
                 data,
                 metadata,
                 now,
-                verifiedSubscriptionStatus
+                verifiedSubscriptionStatus,
+                verifiedSubscription,
+                env
             });
             if (userPlan) {
                 return { deduplicated: false, ignored: false, organizationId: null, userPlan };
@@ -390,9 +417,14 @@ export async function processDodoWebhookEvent({
                 baseFields
             );
             if (rd.notifyOps) {
+                // Without Dodo's period end, a renewal webhook that is late could still restore the
+                // refunded period; cancelling the subscription in Dodo is what closes that.
+                const periodNote = subscriptionReadFailed
+                    ? ' Dodo could not be read for this subscription, so a renewal not yet seen here may still restore access until the subscription is cancelled.'
+                    : '';
                 await notifyPlatformOps({
                     eventType: `USER_PLAN_${rd.action}`,
-                    summary: refundOrDisputeOpsSummary(rd.opsKind, resolvedType, subscriptionId),
+                    summary: refundOrDisputeOpsSummary(rd.opsKind, resolvedType, subscriptionId, rd.affectedPlan) + periodNote,
                     fields: { ...baseFields, userId: rd.userId },
                     fetchImpl
                 });
@@ -411,20 +443,23 @@ export async function processDodoWebhookEvent({
             ignored: false,
             organizationId: null,
             userPlanMatched: rd.matched,
-            ...(rd.matched ? { planTier: 'TEAM' } : {})
+            ...(rd.matched && rd.plan ? { planTier: rd.plan } : {})
         };
     }
 
     if (outcome.userPlan) {
         const { matched, userId, action } = outcome.userPlan;
+        const eventPlan = resolveIndividualPlanFromPayload(verifiedSubscription || data, env)
+            || resolveIndividualPlanFromPayload(data, env);
+        const planLabel = formatPlanLabel(eventPlan || outcome.userPlan.plan);
         if (outcome.userPlan.inactiveSubscription) {
-            // A Team activation Dodo itself no longer reports as active: either a retry after a
-            // cancel (harmless) or a payment Dodo had not finished settling. The event is recorded,
-            // so Dodo will not retry it; without this notice a paying customer would get no Team
+            // A Pro or Team activation Dodo itself no longer reports as active: either a retry after
+            // a cancel (harmless) or a payment Dodo had not finished settling. The event is recorded,
+            // so Dodo will not retry it; without this notice a paying customer would get no plan
             // and nobody would know.
             await notifyPlatformOps({
                 eventType: 'USER_PLAN_GRANT_SKIPPED',
-                summary: `A Team activation was skipped because Dodo reports the subscription as "${outcome.userPlan.subscriptionStatus || 'unknown'}". If the customer paid, check the subscription in Dodo and activate the account manually.`,
+                summary: `A ${planLabel} activation was skipped because Dodo reports the subscription as "${outcome.userPlan.subscriptionStatus || 'unknown'}". If the customer paid, check the subscription in Dodo and activate the account manually.`,
                 fields: {
                     eventId: resolvedEventId,
                     eventType: resolvedType,
@@ -435,14 +470,17 @@ export async function processDodoWebhookEvent({
             });
         }
         if (matched) {
-            const changedNothing = outcome.userPlan.stale || outcome.userPlan.missingPeriod || outcome.userPlan.duplicateSubscription;
+            const changedNothing = outcome.userPlan.stale
+                || outcome.userPlan.missingPeriod
+                || outcome.userPlan.duplicateSubscription
+                || outcome.userPlan.opsGrantConflict;
             await auditAccountAction(userId, `USER_PLAN_${action}${changedNothing ? '_IGNORED' : ''}`, { eventId: resolvedEventId, eventType: resolvedType });
             if (outcome.userPlan.duplicateSubscription) {
-                // Two paid Team subscriptions on one account: one is likely a mistake to refund.
+                // Two paid subscriptions on one account: one is likely a mistake to refund.
                 // The second one's period was not added to the account.
                 await notifyPlatformOps({
                     eventType: 'USER_PLAN_DUPLICATE_SUBSCRIPTION',
-                    summary: 'An account paid for a second Team subscription while the tracked one is still active. Cancel and refund the duplicate (duplicateSubscriptionId) in Dodo; Team follows only the tracked subscription.',
+                    summary: `An account paid for a second ${planLabel} subscription while the tracked one is still active. Cancel and refund the duplicate (duplicateSubscriptionId) in Dodo; access follows only the tracked subscription.`,
                     fields: {
                         eventId: resolvedEventId,
                         eventType: resolvedType,
@@ -453,11 +491,44 @@ export async function processDodoWebhookEvent({
                     fetchImpl
                 });
             }
+            if (outcome.userPlan.revokedSubscriptionActive) {
+                // Access was ended by a refund or dispute but the subscription is still live in
+                // Dodo and keeps sending events. Access stays off; ops cancel it in Dodo.
+                await notifyPlatformOps({
+                    eventType: 'USER_PLAN_REVOKED_SUBSCRIPTION_ACTIVE',
+                    summary: `A ${planLabel} subscription whose access was ended by a refund or dispute is still active in Dodo (${resolvedType}). Access was not restored. Cancel the subscription in Dodo.`,
+                    fields: {
+                        eventId: resolvedEventId,
+                        eventType: resolvedType,
+                        userId,
+                        ...(outcome.userPlan.subscriptionId ? { subscriptionId: outcome.userPlan.subscriptionId } : {})
+                    },
+                    fetchImpl
+                });
+            }
+            // Once per subscription (decided in the transaction from an audit row), whichever
+            // event arrives first: an activation, or a renewal of a subscription that was already
+            // on the account when ops granted the plan.
+            if (outcome.userPlan.opsGrantConflict && outcome.userPlan.notifyOpsGrant) {
+                // Ops grant (no end date) is never changed by a webhook; notify ops to settle by hand.
+                const grantedLabel = formatPlanLabel(outcome.userPlan.plan);
+                await notifyPlatformOps({
+                    eventType: 'USER_PLAN_OPS_GRANT_SUBSCRIPTION',
+                    summary: `An account with an ops-granted ${grantedLabel} plan received a ${planLabel} subscription (${resolvedType}). The account was left unchanged; check the subscription in Dodo and sort it out by hand.`,
+                    fields: {
+                        eventId: resolvedEventId,
+                        eventType: resolvedType,
+                        userId,
+                        ...(outcome.userPlan.subscriptionId ? { subscriptionId: outcome.userPlan.subscriptionId } : {})
+                    },
+                    fetchImpl
+                });
+            }
             if (outcome.userPlan.missingPeriod) {
                 // Dodo always sends next_billing_date; without it no plan length can be trusted.
                 await notifyPlatformOps({
                     eventType: 'USER_PLAN_MISSING_PERIOD',
-                    summary: 'A Team subscription event had no readable billing period, so Team was not turned on. Check it in Dodo and activate the account manually.',
+                    summary: `A ${planLabel} subscription event had no readable billing period, so ${planLabel} was not turned on. Check it in Dodo and activate the account manually.`,
                     fields: { eventId: resolvedEventId, eventType: resolvedType, userId },
                     fetchImpl
                 });
@@ -468,7 +539,7 @@ export async function processDodoWebhookEvent({
             // PATCH /admin/users/plan to activate the right account.
             await notifyPlatformOps({
                 eventType: 'USER_PLAN_UNMATCHED_PAYMENT',
-                summary: 'Team payment received but no account matches the checkout email. Activate it manually.',
+                summary: `${planLabel} payment received but no account matches the checkout email. Activate it manually.`,
                 fields: { eventId: resolvedEventId, eventType: resolvedType },
                 fetchImpl
             });
@@ -479,7 +550,7 @@ export async function processDodoWebhookEvent({
             ignored: false,
             organizationId: null,
             userPlanMatched: matched,
-            planTier: 'TEAM'
+            planTier: outcome.userPlan.plan || eventPlan || 'PERSONAL'
         };
     }
 

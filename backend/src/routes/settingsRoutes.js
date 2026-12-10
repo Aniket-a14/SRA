@@ -1,5 +1,19 @@
 import express from 'express';
-import { getProviderKeys, putProviderKey, removeProviderKey, verifyProviderKey, refreshProviderKeyModels, getModelQuota, getPlan, startTeamCheckout, startBillingPortal } from '../controllers/settingsController.js';
+import {
+    getModelQuota,
+    getPlan,
+    getProviderKeys,
+    previewTeamSeats,
+    previewUpgradeToTeam,
+    putProviderKey,
+    refreshProviderKeyModels,
+    removeProviderKey,
+    startBillingPortal,
+    startTeamCheckout,
+    updateTeamSeats,
+    upgradeToTeam,
+    verifyProviderKey
+} from '../controllers/settingsController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { providerKeyBodySchema, providerParamSchema, verifyProviderKeySchema } from '../utils/validationSchemas.js';
@@ -17,10 +31,14 @@ router.get('/model-quota', getModelQuota);
 router.get('/plan', getPlan);
 // Starting a checkout charges nothing by itself; the buyer still confirms on Dodo's page.
 router.post('/billing/checkout', startTeamCheckout);
-// The portal can cancel the subscription and change the card, so like provider keys it
-// needs 'admin': a CI key with read or write scope must not open it. Signed-in sessions hold
-// every scope and are unaffected.
+// The portal, seat changes, and server-side plan upgrades can charge or cancel a
+// subscription, so like provider keys they need 'admin': a CI key with read or write scope
+// must not open or trigger them. Signed-in sessions hold every scope and are unaffected.
 router.post('/billing/portal', requireScope('admin'), startBillingPortal);
+router.post('/billing/upgrade/preview', requireScope('admin'), previewUpgradeToTeam);
+router.post('/billing/upgrade', requireScope('admin'), upgradeToTeam);
+router.post('/billing/team-seats/preview', requireScope('admin'), previewTeamSeats);
+router.post('/billing/team-seats', requireScope('admin'), updateTeamSeats);
 router.post('/provider-keys/verify', requireScope('admin'), validate(verifyProviderKeySchema), verifyProviderKey);
 router.put('/provider-keys', requireScope('admin'), validate(providerKeyBodySchema), putProviderKey);
 router.post('/provider-keys/:provider/refresh', requireScope('admin'), validate(providerParamSchema), refreshProviderKeyModels);

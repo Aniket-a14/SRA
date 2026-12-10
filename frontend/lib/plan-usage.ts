@@ -8,8 +8,16 @@ import { useAuthFetch } from "@/lib/hooks"
  * The caller's plan and daily allowance, as reported by `GET /settings/plan`.
  * `limit`, `used`, `remaining` and `resetsAt` are null for plans with no daily limit.
  */
+export interface TeamSeatsUsage {
+    used: number
+    limit: number
+    extraSeats: number
+    viewersUsed: number
+    viewersLimit: number
+}
+
 export interface PlanUsage {
-    plan: "PERSONAL" | "TEAM" | "ORGANIZATION"
+    plan: "PERSONAL" | "PRO" | "TEAM" | "ORGANIZATION"
     unlimited: boolean
     limit: number | null
     used: number | null
@@ -17,12 +25,15 @@ export interface PlanUsage {
     resetsAt: string | null
     /** Set while the person's unlimited access comes from an organization trial. */
     trialEndsAt?: string | null
-    /** True when the account has a Team subscription managed through the Dodo customer portal. */
+    /** True when the account has a paid subscription managed through the Dodo customer portal. */
     hasBillingPortal?: boolean
+    /** Seat and viewer usage for Team plan accounts. */
+    teamSeats?: TeamSeatsUsage | null
 }
 
 export const PLAN_LABELS: Record<PlanUsage["plan"], string> = {
     PERSONAL: "Personal",
+    PRO: "Pro",
     TEAM: "Team",
     ORGANIZATION: "Organization",
 }
@@ -96,9 +107,11 @@ export function usePlanUsage(enabled: boolean = true) {
     const { token } = useAuth()
     const authFetch = useAuthFetch()
     const [usage, setUsage] = useState<PlanUsage | null>(null)
+    const [loading, setLoading] = useState<boolean>(false)
 
     const refresh = useCallback(async () => {
         if (!token || !enabled) return
+        setLoading(true)
         try {
             const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/plan`, {
                 headers: { Authorization: `Bearer ${token}` },
@@ -109,6 +122,8 @@ export function usePlanUsage(enabled: boolean = true) {
         } catch {
             // Advisory only. Without it the page shows no notice, and the server still
             // enforces the limit when a run is started.
+        } finally {
+            setLoading(false)
         }
     }, [token, enabled, authFetch])
 
@@ -117,5 +132,5 @@ export function usePlanUsage(enabled: boolean = true) {
         void Promise.resolve().then(refresh)
     }, [enabled, refresh])
 
-    return { usage, refresh }
+    return { usage, loading, refresh }
 }

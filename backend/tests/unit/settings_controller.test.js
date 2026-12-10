@@ -10,6 +10,10 @@ const mockAssertProjectAccess = jest.fn();
 const mockGetPlanUsage = jest.fn();
 const mockCreateTeamCheckout = jest.fn();
 const mockCreateBillingPortal = jest.fn();
+const mockPreviewProToTeamUpgrade = jest.fn();
+const mockUpgradeProToTeam = jest.fn();
+const mockChangeTeamExtraSeats = jest.fn();
+const mockPreviewTeamExtraSeats = jest.fn();
 
 jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertProjectAccess: mockAssertProjectAccess,
@@ -42,6 +46,10 @@ jest.unstable_mockModule('../../src/services/planService.js', () => ({
 jest.unstable_mockModule('../../src/services/billing/dodoCheckoutService.js', () => ({
     createTeamCheckout: mockCreateTeamCheckout,
     createBillingPortal: mockCreateBillingPortal,
+    previewProToTeamUpgrade: mockPreviewProToTeamUpgrade,
+    upgradeProToTeam: mockUpgradeProToTeam,
+    changeTeamExtraSeats: mockChangeTeamExtraSeats,
+    previewTeamExtraSeats: mockPreviewTeamExtraSeats,
 }));
 
 jest.unstable_mockModule('../../src/services/providers/modelQuotaService.js', () => ({
@@ -49,7 +57,7 @@ jest.unstable_mockModule('../../src/services/providers/modelQuotaService.js', ()
 }));
 
 const {
-    getModelQuota, getPlan, startTeamCheckout, startBillingPortal, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
+    getModelQuota, getPlan, startTeamCheckout, startBillingPortal, previewUpgradeToTeam, upgradeToTeam, previewTeamSeats, updateTeamSeats, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
 } = await import('../../src/controllers/settingsController.js');
 
 function makeReq({ body = {}, params = {}, query = {}, userId = 'user-1' } = {}) {
@@ -250,11 +258,11 @@ describe('getPlan', () => {
 describe('settingsController.startTeamCheckout', () => {
     beforeEach(() => mockCreateTeamCheckout.mockReset());
 
-    it('starts a checkout for the caller with the requested cycle and returns the URL', async () => {
+    it('starts a checkout for the caller with the requested plan, cycle and extraSeats and returns the URL', async () => {
         mockCreateTeamCheckout.mockResolvedValue({ checkoutUrl: 'https://checkout.example/s/1', sessionId: 's1' });
         const res = makeRes();
-        await startTeamCheckout(makeReq({ userId: 'user-7', body: { cycle: 'annual' } }), res, jest.fn());
-        expect(mockCreateTeamCheckout).toHaveBeenCalledWith('user-7', { cycle: 'annual' });
+        await startTeamCheckout(makeReq({ userId: 'user-7', body: { plan: 'team', cycle: 'annual', extraSeats: 2 } }), res, jest.fn());
+        expect(mockCreateTeamCheckout).toHaveBeenCalledWith('user-7', { plan: 'team', cycle: 'annual', extraSeats: 2 });
         expect(res.status).toHaveBeenCalledWith(200);
         expect(res.json.mock.calls[0][0].data).toEqual({ checkoutUrl: 'https://checkout.example/s/1', sessionId: 's1' });
     });
@@ -298,5 +306,47 @@ describe('settingsController.startBillingPortal', () => {
         const next = jest.fn();
         await startBillingPortal(makeReq(), makeRes(), next);
         expect(next).toHaveBeenCalledWith(err);
+    });
+});
+
+describe('settingsController.previewUpgradeToTeam, upgradeToTeam, and updateTeamSeats', () => {
+    beforeEach(() => {
+        mockPreviewProToTeamUpgrade.mockReset();
+        mockUpgradeProToTeam.mockReset();
+        mockChangeTeamExtraSeats.mockReset();
+        mockPreviewTeamExtraSeats.mockReset();
+    });
+
+    it('previews a seat change for the authenticated user only and never changes the subscription', async () => {
+        mockPreviewTeamExtraSeats.mockResolvedValue({ cycle: 'monthly', extraSeats: 2, seatLimit: 7, immediateCharge: { amount: 1290, currency: 'USD' } });
+        const res = makeRes();
+        await previewTeamSeats(makeReq({ userId: 'user-7', body: { extraSeats: 2, userId: 'victim' } }), res, jest.fn());
+        expect(mockPreviewTeamExtraSeats).toHaveBeenCalledWith('user-7', { extraSeats: 2 });
+        expect(mockChangeTeamExtraSeats).not.toHaveBeenCalled();
+        expect(res.json.mock.calls[0][0].data).toMatchObject({ extraSeats: 2, seatLimit: 7, immediateCharge: { amount: 1290 } });
+    });
+
+    it('calls previewProToTeamUpgrade with the authenticated user id and extraSeats', async () => {
+        mockPreviewProToTeamUpgrade.mockResolvedValue({ cycle: 'annual', extraSeats: 2, seatLimit: 7, immediateCharge: { amount: 2400, currency: 'USD' } });
+        const res = makeRes();
+        await previewUpgradeToTeam(makeReq({ userId: 'user-7', body: { extraSeats: 2, userId: 'victim' } }), res, jest.fn());
+        expect(mockPreviewProToTeamUpgrade).toHaveBeenCalledWith('user-7', { extraSeats: 2 });
+        expect(res.json.mock.calls[0][0].data).toMatchObject({ cycle: 'annual', extraSeats: 2, seatLimit: 7 });
+    });
+
+    it('calls upgradeProToTeam with the authenticated user id and extraSeats (ignoring client cycle)', async () => {
+        mockUpgradeProToTeam.mockResolvedValue({ upgraded: true, cycle: 'annual', extraSeats: 1, paymentLink: null });
+        const res = makeRes();
+        await upgradeToTeam(makeReq({ userId: 'user-7', body: { cycle: 'monthly', extraSeats: 1, userId: 'victim' } }), res, jest.fn());
+        expect(mockUpgradeProToTeam).toHaveBeenCalledWith('user-7', { extraSeats: 1 });
+        expect(res.json.mock.calls[0][0].data).toEqual({ upgraded: true, cycle: 'annual', extraSeats: 1, paymentLink: null });
+    });
+
+    it('calls changeTeamExtraSeats with the authenticated user id and extraSeats', async () => {
+        mockChangeTeamExtraSeats.mockResolvedValue({ extraSeats: 3, seatLimit: 8, paymentLink: null });
+        const res = makeRes();
+        await updateTeamSeats(makeReq({ userId: 'user-7', body: { extraSeats: 3, userId: 'victim' } }), res, jest.fn());
+        expect(mockChangeTeamExtraSeats).toHaveBeenCalledWith('user-7', { extraSeats: 3 });
+        expect(res.json.mock.calls[0][0].data).toEqual({ extraSeats: 3, seatLimit: 8, paymentLink: null });
     });
 });

@@ -134,6 +134,7 @@ function AnalysisDetailContent() {
     const [isFinalizing, setIsFinalizing] = useState(false)
     const [isValidating, setIsValidating] = useState(false)
     const [isProceeding, setIsProceeding] = useState(false)
+    const [proceedError, setProceedError] = useState<string | null>(null)
     const [isFixing, setIsFixing] = useState<string | null>(null);
     const [fixSuggestions, setFixSuggestions] = useState<Record<string, string>>({});
     const [isResuming, setIsResuming] = useState(false);
@@ -379,6 +380,7 @@ function AnalysisDetailContent() {
             return;
         }
         setIsProceeding(true);
+        setProceedError(null);
         try {
             const result = await startAnalysis(token!, {
                 projectId: analysis?.projectId,
@@ -426,7 +428,9 @@ function AnalysisDetailContent() {
 
         } catch (e) {
             console.error("Failed to proceed to analysis", e);
-            toast.error(e instanceof Error ? e.message : "Failed to proceed to analysis");
+            const message = e instanceof Error ? e.message : "Failed to proceed to analysis";
+            setProceedError(message);
+            toast.error(message);
             setIsProceeding(false);
         }
     }
@@ -625,6 +629,11 @@ function AnalysisDetailContent() {
                     </Button>
                 </div>
                 <div className="flex-1 overflow-auto">
+                    {proceedError && (
+                        <p role="alert" className="mx-4 mt-3 rounded-xl border border-destructive/40 px-3 py-2 text-xs text-destructive">
+                            {proceedError}
+                        </p>
+                    )}
                     <ValidationReport
                         issues={validationResult?.issues || []}
                         clarificationQuestions={hasValidated ? validationResult?.clarification_questions : undefined}

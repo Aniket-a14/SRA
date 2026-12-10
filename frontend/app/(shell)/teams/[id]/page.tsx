@@ -90,6 +90,7 @@ export default function TeamDetailPage() {
     const [lastInviteUrl, setLastInviteUrl] = useState<string | null>(null);
     const [copiedInvite, setCopiedInvite] = useState(false);
     const [busyAction, setBusyAction] = useState(false);
+    const [memberError, setMemberError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!authLoading && !token) {
@@ -206,6 +207,7 @@ export default function TeamDetailPage() {
         e.preventDefault();
         if (!token || !teamId) return;
         setBusyAction(true);
+        setMemberError(null);
         try {
             const res = await createTeamInvite(
                 token,
@@ -221,7 +223,9 @@ export default function TeamDetailPage() {
             await mutate();
             toast.success("Invite link created");
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to create invite");
+            const msg = err instanceof Error ? err.message : "Failed to create invite";
+            setMemberError(msg);
+            toast.error(msg);
         } finally {
             setBusyAction(false);
         }
@@ -229,13 +233,16 @@ export default function TeamDetailPage() {
 
     const handleRoleChange = async (memberId: string, role: Exclude<TeamRole, "OWNER">) => {
         if (!token || !teamId) return;
+        setMemberError(null);
         try {
             await updateTeamMemberRole(token, teamId, memberId, role, authFetch);
             await mutate();
             await refreshWorkspaceData();
             toast.success("Member role updated");
         } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Failed to update role");
+            const msg = err instanceof Error ? err.message : "Failed to update role";
+            setMemberError(msg);
+            toast.error(msg);
         }
     };
 
@@ -523,6 +530,12 @@ export default function TeamDetailPage() {
                 <h2 className="text-lg font-medium flex items-center gap-2">
                     <Users className="h-4 w-4" /> Team members ({team.members.length})
                 </h2>
+
+                {memberError && (
+                    <p role="alert" className="rounded-lg border border-destructive/40 px-3 py-2 text-sm text-destructive">
+                        {memberError}
+                    </p>
+                )}
 
                 {caps.canInviteEditorsViewers && (
                     <div className="rounded-xl border border-border p-4 space-y-3 bg-muted/20">

@@ -1,7 +1,8 @@
 export type PricingBillingCycle = "monthly" | "annual";
+export type PaidPricingPlan = "pro" | "team";
 
 export interface PricingTier {
-    id: "personal" | "team" | "organization";
+    id: "personal" | "pro" | "team" | "organization";
     name: string;
     badge: string;
     tagline: string;
@@ -16,8 +17,9 @@ export interface PricingTier {
     highlight?: boolean;
     ctaLabel: string;
     fallbackHref: string;
-    /** In-app page that signs the buyer in and opens a Dodo checkout for the chosen cycle. */
+    /** In-app page that signs the buyer in and opens a Dodo checkout for the chosen plan and cycle. */
     upgradePath?: string;
+    upgradePlan?: PaidPricingPlan;
     highlights: string[];
 }
 
@@ -25,6 +27,7 @@ export interface ComparisonRow {
     category: "Specification & AI" | "Workspaces & Governance" | "Data & Audit" | "Ecosystem & Support";
     feature: string;
     personal: string | boolean;
+    pro: string | boolean;
     team: string | boolean;
     organization: string | boolean;
 }
@@ -37,9 +40,9 @@ export interface PricingFaq {
 /**
  * Editable pricing catalog.
  *
- * Team is bought through /settings/upgrade, which asks the backend for a Dodo Payments checkout
- * session tied to the signed-in account. Organization has no checkout: it is priced to the
- * customer during setup.
+ * Pro and Team are bought through /settings/upgrade, which asks the backend for a Dodo Payments
+ * checkout session tied to the signed-in account. Organization has no checkout: it is priced to
+ * the customer during setup.
  */
 export const PRICING_TIERS: PricingTier[] = [
     {
@@ -61,24 +64,46 @@ export const PRICING_TIERS: PricingTier[] = [
         ],
     },
     {
+        id: "pro",
+        name: "Pro",
+        badge: "Solo Unlimited",
+        tagline: "For one person writing specifications with no daily limit.",
+        monthlyPrice: 19,
+        annualPrice: 15,
+        unit: "per month",
+        annualSavingsNote: "Save 21% billed annually ($180/year)",
+        ctaLabel: "Get started with Pro",
+        fallbackHref: "/auth/signup",
+        upgradePath: "/settings/upgrade",
+        upgradePlan: "pro",
+        highlights: [
+            "Everything in Personal, with unlimited analyses",
+            "Solo workspace for 1 person (upgrade to Team anytime for shared teams)",
+            "GitHub Issues sync and change impact checks",
+            "Learns from your finalised documents",
+            "Priority support",
+        ],
+    },
+    {
         id: "team",
         name: "Team",
         badge: "Most Popular",
         tagline: "For teams that write, review and keep specifications together.",
-        monthlyPrice: 19,
-        annualPrice: 15,
-        unit: "per person / month",
-        annualSavingsNote: "Save 21% billed annually",
+        monthlyPrice: 49,
+        annualPrice: 39,
+        unit: "per month",
+        annualSavingsNote: "Save 20% billed annually ($468/year)",
         highlight: true,
         ctaLabel: "Get started with Team",
         fallbackHref: "/auth/signup",
         upgradePath: "/settings/upgrade",
+        upgradePlan: "team",
         highlights: [
-            "Everything in Personal, with unlimited analyses",
-            "Shared projects and invites, with live editing together",
-            "Comment threads and approved version snapshots",
-            "GitHub Issues sync and change impact checks",
-            "Priority support",
+            "Everything in Pro, in shared team workspaces",
+            "Up to 5 seats for people who write and edit, plus up to 20 free viewers",
+            "Add extra seats for $10 a month each ($8 a month billed annually)",
+            "Shared projects, invites, comment threads and live editing together",
+            "Shared team templates and approved version snapshots",
         ],
     },
     {
@@ -105,28 +130,29 @@ export const PRICING_TIERS: PricingTier[] = [
 ];
 
 export const PRICING_COMPARISON: ComparisonRow[] = [
-    { category: "Specification & AI", feature: "New analyses per day", personal: "3", team: "Unlimited", organization: "Unlimited" },
-    { category: "Specification & AI", feature: "23 built-in document types, including validation, design, test and security", personal: true, team: true, organization: true },
-    { category: "Specification & AI", feature: "Check against your notes and quality score on every draft", personal: true, team: true, organization: true },
-    { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", team: "Your keys", organization: "Yours or company keys" },
-    { category: "Specification & AI", feature: "Your own Word or PDF templates", personal: "Private", team: "Shared with the team", organization: "Company-wide" },
-    { category: "Workspaces & Governance", feature: "Shared projects, comments and live editing", personal: false, team: true, organization: true },
-    { category: "Workspaces & Governance", feature: "Many teams in one organization", personal: false, team: false, organization: true },
-    { category: "Workspaces & Governance", feature: "Six roles, including Approver and Auditor", personal: false, team: false, organization: true },
-    { category: "Workspaces & Governance", feature: "Validation suites that flag out-of-date links", personal: false, team: false, organization: true },
-    { category: "Workspaces & Governance", feature: "Approval rules per document type", personal: false, team: false, organization: true },
-    { category: "Data & Audit", feature: "Learns from your finalised documents", personal: true, team: true, organization: "You decide" },
-    { category: "Data & Audit", feature: "Keep document indexing on your own server", personal: false, team: false, organization: true },
-    { category: "Data & Audit", feature: "Audit log", personal: "Your activity", team: "Team activity", organization: "Whole organization" },
-    { category: "Ecosystem & Support", feature: "Command line tool, GitHub Issues and Overleaf", personal: true, team: true, organization: true },
-    { category: "Ecosystem & Support", feature: "Tax invoices (GST and VAT)", personal: "Free", team: true, organization: "Card, invoice or PO" },
+    { category: "Specification & AI", feature: "New analyses per day", personal: "3", pro: "Unlimited", team: "Unlimited", organization: "Unlimited" },
+    { category: "Specification & AI", feature: "23 built-in document types, including validation, design, test and security", personal: true, pro: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "Check against your notes and quality score on every draft", personal: true, pro: true, team: true, organization: true },
+    { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", pro: "Your keys", team: "Your keys", organization: "Yours or company keys" },
+    { category: "Specification & AI", feature: "Your own Word or PDF templates", personal: "Private", pro: "Private", team: "Shared with the team", organization: "Company-wide" },
+    { category: "Workspaces & Governance", feature: "Team seats and viewers", personal: "1 person", pro: "1 person", team: "5 seats + 20 viewers", organization: "Custom seats" },
+    { category: "Workspaces & Governance", feature: "Shared projects, comments and live editing", personal: false, pro: false, team: true, organization: true },
+    { category: "Workspaces & Governance", feature: "Many teams in one organization", personal: false, pro: false, team: false, organization: true },
+    { category: "Workspaces & Governance", feature: "Six roles, including Approver and Auditor", personal: false, pro: false, team: false, organization: true },
+    { category: "Workspaces & Governance", feature: "Validation suites that flag out-of-date links", personal: false, pro: false, team: false, organization: true },
+    { category: "Workspaces & Governance", feature: "Approval rules per document type", personal: false, pro: false, team: false, organization: true },
+    { category: "Data & Audit", feature: "Learns from your finalised documents", personal: true, pro: true, team: true, organization: "You decide" },
+    { category: "Data & Audit", feature: "Keep document indexing on your own server", personal: false, pro: false, team: false, organization: true },
+    { category: "Data & Audit", feature: "Audit log", personal: "Your activity", pro: "Your activity", team: "Team activity", organization: "Whole organization" },
+    { category: "Ecosystem & Support", feature: "Command line tool, GitHub Issues and Overleaf", personal: true, pro: true, team: true, organization: true },
+    { category: "Ecosystem & Support", feature: "Tax invoices (GST and VAT)", personal: "Free", pro: true, team: true, organization: "Card, invoice or PO" },
 ];
 
 export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "Why is Personal free?",
         answer:
-            "The AI runs on your own provider key (Gemini, OpenAI, Claude, Grok or Groq), so you pay your provider for what you use and we add nothing on top. That is why working on your own costs $0. Personal includes 3 new analyses a day. Team and Organization have no daily limit.",
+            "The AI runs on your own provider key (Gemini, OpenAI, Claude, Grok or Groq), so you pay your provider for what you use and we add nothing on top. That is why working on your own costs $0. Personal includes 3 new analyses a day. Pro, Team and Organization have no daily limit.",
     },
     {
         question: "Is there an extra charge for learning from past documents?",
@@ -136,7 +162,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How are paid plans billed?",
         answer:
-            "Team is billed per person, monthly or annually, through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
+            "Pro is $19 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 20% on both plans through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
     },
     {
         question: "How does the Organization trial work?",
@@ -151,7 +177,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "Can one account use both personal and organization workspaces?",
         answer:
-            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing on Team saves about 20%.",
+            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing saves about 20% on both Pro and Team.",
     },
 ];
 
@@ -160,7 +186,10 @@ export function resolveTierAction(
     cycle: PricingBillingCycle
 ): { href: string } {
     if (tier.upgradePath) {
-        return { href: `${tier.upgradePath}?cycle=${cycle}` };
+        const params = new URLSearchParams();
+        if (tier.upgradePlan) params.set("plan", tier.upgradePlan);
+        params.set("cycle", cycle);
+        return { href: `${tier.upgradePath}?${params.toString()}` };
     }
     return { href: tier.fallbackHref };
 }

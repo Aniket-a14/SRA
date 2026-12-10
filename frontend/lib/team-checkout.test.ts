@@ -1,12 +1,18 @@
 import { describe, expect, it, vi } from "vitest"
 import {
     checkoutReturnTarget,
+    clampExtraSeats,
     describeCheckoutReturn,
+    formatChargeAmount,
     openBillingPortal,
     openCheckout,
     parseBillingCycle,
+    parsePlanTier,
     requestBillingPortal,
+    requestProToTeamPreview,
+    requestProToTeamUpgrade,
     requestTeamCheckout,
+    requestTeamSeatsChange,
     teamUpgradePath
 } from "@/lib/team-checkout"
 
@@ -34,9 +40,19 @@ describe("team checkout", () => {
     it("maps each backend answer to what the page does next", async () => {
         const run = (res: Response) => requestTeamCheckout(vi.fn().mockResolvedValue(res), "monthly", "x")
         await expect(run(json(401, {}))).resolves.toEqual({ kind: "signin" })
-        await expect(run(json(409, {}))).resolves.toEqual({ kind: "already-team" })
-        await expect(run(json(503, {}))).resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/not open yet/) })
+        await expect(run(json(409, { errorCode: "BILL_002", message: "You are already on the Team plan." })))
+            .resolves.toEqual({ kind: "already-team", message: "You are already on the Team plan." })
+        // Other 409s (without BILL_002) show the server's message as an error, never "already on Team"
+        await expect(run(json(409, { errorCode: "BILL_004", message: "No Pro subscription is linked." })))
+            .resolves.toEqual({ kind: "error", message: "No Pro subscription is linked." })
+        await expect(run(json(503, {}))).resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/Team checkout is not open yet/) })
+        await expect(requestTeamCheckout(vi.fn().mockResolvedValue(json(503, {})), { plan: "pro", cycle: "monthly", backendUrl: "x" }))
+            .resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/Pro checkout is not open yet/) })
+        await expect(requestTeamCheckout(vi.fn().mockResolvedValue(json(503, { message: "Pro checkout is closed." })), { plan: "pro", cycle: "monthly", backendUrl: "x" }))
+            .resolves.toEqual({ kind: "error", message: "Pro checkout is closed." })
         await expect(run(json(502, {}))).resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/could not open checkout/) })
+        await expect(run(json(400, { message: "Choose monthly or annual billing." })))
+            .resolves.toEqual({ kind: "error", message: "Choose monthly or annual billing." })
         await expect(run(new Response("<html>", { status: 200 }))).resolves.toMatchObject({ kind: "error" })
         await expect(requestTeamCheckout(vi.fn().mockRejectedValue(new TypeError("offline")), "monthly", "x"))
             .resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/reach the server/) })
@@ -49,12 +65,36 @@ describe("team checkout", () => {
         expect(location.assign).not.toHaveBeenCalled()
     })
 
+    it("keeps the plan from the return path, and only pro or team", () => {
+        const dodo = new URLSearchParams("subscription_id=sub_1&status=active&email=a%40b.co")
+        expect(checkoutReturnTarget(dodo, "pro")).toBe("/settings?billing=pro&status=active")
+        expect(checkoutReturnTarget(dodo, "team")).toBe("/settings?billing=team&status=active")
+        expect(checkoutReturnTarget(dodo, "evil&billing=team")).toBe("/settings?billing=plan&status=active")
+        expect(checkoutReturnTarget(dodo, "PRO")).toBe("/settings?billing=plan&status=active")
+    })
+
+    it("names the plan that was bought when the buyer comes back", () => {
+        expect(describeCheckoutReturn(new URLSearchParams("billing=pro&status=active"))?.text).toMatch(/^Thank you\. Pro turns on/)
+        expect(describeCheckoutReturn(new URLSearchParams("billing=team&status=active"))?.text).toMatch(/^Thank you\. Team turns on/)
+        expect(describeCheckoutReturn(new URLSearchParams("billing=plan&status=active"))?.text).toMatch(/^Thank you\. Your new plan turns on/)
+        expect(describeCheckoutReturn(new URLSearchParams("billing=pro"))?.text).toMatch(/Pro turns on once it is confirmed/)
+        expect(describeCheckoutReturn(new URLSearchParams("billing=pro"))?.text).not.toMatch(/Team/)
+        expect(describeCheckoutReturn(new URLSearchParams("billing=pro&status=failed"))).toMatchObject({ tone: "error" })
+        expect(describeCheckoutReturn(new URLSearchParams("billing=toString"))).toBeNull()
+        // An upgrader from Pro lands here too: never name a plan they were not on
+        for (const billing of ["pro", "team", "plan"]) {
+            for (const status of ["active", "", "processing"]) {
+                expect(describeCheckoutReturn(new URLSearchParams(`billing=${billing}&status=${status}`))?.text).not.toMatch(/Personal/)
+            }
+        }
+    })
+
     it("forwards Dodo's return to Settings keeping only the status, never the email", () => {
         expect(checkoutReturnTarget(new URLSearchParams("subscription_id=sub_1&status=active&email=a%40b.co")))
-            .toBe("/settings?billing=team&status=active")
-        expect(checkoutReturnTarget(new URLSearchParams("status=requires_payment_method"))).toBe("/settings?billing=team&status=requires_payment_method")
-        expect(checkoutReturnTarget(new URLSearchParams(""))).toBe("/settings?billing=team")
-        expect(checkoutReturnTarget(new URLSearchParams("status=x%26billing%3Devil%2F..%3F"))).toBe("/settings?billing=team&status=xbillingevil")
+            .toBe("/settings?billing=plan&status=active")
+        expect(checkoutReturnTarget(new URLSearchParams("status=requires_payment_method"), "team")).toBe("/settings?billing=team&status=requires_payment_method")
+        expect(checkoutReturnTarget(new URLSearchParams(""), "team")).toBe("/settings?billing=team")
+        expect(checkoutReturnTarget(new URLSearchParams("status=x%26billing%3Devil%2F..%3F"), "team")).toBe("/settings?billing=team&status=xbillingevil")
     })
 
     it("defaults to annual and builds the path sign-in returns to", () => {
@@ -116,5 +156,78 @@ describe("billing portal", () => {
         location.assign.mockClear()
         openBillingPortal("http://insecure.example/sess_1", location)
         expect(location.assign).not.toHaveBeenCalled()
+    })
+})
+
+describe("Pro, extra seats, and Pro -> Team helpers", () => {
+    it("parses plan tier and clamps extra seats between 0 and 50", () => {
+        expect(parsePlanTier("pro")).toBe("pro")
+        expect(parsePlanTier("team")).toBe("team")
+        expect(parsePlanTier(null)).toBe("team")
+        expect(clampExtraSeats(null)).toBe(0)
+        expect(clampExtraSeats(-4)).toBe(0)
+        expect(clampExtraSeats("3")).toBe(3)
+        expect(clampExtraSeats(999)).toBe(50)
+        expect(teamUpgradePath("monthly", "pro")).toBe("/settings/upgrade?plan=pro&cycle=monthly")
+        expect(teamUpgradePath(undefined, "team")).toBe("/settings/upgrade?plan=team")
+        expect(formatChargeAmount(3000, "USD")).toBe("$30.00")
+    })
+
+    it("posts plan, cycle, and extraSeats for checkout, Pro->Team preview/upgrade, and team-seats endpoints, following https payment_link", async () => {
+        const checkoutFetch = vi.fn().mockResolvedValue(json(200, { data: { checkoutUrl: "https://checkout.dodopayments.com/cks_2" } }))
+        await expect(requestTeamCheckout(checkoutFetch, { plan: "team", cycle: "annual", extraSeats: 3, backendUrl: "https://api.example.com" }))
+            .resolves.toEqual({ kind: "redirect", url: "https://checkout.dodopayments.com/cks_2" })
+        expect(checkoutFetch).toHaveBeenCalledWith("https://api.example.com/settings/billing/checkout", {
+            method: "POST",
+            body: JSON.stringify({ plan: "team", cycle: "annual", extraSeats: 3 }),
+        })
+
+        const proCheckoutFetch = vi.fn().mockResolvedValue(json(200, { data: { checkoutUrl: "https://checkout.dodopayments.com/cks_3" } }))
+        await requestTeamCheckout(proCheckoutFetch, { plan: "pro", cycle: "monthly", extraSeats: 5, backendUrl: "https://api.example.com" })
+        expect(proCheckoutFetch).toHaveBeenCalledWith("https://api.example.com/settings/billing/checkout", {
+            method: "POST",
+            body: JSON.stringify({ plan: "pro", cycle: "monthly" }),
+        })
+
+        const previewFetch = vi.fn().mockResolvedValue(json(200, {
+            data: { cycle: "monthly", extraSeats: 2, seatLimit: 7, immediateCharge: { amount: 2500, currency: "USD", tax: 0, customerCredits: 0 }, nextBillingDate: null }
+        }))
+        await expect(requestProToTeamPreview(previewFetch, { extraSeats: 2, backendUrl: "https://api.example.com" }))
+            .resolves.toEqual({
+                kind: "preview",
+                cycle: "monthly",
+                extraSeats: 2,
+                seatLimit: 7,
+                immediateCharge: { amount: 2500, currency: "USD", tax: 0, customerCredits: 0 },
+                nextBillingDate: null,
+            })
+        expect(previewFetch).toHaveBeenCalledWith("https://api.example.com/settings/billing/upgrade/preview", {
+            method: "POST",
+            body: JSON.stringify({ extraSeats: 2 }),
+        })
+
+        const upgradeFetch = vi.fn().mockResolvedValue(json(200, { data: { upgraded: true, cycle: "annual", extraSeats: 2, paymentLink: null } }))
+        await expect(requestProToTeamUpgrade(upgradeFetch, { extraSeats: 2, backendUrl: "https://api.example.com" }))
+            .resolves.toEqual({ kind: "upgraded", plan: "TEAM", extraSeats: 2 })
+        expect(upgradeFetch).toHaveBeenCalledWith("https://api.example.com/settings/billing/upgrade", {
+            method: "POST",
+            body: JSON.stringify({ extraSeats: 2 }),
+        })
+
+        const linkUpgradeFetch = vi.fn().mockResolvedValue(json(200, { data: { upgraded: false, paymentLink: "https://checkout.dodopayments.com/pay_1" } }))
+        await expect(requestProToTeamUpgrade(linkUpgradeFetch, { extraSeats: 0, backendUrl: "https://api.example.com" }))
+            .resolves.toEqual({ kind: "redirect", url: "https://checkout.dodopayments.com/pay_1" })
+
+        const badLinkUpgradeFetch = vi.fn().mockResolvedValue(json(200, { data: { upgraded: false, paymentLink: "http://insecure.example/pay" } }))
+        await expect(requestProToTeamUpgrade(badLinkUpgradeFetch, { extraSeats: 0, backendUrl: "https://api.example.com" }))
+            .resolves.toMatchObject({ kind: "error" })
+
+        const seatFailFetch = vi.fn().mockResolvedValue(json(409, { message: "Remove at least 2 people before lowering extra seats to 0." }))
+        await expect(requestTeamSeatsChange(seatFailFetch, 0, "https://api.example.com"))
+            .resolves.toEqual({ kind: "error", message: "Remove at least 2 people before lowering extra seats to 0." })
+
+        const seatLinkFetch = vi.fn().mockResolvedValue(json(200, { data: { extraSeats: 3, seatLimit: 8, paymentLink: "https://checkout.dodopayments.com/pay_seats" } }))
+        await expect(requestTeamSeatsChange(seatLinkFetch, 3, "https://api.example.com"))
+            .resolves.toEqual({ kind: "redirect", url: "https://checkout.dodopayments.com/pay_seats" })
     })
 })

@@ -2,6 +2,14 @@ import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { auditTeamAction, auditProjectAction } from '../middleware/auditLogger.js';
 import { publishProjectRoomSignal } from './projectMemberService.js';
+import { ErrorCodes } from '../utils/errorCodes.js';
+import {
+    SEAT_ROLES,
+    TEAM_VIEWER_CAP,
+    getTeamRoster,
+    isTeamPlanActive,
+    seatLimitForOwner
+} from './planService.js';
 import {
     assertProjectCapability,
     assertTeamAccess,
@@ -110,7 +118,59 @@ export async function listTeams(userId) {
     return await loadPromise;
 }
 
+async function acquireTeamSeatsLock(tx, ownerId) {
+    if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`team-seats:${ownerId}`}, 0))::text AS locked`;
+    }
+}
+
+function planGateError(message) {
+    const err = new Error(message);
+    err.statusCode = 402;
+    err.code = ErrorCodes.PLAN_TRIAL_ENDED;
+    return err;
+}
+
+/**
+ * Checks whether adding or upgrading `targetUserId` to `targetRole` fits within the owner's
+ * Team seats / viewer allowance. Must run under `team-seats:<ownerId>` lock for non-org teams.
+ */
+async function assertTeamCapacity(tx, ownerId, { targetUserId = null, targetRole, requireActiveOwner = true, inactiveMessage }) {
+    const owner = await tx.user.findUnique({
+        where: { id: ownerId },
+        select: { id: true, plan: true, planPeriodEnd: true, teamExtraSeats: true, deletedAt: true }
+    });
+    if (requireActiveOwner && (!owner || owner.deletedAt || !isTeamPlanActive(owner))) {
+        throw planGateError(inactiveMessage);
+    }
+    const roster = await getTeamRoster(ownerId, { db: tx });
+    const seatLimit = seatLimitForOwner(owner);
+    if (SEAT_ROLES.has(targetRole)) {
+        if (targetUserId && roster.seatHolders.includes(targetUserId)) return;
+        if (roster.seatsUsed >= seatLimit) {
+            throw planGateError(
+                `All ${seatLimit} seats on this Team plan are in use. Remove a member or add extra seats first.`
+            );
+        }
+        return;
+    }
+    if (targetUserId && (roster.seatHolders.includes(targetUserId) || roster.viewers.includes(targetUserId))) {
+        return;
+    }
+    if (roster.viewersUsed >= TEAM_VIEWER_CAP) {
+        throw planGateError(`All ${TEAM_VIEWER_CAP} free viewer places on this Team plan are in use.`);
+    }
+}
+
 export async function createTeam(userId, { name, description = null }) {
+    const owner = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, plan: true, planPeriodEnd: true, deletedAt: true }
+    });
+    if (!owner || owner.deletedAt || !isTeamPlanActive(owner)) {
+        throw planGateError('Shared workspaces come with the Team plan. Upgrade to Team to create a team.');
+    }
+
     const trimmedName = String(name || '').trim();
     const baseSlug = baseSlugFromName(trimmedName);
 
@@ -314,7 +374,7 @@ export async function deleteTeam(teamId, userId) {
 }
 
 export async function createTeamInvite(teamId, userId, { role = 'EDITOR', email, expiresInDays = 7 } = {}) {
-    const { capabilities } = await assertTeamAccess(teamId, userId, 'ADMIN');
+    const { team, capabilities } = await assertTeamAccess(teamId, userId, 'ADMIN');
 
     if (role === 'OWNER') {
         const err = new Error('Cannot issue an invite for OWNER role');
@@ -333,23 +393,37 @@ export async function createTeamInvite(teamId, userId, { role = 'EDITOR', email,
     const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
     const normalizedEmail = email ? email.trim().toLowerCase() : null;
 
-    const invite = await prisma.teamInvite.create({
-        data: {
-            teamId,
-            email: normalizedEmail,
-            tokenHash,
-            role,
-            invitedById: userId,
-            expiresAt
-        },
-        select: {
-            id: true,
-            teamId: true,
-            email: true,
-            role: true,
-            expiresAt: true,
-            createdAt: true
+    const invite = await prisma.$transaction(async (tx) => {
+        if (!team.organizationId) {
+            await acquireTeamSeatsLock(tx, team.ownerId);
+            const targetUser = normalizedEmail
+                ? await tx.user.findUnique({ where: { email: normalizedEmail }, select: { id: true, deletedAt: true } })
+                : null;
+            await assertTeamCapacity(tx, team.ownerId, {
+                targetUserId: targetUser && !targetUser.deletedAt ? targetUser.id : null,
+                targetRole: role,
+                requireActiveOwner: true,
+                inactiveMessage: "This shared workspace's Team plan is not active. Its owner must renew Team to invite new members."
+            });
         }
+        return await tx.teamInvite.create({
+            data: {
+                teamId,
+                email: normalizedEmail,
+                tokenHash,
+                role,
+                invitedById: userId,
+                expiresAt
+            },
+            select: {
+                id: true,
+                teamId: true,
+                email: true,
+                role: true,
+                expiresAt: true,
+                createdAt: true
+            }
+        });
     });
 
     await auditTeamAction(userId, teamId, 'team.invite.create', {
@@ -403,7 +477,7 @@ export async function acceptTeamInvite(userId, rawToken) {
 
         const team = await tx.team.findUnique({
             where: { id: invite.teamId },
-            select: { id: true, name: true, slug: true, ownerId: true }
+            select: { id: true, name: true, slug: true, ownerId: true, organizationId: true }
         });
         if (!team) {
             const err = new Error('Team not found');
@@ -432,25 +506,38 @@ export async function acceptTeamInvite(userId, rawToken) {
             return { teamId: team.id, teamName: team.name, slug: team.slug, role: existing.role, alreadyMember: true };
         }
 
+        const existing = await tx.teamMember.findUnique({
+            where: { teamId_userId: { teamId: invite.teamId, userId } }
+        });
+        const nextMemberRole = existing
+            ? ((TEAM_ROLE_RANK[existing.role] || 0) >= (TEAM_ROLE_RANK[invite.role] || 0)
+                ? existing.role
+                : invite.role)
+            : invite.role;
+
+        if (!team.organizationId && (!existing || nextMemberRole !== existing.role)) {
+            await acquireTeamSeatsLock(tx, team.ownerId);
+            await assertTeamCapacity(tx, team.ownerId, {
+                targetUserId: userId,
+                targetRole: nextMemberRole,
+                requireActiveOwner: true,
+                inactiveMessage: "This shared workspace's Team plan is not active, so new members cannot join right now."
+            });
+        }
+
         await tx.teamInvite.update({
             where: { id: invite.id },
             data: { acceptedAt: new Date(), acceptedById: userId }
         });
 
-        const existing = await tx.teamMember.findUnique({
-            where: { teamId_userId: { teamId: invite.teamId, userId } }
-        });
         if (existing) {
-            const higherRole = (TEAM_ROLE_RANK[existing.role] || 0) >= (TEAM_ROLE_RANK[invite.role] || 0)
-                ? existing.role
-                : invite.role;
-            if (higherRole !== existing.role) {
+            if (nextMemberRole !== existing.role) {
                 await tx.teamMember.update({
                     where: { id: existing.id },
-                    data: { role: higherRole }
+                    data: { role: nextMemberRole }
                 });
             }
-            return { teamId: team.id, teamName: team.name, slug: team.slug, role: higherRole, alreadyMember: true };
+            return { teamId: team.id, teamName: team.name, slug: team.slug, role: nextMemberRole, alreadyMember: true };
         }
 
         const member = await tx.teamMember.create({
@@ -499,6 +586,24 @@ export async function updateTeamMemberRole(teamId, memberId, actorUserId, nextRo
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+        if (!team.organizationId && member.role !== nextRole) {
+            await acquireTeamSeatsLock(tx, team.ownerId);
+            const wasSeat = SEAT_ROLES.has(member.role);
+            const willBeSeat = SEAT_ROLES.has(nextRole);
+            if (!wasSeat && willBeSeat) {
+                await assertTeamCapacity(tx, team.ownerId, {
+                    targetUserId: member.userId,
+                    targetRole: nextRole,
+                    requireActiveOwner: false
+                });
+            } else if (wasSeat && !willBeSeat) {
+                const roster = await getTeamRoster(team.ownerId, { db: tx });
+                const holdsOtherSeat = (roster.seatCountByUserId.get(member.userId) || 0) > 1;
+                if (!holdsOtherSeat && roster.viewersUsed >= TEAM_VIEWER_CAP) {
+                    throw planGateError(`All ${TEAM_VIEWER_CAP} free viewer places on this Team plan are in use.`);
+                }
+            }
+        }
         const next = await tx.teamMember.update({
             where: { id: member.id },
             data: { role: nextRole },

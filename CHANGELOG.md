@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Pro & Team Workspaces
+- **Added** the Pro plan: unlimited analyses for one person.
+- **Changed** Team into a shared workspace for up to 5 people who write and edit, with viewers included and room to add more people.
+- **Changed** the free Personal plan to personal work only; shared workspaces come with Team.
+
 ### Team Checkout
 - **Added** Team checkout: the Team button on the pricing page opens checkout for the signed-in account, and Settings shows the result when the buyer comes back.
 - **Added** Manage billing in Settings so Team subscribers can open the payment provider's billing portal.

@@ -20,7 +20,7 @@ const noSubscription = () => () => {}
 
 export default function SettingsPage() {
     const { user, isLoading } = useAuth()
-    const { usage } = usePlanUsage(Boolean(user) && !isLoading)
+    const { usage, refresh } = usePlanUsage(Boolean(user) && !isLoading)
     // The query string is only known in the browser; the server render sees none.
     const search = useSyncExternalStore(noSubscription, () => window.location.search, () => "")
     const checkoutNote = describeCheckoutReturn(new URLSearchParams(search))
@@ -66,7 +66,7 @@ export default function SettingsPage() {
 
                 <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Usage &amp; limits</h2>
-                    <BillingPortalCard usage={usage} />
+                    <BillingPortalCard usage={usage} onRefresh={refresh} />
                     <PlanUsageNotice usage={usage} />
                     <ModelQuotaPanel />
                     <TokenUsageObservatory />

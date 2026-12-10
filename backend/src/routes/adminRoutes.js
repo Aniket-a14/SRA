@@ -95,8 +95,9 @@ const updateOrgBillingSchema = z.object({
 const updateUserPlanSchema = z.object({
     body: z.object({
         email: z.string().trim().toLowerCase().email().max(254),
-        plan: z.enum(['PERSONAL', 'TEAM']),
-        planPeriodEnd: z.string().datetime().nullable().optional()
+        plan: z.enum(['PERSONAL', 'PRO', 'TEAM']),
+        planPeriodEnd: z.string().datetime().nullable().optional(),
+        teamExtraSeats: z.number().int().min(0).max(50).optional()
     })
 });
 

@@ -12,6 +12,8 @@ const txLock = jest.fn().mockResolvedValue([]);
 const txUserFind = jest.fn();
 const txOrgMany = jest.fn();
 const txOrgUnique = jest.fn();
+const txProjectUnique = jest.fn();
+const txTeamMemberMany = jest.fn();
 const txUseMany = jest.fn();
 const txUseCreate = jest.fn();
 
@@ -23,10 +25,18 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
             $queryRaw: txLock,
             user: { findUnique: txUserFind },
             organization: { findMany: txOrgMany, findUnique: txOrgUnique },
+            project: { findUnique: txProjectUnique },
+            teamMember: { findMany: txTeamMemberMany },
             analysisAllowanceUse: { findMany: txUseMany, create: txUseCreate },
             analysis: { findFirst: txFindFirst, findMany: txFindMany, create: txCreate }
         }))
     }
+}));
+jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
+    analysisAccessWhere: jest.fn(),
+    assertAnalysisAccess: jest.fn(),
+    assertProjectAccess: jest.fn(),
+    invalidateProjectMembersCaches: jest.fn()
 }));
 jest.unstable_mockModule('../../src/services/versioning.js', () => ({
     createNextVersion: jest.fn(async (_tx, _rootId, build) => build(1))
@@ -65,6 +75,8 @@ describe('plan gate at job creation', () => {
         txUserFind.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null });
         txOrgMany.mockResolvedValue([]);
         txOrgUnique.mockResolvedValue(null);
+        txProjectUnique.mockResolvedValue(null);
+        txTeamMemberMany.mockResolvedValue([]);
         txUseMany.mockResolvedValue([]);
         process.env.MOCK_QSTASH = 'false';
     });
@@ -148,6 +160,38 @@ describe('plan gate at job creation', () => {
         it('lets the organization become paid and work again with no code change', async () => {
             txOrgUnique.mockResolvedValue(orgRow(-5, { status: 'MANUAL' }));
             await expect(addAnalysisJob('u1', TEXT, null, { organizationId: 'org-1' })).resolves.toBeDefined();
+        });
+    });
+
+    describe('team shared workspace gating', () => {
+        it('passes the team owner to planService for non-org team projects and covers seated members without charging their Personal quota', async () => {
+            txProjectUnique.mockResolvedValue({ team: { ownerId: 'owner-1', organizationId: null } });
+            txUserFind.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            txTeamMemberMany.mockResolvedValue([{ userId: 'u2', role: 'EDITOR' }]);
+            txUseMany.mockResolvedValue(recent(3)); // requester's own Personal quota is spent
+
+            await expect(addAnalysisJob('u2', TEXT, 'proj-team', {})).resolves.toBeDefined();
+            expect(txUserFind).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'owner-1' } }));
+            expect(txUseCreate).not.toHaveBeenCalled();
+        });
+
+        it('refuses with 402 when the team owner has Pro, Personal, or lapsed Team', async () => {
+            txProjectUnique.mockResolvedValue({ team: { ownerId: 'owner-1', organizationId: null } });
+            txUserFind.mockResolvedValue({ plan: 'PRO', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+
+            const err = await addAnalysisJob('u2', TEXT, 'proj-team', {}).catch((e) => e);
+            expect(err.statusCode).toBe(402);
+            expect(err.code).toBe('PLAN_002');
+            expect(txCreate).not.toHaveBeenCalled();
+            expect(publishJSON).not.toHaveBeenCalled();
+        });
+
+        it('does not treat an organization team as a personal Team workspace', async () => {
+            txProjectUnique.mockResolvedValue({ team: { ownerId: 'owner-1', organizationId: 'org-1' } });
+            txUserFind.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null, teamExtraSeats: 0 });
+            txOrgUnique.mockResolvedValue(orgRow(3));
+
+            await expect(addAnalysisJob('u2', TEXT, 'proj-org-team', { organizationId: 'org-1' })).resolves.toBeDefined();
         });
     });
 });

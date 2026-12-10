@@ -4,7 +4,14 @@ import { listQuotaStates } from '../services/providers/modelQuotaService.js';
 import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 import { getPlanUsage } from '../services/planService.js';
-import { createTeamCheckout, createBillingPortal } from '../services/billing/dodoCheckoutService.js';
+import {
+    changeTeamExtraSeats,
+    createBillingPortal,
+    createTeamCheckout,
+    previewProToTeamUpgrade,
+    previewTeamExtraSeats,
+    upgradeProToTeam
+} from '../services/billing/dodoCheckoutService.js';
 
 /**
  * Per-model quota state, so the picker can grey out a spent model and Settings can show what
@@ -33,12 +40,72 @@ export const getPlan = async (req, res, next) => {
 };
 
 /**
- * Starts a Team checkout for the signed-in user and returns Dodo's hosted checkout URL. The
- * session carries the user id, so the webhook credits this account whatever email is paid with.
+ * Starts a Pro or Team checkout for the signed-in user and returns Dodo's hosted checkout URL.
+ * The session carries the user id, so the webhook credits this account whatever email is paid with.
  */
 export const startTeamCheckout = async (req, res, next) => {
     try {
-        const result = await createTeamCheckout(req.user.userId, { cycle: req.body?.cycle });
+        const result = await createTeamCheckout(req.user.userId, {
+            plan: req.body?.plan,
+            cycle: req.body?.cycle,
+            extraSeats: req.body?.extraSeats
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Previews a Pro-to-Team upgrade charge for the signed-in subscriber.
+ */
+export const previewUpgradeToTeam = async (req, res, next) => {
+    try {
+        const result = await previewProToTeamUpgrade(req.user.userId, {
+            extraSeats: req.body?.extraSeats
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Upgrades an active Pro subscriber to Team via Dodo's Change Plan API.
+ */
+export const upgradeToTeam = async (req, res, next) => {
+    try {
+        const result = await upgradeProToTeam(req.user.userId, {
+            extraSeats: req.body?.extraSeats
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Shows what an extra-seat change would charge today, before anything is charged.
+ */
+export const previewTeamSeats = async (req, res, next) => {
+    try {
+        const result = await previewTeamExtraSeats(req.user.userId, {
+            extraSeats: req.body?.extraSeats
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Updates extra Team seats on the signed-in user's active Team subscription.
+ */
+export const updateTeamSeats = async (req, res, next) => {
+    try {
+        const result = await changeTeamExtraSeats(req.user.userId, {
+            extraSeats: req.body?.extraSeats
+        });
         return successResponse(res, result);
     } catch (error) {
         next(error);

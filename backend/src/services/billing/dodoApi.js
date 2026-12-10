@@ -110,6 +110,46 @@ export async function getDodoSubscription(subscriptionId, opts = {}) {
 }
 
 /**
+ * Changes plan or add-on quantities on an existing subscription via
+ * `POST /subscriptions/{subscription_id}/change-plan`
+ * (see Dodo docs: references/subscriptions.md#plan-changes and
+ * developer-resources/subscription-upgrade-downgrade).
+ * Note: `addons` replaces the entire add-on list; `{}` is returned on off-session settlement.
+ */
+export async function changeDodoSubscriptionPlan(subscriptionId, body, { errorMessage = 'Could not update your subscription.', ...opts } = {}) {
+    const cleanId = String(subscriptionId || '').trim();
+    if (!cleanId) {
+        throw billingError('Subscription id is required.', 502, ErrorCodes.BILLING_PROVIDER_ERROR);
+    }
+    return dodoJsonRequest(`/subscriptions/${encodeURIComponent(cleanId)}/change-plan`, {
+        method: 'POST',
+        body,
+        context: 'dodo subscription change-plan',
+        errorMessage,
+        ...opts
+    });
+}
+
+/**
+ * Previews a subscription plan change via
+ * `POST /subscriptions/{subscription_id}/change-plan/preview`
+ * (see Dodo docs: api-reference/subscriptions/preview-change-plan).
+ */
+export async function previewDodoSubscriptionPlanChange(subscriptionId, body, { errorMessage = 'Could not preview your plan change.', ...opts } = {}) {
+    const cleanId = String(subscriptionId || '').trim();
+    if (!cleanId) {
+        throw billingError('Subscription id is required.', 502, ErrorCodes.BILLING_PROVIDER_ERROR);
+    }
+    return dodoJsonRequest(`/subscriptions/${encodeURIComponent(cleanId)}/change-plan/preview`, {
+        method: 'POST',
+        body,
+        context: 'dodo subscription change-plan preview',
+        errorMessage,
+        ...opts
+    });
+}
+
+/**
  * Creates a Customer Portal session (`POST /customers/{customer_id}/customer-portal/session`)
  * with `return_url` passed as a query parameter per Dodo's REST API.
  */

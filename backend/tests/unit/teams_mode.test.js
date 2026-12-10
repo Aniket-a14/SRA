@@ -100,6 +100,7 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
         mockPrisma.$transaction.mockImplementation(async (cb) => cb(mockPrisma));
         mockPrisma.auditLog.create.mockResolvedValue({});
         mockPrisma.analysis.findMany.mockResolvedValue([]);
+        mockPrisma.teamMember.findMany.mockResolvedValue([]);
     });
 
     it('enforces team capability boundaries and revokes creator Project.userId ghost access on attached projects', async () => {
@@ -154,6 +155,7 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
     });
 
     it('creates team with OWNER membership and restricts ADMIN invite/role mutations to OWNER', async () => {
+        mockPrisma.user.findUnique.mockResolvedValue({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
         mockPrisma.team.create.mockImplementation(async ({ data }) => ({
             id: 'team-new',
             ...data,
@@ -170,6 +172,7 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
         mockPrisma.team.findUnique.mockResolvedValue({
             id: 'team-1',
             ownerId: 'owner-1',
+            organizationId: null,
             members: [{ id: 'tm-a', role: 'ADMIN' }]
         });
         await expect(
@@ -184,6 +187,9 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
             expiresAt: data.expiresAt,
             createdAt: new Date()
         }));
+        mockPrisma.user.findUnique
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
 
         const editorInvite = await createTeamInvite('team-1', 'admin-1', {
             role: 'EDITOR',
@@ -216,12 +222,14 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
             .rejects.toMatchObject({ statusCode: 403, code: 'EMAIL_MISMATCH' });
 
         // Already an ADMIN accepting a lower VIEWER invite -> preserves ADMIN
-        mockPrisma.$queryRaw.mockResolvedValueOnce([{
-            id: 'ti-3', teamId: 'team-1', email: 'dev@example.com', role: 'VIEWER',
-            expiresAt: new Date(Date.now() + 60_000), acceptedAt: null, revokedAt: null
-        }]);
+        mockPrisma.$queryRaw
+            .mockResolvedValueOnce([{
+                id: 'ti-3', teamId: 'team-1', email: 'dev@example.com', role: 'VIEWER',
+                expiresAt: new Date(Date.now() + 60_000), acceptedAt: null, revokedAt: null
+            }])
+            .mockResolvedValueOnce([]);
         mockPrisma.team.findUnique.mockResolvedValue({
-            id: 'team-1', name: 'Core', slug: 'core-1', ownerId: 'owner-1', members: [], projects: []
+            id: 'team-1', name: 'Core', slug: 'core-1', ownerId: 'owner-1', organizationId: null, members: [], projects: []
         });
         mockPrisma.teamInvite.update.mockResolvedValue({});
         mockPrisma.teamMember.findUnique.mockResolvedValue({ id: 'tm-existing', role: 'ADMIN' });
@@ -423,5 +431,145 @@ describe('Teams Mode RBAC, Custody, Invites, Erasure & Worker Isolation', () => 
             nextViewer
         );
         expect(nextViewer).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+    });
+
+    describe('Team plan creation, invite and role seat/viewer limits', () => {
+        const fourSeated = [
+            { userId: 'u2', role: 'EDITOR' },
+            { userId: 'u3', role: 'EDITOR' },
+            { userId: 'u4', role: 'ADMIN' },
+            { userId: 'u5', role: 'EDITOR' }
+        ];
+        const twentyViewers = Array.from({ length: 20 }, (_, i) => ({ userId: `v${i + 1}`, role: 'VIEWER' }));
+
+        it('refuses createTeam for Personal, Pro, and lapsed Team users', async () => {
+            for (const userRow of [
+                { id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, deletedAt: null },
+                { id: 'u1', plan: 'PRO', planPeriodEnd: null, deletedAt: null },
+                { id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(Date.now() - 10 * 24 * 3600 * 1000), deletedAt: null }
+            ]) {
+                mockPrisma.user.findUnique.mockResolvedValueOnce(userRow);
+                await expect(createTeam('u1', { name: 'Shared Spec' })).rejects.toMatchObject({
+                    statusCode: 402,
+                    code: 'PLAN_002'
+                });
+                expect(mockPrisma.team.create).not.toHaveBeenCalled();
+            }
+        });
+
+        it('enforces active Team, seat limits, viewer limits, and cross-team seat reuse at invite creation', async () => {
+            mockPrisma.team.findUnique.mockResolvedValue({
+                id: 'team-1', ownerId: 'owner-1', organizationId: null, members: []
+            });
+
+            // Inactive owner (PRO) -> 402
+            mockPrisma.user.findUnique.mockResolvedValueOnce({ id: 'owner-1', plan: 'PRO', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            await expect(createTeamInvite('team-1', 'owner-1', { role: 'EDITOR' })).rejects.toMatchObject({ statusCode: 402 });
+
+            // 5 seats full (owner + 4 others) -> new Editor invite refused
+            mockPrisma.teamMember.findMany.mockResolvedValue(fourSeated);
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'new-user', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            await expect(createTeamInvite('team-1', 'owner-1', { role: 'EDITOR', email: 'new@example.com' }))
+                .rejects.toMatchObject({ statusCode: 402, message: expect.stringMatching(/5 seats/) });
+            expect(mockPrisma.teamInvite.create).not.toHaveBeenCalled();
+
+            // User u2 ALREADY holds a seat in another of owner-1's teams -> invite allowed even at 5/5 seats!
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'u2', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            mockPrisma.teamInvite.create.mockResolvedValue({ id: 'ti-ok', teamId: 'team-1', role: 'EDITOR' });
+            await expect(createTeamInvite('team-1', 'owner-1', { role: 'EDITOR', email: 'u2@example.com' }))
+                .resolves.toMatchObject({ invite: { id: 'ti-ok' } });
+
+            // 20 viewers full -> new Viewer invite refused, but existing seat holder u2 as Viewer allowed!
+            mockPrisma.teamMember.findMany.mockResolvedValue([...fourSeated, ...twentyViewers]);
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'new-viewer', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            await expect(createTeamInvite('team-1', 'owner-1', { role: 'VIEWER', email: 'v21@example.com' }))
+                .rejects.toMatchObject({ statusCode: 402, message: expect.stringMatching(/20 free viewer/) });
+
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'u2', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            await expect(createTeamInvite('team-1', 'owner-1', { role: 'VIEWER', email: 'u2@example.com' }))
+                .resolves.toMatchObject({ invite: { id: 'ti-ok' } });
+        });
+
+        it('enforces advisory lock and limits on acceptTeamInvite without marking refused invites accepted', async () => {
+            mockPrisma.team.findUnique.mockResolvedValue({
+                id: 'team-2', name: 'Beta', slug: 'beta-1', ownerId: 'owner-1', organizationId: null
+            });
+            mockPrisma.teamMember.findUnique.mockResolvedValue(null);
+
+            // Inactive owner -> 402 and teamInvite.update never called
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'u6', email: 'u6@example.com', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'PERSONAL', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            mockPrisma.$queryRaw
+                .mockResolvedValueOnce([{ id: 'ti-a', teamId: 'team-2', email: null, role: 'EDITOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: null, revokedAt: null }])
+                .mockResolvedValueOnce([]);
+            await expect(acceptTeamInvite('u6', 'tok123456789012345')).rejects.toMatchObject({ statusCode: 402 });
+            expect(mockPrisma.teamInvite.update).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw.mock.calls[1].slice(1)).toContain('team-seats:owner-1');
+
+            // 5/5 seats used -> u6 refused, u2 (already seated in team-1) allowed
+            mockPrisma.teamMember.findMany.mockResolvedValue(fourSeated);
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'u6', email: 'u6@example.com', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            mockPrisma.$queryRaw
+                .mockResolvedValueOnce([{ id: 'ti-b', teamId: 'team-2', email: null, role: 'EDITOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: null, revokedAt: null }])
+                .mockResolvedValueOnce([]);
+            await expect(acceptTeamInvite('u6', 'tok123456789012345')).rejects.toMatchObject({ statusCode: 402 });
+
+            mockPrisma.user.findUnique
+                .mockResolvedValueOnce({ id: 'u2', email: 'u2@example.com', deletedAt: null })
+                .mockResolvedValueOnce({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            mockPrisma.$queryRaw
+                .mockResolvedValueOnce([{ id: 'ti-c', teamId: 'team-2', email: null, role: 'EDITOR', expiresAt: new Date(Date.now() + 60_000), acceptedAt: null, revokedAt: null }])
+                .mockResolvedValueOnce([]);
+            mockPrisma.teamInvite.update.mockResolvedValue({});
+            mockPrisma.teamMember.create.mockResolvedValue({ id: 'tm-new', role: 'EDITOR' });
+            await expect(acceptTeamInvite('u2', 'tok123456789012345')).resolves.toMatchObject({ role: 'EDITOR', alreadyMember: false });
+        });
+
+        it('enforces seat and viewer limits on updateTeamMemberRole (including cross-team roles) and leaves org teams untouched', async () => {
+            mockPrisma.team.findUnique.mockResolvedValue({
+                id: 'team-1', ownerId: 'owner-1', organizationId: null, members: []
+            });
+
+            // Viewer -> Editor refused when 5/5 seats are used
+            mockPrisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-v1', userId: 'v1', teamId: 'team-1', role: 'VIEWER' });
+            mockPrisma.user.findUnique.mockResolvedValue({ id: 'owner-1', plan: 'TEAM', planPeriodEnd: null, teamExtraSeats: 0, deletedAt: null });
+            mockPrisma.teamMember.findMany.mockResolvedValue([...fourSeated, { userId: 'v1', role: 'VIEWER' }]);
+            await expect(updateTeamMemberRole('team-1', 'tm-v1', 'owner-1', 'EDITOR'))
+                .rejects.toMatchObject({ statusCode: 402, message: expect.stringMatching(/5 seats/) });
+
+            // Viewer in team-1 who is ALREADY Editor in team-2 -> promotion to Editor in team-1 succeeds even at 5/5!
+            mockPrisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-u2-t1', userId: 'u2', teamId: 'team-1', role: 'VIEWER' });
+            mockPrisma.teamMember.findMany.mockResolvedValue([
+                ...fourSeated, // includes u2 as EDITOR in team-2
+                { userId: 'u2', role: 'VIEWER' }
+            ]);
+            mockPrisma.teamMember.update.mockResolvedValue({ id: 'tm-u2-t1', userId: 'u2', role: 'EDITOR', user: { id: 'u2' } });
+            await expect(updateTeamMemberRole('team-1', 'tm-u2-t1', 'owner-1', 'EDITOR')).resolves.toMatchObject({ role: 'EDITOR' });
+
+            // Editor -> Viewer refused when 20 viewer places are full and member has no other seat
+            mockPrisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-u5', userId: 'u5', teamId: 'team-1', role: 'EDITOR' });
+            mockPrisma.teamMember.findMany.mockResolvedValue([...fourSeated, ...twentyViewers]);
+            await expect(updateTeamMemberRole('team-1', 'tm-u5', 'owner-1', 'VIEWER'))
+                .rejects.toMatchObject({ statusCode: 402, message: expect.stringMatching(/20 free viewer/) });
+
+            // Organization team bypasses all Team seat/viewer checks
+            mockPrisma.team.findUnique.mockResolvedValue({
+                id: 'org-team', ownerId: 'owner-1', organizationId: 'org-1', members: []
+            });
+            mockPrisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-v-org', userId: 'v1', teamId: 'org-team', role: 'VIEWER' });
+            mockPrisma.teamMember.update.mockResolvedValue({ id: 'tm-v-org', userId: 'v1', role: 'EDITOR', user: { id: 'v1' } });
+            await expect(updateTeamMemberRole('org-team', 'tm-v-org', 'owner-1', 'EDITOR')).resolves.toMatchObject({ role: 'EDITOR' });
+        });
     });
 });

@@ -15,8 +15,10 @@ const mockPrisma = {
         create: jest.fn()
     },
     auditLog: {
-        create: jest.fn().mockResolvedValue({})
+        create: jest.fn().mockResolvedValue({}),
+        findFirst: jest.fn().mockResolvedValue(null)
     },
+    $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn(async (cb) => cb(mockPrisma))
 };
 
