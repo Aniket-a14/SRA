@@ -52,13 +52,18 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   hasPersonalWorkspace Boolean  @default(true)
-  // Individual subscription (the $19 Team plan). PERSONAL is the free plan with a daily cap on
-  // new analyses; TEAM lifts it. Members of an organization are covered by the organization's
-  // OrganizationBilling instead, so this field is never consulted for them. planPeriodEnd is the
-  // last paid instant: a cancelled subscription keeps TEAM until then.
+  // Individual subscription (Pro or Team). PERSONAL is the free plan with a daily cap on new
+  // analyses; PRO and TEAM lift it. TEAM also unlocks shared team workspaces with 5 included seats
+  // plus teamExtraSeats purchased via add-on. planPeriodEnd is the last paid instant: a cancelled
+  // subscription keeps the paid plan until then.
   plan                 UserPlan  @default(PERSONAL)
   planPeriodEnd        DateTime?
+  // Set when a refund or dispute ends the plan while the subscription may still be active in
+  // Dodo: the end of the period that was taken back. A webhook for that same period (a retry, a
+  // plan_changed from the portal) must not bring access back; a later paid period clears it.
+  planRevokedThrough   DateTime?
   planSubscriptionId   String?   @unique
+  teamExtraSeats       Int       @default(0)
   allowanceUses        AnalysisAllowanceUse[]
   accounts             Account[]
   analyses             Analysis[]
@@ -1270,6 +1275,7 @@ model AdminAlertAcknowledgement {
 
 enum UserPlan {
   PERSONAL
+  PRO
   TEAM
 }
 
