@@ -308,7 +308,9 @@ export async function previewOrgCheckout(
             taxCents: typeof breakup.tax === 'number' ? breakup.tax : null,
             totalCents: typeof breakup.total_amount === 'number' ? breakup.total_amount : null,
             currency: typeof payload?.currency === 'string' && payload.currency.trim() ? payload.currency.trim() : 'USD',
-            billingCountry: typeof payload?.billing_country === 'string' ? payload.billing_country : country,
+            // Only a country the buyer supplied. Dodo fills in its own guess ("US") when none is sent, and
+            // tax computed for a guess must not be shown as the tax they will pay.
+            billingCountry: country,
             nextBillingDate: typeof payload?.next_billing_date === 'string' ? payload.next_billing_date : null
         }
         : null;

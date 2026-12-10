@@ -509,6 +509,24 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
         expect(db.state.locks.indexOf('org-plan-sub:sub_org_1')).toBeLessThan(db.state.locks.indexOf('org-plan-org:org-1'));
     });
 
+    it('reports a billing country only when the buyer supplied one, never Dodo\'s own guess', async () => {
+        const db = makeDb();
+        const guessing = { ...makeFetch() };
+        const base = guessing.fetchImpl.getMockImplementation();
+        guessing.fetchImpl.mockImplementation(async (url, init) => {
+            const res = await base(url, init);
+            if (String(url).endsWith('/checkouts/preview')) {
+                const json = await res.json();
+                return { ...res, json: async () => ({ ...json, billing_country: 'US' }) };
+            }
+            return res;
+        });
+        const none = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, env: process.env, db, fetchImpl: guessing.fetchImpl });
+        expect(none.taxPreview.billingCountry).toBeNull();
+        const given = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, billingCountry: 'DE', env: process.env, db, fetchImpl: guessing.fetchImpl });
+        expect(given.taxPreview.billingCountry).toBe('DE');
+    });
+
     it('refuses preview and checkout when Dodo prices the cart differently from the invoice, and creates no token', async () => {
         const db = makeDb();
         const off = makeFetch({ previewSubtotal: 9999 });
