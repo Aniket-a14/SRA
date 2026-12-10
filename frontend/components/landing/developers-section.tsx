@@ -7,7 +7,7 @@ import { Copy, Check } from "lucide-react";
 const codeExamples = [
   {
     label: "Install",
-    code: `npm install -g @sra-srs/sra-cli
+    code: `npm install -g sra-srs-cli
 
 # sign in and check the setup
 sra auth login
@@ -213,7 +213,7 @@ export function DevelopersSection() {
 
             {/* Links */}
             <div className="mt-6 flex items-center justify-between gap-6 text-sm">
-              <span className="text-muted-foreground font-mono text-xs">@sra-srs/sra-cli</span>
+              <span className="text-muted-foreground font-mono text-xs">sra-srs-cli</span>
               <Link
                 href="/docs/cli"
                 className="font-mono text-xs text-muted-foreground hover:text-foreground transition-colors"

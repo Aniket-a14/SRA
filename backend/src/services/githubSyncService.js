@@ -199,6 +199,6 @@ export function formatPrBotComment({ analysisId, version, baselineState = 'DRAFT
             ? [`- **Test Tags**: ${summary.testCoverage.implemented ?? 0} implemented, ${summary.testCoverage.scaffolded ?? 0} scaffolded (todo), ${summary.testCoverage.untested ?? 0} untested`]
             : []),
         '',
-        'Generated using zero-cost `GITHUB_TOKEN` + `@sra-srs/sra-cli`.'
+        'Generated using zero-cost `GITHUB_TOKEN` + `sra-srs-cli`.'
     ].join('\n');
 }

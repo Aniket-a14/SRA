@@ -26,7 +26,7 @@ The backend is built with **Node.js** and designed for **Vercel Serverless**, or
 -   **`.env`**: Stores environment variables like your API key and database URL. **Do not commit this file.**
 
 ### CLI (`/cli`)
-The `@sra-srs/sra-cli` workspace. See [`cli/README.md`](cli/README.md) for the command reference.
+The `sra-srs-cli` workspace. See [`cli/README.md`](cli/README.md) for the command reference.
 -   **`src/lib/`**: Where the behaviour lives — spec extraction/merge, format registry client, codebase scanner, SSE progress consumer, traceability record. Tests target this, not the commands.
 -   **`src/commands/`**: One file per command; mostly orchestration over `src/lib`.
 -   **`src/api/api-client.js`**: HTTP client with retry, `Retry-After` handling, a host allowlist for the bearer token, and SSE support.

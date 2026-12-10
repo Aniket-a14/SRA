@@ -20,7 +20,7 @@ reviews:
         This is the SRA (Smart Requirements Analyzer) enterprise monorepo:
         - /frontend: Next.js 16 UI using App Router and Standalone compilation.
         - /backend: Node.js 20, Express, and Prisma 7 ORM.
-        - /cli: Command-line audit toolkit (@sra-srs/sra-cli).
+        - /cli: Command-line audit toolkit (sra-srs-cli).
 
         Engineering & Code Review Standards:
         1. ESM Compliance: The backend uses ES Modules (`"type": "module"`). In unit tests, verify mock orchestrations use `jest.unstable_mockModule` dynamically. Never allow raw static mock imports that violate read-only ESM bindings.

@@ -14,7 +14,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY cli/package.json ./cli/
 
 # Install dependencies using workspaces
-RUN pnpm install --filter @sra-srs/sra-cli... --filter .
+RUN pnpm install --filter sra-srs-cli... --filter .
 
 # Copy CLI source
 COPY cli ./cli

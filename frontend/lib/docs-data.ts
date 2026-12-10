@@ -227,7 +227,7 @@ Scenario: Signing in with a one-time code
                 summary: "Install the CLI, sign in from the terminal, and use API keys in CI.",
                 content: `### Global CLI Setup
 
-The SRA CLI (\`@sra-srs/sra-cli\`) enables developers to integrate requirements engineering directly into their local development workflow and CI/CD pipelines.`,
+The SRA CLI (\`sra-srs-cli\`) enables developers to integrate requirements engineering directly into their local development workflow and CI/CD pipelines.`,
                 subsections: [
                     {
                         id: "install-commands",
@@ -239,17 +239,17 @@ The SRA CLI (\`@sra-srs/sra-cli\`) enables developers to integrate requirements 
                                 {
                                     label: "npm",
                                     language: "bash",
-                                    code: `npm install -g @sra-srs/sra-cli\nsra --version`
+                                    code: `npm install -g sra-srs-cli\nsra --version`
                                 },
                                 {
                                     label: "pnpm",
                                     language: "bash",
-                                    code: `pnpm add -g @sra-srs/sra-cli\nsra --version`
+                                    code: `pnpm add -g sra-srs-cli\nsra --version`
                                 },
                                 {
                                     label: "yarn",
                                     language: "bash",
-                                    code: `yarn global add @sra-srs/sra-cli\nsra --version`
+                                    code: `yarn global add sra-srs-cli\nsra --version`
                                 }
                             ]
                         }
@@ -354,12 +354,12 @@ Ensure no Pull Request merges without verifying that modified code complies with
                                 {
                                     label: "GitHub Actions",
                                     language: "yaml",
-                                    code: `name: Requirements Compliance Check\non: [pull_request]\n\njobs:\n  verify-traceability:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 26\n      - run: npm install -g @sra-srs/sra-cli\n      - name: Verify Requirements Traceability\n        run: |\n          sra check --deep --strict`
+                                    code: `name: Requirements Compliance Check\non: [pull_request]\n\njobs:\n  verify-traceability:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 26\n      - run: npm install -g sra-srs-cli\n      - name: Verify Requirements Traceability\n        run: |\n          sra check --deep --strict`
                                 },
                                 {
                                     label: "GitLab CI",
                                     language: "yaml",
-                                    code: `stages:\n  - compliance\n\nrequirements_verification:\n  stage: compliance\n  image: node:26\n  script:\n    - npm install -g @sra-srs/sra-cli\n    - sra check --deep --strict\n  only:\n    - merge_requests`
+                                    code: `stages:\n  - compliance\n\nrequirements_verification:\n  stage: compliance\n  image: node:26\n  script:\n    - npm install -g sra-srs-cli\n    - sra check --deep --strict\n  only:\n    - merge_requests`
                                 }
                             ]
                         }

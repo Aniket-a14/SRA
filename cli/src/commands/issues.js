@@ -73,7 +73,7 @@ export function formatGitHubIssuePayload(req, { analysisId, version, existingBod
             : []),
         '',
         '---',
-        '_Synced automatically via `@sra-srs/sra-cli`._',
+        '_Synced automatically via `sra-srs-cli`._',
         SRA_MANAGED_END
     ].join('\n');
 

@@ -199,12 +199,12 @@ export function DocsOverviewClient() {
                             {
                                 label: "npm",
                                 language: "bash",
-                                code: `# Install CLI globally\nnpm install -g @sra-srs/sra-cli\n\n# Sign in\nsra auth login\n\n# Analyze a requirements file and follow it live\nsra analyze requirements.md --format ieee830\n\n# Check the result against your code\nsra check --suggest`
+                                code: `# Install CLI globally\nnpm install -g sra-srs-cli\n\n# Sign in\nsra auth login\n\n# Analyze a requirements file and follow it live\nsra analyze requirements.md --format ieee830\n\n# Check the result against your code\nsra check --suggest`
                             },
                             {
                                 label: "pnpm",
                                 language: "bash",
-                                code: `pnpm add -g @sra-srs/sra-cli\nsra auth login\nsra analyze requirements.md --format volere\nsra check --suggest`
+                                code: `pnpm add -g sra-srs-cli\nsra auth login\nsra analyze requirements.md --format volere\nsra check --suggest`
                             }
                         ]}
                     />

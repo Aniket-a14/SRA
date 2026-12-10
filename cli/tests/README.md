@@ -1,6 +1,6 @@
 # CLI test suite
 
-Run: `pnpm --filter @sra-srs/sra-cli test` (or `pnpm test:cli` from the repo root).
+Run: `pnpm --filter sra-srs-cli test` (or `pnpm test:cli` from the repo root).
 
 Native ESM Jest, same setup as the backend, minus `MOCK_AI` — the CLI makes no model calls of
 its own. Generation always happens server-side, because BYOK puts the user's provider key on

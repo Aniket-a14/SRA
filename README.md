@@ -17,7 +17,7 @@
 [![Dependabot](https://img.shields.io/badge/Dependabot-enabled-success)](https://github.com/Aniket-a14/SRA/blob/main/.github/dependabot.yml)
 [![Maintenance](https://img.shields.io/badge/Maintained%3F-yes-green.svg)](https://github.com/Aniket-a14/SRA/graphs/commit-activity)
 [![Frontend Deploy](https://img.shields.io/badge/Frontend-Live-brightgreen?logo=vercel)](https://sra-xi.vercel.app/)
-[![Socket Badge](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/5.0.0)](https://badge.socket.dev/npm/package/@sra-srs/sra-cli/5.0.0)
+[![Socket Badge](https://badge.socket.dev/npm/package/sra-srs-cli/5.0.0)](https://badge.socket.dev/npm/package/sra-srs-cli/5.0.0)
 
 <p align="center">
   <img src="assets/sra.png" alt="SRA Platform Dashboard" width="100%" />
@@ -72,7 +72,7 @@ graph TD
     end
 
     subgraph "Local Execution Layer (CLI Toolkit)"
-        CLI["SRA CLI (@sra-srs/sra-cli)"] -->|Auth/Sync| L1
+        CLI["SRA CLI (sra-srs-cli)"] -->|Auth/Sync| L1
         CLI -->|Reverse: codebase digest| L1
         CLI -->|Verify| Code[(Local Source Code)]
         Code -->|Verification Data| CLI
@@ -338,7 +338,7 @@ docker compose up --build -d
 ### ⌨️ CLI (v5.0.0)
 The SRA toolkit operates cross-workspace for unified project control. See [`cli/README.md`](cli/README.md) for the full command reference.
 ```bash
-pnpm install -g @sra-srs/sra-cli
+pnpm install -g sra-srs-cli
 
 sra doctor                 # verify setup, credentials and provider keys
 sra init                   # link this folder to an analysis

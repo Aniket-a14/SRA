@@ -13,8 +13,8 @@ and publish that traceability back — in either direction, including generating
 ## Installation
 
 ```bash
-pnpm install -g @sra-srs/sra-cli     # global
-pnpm dlx @sra-srs/sra-cli doctor     # or run without installing
+pnpm install -g sra-srs-cli     # global
+pnpm dlx sra-srs-cli doctor     # or run without installing
 ```
 
 ### Prerequisites
@@ -285,8 +285,8 @@ repository cannot redirect your credential to a third party.
 ## Development
 
 ```bash
-pnpm --filter @sra-srs/sra-cli test    # Jest, native ESM
-pnpm --filter @sra-srs/sra-cli lint
+pnpm --filter sra-srs-cli test    # Jest, native ESM
+pnpm --filter sra-srs-cli lint
 node bin/sra.js <command>              # run from the workspace
 ```
 

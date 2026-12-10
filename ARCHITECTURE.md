@@ -49,7 +49,7 @@ graph TD
     end
 
     subgraph "Local Execution Layer (CLI Toolkit)"
-        CLI["SRA CLI (@sra-srs/sra-cli)"] -->|Sync / Analyze / Reverse| Gateway
+        CLI["SRA CLI (sra-srs-cli)"] -->|Sync / Analyze / Reverse| Gateway
         CLI -->|Verify| Code[(Local Source Code)]
         Code -->|Codebase digest + verification| CLI
         CLI -->|Push traceability| Gateway

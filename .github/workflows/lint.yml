@@ -85,7 +85,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
       - run: pnpm install
         working-directory: .
-      - run: pnpm --filter @sra-srs/sra-cli run lint
+      - run: pnpm --filter sra-srs-cli run lint
         working-directory: .
 
   contracts-check:
