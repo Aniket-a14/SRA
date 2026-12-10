@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Organization Plan
 - **Added** Organization checkout: owners choose people, an optional dedicated embedding server and monthly or annual billing, see an itemized price, pay, and the organization is ready without waiting on us.
 
+### Order Limit
+- **Added** a cap on how much one online Team or Organization order can cost for now. Larger orders get a clear message to choose monthly billing, choose fewer people, or contact us.
+
 ### Document Suites
 - **Changed** document suites (a URS, FRS and design documents written together and linked) to need Pro, Team or Organization. The free Personal plan writes one specification at a time; the New suite page explains this and links to Pro. Existing suites stay readable and exportable.
 

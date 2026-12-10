@@ -527,6 +527,38 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
         expect(given.taxPreview.billingCountry).toBe('DE');
     });
 
+    it('explains and refuses orders over the online limit before any Dodo call, and allows ones at it', async () => {
+        process.env.BILLING_MAX_ORDER_CENTS = '300000';
+        const db = makeDb({ members: 1 });
+        const f = makeFetch();
+        // annual, 19 people = $3,070 > $3,000; annual + a server is over it too.
+        for (const opts of [{ cycle: 'annual', people: 19 }, { cycle: 'annual', people: 2, serverRegion: 'US' }]) {
+            for (const fn of [previewOrgCheckout, createOrgCheckout]) {
+                await expect(fn('owner-1', 'acme', { ...opts, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
+                    .rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/limited to \$3,000 per order.*monthly billing/) });
+            }
+        }
+        expect(f.log.dodo).toHaveLength(0);
+        expect(db.state.tokens).toHaveLength(0);
+        // $2,950 (annual, 18 people) is within it.
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 18, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW })).resolves.toBeTruthy();
+        // No cap configured: no refusal from us.
+        process.env.BILLING_MAX_ORDER_CENTS = '';
+        await expect(previewOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 19, env: process.env, db, fetchImpl: f.fetchImpl })).resolves.toBeTruthy();
+    });
+
+    it('applies the online limit to a plan change that grows past it, but never to shrinking', async () => {
+        process.env.BILLING_MAX_ORDER_CENTS = '100000';
+        const billing = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null };
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 80, env: process.env, db: makeDb({ billing }), fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
+            .rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/limited to \$1,000/) });
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 20, env: process.env, db: makeDb({ billing }), fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl })).resolves.toBeTruthy();
+        // An organization set up by hand above the cap can still shrink.
+        const big = makeDb({ billing: { ...billing, seatLimit: 200 }, members: 1 });
+        const bigSub = liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 200 }] });
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 150, env: process.env, db: big, fetchImpl: makeFetch({ subscription: bigSub }).fetchImpl })).resolves.toBeTruthy();
+    });
+
     it('refuses preview and checkout when Dodo prices the cart differently from the invoice, and creates no token', async () => {
         const db = makeDb();
         const off = makeFetch({ previewSubtotal: 9999 });

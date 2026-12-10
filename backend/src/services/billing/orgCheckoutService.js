@@ -28,6 +28,7 @@ import {
     ORG_SERVER_SETUP_CENTS,
     parseOrgSeats
 } from './orgPricing.js';
+import { assertWithinOrderLimit } from './orderLimit.js';
 
 const CHECKOUT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 // Checkouts one organization may start in an hour. Each one stores a row, so this bounds the table
@@ -283,6 +284,7 @@ export async function previewOrgCheckout(
 ) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER', db);
     const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion });
+    assertWithinOrderLimit(invoice.subtotalCents, env);
     const country = normalizeCountryCode(billingCountry);
     const productCart = buildOrgProductCart(invoice, env);
     await assertOrgCanStartCheckout(db, organization, invoice);
@@ -330,6 +332,7 @@ export async function createOrgCheckout(
 ) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER', db);
     const invoice = buildOrgInvoice({ cycle, people, serverRegion, dataRegion });
+    assertWithinOrderLimit(invoice.subtotalCents, env);
     const productCart = buildOrgProductCart(invoice, env);
 
     const user = await db.user.findUnique({
@@ -491,6 +494,12 @@ async function prepareOrgPlanChange(
     if (currentPeople === resolvedPeople && currentServerRegion === resolvedServerRegion) {
         throw billingError('Your plan already has these people and this server. Change one of them first.', 409, ErrorCodes.VALIDATION_FAILED);
     }
+
+    // Past the online limit only when the plan is getting bigger: shrinking a plan that is already
+    // over it (set up by hand) must stay possible.
+    const nextRecurring = buildOrgInvoice({ cycle, people: resolvedPeople, serverRegion: resolvedServerRegion }).recurringSubtotalCents;
+    const currentRecurring = buildOrgInvoice({ cycle, people: currentPeople || 1, serverRegion: currentServerRegion }).recurringSubtotalCents;
+    if (nextRecurring > currentRecurring) assertWithinOrderLimit(nextRecurring, env);
 
     // A server added or moved to another region needs the one-time setup. Dodo's change-plan only
     // takes recurring add-ons and no one-time product, so the setup is billed separately by our

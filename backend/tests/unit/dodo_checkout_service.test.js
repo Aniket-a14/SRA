@@ -429,6 +429,46 @@ describe('Dodo Team checkout', () => {
             });
         });
 
+        describe('online order limit (BILLING_MAX_ORDER_CENTS)', () => {
+            const CAPPED = { ...ENV, BILLING_MAX_ORDER_CENTS: '300000' };
+
+            it('refuses a Team checkout over $3,000 before any Dodo call, and allows one at the limit', async () => {
+                // annual: $468 + $96 each. 26 extra = $2,964 (ok); 27 extra = $3,060 (over).
+                const over = await createTeamCheckout('u1', { cycle: 'annual', extraSeats: 27, env: CAPPED, db: mockPrisma, fetchImpl, now: NOW }).catch((e) => e);
+                expect(over.statusCode).toBe(422);
+                expect(over.message).toMatch(/limited to \$3,000 per order/);
+                expect(fetchImpl).not.toHaveBeenCalled();
+                await expect(createTeamCheckout('u1', { cycle: 'annual', extraSeats: 26, env: CAPPED, db: mockPrisma, fetchImpl, now: NOW })).resolves.toBeTruthy();
+            });
+
+            it('never caps Pro, and does nothing when no limit is configured', async () => {
+                await expect(createTeamCheckout('u1', { plan: 'pro', cycle: 'annual', env: { ...CAPPED, BILLING_MAX_ORDER_CENTS: '100' }, db: mockPrisma, fetchImpl, now: NOW })).resolves.toBeTruthy();
+                await expect(createTeamCheckout('u1', { cycle: 'annual', extraSeats: 50, env: ENV, db: mockPrisma, fetchImpl, now: NOW })).resolves.toBeTruthy();
+            });
+
+            it('refuses a Pro to Team upgrade over the limit, before the Dodo write', async () => {
+                userFindUnique.mockResolvedValue({ ...buyer, plan: 'PRO', planPeriodEnd: new Date('2027-01-01T00:00:00Z'), planSubscriptionId: 'sub_pro_1' });
+                fetchImpl = jest.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_pro_1', status: 'active', product_id: 'pdt_pro_year' }) });
+                const err = await upgradeProToTeam('u1', { extraSeats: 40, env: CAPPED, db: mockPrisma, fetchImpl, now: NOW }).catch((e) => e);
+                expect(err.statusCode).toBe(422);
+                expect(fetchImpl.mock.calls.some(([u]) => String(u).endsWith('/change-plan'))).toBe(false);
+            });
+
+            it('refuses growing extra seats past the limit but lets a plan already over it shrink', async () => {
+                userFindUnique.mockResolvedValue({ ...buyer, plan: 'TEAM', planPeriodEnd: new Date('2027-01-01T00:00:00Z'), planSubscriptionId: 'sub_team_1', teamExtraSeats: 20 });
+                const sub = () => jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_team_1', status: 'active', product_id: 'pdt_year' }) });
+                const grow = await previewTeamExtraSeats('u1', { extraSeats: 45, env: CAPPED, db: mockPrisma, fetchImpl: sub(), now: NOW }).catch((e) => e);
+                expect(grow.statusCode).toBe(422);
+                // 45 extra seats annual = $4,788 (over). Shrinking 45 -> 40 is still over but smaller: allowed.
+                userFindUnique.mockResolvedValue({ ...buyer, plan: 'TEAM', planPeriodEnd: new Date('2027-01-01T00:00:00Z'), planSubscriptionId: 'sub_team_1', teamExtraSeats: 45 });
+                const shrinkFetch = jest.fn()
+                    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_team_1', status: 'active', product_id: 'pdt_year' }) })
+                    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ immediate_charge: { summary: { total_amount: 0, currency: 'USD' } } }) });
+                const shrunk = await previewTeamExtraSeats('u1', { extraSeats: 40, env: CAPPED, db: mockPrisma, fetchImpl: shrinkFetch, now: NOW }).catch((e) => e);
+                expect(shrunk.statusCode).not.toBe(422);
+            });
+        });
+
         it('updates Team extra seats via change-plan and refuses lowering below seats in use', async () => {
             userFindUnique.mockResolvedValue({
                 ...buyer,

@@ -19,6 +19,7 @@
 import prisma from '../../config/prisma.js';
 import logger from '../../config/logger.js';
 import { ErrorCodes } from '../../utils/errorCodes.js';
+import { assertWithinOrderLimit, teamRecurringCents } from './orderLimit.js';
 import {
     MAX_EXTRA_SEATS,
     TEAM_BASE_SEATS,
@@ -112,6 +113,7 @@ export async function createTeamCheckout(
         const label = resolvedPlan === 'pro' ? 'Pro' : 'Team';
         throw billingError(`${label} checkout is not available yet.`, 503, ErrorCodes.BILLING_NOT_CONFIGURED);
     }
+    if (resolvedPlan === 'team') assertWithinOrderLimit(teamRecurringCents(cycle, seats), env);
     const addonId = resolvedPlan === 'team' && seats > 0 ? teamSeatAddonFor(cycle, env) : null;
     if (resolvedPlan === 'team' && seats > 0 && !addonId) {
         throw billingError('Extra team seats are not available yet.', 503, ErrorCodes.BILLING_NOT_CONFIGURED);
@@ -268,6 +270,7 @@ async function prepareProToTeamChange(
         throw billingError('Your current subscription is not an eligible Pro plan.', 409, ErrorCodes.BILLING_NO_SUBSCRIPTION);
     }
 
+    assertWithinOrderLimit(teamRecurringCents(cycle, seats), env);
     const teamProductId = teamProductFor(cycle, env);
     if (!teamProductId) {
         throw billingError('Team upgrade is not available yet.', 503, ErrorCodes.BILLING_NOT_CONFIGURED);
@@ -413,6 +416,9 @@ async function prepareTeamSeatChange(
     if (!cycle) {
         throw billingError('Your current subscription does not support Team seat changes.', 409, ErrorCodes.BILLING_NO_SUBSCRIPTION);
     }
+
+    // Only growing is refused: a plan already over the cap (set up by hand) can still shrink.
+    if (seats > Number(user.teamExtraSeats || 0)) assertWithinOrderLimit(teamRecurringCents(cycle, seats), env);
 
     const addonId = seats > 0 ? teamSeatAddonFor(cycle, env) : null;
     if (seats > 0 && !addonId) {
