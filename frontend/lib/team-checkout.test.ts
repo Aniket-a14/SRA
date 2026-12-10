@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
-import { checkoutReturnTarget, describeCheckoutReturn, openCheckout, parseBillingCycle, requestTeamCheckout, teamUpgradePath } from "@/lib/team-checkout"
+import {
+    checkoutReturnTarget,
+    describeCheckoutReturn,
+    openBillingPortal,
+    openCheckout,
+    parseBillingCycle,
+    requestBillingPortal,
+    requestTeamCheckout,
+    teamUpgradePath
+} from "@/lib/team-checkout"
 
 const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
@@ -68,5 +77,44 @@ describe("team checkout", () => {
         for (const pending of ["processing", "on_hold", "requires_payment_method", "something_new"]) {
             expect(describeCheckoutReturn(new URLSearchParams(`billing=team&status=${pending}`))).toMatchObject({ tone: "info" })
         }
+    })
+})
+
+describe("billing portal", () => {
+    it("posts to /settings/billing/portal and returns only https URLs", async () => {
+        const authFetch = vi.fn().mockResolvedValue(json(200, { data: { url: "https://portal.dodopayments.com/sess_1" } }))
+        await expect(requestBillingPortal(authFetch, "https://api.example.com")).resolves.toEqual({
+            kind: "redirect",
+            url: "https://portal.dodopayments.com/sess_1",
+        })
+        expect(authFetch).toHaveBeenCalledWith("https://api.example.com/settings/billing/portal", {
+            method: "POST",
+        })
+
+        for (const bad of ["javascript:alert(1)", "http://portal.example", "", null]) {
+            const res = await requestBillingPortal(vi.fn().mockResolvedValue(json(200, { data: { url: bad } })), "x")
+            expect(res.kind).toBe("error")
+        }
+    })
+
+    it("maps portal backend errors to user-facing states", async () => {
+        const run = (res: Response) => requestBillingPortal(vi.fn().mockResolvedValue(res), "x")
+        await expect(run(json(401, {}))).resolves.toEqual({ kind: "signin" })
+        await expect(run(json(409, {}))).resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/No Team subscription/) })
+        await expect(run(json(503, {}))).resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/not available/) })
+        await expect(run(json(502, {}))).resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/could not open billing/) })
+        await expect(requestBillingPortal(vi.fn().mockRejectedValue(new TypeError("offline")), "x"))
+            .resolves.toMatchObject({ kind: "error", message: expect.stringMatching(/reach the server/) })
+    })
+
+    it("opens the portal with location.assign for https URLs only", () => {
+        const location = { assign: vi.fn(), replace: vi.fn() }
+        openBillingPortal("https://portal.dodopayments.com/sess_1", location)
+        expect(location.assign).toHaveBeenCalledWith("https://portal.dodopayments.com/sess_1")
+        expect(location.replace).not.toHaveBeenCalled()
+
+        location.assign.mockClear()
+        openBillingPortal("http://insecure.example/sess_1", location)
+        expect(location.assign).not.toHaveBeenCalled()
     })
 })

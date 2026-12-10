@@ -1,5 +1,6 @@
 /**
- * Individual (per-user) Team subscription state, driven by Dodo Payments subscription webhooks.
+ * Individual (per-user) Team subscription state, driven by Dodo Payments subscription, refund,
+ * and dispute webhooks.
  *
  * Organization checkouts are handled by dodoWebhookService against OrganizationBilling. A buyer
  * who is not buying for an organization is matched to a user account here: first by the user id
@@ -11,7 +12,8 @@
  *
  * What each event does to User.plan / planPeriodEnd:
  *   active, renewed      TEAM until the later of next_billing_date (required on every Dodo
- *                        subscription) and any end already on the account. An event whose period
+ *                        subscription) and any end already on the account, provided the live
+ *                        subscription read from Dodo is currently active. An event whose period
  *                        has already ended grants nothing (a late retry after expiry), and one
  *                        with no readable period grants nothing and is reported to ops.
  *   on hold              no change: the paid period simply runs out
@@ -22,15 +24,38 @@
  *                        subscription; otherwise PERSONAL
  *   payment.*            ignored here: a payment carries no period, and the subscription event
  *                        sent with it does the work
+ *   refund.succeeded     full refund (is_partial false): PERSONAL now, keep planSubscriptionId
+ *                        so ops can cancel in Dodo. Partial refund: keep Team, notify ops.
+ *   refund.failed        keep Team, notify ops.
+ *   dispute.opened/challenged  PERSONAL now, keep planSubscriptionId, notify ops.
+ *   dispute.won/cancelled      restore TEAM until next_billing_date only if the subscription read
+ *                              from Dodo is active and next_billing_date is in the future.
+ *   dispute.accepted/lost/expired  stay revoked, notify ops.
  *
- * An account that is TEAM with no end date was granted Team by ops. Subscription events never
+ * An account that is TEAM with no end date was granted Team by ops. Webhook events never
  * give an open end date and never take such a grant away.
  *
  * The account tracks one subscription (planSubscriptionId). A paid event for another
  * subscription takes over tracking only when nothing tracked is still paid; otherwise it is a
  * duplicate purchase: the account is left as it is and ops are told both subscription ids.
- * Cancelled and expired act only on the tracked one.
+ * Cancelled, expired, refund and dispute events act only on the tracked one.
  */
+
+const REFUND_DISPUTE_EVENT_TYPES = new Set([
+    'refund.succeeded',
+    'refund.failed',
+    'dispute.opened',
+    'dispute.challenged',
+    'dispute.won',
+    'dispute.cancelled',
+    'dispute.accepted',
+    'dispute.lost',
+    'dispute.expired'
+]);
+
+export function isRefundOrDisputeEvent(eventType) {
+    return REFUND_DISPUTE_EVENT_TYPES.has(String(eventType || '').trim().toLowerCase());
+}
 
 /** Every product id a payload names: subscriptions carry product_id, payments a product_cart. */
 export function payloadProductIds(data = {}) {
@@ -62,6 +87,10 @@ function latest(...dates) {
     return dates.filter(Boolean).reduce((a, b) => (a > b ? a : b), null);
 }
 
+function parseDate(raw) {
+    return raw && !Number.isNaN(Date.parse(raw)) ? new Date(raw) : null;
+}
+
 const USER_SELECT = { id: true, plan: true, planPeriodEnd: true, planSubscriptionId: true, deletedAt: true };
 
 async function liveUser(tx, where) {
@@ -71,10 +100,11 @@ async function liveUser(tx, where) {
 
 /**
  * @returns {Promise<null | { matched: boolean, userId?: string, plan?: string, action: string, stale?: boolean, missingPeriod?: boolean,
- *   duplicateSubscription?: boolean, subscriptionId?: string, trackedSubscriptionId?: string }>}
+ *   duplicateSubscription?: boolean, subscriptionId?: string, trackedSubscriptionId?: string,
+ *   inactiveSubscription?: boolean, subscriptionStatus?: string | null }>}
  *   null when the event is not about an individual Team subscription.
  */
-export async function applyUserPlanEvent(tx, { eventType, data = {}, metadata = {}, now = new Date() }) {
+export async function applyUserPlanEvent(tx, { eventType, data = {}, metadata = {}, now = new Date(), verifiedSubscriptionStatus } = {}) {
     if (!isIndividualTeamPayload(data)) return null;
     const action = userTransition(eventType);
     if (!action) return null;
@@ -87,16 +117,30 @@ export async function applyUserPlanEvent(tx, { eventType, data = {}, metadata = 
     if (metadataUserId) user = await liveUser(tx, { id: metadataUserId });
     if (!user && subscriptionId) user = await liveUser(tx, { planSubscriptionId: subscriptionId });
     if (!user && email) user = await liveUser(tx, { email });
-    if (!user) return { matched: false, action };
+    if (!user) {
+        const inactiveGrant = action === 'GRANT' && verifiedSubscriptionStatus !== undefined
+            && String(verifiedSubscriptionStatus || '').trim().toLowerCase() !== 'active';
+        return {
+            matched: false, action,
+            ...(inactiveGrant ? { stale: true, inactiveSubscription: true, subscriptionId, subscriptionStatus: verifiedSubscriptionStatus || null } : {})
+        };
+    }
 
-    const periodEndRaw = data.next_billing_date || data.current_period_end || null;
-    const periodEnd = periodEndRaw && !Number.isNaN(Date.parse(periodEndRaw)) ? new Date(periodEndRaw) : null;
+    const periodEnd = parseDate(data.next_billing_date || data.current_period_end || null);
     const paidThrough = user.planPeriodEnd && user.planPeriodEnd > now ? user.planPeriodEnd : null;
 
     let update = null;
     const openEnded = user.plan === 'TEAM' && !user.planPeriodEnd;
 
     if (action === 'GRANT') {
+        if (verifiedSubscriptionStatus !== undefined && String(verifiedSubscriptionStatus || '').trim().toLowerCase() !== 'active') {
+            // Out-of-order guard: Dodo does not guarantee delivery order, so a retried
+            // subscription.active/renewed after an immediate cancel must not re-grant Team.
+            return {
+                matched: true, userId: user.id, plan: user.plan, action, stale: true,
+                inactiveSubscription: true, subscriptionId, subscriptionStatus: verifiedSubscriptionStatus || null
+            };
+        }
         if (!periodEnd) {
             // Dodo always sends next_billing_date, so this is a payload we do not understand.
             // Grant nothing rather than guess a length; ops are told and can grant by hand.
@@ -155,4 +199,147 @@ export async function applyUserPlanEvent(tx, { eventType, data = {}, metadata = 
         await tx.user.update({ where: { id: user.id }, data: update });
     }
     return { matched: true, userId: user.id, plan: update?.plan || user.plan, action };
+}
+
+/**
+ * Applies a Dodo refund or dispute webhook to the user tracking `subscriptionId`.
+ * Never touches ops grants (TEAM with null planPeriodEnd) or organizations.
+ */
+export async function applyUserRefundOrDisputeEvent(
+    tx,
+    { eventType, data = {}, subscriptionId = null, subscription = null, now = new Date() } = {}
+) {
+    const type = String(eventType || '').trim().toLowerCase();
+    if (!isRefundOrDisputeEvent(type)) return null;
+
+    const cleanSubId = String(subscriptionId || '').trim() || null;
+    const user = cleanSubId ? await liveUser(tx, { planSubscriptionId: cleanSubId }) : null;
+    if (!user) {
+        return { matched: false, subscriptionId: cleanSubId, eventType: type };
+    }
+
+    const openEnded = user.plan === 'TEAM' && !user.planPeriodEnd;
+
+    const revokeNow = async () => {
+        if (openEnded) return user.plan;
+        if (user.plan !== 'PERSONAL' || user.planPeriodEnd !== null) {
+            // Keep planSubscriptionId so ops can cancel it in Dodo and later events still match.
+            await tx.user.update({
+                where: { id: user.id },
+                data: { plan: 'PERSONAL', planPeriodEnd: null }
+            });
+        }
+        return 'PERSONAL';
+    };
+
+    if (type === 'refund.succeeded') {
+        if (data.is_partial === false) {
+            const plan = await revokeNow();
+            return {
+                matched: true,
+                userId: user.id,
+                plan,
+                action: 'REFUND_REVOKED',
+                ignored: openEnded,
+                notifyOps: true,
+                opsKind: 'FULL_REFUND',
+                subscriptionId: cleanSubId,
+                openEnded
+            };
+        }
+        return {
+            matched: true,
+            userId: user.id,
+            plan: user.plan,
+            action: 'PARTIAL_REFUND',
+            ignored: false,
+            notifyOps: true,
+            opsKind: 'PARTIAL_REFUND',
+            subscriptionId: cleanSubId
+        };
+    }
+
+    if (type === 'refund.failed') {
+        return {
+            matched: true,
+            userId: user.id,
+            plan: user.plan,
+            action: 'REFUND_FAILED',
+            ignored: false,
+            notifyOps: true,
+            opsKind: 'REFUND_FAILED',
+            subscriptionId: cleanSubId
+        };
+    }
+
+    if (type === 'dispute.opened' || type === 'dispute.challenged') {
+        const plan = await revokeNow();
+        return {
+            matched: true,
+            userId: user.id,
+            plan,
+            action: 'DISPUTE_REVOKED',
+            ignored: openEnded,
+            notifyOps: true,
+            opsKind: 'DISPUTE_OPENED',
+            subscriptionId: cleanSubId,
+            openEnded
+        };
+    }
+
+    if (type === 'dispute.won' || type === 'dispute.cancelled') {
+        if (openEnded) {
+            return {
+                matched: true,
+                userId: user.id,
+                plan: user.plan,
+                action: 'DISPUTE_RESTORED',
+                ignored: true,
+                notifyOps: false,
+                subscriptionId: cleanSubId
+            };
+        }
+        const subActive = String(subscription?.status || '').trim().toLowerCase() === 'active';
+        const periodEnd = parseDate(subscription?.next_billing_date || null);
+        if (subActive && periodEnd && periodEnd > now) {
+            const paidThrough = user.planPeriodEnd && user.planPeriodEnd > now ? user.planPeriodEnd : null;
+            const planPeriodEnd = latest(periodEnd, paidThrough);
+            await tx.user.update({
+                where: { id: user.id },
+                data: { plan: 'TEAM', planPeriodEnd }
+            });
+            return {
+                matched: true,
+                userId: user.id,
+                plan: 'TEAM',
+                action: 'DISPUTE_RESTORED',
+                ignored: false,
+                notifyOps: false,
+                subscriptionId: cleanSubId
+            };
+        }
+        return {
+            matched: true,
+            userId: user.id,
+            plan: user.plan,
+            action: 'DISPUTE_RESTORED',
+            ignored: true,
+            notifyOps: false,
+            subscriptionId: cleanSubId
+        };
+    }
+
+    // dispute.accepted, dispute.lost, dispute.expired
+    const plan = await revokeNow();
+    return {
+        matched: true,
+        userId: user.id,
+        plan,
+        action: 'DISPUTE_CLOSED',
+        ignored: openEnded,
+        notifyOps: true,
+        opsKind: 'DISPUTE_CLOSED',
+        subscriptionId: cleanSubId,
+        openEnded
+    };
 }

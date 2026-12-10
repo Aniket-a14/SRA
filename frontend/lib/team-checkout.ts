@@ -97,3 +97,55 @@ export function describeCheckoutReturn(params: URLSearchParams): { tone: "succes
         text: "Your payment is still being processed. Team turns on once it is confirmed. Refresh this page in a few minutes to check.",
     }
 }
+
+export type BillingPortalResult =
+    | { kind: "redirect"; url: string }
+    | { kind: "signin" }
+    | { kind: "error"; message: string }
+
+/**
+ * Asks the backend for a hosted Dodo customer portal link for the signed-in user's Team
+ * subscription (POST /settings/billing/portal).
+ */
+export async function requestBillingPortal(
+    authFetch: AuthFetch,
+    backendUrl: string | undefined = process.env.NEXT_PUBLIC_BACKEND_URL
+): Promise<BillingPortalResult> {
+    let res: Response
+    try {
+        res = await authFetch(`${backendUrl}/settings/billing/portal`, {
+            method: "POST",
+        })
+    } catch {
+        return { kind: "error", message: "We could not reach the server. Check your connection and try again." }
+    }
+
+    if (res.status === 401) return { kind: "signin" }
+    if (res.status === 409) {
+        return { kind: "error", message: "No Team subscription is linked to this account." }
+    }
+    if (res.status === 503) {
+        return { kind: "error", message: "Billing management is not available right now. Please try again later." }
+    }
+
+    let body: { data?: { url?: unknown } } | null = null
+    try {
+        body = await res.json()
+    } catch {
+        body = null
+    }
+    const url = body?.data?.url
+    // Only ever send the user to an https page.
+    if (res.ok && typeof url === "string" && url.startsWith("https://")) {
+        return { kind: "redirect", url }
+    }
+    return { kind: "error", message: "We could not open billing management. Please try again in a minute." }
+}
+
+/**
+ * Leaves for the Dodo customer portal with assign(), so Back returns to Settings.
+ */
+export function openBillingPortal(url: string, location: Pick<Location, "assign"> = window.location): void {
+    if (!url.startsWith("https://")) return
+    location.assign(url)
+}

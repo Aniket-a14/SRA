@@ -6,7 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Team Checkout
 - **Added** Team checkout: the Team button on the pricing page opens checkout for the signed-in account, and Settings shows the result when the buyer comes back.
+- **Added** Manage billing in Settings so Team subscribers can open the payment provider's billing portal.
+- **Added** refund and dispute handling for personal Team subscriptions.
 - **Changed** how plan updates from the payment provider are applied to Team accounts and organizations.
+- **Updated** the Terms of Service, Privacy Policy, and Team pricing wording for per-person billing.
 - **Removed** the payment link on the organization settings page; organization plans are arranged with us.
 
 ### Plans, Trial and Daily Limit

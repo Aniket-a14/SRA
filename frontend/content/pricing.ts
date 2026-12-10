@@ -67,7 +67,7 @@ export const PRICING_TIERS: PricingTier[] = [
         tagline: "For teams that write, review and keep specifications together.",
         monthlyPrice: 19,
         annualPrice: 15,
-        unit: "per seat / month",
+        unit: "per person / month",
         annualSavingsNote: "Save 21% billed annually",
         highlight: true,
         ctaLabel: "Get started with Team",
@@ -136,7 +136,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How are paid plans billed?",
         answer:
-            "Team is billed per seat, monthly or annually, through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
+            "Team is billed per person, monthly or annually, through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices. Organization pricing is agreed with you during workspace setup, based on your seats and what you need, and can be paid by card, invoice or purchase order.",
     },
     {
         question: "How does the Organization trial work?",
@@ -151,7 +151,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "Can one account use both personal and organization workspaces?",
         answer:
-            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing on Team saves about 20% per seat.",
+            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing on Team saves about 20%.",
     },
 ];
 

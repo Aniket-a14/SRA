@@ -17,6 +17,8 @@ export interface PlanUsage {
     resetsAt: string | null
     /** Set while the person's unlimited access comes from an organization trial. */
     trialEndsAt?: string | null
+    /** True when the account has a Team subscription managed through the Dodo customer portal. */
+    hasBillingPortal?: boolean
 }
 
 export const PLAN_LABELS: Record<PlanUsage["plan"], string> = {
@@ -90,13 +92,13 @@ export function describePlanUsage(usage: PlanUsage | null | undefined, now: numb
 }
 
 /** Fetch the plan for the signed-in user. `refresh` re-reads after a run is started. */
-export function usePlanUsage() {
+export function usePlanUsage(enabled: boolean = true) {
     const { token } = useAuth()
     const authFetch = useAuthFetch()
     const [usage, setUsage] = useState<PlanUsage | null>(null)
 
     const refresh = useCallback(async () => {
-        if (!token) return
+        if (!token || !enabled) return
         try {
             const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/plan`, {
                 headers: { Authorization: `Bearer ${token}` },
@@ -108,11 +110,12 @@ export function usePlanUsage() {
             // Advisory only. Without it the page shows no notice, and the server still
             // enforces the limit when a run is started.
         }
-    }, [token, authFetch])
+    }, [token, enabled, authFetch])
 
     useEffect(() => {
+        if (!enabled) return
         void Promise.resolve().then(refresh)
-    }, [refresh])
+    }, [enabled, refresh])
 
     return { usage, refresh }
 }

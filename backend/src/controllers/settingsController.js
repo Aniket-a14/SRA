@@ -4,7 +4,7 @@ import { listQuotaStates } from '../services/providers/modelQuotaService.js';
 import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 import { getPlanUsage } from '../services/planService.js';
-import { createTeamCheckout } from '../services/billing/dodoCheckoutService.js';
+import { createTeamCheckout, createBillingPortal } from '../services/billing/dodoCheckoutService.js';
 
 /**
  * Per-model quota state, so the picker can grey out a spent model and Settings can show what
@@ -39,6 +39,19 @@ export const getPlan = async (req, res, next) => {
 export const startTeamCheckout = async (req, res, next) => {
     try {
         const result = await createTeamCheckout(req.user.userId, { cycle: req.body?.cycle });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * Opens a Dodo customer portal session for the signed-in user's Team subscription and returns
+ * the hosted portal URL. Always reads the user id from req.user, never the request body.
+ */
+export const startBillingPortal = async (req, res, next) => {
+    try {
+        const result = await createBillingPortal(req.user.userId);
         return successResponse(res, result);
     } catch (error) {
         next(error);

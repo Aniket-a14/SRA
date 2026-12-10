@@ -9,6 +9,7 @@ const mockListQuotaStates = jest.fn();
 const mockAssertProjectAccess = jest.fn();
 const mockGetPlanUsage = jest.fn();
 const mockCreateTeamCheckout = jest.fn();
+const mockCreateBillingPortal = jest.fn();
 
 jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertProjectAccess: mockAssertProjectAccess,
@@ -40,6 +41,7 @@ jest.unstable_mockModule('../../src/services/planService.js', () => ({
 
 jest.unstable_mockModule('../../src/services/billing/dodoCheckoutService.js', () => ({
     createTeamCheckout: mockCreateTeamCheckout,
+    createBillingPortal: mockCreateBillingPortal,
 }));
 
 jest.unstable_mockModule('../../src/services/providers/modelQuotaService.js', () => ({
@@ -47,7 +49,7 @@ jest.unstable_mockModule('../../src/services/providers/modelQuotaService.js', ()
 }));
 
 const {
-    getModelQuota, getPlan, startTeamCheckout, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
+    getModelQuota, getPlan, startTeamCheckout, startBillingPortal, getProviderKeys, verifyProviderKey, putProviderKey, refreshProviderKeyModels, removeProviderKey,
 } = await import('../../src/controllers/settingsController.js');
 
 function makeReq({ body = {}, params = {}, query = {}, userId = 'user-1' } = {}) {
@@ -268,6 +270,33 @@ describe('settingsController.startTeamCheckout', () => {
         mockCreateTeamCheckout.mockRejectedValue(err);
         const next = jest.fn();
         await startTeamCheckout(makeReq({ body: { cycle: 'monthly' } }), makeRes(), next);
+        expect(next).toHaveBeenCalledWith(err);
+    });
+});
+
+describe('settingsController.startBillingPortal', () => {
+    beforeEach(() => mockCreateBillingPortal.mockReset());
+
+    it('creates a portal session for the authenticated user and returns the URL', async () => {
+        mockCreateBillingPortal.mockResolvedValue({ url: 'https://portal.dodopayments.com/s/1' });
+        const res = makeRes();
+        await startBillingPortal(makeReq({ userId: 'user-7' }), res, jest.fn());
+        expect(mockCreateBillingPortal).toHaveBeenCalledWith('user-7');
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json.mock.calls[0][0].data).toEqual({ url: 'https://portal.dodopayments.com/s/1' });
+    });
+
+    it('never takes the user id from the request body', async () => {
+        mockCreateBillingPortal.mockResolvedValue({ url: 'https://portal.dodopayments.com/s/1' });
+        await startBillingPortal(makeReq({ userId: 'user-7', body: { userId: 'victim' } }), makeRes(), jest.fn());
+        expect(mockCreateBillingPortal).toHaveBeenCalledWith('user-7');
+    });
+
+    it('passes service errors to the error handler', async () => {
+        const err = Object.assign(new Error('no subscription'), { statusCode: 409, code: 'BILL_004' });
+        mockCreateBillingPortal.mockRejectedValue(err);
+        const next = jest.fn();
+        await startBillingPortal(makeReq(), makeRes(), next);
         expect(next).toHaveBeenCalledWith(err);
     });
 });

@@ -115,6 +115,7 @@ test.describe("SEO metadata, crawler endpoints, and structured data", () => {
     await expect(page.getByRole("heading", { name: "Simple pricing. Your own AI key." })).toBeVisible();
     await page.getByRole("button", { name: "Monthly" }).click();
     await expect(page.getByText("$19")).toBeVisible();
+    await expect(page.getByText("per person / month")).toBeVisible();
     await expect(page.getByText("Custom", { exact: true })).toBeVisible();
     await expect(page.getByText("7 day free trial, then priced to your needs")).toBeVisible();
     await expect(page.getByText(/3 analyses a day/i).first()).toBeVisible();

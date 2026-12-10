@@ -7,17 +7,20 @@ import { ProviderKeyManager } from "@/components/provider-key-manager"
 import { PrivacySettings } from "@/components/privacy-settings"
 import { ModelQuotaPanel } from "@/components/model-quota-panel"
 import { PlanUsageNotice } from "@/components/plan-usage-notice"
+import { BillingPortalCard } from "@/components/billing-portal-card"
 import { TokenUsageObservatory } from "@/components/token-usage-observatory"
 import { AuditLogViewer } from "@/components/audit-log-viewer"
 import { useAuth } from "@/lib/auth-context"
 import { redirect } from "next/navigation"
 import { useSyncExternalStore } from "react"
 import { describeCheckoutReturn } from "@/lib/team-checkout"
+import { usePlanUsage } from "@/lib/plan-usage"
 
 const noSubscription = () => () => {}
 
 export default function SettingsPage() {
     const { user, isLoading } = useAuth()
+    const { usage } = usePlanUsage(Boolean(user) && !isLoading)
     // The query string is only known in the browser; the server render sees none.
     const search = useSyncExternalStore(noSubscription, () => window.location.search, () => "")
     const checkoutNote = describeCheckoutReturn(new URLSearchParams(search))
@@ -63,7 +66,8 @@ export default function SettingsPage() {
 
                 <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Usage &amp; limits</h2>
-                    <PlanUsageNotice />
+                    <BillingPortalCard usage={usage} />
+                    <PlanUsageNotice usage={usage} />
                     <ModelQuotaPanel />
                     <TokenUsageObservatory />
                 </div>

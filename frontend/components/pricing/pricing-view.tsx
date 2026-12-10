@@ -134,7 +134,7 @@ export function PricingView() {
                                                 ? tier.annualSavingsNote
                                                 : tier.monthlyPrice === 0
                                                     ? "No credit card required"
-                                                    : "Flexible monthly seating"}
+                                                    : "Billed monthly, cancel anytime"}
                                     </p>
                                 </div>
 

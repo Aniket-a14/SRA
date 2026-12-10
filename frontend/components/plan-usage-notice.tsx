@@ -10,7 +10,7 @@ import { describePlanUsage, usePlanUsage, type PlanUsage } from "@/lib/plan-usag
  * quiet line, so it informs without nagging.
  */
 export function PlanUsageNotice({ usage: provided }: { usage?: PlanUsage | null }) {
-    const fetched = usePlanUsage()
+    const fetched = usePlanUsage(provided === undefined)
     const usage = provided === undefined ? fetched.usage : provided
     const notice = describePlanUsage(usage)
 

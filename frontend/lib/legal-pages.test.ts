@@ -16,4 +16,14 @@ describe("public legal pages", () => {
         }
         expect(privacy).not.toMatch(/ip-api|Gemini embeddings/)
     })
+
+    it("documents Dodo Payments as payment processor and Merchant of Record", () => {
+        const terms = read("terms")
+        expect(terms).toContain("Dodo Payments")
+        expect(terms).toContain("Merchant of Record")
+        expect(terms).toContain("Settings &gt; Manage billing")
+
+        const privacy = read("privacy")
+        expect(privacy).toContain("Dodo Payments processes payment details; SRA never sees or stores card numbers.")
+    })
 })

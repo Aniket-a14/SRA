@@ -23,7 +23,7 @@ export default function PrivacyPage() {
             eyebrow="Legal"
             title="Privacy Policy"
             summary="What we collect, why we have it, who else sees it, how long we keep it, and what you can require us to do about it."
-            lastUpdated="9 December 2026"
+            lastUpdated="10 December 2026"
         >
             <h2>Who we are</h2>
             <p>
@@ -144,6 +144,13 @@ export default function PrivacyPage() {
                     <tr>
                         <td>Google / GitHub</td>
                         <td>OAuth sign-in, if you choose it</td>
+                    </tr>
+                    <tr>
+                        <td>Dodo Payments</td>
+                        <td>
+                            Dodo Payments processes payment details; SRA never sees or stores card
+                            numbers.
+                        </td>
                     </tr>
                 </tbody>
             </table>

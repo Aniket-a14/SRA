@@ -6,6 +6,7 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: mockPri
 
 const {
     createTeamCheckout,
+    createBillingPortal,
     resolveDodoApiBase,
     isTeamCheckoutConfigured,
     teamProductFor
@@ -153,6 +154,83 @@ describe('Dodo Team checkout', () => {
             expect(isTeamCheckoutConfigured('monthly', { DODO_PRODUCT_TEAM_ID: 'p' })).toBe(false);
             expect(teamProductFor('annual', ENV)).toBe('pdt_year');
             expect(teamProductFor('monthly', {})).toBeNull();
+        });
+    });
+
+    describe('createBillingPortal', () => {
+        const subBuyer = { id: 'u1', planSubscriptionId: 'sub_123', deletedAt: null };
+        const runPortal = (overrides = {}) =>
+            createBillingPortal('u1', { env: ENV, db: mockPrisma, fetchImpl, ...overrides });
+
+        it('reads the subscription customer id and creates a customer portal session with Settings return_url', async () => {
+            userFindUnique.mockResolvedValue(subBuyer);
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_123', customer: { customer_id: 'cus_99' } }) })
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ link: 'https://portal.dodopayments.com/sess_1' }) });
+
+            const out = await runPortal();
+            expect(out).toEqual({ url: 'https://portal.dodopayments.com/sess_1' });
+
+            expect(fetchImpl).toHaveBeenCalledTimes(2);
+            const [subUrl, subInit] = fetchImpl.mock.calls[0];
+            expect(subUrl).toBe('https://live.dodopayments.com/subscriptions/sub_123');
+            expect(subInit.method).toBe('GET');
+            expect(subInit.headers.Authorization).toBe('Bearer dodo_live_fake');
+
+            const [portalUrl, portalInit] = fetchImpl.mock.calls[1];
+            expect(portalUrl).toBe('https://live.dodopayments.com/customers/cus_99/customer-portal/session?return_url=https%3A%2F%2Fapp.example.com%2Fsettings');
+            expect(portalInit.method).toBe('POST');
+            expect(portalInit.headers.Authorization).toBe('Bearer dodo_live_fake');
+        });
+
+        it('answers 409 BILL_004 when the user has no tracked subscription', async () => {
+            userFindUnique.mockResolvedValue({ id: 'u1', planSubscriptionId: null, deletedAt: null });
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 409, code: 'BILL_004' });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it('answers 503 BILL_001 when the Dodo API key is missing', async () => {
+            await expect(runPortal({ env: { ...ENV, DODO_PAYMENTS_API_KEY: '' } })).rejects.toMatchObject({ statusCode: 503, code: 'BILL_001' });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it('answers 401 when the user is missing or deleted', async () => {
+            userFindUnique.mockResolvedValue(null);
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 401, code: 'AUTH_001' });
+            userFindUnique.mockResolvedValue({ ...subBuyer, deletedAt: new Date() });
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 401, code: 'AUTH_001' });
+        });
+
+        it('answers 502 BILL_003 when reading the subscription or creating the portal session fails', async () => {
+            userFindUnique.mockResolvedValue(subBuyer);
+            fetchImpl = jest.fn().mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({}) });
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+
+            fetchImpl = jest.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ subscription_id: 'sub_123', customer: {} }) });
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ customer: { customer_id: 'cus_99' } }) })
+                .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+
+            fetchImpl = jest.fn()
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ customer: { customer_id: 'cus_99' } }) })
+                .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ link: null }) });
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+
+            fetchImpl = jest.fn().mockRejectedValueOnce(new Error('network down'));
+            await expect(runPortal()).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+        });
+
+        it('preserves BILL_004 through errorHandler', async () => {
+            const { errorHandler } = await import('../../src/middleware/errorMiddleware.js');
+            userFindUnique.mockResolvedValue({ id: 'u1', planSubscriptionId: null, deletedAt: null });
+            const err = await runPortal().catch((e) => e);
+            const res = { set: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
+            errorHandler(err, { id: 'req-2' }, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(409);
+            expect(res.json.mock.calls[0][0]).toMatchObject({ errorCode: 'BILL_004' });
         });
     });
 });

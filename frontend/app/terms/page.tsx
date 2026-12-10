@@ -16,7 +16,7 @@ export default function TermsPage() {
             eyebrow="Legal"
             title="Terms of Service"
             summary="What you can expect from SRA, what we expect from you, and the limits on both."
-            lastUpdated="9 December 2026"
+            lastUpdated="10 December 2026"
         >
             <h2>1. What this service is</h2>
             <p>
@@ -64,7 +64,14 @@ export default function TermsPage() {
                 </li>
             </ul>
 
-            <h2>4. Your content</h2>
+            <h2>4. Paid plans and billing</h2>
+            <p>
+                Team payments are processed by Dodo Payments, the Merchant of Record and
+                reseller, which handles payment, tax, invoices and refunds. Subscriptions renew
+                until cancelled; you cancel from Settings &gt; Manage billing.
+            </p>
+
+            <h2>5. Your content</h2>
             <p>
                 You keep all rights to the text you submit and the specifications produced
                 from it. You grant us only the narrow licence needed to run the service:
@@ -83,7 +90,7 @@ export default function TermsPage() {
                 other people that you have no basis to share.
             </p>
 
-            <h2>5. Acceptable use</h2>
+            <h2>6. Acceptable use</h2>
             <p>Do not use SRA to:</p>
             <ul>
                 <li>Break the law, or infringe anyone&apos;s rights.</li>
@@ -99,7 +106,7 @@ export default function TermsPage() {
                 <li>Resell access to the platform without a written agreement with us.</li>
             </ul>
 
-            <h2>6. What the output is, and is not</h2>
+            <h2>7. What the output is, and is not</h2>
             <p>
                 Specifications are produced by language models. They can be wrong, incomplete
                 or internally inconsistent, and they can be confidently wrong. The quality
@@ -115,7 +122,7 @@ export default function TermsPage() {
                 and do not use it unreviewed for any safety-critical or regulated system.
             </p>
 
-            <h2>7. Availability</h2>
+            <h2>8. Availability</h2>
             <p>
                 We offer no uptime guarantee. The service depends on third parties — model
                 providers, hosting, queueing — and may be unavailable, and model providers may
@@ -124,7 +131,7 @@ export default function TermsPage() {
                 tool exists for exactly that.
             </p>
 
-            <h2>8. Ending your use</h2>
+            <h2>9. Ending your use</h2>
             <p>
                 You can delete your account at any time from Settings. Deletion takes effect
                 immediately and the data is erased after 30 days, during which you can restore
@@ -132,7 +139,7 @@ export default function TermsPage() {
                 breaches these terms, and will give notice where it is reasonable to do so.
             </p>
 
-            <h2>9. Disclaimer and liability</h2>
+            <h2>10. Disclaimer and liability</h2>
             <p>
                 The service is provided &quot;as is&quot;, without warranties of any kind to
                 the fullest extent the law allows. We are not liable for indirect or
@@ -145,14 +152,14 @@ export default function TermsPage() {
                 consumer, your statutory rights are unaffected.
             </p>
 
-            <h2>10. Changes</h2>
+            <h2>11. Changes</h2>
             <p>
                 We may update these terms. Material changes will be announced in the app
                 before taking effect, and the date above will change. Continuing to use the
                 service after that means you accept the revised terms.
             </p>
 
-            <h2>11. Related policies</h2>
+            <h2>12. Related policies</h2>
             <p>
                 See also our <Link href="/privacy">Privacy Policy</Link>, which forms part of these
                 terms.

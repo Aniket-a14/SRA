@@ -90,22 +90,28 @@ export function isTeamActive(user, now = new Date()) {
  *   by that organization alone.
  * @returns {Promise<Allowance>}
  */
-export async function resolveAnalysisAllowance(userId, { db = prisma, now = new Date(), organizationId = null } = {}) {
+async function resolveAllowanceWithPortal(userId, { db = prisma, now = new Date(), organizationId = null } = {}) {
     if (organizationId) {
         const org = await db.organization.findUnique({ where: { id: organizationId }, select: ORG_SELECT });
-        if (!org) return { unlimited: false, source: null, trialEndsAt: null, blocked: null };
+        if (!org) return { allowance: { unlimited: false, source: null, trialEndsAt: null, blocked: null }, hasBillingPortal: false };
         const access = evaluateOrgAccess(org, now);
-        return access.entitled
-            ? { unlimited: true, source: 'organization', trialEndsAt: access.trialEndsAt, blocked: null }
-            : { unlimited: false, source: null, trialEndsAt: null, blocked: { reason: access.reason } };
+        return {
+            allowance: access.entitled
+                ? { unlimited: true, source: 'organization', trialEndsAt: access.trialEndsAt, blocked: null }
+                : { unlimited: false, source: null, trialEndsAt: null, blocked: { reason: access.reason } },
+            hasBillingPortal: false
+        };
     }
 
     const user = await db.user.findUnique({
         where: { id: userId },
-        select: { plan: true, planPeriodEnd: true }
+        select: { plan: true, planPeriodEnd: true, planSubscriptionId: true }
     });
+    // Any tracked subscription, not only an active Team: after a refund or dispute revokes Team
+    // the subscription can still renew, and the portal is where the customer cancels it.
+    const hasBillingPortal = Boolean(user?.planSubscriptionId);
     if (isTeamActive(user, now)) {
-        return { unlimited: true, source: 'team', trialEndsAt: null, blocked: null };
+        return { allowance: { unlimited: true, source: 'team', trialEndsAt: null, blocked: null }, hasBillingPortal };
     }
 
     const orgs = await db.organization.findMany({
@@ -117,10 +123,15 @@ export async function resolveAnalysisAllowance(userId, { db = prisma, now = new 
         // Prefer a paid organization; otherwise report the trial that ends last.
         const paid = entitled.find((a) => a.reason === 'paid');
         const trialEndsAt = paid ? null : new Date(Math.max(...entitled.map((a) => a.trialEndsAt.getTime())));
-        return { unlimited: true, source: 'organization', trialEndsAt, blocked: null };
+        return { allowance: { unlimited: true, source: 'organization', trialEndsAt, blocked: null }, hasBillingPortal };
     }
 
-    return { unlimited: false, source: null, trialEndsAt: null, blocked: null };
+    return { allowance: { unlimited: false, source: null, trialEndsAt: null, blocked: null }, hasBillingPortal };
+}
+
+export async function resolveAnalysisAllowance(userId, { db = prisma, now = new Date(), organizationId = null } = {}) {
+    const { allowance } = await resolveAllowanceWithPortal(userId, { db, now, organizationId });
+    return allowance;
 }
 
 /**
@@ -217,7 +228,7 @@ export async function recordAllowanceUse(userId, analysisId, { db = prisma } = {
  * @param {{ db?: typeof prisma, now?: Date }} [opts]
  */
 export async function getPlanUsage(userId, { db = prisma, now = new Date() } = {}) {
-    const allowance = await resolveAnalysisAllowance(userId, { db, now });
+    const { allowance, hasBillingPortal } = await resolveAllowanceWithPortal(userId, { db, now });
     if (allowance.unlimited || PERSONAL_DAILY_ANALYSES === 0) {
         return {
             plan: allowance.source === 'organization' ? 'ORGANIZATION' : allowance.source === 'team' ? 'TEAM' : 'PERSONAL',
@@ -226,7 +237,8 @@ export async function getPlanUsage(userId, { db = prisma, now = new Date() } = {
             used: null,
             remaining: null,
             resetsAt: null,
-            trialEndsAt: allowance.trialEndsAt ? allowance.trialEndsAt.toISOString() : null
+            trialEndsAt: allowance.trialEndsAt ? allowance.trialEndsAt.toISOString() : null,
+            hasBillingPortal
         };
     }
 
@@ -238,7 +250,8 @@ export async function getPlanUsage(userId, { db = prisma, now = new Date() } = {
         used,
         remaining: Math.max(0, PERSONAL_DAILY_ANALYSES - used),
         resetsAt: nextFreeAt ? nextFreeAt.toISOString() : null,
-        trialEndsAt: null
+        trialEndsAt: null,
+        hasBillingPortal
     };
 }
 

@@ -33,6 +33,7 @@ describe('individual Team subscription (webhook)', () => {
         process.env.DODO_PRODUCT_TEAM_ID = 'prod_team';
         process.env.DODO_PRODUCT_TEAM_ANNUAL_ID = 'prod_team_annual';
         process.env.DODO_PRODUCT_ORG_IDS = 'prod_org';
+        process.env.DODO_PAYMENTS_API_KEY = 'dodo_test_fake';
         mockPrisma.organizationBilling.upsert.mockReset();
         mockPrisma.$transaction.mockImplementation(async (cb) => cb(mockPrisma));
         mockPrisma.billingWebhookEvent.findUnique.mockResolvedValue(null);
@@ -331,10 +332,30 @@ describe('individual Team subscription (webhook)', () => {
             await run('subscription.on_hold');
             expect(userUpdate).not.toHaveBeenCalled();
         });
+
+        it('grants nothing when the verified subscription status from Dodo is not active', async () => {
+            for (const status of ['cancelled', 'on_hold', 'expired', 'paused', null]) {
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+                const out = await applyUserPlanEvent(mockPrisma, {
+                    eventType: 'subscription.active',
+                    data: teamData(),
+                    metadata: { userId: 'u1' },
+                    now: NOW,
+                    verifiedSubscriptionStatus: status
+                });
+                expect(out).toMatchObject({ matched: true, userId: 'u1', plan: 'PERSONAL', action: 'GRANT', stale: true });
+            }
+            expect(userUpdate).not.toHaveBeenCalled();
+        });
     });
 
     describe('processDodoWebhookEvent', () => {
-        const fetchImpl = jest.fn().mockResolvedValue({ ok: true });
+        const fetchImpl = jest.fn(async (url) => {
+            if (String(url).includes('/subscriptions/')) {
+                return { ok: true, status: 200, json: async () => ({ subscription_id: 'sub_1', status: 'active' }) };
+            }
+            return { ok: true, status: 200, json: async () => ({}) };
+        });
 
         it('routes a Team purchase with no organization to the buyer account', async () => {
             userFindUnique.mockResolvedValueOnce(null)
@@ -492,7 +513,12 @@ describe('individual Team subscription (webhook)', () => {
             const saved = { url: process.env.ADMIN_ALERT_WEBHOOK_URL, force: process.env.OPS_NOTIFIER_FORCE_TEST };
             process.env.ADMIN_ALERT_WEBHOOK_URL = 'https://ops.example.com/hook';
             process.env.OPS_NOTIFIER_FORCE_TEST = 'true';
-            const opsFetch = jest.fn(async () => ({ ok: true, status: 200 }));
+            const opsFetch = jest.fn(async (url) => {
+                if (String(url).includes('/subscriptions/')) {
+                    return { ok: true, status: 200, json: async () => ({ status: 'active' }) };
+                }
+                return { ok: true, status: 200 };
+            });
             try {
                 userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
                 await processDodoWebhookEvent({
@@ -503,7 +529,7 @@ describe('individual Team subscription (webhook)', () => {
                     fetchImpl: opsFetch
                 });
                 expect(userUpdate).not.toHaveBeenCalled();
-                const sent = opsFetch.mock.calls.map((c) => JSON.parse(c[1].body));
+                const sent = opsFetch.mock.calls.filter((c) => c[0] === 'https://ops.example.com/hook').map((c) => JSON.parse(c[1].body));
                 expect(sent).toContainEqual(expect.objectContaining({
                     eventType: 'USER_PLAN_DUPLICATE_SUBSCRIPTION',
                     fields: expect.objectContaining({ userId: 'u1', trackedSubscriptionId: 'sub_1', duplicateSubscriptionId: 'sub_2' })
@@ -552,7 +578,12 @@ describe('individual Team subscription (webhook)', () => {
             const saved = { url: process.env.ADMIN_ALERT_WEBHOOK_URL, force: process.env.OPS_NOTIFIER_FORCE_TEST };
             process.env.ADMIN_ALERT_WEBHOOK_URL = 'https://ops.example.com/hook';
             process.env.OPS_NOTIFIER_FORCE_TEST = 'true';
-            const opsFetch = jest.fn(async () => ({ ok: true, status: 200 }));
+            const opsFetch = jest.fn(async (url) => {
+                if (String(url).includes('/subscriptions/')) {
+                    return { ok: true, status: 200, json: async () => ({ status: 'active' }) };
+                }
+                return { ok: true, status: 200 };
+            });
             try {
                 userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null, deletedAt: null });
                 await processDodoWebhookEvent({
@@ -563,9 +594,48 @@ describe('individual Team subscription (webhook)', () => {
                     fetchImpl: opsFetch
                 });
                 expect(userUpdate).not.toHaveBeenCalled();
-                const sent = opsFetch.mock.calls.map((c) => JSON.parse(c[1].body));
+                const sent = opsFetch.mock.calls.filter((c) => c[0] === 'https://ops.example.com/hook').map((c) => JSON.parse(c[1].body));
                 expect(sent).toContainEqual(expect.objectContaining({ eventType: 'USER_PLAN_MISSING_PERIOD', fields: expect.objectContaining({ userId: 'u1' }) }));
             } finally {
+                for (const [key, value] of [['ADMIN_ALERT_WEBHOOK_URL', saved.url], ['OPS_NOTIFIER_FORCE_TEST', saved.force]]) {
+                    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+                }
+            }
+        });
+
+        it.each([
+            ['a matched account', () => userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null }), { metadata: { userId: 'u1' } }, true],
+            ['no matching account', () => userFindUnique.mockResolvedValue(null), {}, false]
+        ])('tells ops when a Team activation is skipped because Dodo reports the subscription inactive (%s)', async (_label, arrange, extra, matched) => {
+            // A skipped grant is recorded, so Dodo never retries it. If Dodo had not settled the
+            // payment yet, a paying customer would get no Team and nobody would hear of it.
+            const saved = { url: process.env.ADMIN_ALERT_WEBHOOK_URL, force: process.env.OPS_NOTIFIER_FORCE_TEST };
+            process.env.ADMIN_ALERT_WEBHOOK_URL = 'https://ops.example.com/hook';
+            process.env.OPS_NOTIFIER_FORCE_TEST = 'true';
+            const opsFetch = jest.fn(async (url) => {
+                if (String(url).includes('/subscriptions/')) {
+                    return { ok: true, status: 200, json: async () => ({ status: 'pending' }) };
+                }
+                return { ok: true, status: 200 };
+            });
+            try {
+                arrange();
+                await processDodoWebhookEvent({
+                    eventId: 'evt_skip',
+                    eventType: 'subscription.active',
+                    payload: { data: teamData(extra) },
+                    db: mockPrisma,
+                    fetchImpl: opsFetch
+                });
+                expect(userUpdate).not.toHaveBeenCalled();
+                const sent = opsFetch.mock.calls.filter((c) => c[0] === 'https://ops.example.com/hook').map((c) => JSON.parse(c[1].body));
+                const skipped = sent.filter((b) => b.eventType === 'USER_PLAN_GRANT_SKIPPED');
+                expect(skipped).toHaveLength(1);
+                expect(skipped[0].summary).toContain('"pending"');
+                expect(skipped[0].fields).toMatchObject({ subscriptionId: 'sub_1', ...(matched ? { userId: 'u1' } : {}) });
+                expect(JSON.stringify(skipped[0])).not.toContain('Buyer@Example.com');
+            } finally {
+                userFindUnique.mockReset();
                 for (const [key, value] of [['ADMIN_ALERT_WEBHOOK_URL', saved.url], ['OPS_NOTIFIER_FORCE_TEST', saved.force]]) {
                     if (value === undefined) delete process.env[key]; else process.env[key] = value;
                 }
@@ -655,6 +725,331 @@ describe('individual Team subscription (webhook)', () => {
             });
             expect(out.deduplicated).toBe(true);
             expect(userUpdate).not.toHaveBeenCalled();
+        });
+
+        it('out-of-order guard: immediate cancel processed before a retried subscription.active does not re-grant Team', async () => {
+            // Step 1: immediate cancel revokes Team while keeping planSubscriptionId.
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+            await processDodoWebhookEvent({
+                eventId: 'evt_cancel_first',
+                eventType: 'subscription.cancelled',
+                payload: { data: teamData({ cancel_at_next_billing_date: false }) },
+                db: mockPrisma,
+                fetchImpl,
+                now: NOW
+            });
+            expect(userUpdate).toHaveBeenCalledWith({
+                where: { id: 'u1' },
+                data: { plan: 'PERSONAL', planPeriodEnd: null }
+            });
+            userUpdate.mockClear();
+
+            // Step 2: retried subscription.active arrives with a future next_billing_date, but Dodo says cancelled.
+            const cancelledFetch = jest.fn(async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({ subscription_id: 'sub_1', status: 'cancelled' })
+            }));
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+            const retryOut = await processDodoWebhookEvent({
+                eventId: 'evt_active_retried',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ metadata: { userId: 'u1' } }) },
+                db: mockPrisma,
+                fetchImpl: cancelledFetch,
+                now: NOW
+            });
+            expect(cancelledFetch).toHaveBeenCalledWith(
+                'https://test.dodopayments.com/subscriptions/sub_1',
+                expect.objectContaining({ method: 'GET' })
+            );
+            expect(userUpdate).not.toHaveBeenCalled();
+            expect(retryOut).toMatchObject({ processed: true, userPlanMatched: true });
+            expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ action: 'USER_PLAN_GRANT_IGNORED' })
+            }));
+        });
+
+        it('out-of-order guard: subscription.renewed does not grant when Dodo status is not active, and throws on fetch failure', async () => {
+            const onHoldFetch = jest.fn(async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({ subscription_id: 'sub_1', status: 'on_hold' })
+            }));
+            userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+            await processDodoWebhookEvent({
+                eventId: 'evt_renew_hold',
+                eventType: 'subscription.renewed',
+                payload: { data: teamData({ metadata: { userId: 'u1' } }) },
+                db: mockPrisma,
+                fetchImpl: onHoldFetch,
+                now: NOW
+            });
+            expect(userUpdate).not.toHaveBeenCalled();
+
+            // Fetch failure must throw outside transaction so billingWebhookEvent is not recorded and Dodo retries.
+            mockPrisma.billingWebhookEvent.create.mockClear();
+            const failingFetch = jest.fn(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+            await expect(processDodoWebhookEvent({
+                eventId: 'evt_active_fail',
+                eventType: 'subscription.active',
+                payload: { data: teamData({ metadata: { userId: 'u1' } }) },
+                db: mockPrisma,
+                fetchImpl: failingFetch,
+                now: NOW
+            })).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+            expect(mockPrisma.billingWebhookEvent.create).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('refund and dispute webhooks for personal Team', () => {
+        const withOpsWebhook = async (fn) => {
+            const saved = { url: process.env.ADMIN_ALERT_WEBHOOK_URL, force: process.env.OPS_NOTIFIER_FORCE_TEST };
+            process.env.ADMIN_ALERT_WEBHOOK_URL = 'https://ops.example.com/hook';
+            process.env.OPS_NOTIFIER_FORCE_TEST = 'true';
+            try {
+                return await fn();
+            } finally {
+                for (const [key, value] of [['ADMIN_ALERT_WEBHOOK_URL', saved.url], ['OPS_NOTIFIER_FORCE_TEST', saved.force]]) {
+                    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+                }
+            }
+        };
+
+        const mockDodoAndOpsFetch = ({ payment = { payment_id: 'pay_1', subscription_id: 'sub_1' }, subscription = { subscription_id: 'sub_1', status: 'active', next_billing_date: FUTURE } } = {}) =>
+            jest.fn(async (url) => {
+                const target = String(url);
+                if (target.includes('/payments/')) {
+                    return { ok: true, status: 200, json: async () => payment };
+                }
+                if (target.includes('/subscriptions/')) {
+                    return { ok: true, status: 200, json: async () => subscription };
+                }
+                return { ok: true, status: 200 };
+            });
+
+        it('ends Team immediately on full refund while keeping planSubscriptionId and notifying ops', async () => {
+            await withOpsWebhook(async () => {
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+                const dodoFetch = mockDodoAndOpsFetch();
+                const out = await processDodoWebhookEvent({
+                    eventId: 'evt_ref_full',
+                    eventType: 'refund.succeeded',
+                    payload: { data: { refund_id: 'ref_1', payment_id: 'pay_1', is_partial: false } },
+                    db: mockPrisma,
+                    fetchImpl: dodoFetch,
+                    now: NOW
+                });
+                expect(out).toMatchObject({ processed: true, userPlanMatched: true, organizationId: null });
+                expect(dodoFetch).toHaveBeenCalledWith('https://test.dodopayments.com/payments/pay_1', expect.objectContaining({ method: 'GET' }));
+                expect(userUpdate).toHaveBeenCalledWith({
+                    where: { id: 'u1' },
+                    data: { plan: 'PERSONAL', planPeriodEnd: null }
+                });
+                expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                    data: expect.objectContaining({ userId: 'u1', action: 'USER_PLAN_REFUND_REVOKED' })
+                }));
+                const opsCalls = dodoFetch.mock.calls.filter((c) => c[0] === 'https://ops.example.com/hook').map((c) => JSON.parse(c[1].body));
+                expect(opsCalls).toHaveLength(1);
+                expect(opsCalls[0].summary).toContain('sub_1');
+                expect(opsCalls[0].fields.subscriptionId).toBe('sub_1');
+            });
+        });
+
+        it('keeps Team on partial refund and refund.failed, auditing and notifying ops', async () => {
+            await withOpsWebhook(async () => {
+                for (const [eventId, eventType, data, expectedAction] of [
+                    ['evt_ref_part', 'refund.succeeded', { refund_id: 'ref_2', payment_id: 'pay_1', is_partial: true }, 'USER_PLAN_PARTIAL_REFUND'],
+                    ['evt_ref_fail', 'refund.failed', { refund_id: 'ref_3', payment_id: 'pay_1' }, 'USER_PLAN_REFUND_FAILED']
+                ]) {
+                    userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+                    const dodoFetch = mockDodoAndOpsFetch();
+                    await processDodoWebhookEvent({
+                        eventId,
+                        eventType,
+                        payload: { data },
+                        db: mockPrisma,
+                        fetchImpl: dodoFetch,
+                        now: NOW
+                    });
+                    expect(userUpdate).not.toHaveBeenCalled();
+                    expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                        data: expect.objectContaining({ userId: 'u1', action: expectedAction })
+                    }));
+                    const opsCalls = dodoFetch.mock.calls.filter((c) => c[0] === 'https://ops.example.com/hook');
+                    expect(opsCalls).toHaveLength(1);
+                }
+            });
+        });
+
+        it('ends Team on dispute.opened and dispute.challenged and notifies ops', async () => {
+            await withOpsWebhook(async () => {
+                for (const [eventId, eventType] of [['evt_disp_open', 'dispute.opened'], ['evt_disp_chal', 'dispute.challenged']]) {
+                    userUpdate.mockClear();
+                    userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+                    const dodoFetch = mockDodoAndOpsFetch();
+                    await processDodoWebhookEvent({
+                        eventId,
+                        eventType,
+                        payload: { data: { dispute_id: 'dp_1', payment_id: 'pay_1' } },
+                        db: mockPrisma,
+                        fetchImpl: dodoFetch,
+                        now: NOW
+                    });
+                    expect(userUpdate).toHaveBeenCalledWith({
+                        where: { id: 'u1' },
+                        data: { plan: 'PERSONAL', planPeriodEnd: null }
+                    });
+                    expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                        data: expect.objectContaining({ userId: 'u1', action: 'USER_PLAN_DISPUTE_REVOKED' })
+                    }));
+                    expect(dodoFetch.mock.calls.some((c) => c[0] === 'https://ops.example.com/hook')).toBe(true);
+                }
+            });
+        });
+
+        it('restores Team on dispute.won and dispute.cancelled only when subscription is active with future next_billing_date', async () => {
+            for (const [eventId, eventType] of [['evt_disp_won', 'dispute.won'], ['evt_disp_canc', 'dispute.cancelled']]) {
+                userUpdate.mockClear();
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+                const dodoFetch = mockDodoAndOpsFetch({ subscription: { subscription_id: 'sub_1', status: 'active', next_billing_date: FUTURE } });
+                await processDodoWebhookEvent({
+                    eventId,
+                    eventType,
+                    payload: { data: { dispute_id: 'dp_1', payment_id: 'pay_1' } },
+                    db: mockPrisma,
+                    fetchImpl: dodoFetch,
+                    now: NOW
+                });
+                expect(userUpdate).toHaveBeenCalledWith({
+                    where: { id: 'u1' },
+                    data: { plan: 'TEAM', planPeriodEnd: new Date(FUTURE) }
+                });
+            }
+
+            // Does nothing if subscription is not active or next_billing_date is not in the future.
+            for (const sub of [
+                { subscription_id: 'sub_1', status: 'cancelled', next_billing_date: FUTURE },
+                { subscription_id: 'sub_1', status: 'active', next_billing_date: PAST }
+            ]) {
+                userUpdate.mockClear();
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+                const dodoFetch = mockDodoAndOpsFetch({ subscription: sub });
+                await processDodoWebhookEvent({
+                    eventId: `evt_disp_noop_${sub.status}_${sub.next_billing_date}`,
+                    eventType: 'dispute.won',
+                    payload: { data: { dispute_id: 'dp_1', payment_id: 'pay_1' } },
+                    db: mockPrisma,
+                    fetchImpl: dodoFetch,
+                    now: NOW
+                });
+                expect(userUpdate).not.toHaveBeenCalled();
+            }
+        });
+
+        it('keeps account revoked on dispute.accepted, dispute.lost, and dispute.expired and notifies ops', async () => {
+            await withOpsWebhook(async () => {
+                for (const eventType of ['dispute.accepted', 'dispute.lost', 'dispute.expired']) {
+                    userUpdate.mockClear();
+                    userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+                    const dodoFetch = mockDodoAndOpsFetch();
+                    await processDodoWebhookEvent({
+                        eventId: `evt_${eventType}`,
+                        eventType,
+                        payload: { data: { dispute_id: 'dp_1', payment_id: 'pay_1' } },
+                        db: mockPrisma,
+                        fetchImpl: dodoFetch,
+                        now: NOW
+                    });
+                    expect(userUpdate).not.toHaveBeenCalled();
+                    expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+                        data: expect.objectContaining({ userId: 'u1', action: 'USER_PLAN_DISPUTE_CLOSED' })
+                    }));
+                    expect(dodoFetch.mock.calls.some((c) => c[0] === 'https://ops.example.com/hook')).toBe(true);
+                }
+
+                // If dispute.lost arrives without dispute.opened having run first, still revokes Team.
+                userFindUnique.mockResolvedValueOnce({ id: 'u1', plan: 'TEAM', planPeriodEnd: new Date(FUTURE), planSubscriptionId: 'sub_1', deletedAt: null });
+                const dodoFetch = mockDodoAndOpsFetch();
+                await processDodoWebhookEvent({
+                    eventId: 'evt_lost_first',
+                    eventType: 'dispute.lost',
+                    payload: { data: { dispute_id: 'dp_1', payment_id: 'pay_1' } },
+                    db: mockPrisma,
+                    fetchImpl: dodoFetch,
+                    now: NOW
+                });
+                expect(userUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { plan: 'PERSONAL', planPeriodEnd: null } });
+            });
+        });
+
+        it('throws outside the DB transaction when payment or subscription fetch fails', async () => {
+            const failPayment = jest.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+            await expect(processDodoWebhookEvent({
+                eventId: 'evt_pay_err',
+                eventType: 'refund.succeeded',
+                payload: { data: { refund_id: 'ref_1', payment_id: 'pay_1', is_partial: false } },
+                db: mockPrisma,
+                fetchImpl: failPayment,
+                now: NOW
+            })).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+            expect(mockPrisma.billingWebhookEvent.create).not.toHaveBeenCalled();
+
+            const failSub = jest.fn(async (url) => {
+                if (String(url).includes('/payments/')) {
+                    return { ok: true, status: 200, json: async () => ({ payment_id: 'pay_1', subscription_id: 'sub_1' }) };
+                }
+                return { ok: false, status: 502, json: async () => ({}) };
+            });
+            await expect(processDodoWebhookEvent({
+                eventId: 'evt_sub_err',
+                eventType: 'dispute.won',
+                payload: { data: { dispute_id: 'dp_1', payment_id: 'pay_1' } },
+                db: mockPrisma,
+                fetchImpl: failSub,
+                now: NOW
+            })).rejects.toMatchObject({ statusCode: 502, code: 'BILL_003' });
+            expect(mockPrisma.billingWebhookEvent.create).not.toHaveBeenCalled();
+        });
+
+        it('notifies ops and touches no user or organization when no user tracks the subscription', async () => {
+            await withOpsWebhook(async () => {
+                const dodoFetch = mockDodoAndOpsFetch({ payment: { payment_id: 'pay_org', subscription_id: 'sub_org' } });
+                const out = await processDodoWebhookEvent({
+                    eventId: 'evt_untracked_disp',
+                    eventType: 'dispute.opened',
+                    payload: { data: { dispute_id: 'dp_org', payment_id: 'pay_org' } },
+                    db: mockPrisma,
+                    fetchImpl: dodoFetch,
+                    now: NOW
+                });
+                expect(out).toMatchObject({ processed: true, userPlanMatched: false, organizationId: null });
+                expect(userUpdate).not.toHaveBeenCalled();
+                expect(mockPrisma.organizationBilling.findUnique).not.toHaveBeenCalled();
+                expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+                expect(dodoFetch.mock.calls.some((c) => c[0] === 'https://ops.example.com/hook')).toBe(true);
+            });
+        });
+
+        it('never revokes or alters an ops-granted open-ended Team plan on any refund or dispute', async () => {
+            for (const [eventType, data] of [
+                ['refund.succeeded', { refund_id: 'r1', payment_id: 'pay_1', is_partial: false }],
+                ['dispute.opened', { dispute_id: 'd1', payment_id: 'pay_1' }],
+                ['dispute.won', { dispute_id: 'd1', payment_id: 'pay_1' }],
+                ['dispute.lost', { dispute_id: 'd1', payment_id: 'pay_1' }]
+            ]) {
+                userFindUnique.mockResolvedValueOnce({ id: 'u_ops', plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: 'sub_1', deletedAt: null });
+                const dodoFetch = mockDodoAndOpsFetch();
+                await processDodoWebhookEvent({
+                    eventId: `evt_ops_${eventType}`,
+                    eventType,
+                    payload: { data },
+                    db: mockPrisma,
+                    fetchImpl: dodoFetch,
+                    now: NOW
+                });
+                expect(userUpdate).not.toHaveBeenCalled();
+            }
         });
     });
 

@@ -247,12 +247,19 @@ describe('plan allowance', () => {
         });
 
         it('reports unlimited for Team, and the trial end for a trial organization', async () => {
-            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: null });
-            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'TEAM', unlimited: true, limit: null });
-            userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null });
+            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: null, planSubscriptionId: null });
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'TEAM', unlimited: true, limit: null, hasBillingPortal: false });
+            userFindUnique.mockResolvedValue({ plan: 'TEAM', planPeriodEnd: new Date(NOW.getTime() + DAY), planSubscriptionId: 'sub_1' });
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'TEAM', unlimited: true, hasBillingPortal: true });
+            // Team revoked by a refund or dispute: the subscription is still tracked and may renew,
+            // so the customer keeps the way to cancel it.
+            userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: 'sub_1' });
+            orgFindMany.mockResolvedValue([]);
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'PERSONAL', unlimited: false, hasBillingPortal: true });
+            userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null });
             orgFindMany.mockResolvedValue([org(trialing(3))]);
             const usage = await getPlanUsage('u1', { db, now: NOW });
-            expect(usage).toMatchObject({ plan: 'ORGANIZATION', unlimited: true });
+            expect(usage).toMatchObject({ plan: 'ORGANIZATION', unlimited: true, hasBillingPortal: false });
             expect(usage.trialEndsAt).toBe(new Date(NOW.getTime() + 3 * DAY).toISOString());
         });
 
