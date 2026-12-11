@@ -259,6 +259,7 @@ export async function backfillMissingChunkVectors({
     const rows = await prisma.$queryRaw`
         SELECT
             kc.id,
+            kc."userId" AS "userId",
             COALESCE(p."organizationId", t."organizationId") AS "organizationId",
             COALESCE(NULLIF(BTRIM(kc."chunkText"), ''), kc.content::text) AS "textToEmbed"
         FROM "KnowledgeChunk" kc
@@ -277,31 +278,47 @@ export async function backfillMissingChunkVectors({
         return { scanned: 0, updated: 0 };
     }
 
-    // Group rows by organizationId so Zero-3rd-Party enterprise orgs are never routed through shared Cloudflare
-    const byOrg = new Map();
+    // Group rows by organizationId so Zero-3rd-Party enterprise orgs are never routed through shared
+    // Cloudflare. Outside an organization, a person who chose to index with their own key is grouped
+    // by user, so their text goes to that key and never to the shared platform.
+    const plainUserIds = [...new Set(rows.filter((r) => !r.organizationId && r.userId).map((r) => r.userId))];
+    const choices = new Map();
+    if (plainUserIds.length > 0 && typeof prisma.user?.findMany === 'function') {
+        const found = await prisma.user.findMany({
+            where: { id: { in: plainUserIds } },
+            select: { id: true, indexingProvider: true }
+        });
+        for (const u of found) if (u.indexingProvider) choices.set(u.id, u.indexingProvider);
+    }
+
+    const groups = new Map();
     for (const row of rows) {
-        const key = row.organizationId || '__platform__';
-        if (!byOrg.has(key)) byOrg.set(key, []);
-        byOrg.get(key).push(row);
+        let key = '__platform__';
+        if (row.organizationId) key = `org:${row.organizationId}`;
+        else if (row.userId && choices.has(row.userId)) key = `user:${row.userId}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(row);
     }
 
     const payload = [];
-    for (const [orgKey, orgRows] of byOrg.entries()) {
-        const orgId = orgKey === '__platform__' ? null : orgKey;
+    for (const [groupKey, groupRows] of groups.entries()) {
+        const orgId = groupKey.startsWith('org:') ? groupKey.slice(4) : null;
+        const ownerId = groupKey.startsWith('user:') ? groupKey.slice(5) : null;
         const { vectors, embeddingModel } = await embedBatchWithMeta(
-            orgRows.map((r) => r.textToEmbed || ''),
+            groupRows.map((r) => r.textToEmbed || ''),
             {
                 organizationId: orgId,
+                ...(ownerId ? { userId: ownerId } : {}),
                 purpose: 'backfill_free_only',
-                preferredModel: orgId ? null : targetModel
+                preferredModel: orgId || ownerId ? null : targetModel
             }
         );
         if (!Array.isArray(vectors)) continue;
 
-        for (let i = 0; i < orgRows.length; i++) {
+        for (let i = 0; i < groupRows.length; i++) {
             const vec = vectors[i];
             if (Array.isArray(vec) && vec.length > 0 && embeddingModel) {
-                payload.push({ id: orgRows[i].id, em: `[${vec.join(',')}]`, model: embeddingModel });
+                payload.push({ id: groupRows[i].id, em: `[${vec.join(',')}]`, model: embeddingModel });
             }
         }
     }

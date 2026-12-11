@@ -1,10 +1,12 @@
 import express from 'express';
 import {
+    getIndexing,
     getModelQuota,
     getPlan,
     getProviderKeys,
     previewTeamSeats,
     previewUpgradeToTeam,
+    putIndexing,
     putProviderKey,
     refreshProviderKeyModels,
     removeProviderKey,
@@ -16,7 +18,7 @@ import {
 } from '../controllers/settingsController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { validate } from '../middleware/validationMiddleware.js';
-import { providerKeyBodySchema, providerParamSchema, verifyProviderKeySchema } from '../utils/validationSchemas.js';
+import { indexingChoiceSchema, providerKeyBodySchema, providerParamSchema, verifyProviderKeySchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -42,6 +44,10 @@ router.post('/billing/team-seats', requireScope('admin'), updateTeamSeats);
 router.post('/provider-keys/verify', requireScope('admin'), validate(verifyProviderKeySchema), verifyProviderKey);
 router.put('/provider-keys', requireScope('admin'), validate(providerKeyBodySchema), putProviderKey);
 router.post('/provider-keys/:provider/refresh', requireScope('admin'), validate(providerParamSchema), refreshProviderKeyModels);
+// Which of the user's own keys builds their search index. Changing it changes where their text is
+// sent, so it needs 'admin' like the keys themselves.
+router.get('/indexing', getIndexing);
+router.put('/indexing', requireScope('admin'), validate(indexingChoiceSchema), putIndexing);
 router.delete('/provider-keys/:provider', requireScope('admin'), validate(providerParamSchema), removeProviderKey);
 
 export default router;

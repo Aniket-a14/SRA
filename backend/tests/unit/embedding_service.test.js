@@ -7,6 +7,7 @@ const mockRedisMget = jest.fn();
 const mockRedisSet = jest.fn().mockResolvedValue('OK');
 const mockQueryRaw = jest.fn();
 const mockExecuteRaw = jest.fn();
+const mockUserFindMany = jest.fn();
 
 jest.unstable_mockModule('../../src/services/knowledge/embeddings/router.js', () => ({
     BGE_CANONICAL_MODEL: 'bge-base-en-v1.5',
@@ -27,7 +28,8 @@ jest.unstable_mockModule('../../src/config/redis.js', () => ({
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
         $queryRaw: mockQueryRaw,
-        $executeRaw: mockExecuteRaw
+        $executeRaw: mockExecuteRaw,
+        user: { findMany: mockUserFindMany }
     }
 }));
 
@@ -57,6 +59,7 @@ describe('embeddingService batching, mget cache, input cap & org-isolated vector
         mockRedisMget.mockReset();
         mockRedisSet.mockReset().mockResolvedValue('OK');
         mockQueryRaw.mockReset();
+        mockUserFindMany.mockReset().mockResolvedValue([]);
         mockExecuteRaw.mockReset().mockResolvedValue(1);
     });
 
@@ -140,6 +143,36 @@ describe('embeddingService batching, mget cache, input cap & org-isolated vector
         expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
         const updateSql = mockExecuteRaw.mock.calls[0][0].join('?');
         expect(updateSql).toContain('"embeddingModel"');
+    });
+
+    it('backfill sends a person\'s chunks to the key they chose, never to the shared platform', async () => {
+        mockRedisMget.mockResolvedValue([null]);
+        mockQueryRaw.mockResolvedValue([
+            { id: 'c-mine', userId: 'u-gem', organizationId: null, textToEmbed: 'Mine' },
+            { id: 'c-plain', userId: 'u-plain', organizationId: null, textToEmbed: 'Plain' },
+            { id: 'c-org', userId: 'u-gem', organizationId: 'org-1', textToEmbed: 'Org doc' }
+        ]);
+        mockUserFindMany.mockResolvedValue([{ id: 'u-gem', indexingProvider: 'GEMINI' }]);
+        mockRouteEmbeddingBatch.mockImplementation(async ({ texts, userId, organizationId }) => ({
+            vectors: texts.map(() => [0.1, 0.2]),
+            embeddingModel: userId && !organizationId ? 'gemini/gemini-embedding-001-768' : 'bge-base-en-v1.5',
+            driverId: 'x'
+        }));
+
+        const summary = await backfillMissingChunkVectors({ limit: 25 });
+
+        expect(summary).toEqual({ scanned: 3, updated: 3 });
+        const calls = mockRouteEmbeddingBatch.mock.calls.map(([a]) => a);
+        const mine = calls.find((c) => c.texts.includes('Mine'));
+        expect(mine).toMatchObject({ userId: 'u-gem', organizationId: null });
+        expect(mine.preferredModel).toBeNull();
+        const plain = calls.find((c) => c.texts.includes('Plain'));
+        expect(plain.userId).toBeNull();
+        expect(plain.preferredModel).toBe('bge-base-en-v1.5');
+        // The same person's organization work follows the organization's policy, not their choice.
+        const org = calls.find((c) => c.texts.includes('Org doc'));
+        expect(org.organizationId).toBe('org-1');
+        expect(mockUserFindMany.mock.calls[0][0].where.id.in).toEqual(['u-gem', 'u-plain']);
     });
 
     it('never reads Redis cache when organization is isolated in lexical_only / zero-driver mode', async () => {

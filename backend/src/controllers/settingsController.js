@@ -4,6 +4,7 @@ import { listQuotaStates } from '../services/providers/modelQuotaService.js';
 import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 import { getPlanUsage } from '../services/planService.js';
+import { getIndexingChoice, setIndexingChoice } from '../services/indexingChoiceService.js';
 import {
     changeTeamExtraSeats,
     createBillingPortal,
@@ -215,6 +216,23 @@ export const removeProviderKey = async (req, res, next) => {
         const { provider } = req.params;
         await deleteProviderKey(req.user.userId, provider);
         return successResponse(res, {}, 'Provider key removed');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getIndexing = async (req, res, next) => {
+    try {
+        return successResponse(res, await getIndexingChoice(req.user.userId));
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const putIndexing = async (req, res, next) => {
+    try {
+        const data = await setIndexingChoice(req.user.userId, req.body.provider);
+        return successResponse(res, data, 'Search indexing updated');
     } catch (error) {
         next(error);
     }

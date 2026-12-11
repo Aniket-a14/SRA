@@ -405,6 +405,13 @@ export const providerKeyBodySchema = z.object({
     })
 });
 
+export const indexingChoiceSchema = z.object({
+    body: z.object({
+        // null = the shared platform indexing.
+        provider: z.enum(['GEMINI', 'OPENAI']).nullable()
+    })
+});
+
 export const providerParamSchema = z.object({
     params: z.object({
         provider: z.enum(CANONICAL_PROVIDERS)

@@ -52,6 +52,10 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   hasPersonalWorkspace Boolean  @default(true)
+  // Which of the user's own provider keys builds their search index (GEMINI or OPENAI). Null means
+  // the shared platform indexing. Only read for work outside an organization: an organization's own
+  // embeddings policy decides for everything in it. Never falls back to the platform when set.
+  indexingProvider     AiProvider?
   // Individual subscription (Pro or Team). PERSONAL is the free plan with a daily cap on new
   // analyses; PRO and TEAM lift it. TEAM also unlocks shared team workspaces with 5 included seats
   // plus teamExtraSeats purchased via add-on. planPeriodEnd is the last paid instant: a cancelled

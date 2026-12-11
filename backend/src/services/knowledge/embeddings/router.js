@@ -148,6 +148,66 @@ export async function getEmbeddingRouterStatus() {
 }
 
 /**
+ * A user's or organization's own OpenAI key as the only indexing driver. `scope.prefix` is "ORG" or
+ * "USER" and names the skip reasons. Never falls back to the platform: if the key is missing or
+ * the model does not match the stored vectors, indexing degrades to keyword search.
+ */
+function buildOpenAiByokPlan({ scope, model, userId, organizationId = null, preferredModel }) {
+    if (!userId) return { isolated: true, drivers: [], skippedReason: `${scope.prefix}_BYOK_NO_USER` };
+    const openaiModel = model?.trim() || 'text-embedding-3-small';
+    const canonical = openaiModel === 'text-embedding-3-small'
+        ? OPENAI_CANONICAL_MODEL
+        : `openai/${openaiModel}-768`;
+    if (preferredModel && preferredModel !== canonical) {
+        return { isolated: true, drivers: [], skippedReason: `${scope.prefix}_MODEL_MISMATCH` };
+    }
+    return resolveProviderKey(userId, 'OPENAI', openaiModel, { organizationId }).then((keyCfg) => ({
+        isolated: true,
+        drivers: [{
+            id: scope.id,
+            embeddingModel: canonical,
+            isPaid: false,
+            invoke: (texts) => callOpenAiCompatDriver({
+                texts,
+                baseUrl: 'https://api.openai.com/v1',
+                apiKey: keyCfg.apiKey,
+                model: openaiModel,
+                extraBody: { dimensions: 768 },
+                driverLabel: scope.label
+            })
+        }]
+    })).catch((err) => {
+        logger.warn({ msg: `[Embedding Router] ${scope.prefix} OpenAI key unavailable, degrading to lexical`, ...scope.logCtx, error: err.message });
+        return { isolated: true, drivers: [], skippedReason: `${scope.prefix}_OPENAI_KEY_UNAVAILABLE` };
+    });
+}
+
+/** Same for a Gemini key. gemini-embedding-001 is the default model. */
+function buildGeminiByokPlan({ scope, model, userId, organizationId = null, preferredModel, purpose }) {
+    if (!userId) return { isolated: true, drivers: [], skippedReason: `${scope.prefix}_BYOK_NO_USER` };
+    const geminiModel = model?.trim() || 'gemini-embedding-001';
+    const canonical = geminiModel === 'gemini-embedding-001'
+        ? GEMINI_CANONICAL_MODEL
+        : `gemini/${geminiModel}-768`;
+    if (preferredModel && preferredModel !== canonical) {
+        return { isolated: true, drivers: [], skippedReason: `${scope.prefix}_MODEL_MISMATCH` };
+    }
+    const taskType = (purpose === 'rag_query' || purpose === 'reuse_check') ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT';
+    return resolveProviderKey(userId, 'GEMINI', geminiModel, { organizationId }).then((keyCfg) => ({
+        isolated: true,
+        drivers: [{
+            id: scope.id,
+            embeddingModel: canonical,
+            isPaid: false,
+            invoke: (texts) => callGeminiEmbeddingDriver({ texts, apiKey: keyCfg.apiKey, model: geminiModel, taskType })
+        }]
+    })).catch((err) => {
+        logger.warn({ msg: `[Embedding Router] ${scope.prefix} Gemini key unavailable, degrading to lexical`, ...scope.logCtx, error: err.message });
+        return { isolated: true, drivers: [], skippedReason: `${scope.prefix}_GEMINI_KEY_UNAVAILABLE` };
+    });
+}
+
+/**
  * Resolve configured Personal / Team / Platform drivers in priority order
  * (zero self-hosted servers; free-first managed APIs -> low-cost overflow).
  * Self-hosted TEI is strictly reserved for Enterprise Organizations (`resolveOrgDriverChain`).
@@ -234,6 +294,31 @@ function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } =
 
 export async function resolveOrgDriverChain({ organizationId, userId, preferredModel, purpose }) {
     if (!organizationId) {
+        // Outside an organization the person may have chosen to index with their own key. That choice
+        // is a promise about where their text goes, so a lookup that fails closes to keyword search
+        // instead of quietly using the shared platform.
+        if (userId && typeof prisma.user?.findUnique === 'function') {
+            let choice;
+            try {
+                const row = await prisma.user.findUnique({ where: { id: userId }, select: { indexingProvider: true } });
+                choice = row?.indexingProvider || null;
+            } catch (err) {
+                logger.warn({ msg: '[Embedding Router] Indexing choice lookup failed; failing closed to lexical', userId, error: err.message });
+                return { isolated: true, drivers: [], skippedReason: 'USER_INDEXING_LOOKUP_FAILED' };
+            }
+            if (choice === 'GEMINI') {
+                return buildGeminiByokPlan({
+                    scope: { prefix: 'USER', id: `user_gemini:${userId}`, logCtx: { userId } },
+                    userId, preferredModel, purpose
+                });
+            }
+            if (choice === 'OPENAI') {
+                return buildOpenAiByokPlan({
+                    scope: { prefix: 'USER', id: `user_openai:${userId}`, label: 'Personal OpenAI BYOK', logCtx: { userId } },
+                    userId, preferredModel
+                });
+            }
+        }
         return { isolated: false, drivers: buildPlatformDrivers({ preferredModel, purpose }) };
     }
     if (typeof prisma.organization?.findUnique !== 'function') {
@@ -321,63 +406,17 @@ export async function resolveOrgDriverChain({ organizationId, userId, preferredM
     }
 
     if (embPolicy.mode === 'org_byok_openai') {
-        if (!userId) return { isolated: true, drivers: [], skippedReason: 'ORG_BYOK_NO_USER' };
-        const openaiModel = embPolicy.openaiModel?.trim() || 'text-embedding-3-small';
-        const canonicalOpenAi = openaiModel === 'text-embedding-3-small'
-            ? OPENAI_CANONICAL_MODEL
-            : `openai/${openaiModel}-768`;
-        if (preferredModel && preferredModel !== canonicalOpenAi) {
-            return { isolated: true, drivers: [], skippedReason: 'ORG_MODEL_MISMATCH' };
-        }
-        try {
-            const keyCfg = await resolveProviderKey(userId, 'OPENAI', openaiModel, { organizationId });
-            return {
-                isolated: true,
-                drivers: [{
-                    id: `org_openai:${organizationId}`,
-                    embeddingModel: canonicalOpenAi,
-                    isPaid: false,
-                    invoke: (texts) => callOpenAiCompatDriver({
-                        texts,
-                        baseUrl: 'https://api.openai.com/v1',
-                        apiKey: keyCfg.apiKey,
-                        model: openaiModel,
-                        extraBody: { dimensions: 768 },
-                        driverLabel: 'Organization OpenAI BYOK'
-                    })
-                }]
-            };
-        } catch (err) {
-            logger.warn({ msg: '[Embedding Router] Org OpenAI key unavailable, degrading to lexical', organizationId, error: err.message });
-            return { isolated: true, drivers: [], skippedReason: 'ORG_OPENAI_KEY_UNAVAILABLE' };
-        }
+        return buildOpenAiByokPlan({
+            scope: { prefix: 'ORG', id: `org_openai:${organizationId}`, label: 'Organization OpenAI BYOK', logCtx: { organizationId } },
+            model: embPolicy.openaiModel, userId, organizationId, preferredModel
+        });
     }
 
     if (embPolicy.mode === 'org_byok_gemini') {
-        if (!userId) return { isolated: true, drivers: [], skippedReason: 'ORG_BYOK_NO_USER' };
-        const geminiModel = embPolicy.geminiModel?.trim() || 'gemini-embedding-001';
-        const canonicalGemini = geminiModel === 'gemini-embedding-001'
-            ? GEMINI_CANONICAL_MODEL
-            : `gemini/${geminiModel}-768`;
-        if (preferredModel && preferredModel !== canonicalGemini) {
-            return { isolated: true, drivers: [], skippedReason: 'ORG_MODEL_MISMATCH' };
-        }
-        try {
-            const keyCfg = await resolveProviderKey(userId, 'GEMINI', geminiModel, { organizationId });
-            const taskType = (purpose === 'rag_query' || purpose === 'reuse_check') ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT';
-            return {
-                isolated: true,
-                drivers: [{
-                    id: `org_gemini:${organizationId}`,
-                    embeddingModel: canonicalGemini,
-                    isPaid: false,
-                    invoke: (texts) => callGeminiEmbeddingDriver({ texts, apiKey: keyCfg.apiKey, model: geminiModel, taskType })
-                }]
-            };
-        } catch (err) {
-            logger.warn({ msg: '[Embedding Router] Org Gemini key unavailable, degrading to lexical', organizationId, error: err.message });
-            return { isolated: true, drivers: [], skippedReason: 'ORG_GEMINI_KEY_UNAVAILABLE' };
-        }
+        return buildGeminiByokPlan({
+            scope: { prefix: 'ORG', id: `org_gemini:${organizationId}`, logCtx: { organizationId } },
+            model: embPolicy.geminiModel, userId, organizationId, preferredModel, purpose
+        });
     }
 
     return { isolated: true, drivers: [], skippedReason: 'ORG_UNKNOWN_EMBEDDING_MODE' };

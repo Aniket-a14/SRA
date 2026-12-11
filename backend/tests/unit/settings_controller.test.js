@@ -19,6 +19,11 @@ jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     assertProjectAccess: mockAssertProjectAccess,
 }));
 
+jest.unstable_mockModule('../../src/services/indexingChoiceService.js', () => ({
+    getIndexingChoice: jest.fn(),
+    setIndexingChoice: jest.fn()
+}));
+
 jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', () => ({
     listProviderKeys: mockListProviderKeys,
     upsertProviderKey: mockUpsertProviderKey,

@@ -23,6 +23,11 @@ const mockUpsert = jest.fn();
 const mockList = jest.fn();
 const mockDelete = jest.fn();
 const mockRefresh = jest.fn();
+jest.unstable_mockModule('../../src/services/indexingChoiceService.js', () => ({
+    getIndexingChoice: jest.fn(),
+    setIndexingChoice: jest.fn()
+}));
+
 jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', () => ({
     listProviderKeys: mockList,
     upsertProviderKey: mockUpsert,
