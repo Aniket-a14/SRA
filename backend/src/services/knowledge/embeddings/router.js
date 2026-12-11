@@ -6,9 +6,16 @@ import { resolveProviderKey } from '../../providers/providerKeyService.js';
 import { callCloudflareDriver, callHuggingFaceFeatureDriver, callOpenAiCompatDriver } from './drivers.js';
 
 export const BGE_CANONICAL_MODEL = 'bge-base-en-v1.5';
+/** Only used by an organization that brings its own OpenAI key (embeddings mode org_byok_openai). */
 export const OPENAI_CANONICAL_MODEL = 'openai/text-embedding-3-small-768';
 export const VOYAGE_CANONICAL_MODEL = 'voyage/voyage-4-lite-768';
 export const JINA_CANONICAL_MODEL = 'jina/jina-embeddings-v3-768';
+
+/**
+ * Platform tiers, cheapest first. The platform holds no OpenAI key: an "openai" entry left in
+ * EMBEDDING_TIER_ORDER from an older config is ignored.
+ */
+export const DEFAULT_TIER_ORDER = 'cloudflare,huggingface,voyage,jina';
 
 const DEFAULT_CIRCUIT_COOLDOWN_SECONDS = 60;
 const DEFAULT_CF_DAILY_FREE_TOKENS = 1_400_000;
@@ -102,16 +109,14 @@ export async function getEmbeddingRouterStatus() {
     const hasEnterpriseTei = Boolean(process.env.ENTERPRISE_PRIVATE_TEI_URL);
     const hasVoyage = Boolean(process.env.VOYAGE_EMBEDDING_API_KEY);
     const hasJina = Boolean(process.env.JINA_EMBEDDING_API_KEY);
-    const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY);
 
-    // Track B (Personal & Teams): zero self-hosted TEI; pure managed cascade (Cloudflare -> OpenAI -> rest).
+    // Track B (Personal & Teams): zero self-hosted TEI; pure managed cascade (Cloudflare -> rest).
     const activeChain = [];
     if (process.env.EMBEDDINGS_DISABLED !== 'true') {
-        const order = (process.env.EMBEDDING_TIER_ORDER || 'cloudflare,openai,huggingface,voyage,jina')
+        const order = (process.env.EMBEDDING_TIER_ORDER || DEFAULT_TIER_ORDER)
             .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
         for (const name of order) {
             if (name === 'cloudflare' && hasCf) activeChain.push('cloudflare');
-            else if (name === 'openai' && hasOpenAi) activeChain.push('openai');
             else if (name === 'huggingface' && hasHf) activeChain.push('huggingface');
             else if (name === 'voyage' && hasVoyage) activeChain.push('voyage');
             else if (name === 'jina' && hasJina) activeChain.push('jina');
@@ -119,7 +124,7 @@ export async function getEmbeddingRouterStatus() {
     }
 
     const circuitOpen = {};
-    for (const d of ['cloudflare', 'huggingface', 'enterprise_tei', 'voyage', 'jina', 'openai']) {
+    for (const d of ['cloudflare', 'huggingface', 'enterprise_tei', 'voyage', 'jina']) {
         circuitOpen[d] = await isDriverCircuitOpen(d);
     }
 
@@ -136,7 +141,7 @@ export async function getEmbeddingRouterStatus() {
             ? BGE_CANONICAL_MODEL
             : (activeChain.includes('voyage')
                 ? VOYAGE_CANONICAL_MODEL
-                : (activeChain.includes('jina') ? JINA_CANONICAL_MODEL : (activeChain.includes('openai') ? OPENAI_CANONICAL_MODEL : null)))
+                : (activeChain.includes('jina') ? JINA_CANONICAL_MODEL : null))
     };
 }
 
@@ -146,7 +151,7 @@ export async function getEmbeddingRouterStatus() {
  * Self-hosted TEI is strictly reserved for Enterprise Organizations (`resolveOrgDriverChain`).
  */
 function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } = {}) {
-    const orderRaw = process.env.EMBEDDING_TIER_ORDER || 'cloudflare,openai,huggingface,voyage,jina';
+    const orderRaw = process.env.EMBEDDING_TIER_ORDER || DEFAULT_TIER_ORDER;
     const order = orderRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
     const skipPaidOverflow =
         purpose === 'backfill_free_only'
@@ -217,21 +222,6 @@ function buildPlatformDrivers({ preferredModel = null, purpose = 'rag_query' } =
                         normalized: true
                     },
                     driverLabel: 'Jina AI Embeddings'
-                })
-            });
-        } else if (name === 'openai' && !skipPaidOverflow && process.env.OPENAI_EMBEDDING_API_KEY) {
-            if (preferredModel && preferredModel !== OPENAI_CANONICAL_MODEL) continue;
-            drivers.push({
-                id: 'openai',
-                embeddingModel: OPENAI_CANONICAL_MODEL,
-                isPaid: true,
-                invoke: (texts) => callOpenAiCompatDriver({
-                    texts,
-                    baseUrl: process.env.OPENAI_EMBEDDING_BASE_URL?.trim() || 'https://api.openai.com/v1',
-                    apiKey: process.env.OPENAI_EMBEDDING_API_KEY.trim(),
-                    model: process.env.OPENAI_EMBEDDING_MODEL?.trim() || 'text-embedding-3-small',
-                    extraBody: { dimensions: 768 },
-                    driverLabel: 'OpenAI Embeddings'
                 })
             });
         }

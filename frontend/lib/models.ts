@@ -4,7 +4,7 @@
 // discovery call made when a user verifies their key (see backend
 // modelDiscovery.js) — those come back on each provider key as `availableModels`.
 // Generation is BYOK across every provider (and vector embeddings run through SRA's
-// Cloudflare Workers AI / OpenAI hybrid router or an organization's private TEI endpoint,
+// Cloudflare Workers AI hybrid router or an organization's private TEI endpoint,
 // with zero platform Gemini key), so Gemini models are only offered once the user has
 // configured their own Gemini key; the curated list below is the fallback label set for a saved key.
 
