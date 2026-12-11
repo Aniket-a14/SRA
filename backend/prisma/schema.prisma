@@ -244,11 +244,8 @@ model Analysis {
   upstreamTraces    CrossDocRequirementTrace[] @relation("DownstreamTraces")
 
   @@unique([rootId, version])
-  @@index([userId])
-  @@index([rootId])
   @@index([rootId, version(sort: Desc)])
   @@index([parentId])
-  @@index([projectId])
   @@index([projectId, status, createdAt(sort: Desc)])
   @@index([userId, status, createdAt(sort: Desc)])
   @@index([status])
@@ -311,11 +308,8 @@ model Project {
   team           Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
   organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
-  @@index([userId])
   @@index([userId, updatedAt(sort: Desc)])
-  @@index([teamId])
   @@index([teamId, updatedAt(sort: Desc)])
-  @@index([organizationId])
   @@index([organizationId, updatedAt(sort: Desc)])
 }
 
@@ -535,13 +529,11 @@ model KnowledgeChunk {
   sourceAnalysis   Analysis                 @relation(fields: [sourceAnalysisId], references: [id])
   user             User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId])
   @@index([userId, createdAt])
   @@index([isActive, projectId, createdAt])
   @@index([sourceAnalysisId, isActive])
   @@index([type])
   @@index([hash])
-  @@index([sourceAnalysisId])
   @@index([tags], type: Gin)
 }
 
@@ -558,7 +550,6 @@ model GraphNode {
   project       Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, name, type])
-  @@index([projectId])
   @@index([type])
 }
 
@@ -576,7 +567,6 @@ model GraphEdge {
   target           GraphNode @relation("TargetNode", fields: [targetId], references: [id], onDelete: Cascade)
 
   @@unique([sourceId, targetId, relation])
-  @@index([sourceId])
   @@index([targetId])
   @@index([relation])
   @@index([projectId, isActive])
@@ -622,7 +612,6 @@ model UserProviderKey {
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, provider])
-  @@index([userId])
 }
 
 /// Where a quota reading came from. The distinction is the whole point of the model: one of
@@ -684,7 +673,6 @@ model ModelQuotaState {
   user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, provider, modelName])
-  @@index([userId])
 }
 
 /// Caches the reflection loop's surgical section refinements (DeveloperAgent.refineSRS)
@@ -719,7 +707,6 @@ model SemanticPipelineCache {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId, sectionName])
   @@index([userId, sectionName, modelProvider, modelName, draftHash])
   @@index([userId, sectionName, draftHash, embeddingModel])
   @@index([userId, projectId, sectionName, draftHash])
@@ -1123,7 +1110,6 @@ model OrgProviderKey {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, provider])
-  @@index([organizationId])
   @@map("org_provider_keys")
 }
 
