@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, postImportSrs, postImportMergeSrs, postEvolveSrs, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
+import { analyze, getHistory, getAnalysis, getAnalysisContracts, getBaseline, submitBaseline, reviewAnalysisBaseline, getChangeImpact, upsertTraceabilityLinks, ingestAnalysisBrief, postImportSrs, postOpenSample, postImportMergeSrs, postEvolveSrs, chat, chatStream, getChatHistory, updateAnalysis, checkJobStatus, getHistoryForRoot, performComparison, regenerate, finalizeAnalysis, validateAnalysis, expandFeature, repairDiagram, autoFixValidationIssue, deleteAnalysis, resumeAnalysis, exportPdf, extractAnalysisGraph } from '../controllers/analysisController.js';
 import { streamAnalysisProgress } from '../controllers/streamController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { aiLimiter, pdfLimiter } from '../middleware/rateLimiters.js';
@@ -27,6 +27,9 @@ router.use(authenticate);
 router.post('/', aiLimiter, requireScope('write'), validate(analyzeSchema), analyze);
 router.post('/ingest', aiLimiter, requireScope('write'), validate(ingestBriefSchema), ingestAnalysisBrief);
 router.post('/import', aiLimiter, requireScope('write'), validate(importSrsSchema), postImportSrs);
+// The finished sample document for someone with no AI key yet. Calls no model. The global
+// apiLimiter (app.js) already covers it; the service makes repeat calls cheap and idempotent.
+router.post('/sample', requireScope('write'), postOpenSample);
 router.post('/:id/import-merge', aiLimiter, requireScope('write'), validate(importMergeSrsSchema), postImportMergeSrs);
 router.post('/:id/evolve', aiLimiter, requireScope('write'), validate(evolveSrsSchema), postEvolveSrs);
 router.get('/job/:id', requireScope('read'), validate(idParamSchema), checkJobStatus);

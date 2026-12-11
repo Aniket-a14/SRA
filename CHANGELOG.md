@@ -46,6 +46,10 @@ All notable changes to this project will be documented in this file.
 - **Updated** the Terms of Service, Privacy Policy, and Team pricing wording for per-person billing.
 - **Removed** the payment link on the organization settings page; organization plans are arranged with us.
 
+### Getting Started
+- **Added** a free Gemini key guide on New analysis, with a box to paste the key without leaving the page, and the same help in Settings.
+- **Added** a finished sample specification you can open from your personal workspace before adding a key. It does not use your daily analyses.
+
 ### Plans, Trial and Daily Limit
 - **Changed** Pro to $12 a month, or $10 a month billed annually.
 - **Added** a daily cap on the free Personal plan: 3 new analyses in any 24 hours (`backend/src/services/planService.js`, tunable with `PERSONAL_DAILY_ANALYSES`, `0` turns it off). Enforced inside the job-creation transaction under a per-user lock, after the duplicate check. Refusals are HTTP 429 with error code `PLAN_001` and a `Retry-After`.

@@ -104,10 +104,93 @@ test.describe("starting an analysis", () => {
         await goToNewAnalysis(page)
         await page.getByPlaceholder("Describe what the system should do…").fill("Inventory workers scan stock.")
         await expect(page.getByRole("alert").filter({ hasText: "Provider keys could not be loaded." })).toBeVisible()
-        await expect(page.getByText("You need your own API key to generate.", { exact: false })).toHaveCount(0)
+        await expect(page.getByText("Add a free Gemini key to start writing")).toHaveCount(0)
         keyServiceAvailable = true
         await page.getByRole("button", { name: "Retry", exact: true }).click()
         await expect(page.getByRole("button", { name: "Start analysis" })).toBeEnabled()
+    })
+
+    test("a user with no key gets the free Gemini steps and can save a key without leaving the page", async ({ page }) => {
+        await mockAuth(page)
+        await mockRecentAnalyses(page)
+        await mockProjectsList(page)
+        await page.route("**/settings/model-quota", (route) => route.fulfill(json({ success: true, data: [] })))
+        let saved: { provider?: string; apiKey?: string } | null = null
+        await page.route("**/settings/provider-keys", (route) => {
+            if (route.request().method() === "PUT") {
+                saved = route.request().postDataJSON()
+                return route.fulfill(json({ success: true, data: { provider: "GEMINI", isActive: true, availableModels: [{ id: "gemini-current", label: "Gemini Current" }] } }))
+            }
+            return route.fulfill(json({
+                success: true,
+                data: saved ? [{ provider: "GEMINI", isActive: true, availableModels: [{ id: "gemini-current", label: "Gemini Current" }] }] : [],
+            }))
+        })
+        await signIn(page)
+        await goToNewAnalysis(page)
+
+        await expect(page.getByRole("heading", { name: "Add a free Gemini key to start writing" })).toBeVisible()
+        await expect(page.getByRole("link", { name: /Google AI Studio/ })).toHaveAttribute("href", "https://aistudio.google.com/app/apikey")
+        await page.getByLabel("Gemini API key").fill("AIzaSyE2EFreeTierKey")
+        await page.getByRole("button", { name: "Save key" }).click()
+
+        await expect(page.getByRole("heading", { name: "Add a free Gemini key to start writing" })).toHaveCount(0)
+        expect(saved).toEqual({ provider: "GEMINI", apiKey: "AIzaSyE2EFreeTierKey" })
+        await page.getByPlaceholder("Describe what the system should do…").fill("Patients book clinic appointments online.")
+        await expect(page.getByRole("button", { name: "Start analysis" })).toBeEnabled()
+    })
+
+    test("never shows the personal key card in an organization project while the project is still loading", async ({ page }) => {
+        const project = makeProject({ id: "bb20b367-d6fc-4e80-9e31-b36d9773446f", name: "Org Project" })
+        await mockAuth(page)
+        await mockRecentAnalyses(page)
+        // Listed so the test can click through; the project itself (fetched below) names the organization.
+        await mockProjectsList(page, [project])
+        // The project (which names the organization) arrives well after the personal keys.
+        await page.route(`**/projects/${project.id}`, async (route) => {
+            await new Promise((r) => setTimeout(r, 1500))
+            return route.fulfill(json({ success: true, data: { ...project, organizationId: "org-1", myRole: "OWNER", analyses: [] } }))
+        })
+        await page.route(/\/settings\/provider-keys(\?.*)?$/, (route) => route.fulfill(json({
+            success: true,
+            data: route.request().url().includes("organizationId=org-1")
+                ? [{ provider: "GEMINI", isActive: true, availableModels: [{ id: "gemini-current", label: "Gemini Current" }] }]
+                : [],
+        })))
+        await page.route(/\/settings\/model-quota(\?.*)?$/, (route) => route.fulfill(json({ success: true, data: [] })))
+
+        await signIn(page)
+        await page.evaluate(() => {
+            const w = window as unknown as { __sawKeyCard?: boolean }
+            new MutationObserver(() => {
+                if (document.body.innerText.includes("Add a free Gemini key to start writing")) w.__sawKeyCard = true
+            }).observe(document.body, { childList: true, subtree: true, characterData: true })
+        })
+        await page.getByRole("heading", { name: project.name }).click()
+        await page.locator(`a[href="/analysis/new?projectId=${project.id}"]`).click()
+        await page.getByPlaceholder("Describe what the system should do…").fill("Inventory workers scan stock.")
+        await expect(page.getByRole("combobox", { name: "AI model" })).toContainText("Gemini Current")
+        expect(await page.evaluate(() => (window as unknown as { __sawKeyCard?: boolean }).__sawKeyCard ?? false)).toBe(false)
+        await expect(page.getByText("No usable API key for this organization yet", { exact: false })).toHaveCount(0)
+    })
+
+    test("a user with no key can open the sample document", async ({ page }) => {
+        await mockAuth(page)
+        await mockRecentAnalyses(page)
+        await mockProjectsList(page)
+        await page.route("**/settings/model-quota", (route) => route.fulfill(json({ success: true, data: [] })))
+        await page.route("**/settings/provider-keys", (route) => route.fulfill(json({ success: true, data: [] })))
+        let sampleRequests = 0
+        await page.route("**/analyze/sample", (route) => {
+            sampleRequests += 1
+            return route.fulfill(json({ success: true, data: { id: "an_sample_1", created: true } }, 201))
+        })
+        await signIn(page)
+        await goToNewAnalysis(page)
+
+        await page.getByRole("button", { name: "Open a sample document" }).click()
+        await expect(page).toHaveURL(/\/analysis\/an_sample_1$/)
+        expect(sampleRequests).toBe(1)
     })
 
     test("submits a brief and lands on the draft review screen", async ({ page }) => {
