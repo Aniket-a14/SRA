@@ -149,6 +149,7 @@ The probe calls the configured embedding model directly and exits with a nonzero
 Two credential types share one `Authorization: Bearer <token>` header, distinguished by prefix in `middleware/authMiddleware.js`:
 - **JWT**: issued on login/signup for browser sessions. Mandatory `JWT_SECRET` validation in production.
 - **API keys** (`sra_live_…`): long-lived credentials for the CLI and CI, created via `POST /api/auth/keys`. The plaintext key is returned once as `rawKey`; only a SHA-256 hash is stored.
+- **Browser sign-in for the CLI** (`sra auth login --browser`): the website approves a request the CLI opened (`POST /api/auth/cli/authorize`, signed in), the CLI redeems the one-time code with its PKCE verifier (`POST /api/auth/cli/token`) and receives a key. `GET /api/auth/cli/config` tells it which website page to open. The key is created only at redemption; see `services/auth/cliLoginService.js`.
 
 ### Content Security Policy (CSP)
 We use `helmet` to enforce a strict CSP.

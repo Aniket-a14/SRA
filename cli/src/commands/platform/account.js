@@ -9,9 +9,11 @@ export function registerAccount(program) {
 
     auth.command('login')
         .description('Sign in and store an API key for this machine')
+        .option('--browser', 'approve in your browser (Google, GitHub or password accounts)')
+        .option('--no-open', 'with --browser, print the link instead of opening it')
         .option('--email <email>', 'account email')
         .option('--password-stdin', 'read the password from stdin (for scripts)')
-        .option('--with-token', 'paste or pipe an existing API key (Google and GitHub accounts)')
+        .option('--with-token', 'paste or pipe an existing API key (a key made under Settings)')
         .option('--admin', 'allow deletes, invites and provider keys (default: read and write only)')
         .option('--name <name>', 'name of the API key to create')
         .option('--expires-in <days>', 'days until the key expires (default 90)')

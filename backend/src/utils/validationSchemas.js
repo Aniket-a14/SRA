@@ -192,6 +192,23 @@ export const createApiKeySchema = z.object({
     })
 });
 
+// base64url(sha256(verifier)) is always 43 characters; the verifier is 43 to 128 of the same alphabet.
+export const cliAuthorizeSchema = z.object({
+    body: z.object({
+        challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "Invalid challenge"),
+        name: z.string().trim().min(1, "Key name required").max(100),
+        scopes: z.array(z.enum(['read', 'write', 'admin'])).min(1).max(3).optional(),
+        expiresInDays: z.number().int().min(1).max(365).optional()
+    })
+});
+
+export const cliTokenSchema = z.object({
+    body: z.object({
+        code: z.string().min(16).max(4096),
+        verifier: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/, "Invalid verifier")
+    })
+});
+
 export const apiKeyIdParamSchema = z.object({
     params: z.object({ id: z.guid("Invalid API key ID") })
 });

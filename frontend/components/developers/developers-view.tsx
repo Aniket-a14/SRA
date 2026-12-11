@@ -67,9 +67,10 @@ export function DevelopersView() {
                         first if you do not have one.
                     </p>
                     <div className="max-w-xl">
-                        <DocsCodeBlock title="Install and sign in" language="bash" code={`${INSTALL_COMMAND}\nsra auth login\nsra auth status`} className="my-0" />
+                        <DocsCodeBlock title="Install and sign in" language="bash" code={`${INSTALL_COMMAND}\nsra auth login --browser\nsra auth status`} className="my-0" />
                         <p className="text-xs text-muted-foreground mt-2">
-                            <span className="font-mono">sra auth status</span> shows the account you are signed in as. Then try <span className="font-mono">sra formats</span> to see the document types you can create.
+                            <span className="font-mono">sra auth login --browser</span> opens your browser: sign in the way you normally do,
+                            with Google, GitHub or a password, and choose Approve. <span className="font-mono">sra auth status</span> shows the account you are signed in as. Then try <span className="font-mono">sra formats</span> to see the document types you can create.
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-x-6 gap-y-3 mt-6 text-sm">
@@ -255,8 +256,9 @@ export function DevelopersView() {
                 <p className="text-sm text-muted-foreground mt-4 max-w-2xl">
                     Give an assistant or a CI job the smallest scope that does the job. A key made with{" "}
                     <span className="font-mono">sra auth login</span> has read and write; add{" "}
-                    <span className="font-mono">--admin</span> only when you need it. If you use Google or GitHub to sign in, create
-                    a key under Settings and use <span className="font-mono">sra auth login --with-token</span>.
+                    <span className="font-mono">--admin</span> only when you need it. Google and GitHub accounts sign in with{" "}
+                    <span className="font-mono">sra auth login --browser</span>. On a machine with no browser, create a key under
+                    Settings and use <span className="font-mono">sra auth login --with-token</span>.
                 </p>
             </Section>
 

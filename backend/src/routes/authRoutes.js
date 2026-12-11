@@ -6,7 +6,7 @@ import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { loginLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { requireTrustedOrigin } from '../middleware/csrfMiddleware.js';
-import { signupSchema, signupOrganizationSchema, loginSchema, restoreAccountSchema, createApiKeySchema, apiKeyIdParamSchema, revokeSessionsSchema } from '../utils/validationSchemas.js';
+import { signupSchema, signupOrganizationSchema, loginSchema, restoreAccountSchema, createApiKeySchema, cliAuthorizeSchema, cliTokenSchema, apiKeyIdParamSchema, revokeSessionsSchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -45,12 +45,18 @@ router.get('/sessions', authenticate, getSessions);
 router.delete('/sessions/:sessionId', authenticate, requireScope('admin'), revokeSessionEndpoint);
 router.post('/sessions/revoke', authenticate, requireScope('admin'), validate(revokeSessionsSchema), revokeSessionsEndpoint);
 
-import { createKey, listKeys, revokeKey, revokeCurrentKey } from '../controllers/apiKeyController.js';
+import { createKey, listKeys, revokeKey, revokeCurrentKey, cliLoginConfig, authorizeCliLogin, redeemCliLogin } from '../controllers/apiKeyController.js';
 
 // Key management is 'admin': without it, a leaked read-only key could mint itself a fully
 // privileged one, and the scope system would be decorative.
 router.post('/keys', authenticate, requireScope('admin'), validate(createApiKeySchema), createKey);
 router.get('/keys', authenticate, listKeys);
+// Browser sign-in for the CLI (see cliLoginService.js). /authorize is the website's call for a
+// signed-in person; /token is the CLI's, authenticated by the one-time code and its verifier, so it
+// gets the credential limiter.
+router.get('/cli/config', cliLoginConfig);
+router.post('/cli/authorize', authenticate, requireScope('admin'), validate(cliAuthorizeSchema), authorizeCliLogin);
+router.post('/cli/token', loginLimiter, validate(cliTokenSchema), redeemCliLogin);
 // Before '/keys/:id', which would otherwise read "current" as an id.
 router.delete('/keys/current', authenticate, revokeCurrentKey);
 router.delete('/keys/:id', authenticate, requireScope('admin'), validate(apiKeyIdParamSchema), revokeKey);

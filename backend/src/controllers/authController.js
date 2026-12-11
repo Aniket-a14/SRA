@@ -234,7 +234,8 @@ export const exchangeToken = async (req, res, next) => {
         }
 
         const payload = await consumeExchangeCode(code);
-        if (!payload) {
+        // A CLI sign-in code shares this store. It is redeemed only at /auth/cli/token, with its verifier.
+        if (!payload || !payload.token || payload.kind === 'cli-login') {
             const error = new Error('Invalid or expired exchange code');
             error.statusCode = 400;
             throw error;
