@@ -23,8 +23,6 @@ export default function BillingPage() {
         redirect("/auth/login")
     }
 
-    if (isLoading) return null
-
     return (
         <div className={PAGE_CONTAINER}>
             <Link

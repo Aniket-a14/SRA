@@ -68,8 +68,10 @@ export function BillingOverview({
     }
 
     const tier = currentTier(usage)
-    const next = nextTier(usage)
     const status = describePlanStatus(usage, now)
+    // A plan whose paid period has ended needs a renewal, not a sales pitch for the next one.
+    const overdue = status.kind === "overdue"
+    const next = overdue ? null : nextTier(usage)
     const price = describePlanPrice(tier)
     const paidThrough = describePaidThrough(usage, now)
     const meters = usageMeters(usage)
@@ -114,7 +116,9 @@ export function BillingOverview({
                     </div>
 
                     <dl className="grid gap-5 border-t border-foreground/10 pt-5 sm:grid-cols-3">
-                        <Fact label="Analyses">{usage.unlimited ? "Unlimited" : `${usage.limit ?? 3} a day`}</Fact>
+                        <Fact label="Analyses">
+                            {usage.unlimited ? "Unlimited" : usage.limit !== null ? `${usage.limit} a day` : "Limited"}
+                        </Fact>
                         {paidThrough && <Fact label={paidThrough.label}>{paidThrough.value}</Fact>}
                         {fromOrganization && <Fact label="Billed by">Your organization</Fact>}
                         {usage.plan === "PERSONAL" && !usage.hasBillingPortal && <Fact label="Billing">No card on file</Fact>}
@@ -137,6 +141,13 @@ export function BillingOverview({
                                 </p>
                             )}
                         </div>
+                    )}
+
+                    {overdue && (
+                        <p role="status" className="border-t border-foreground/10 pt-5 text-sm text-amber-700 dark:text-amber-400">
+                            Your paid period ended{paidThrough ? ` on ${paidThrough.value}` : ""}. Renew or update your card in the billing
+                            portal to keep {tier.name}.
+                        </p>
                     )}
 
                     {fromOrganization && (

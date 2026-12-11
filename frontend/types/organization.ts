@@ -120,6 +120,8 @@ export interface OrganizationPolicies {
     preferredProviders?: string[];
     pinnedFormatIds?: string[];
     requireOrgProviderKeys?: boolean;
+    /** false: this organization's drafts never draw on the shared knowledge pool. Unset means allowed. */
+    allowSharedKnowledge?: boolean;
     baselineRulesByCategory?: Record<string, { requiredApproverRole?: OrgRole }>;
     security?: OrganizationSecurityPolicy;
     embeddings?: OrganizationEmbeddingPolicy;

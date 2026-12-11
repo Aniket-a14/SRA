@@ -196,4 +196,17 @@ describe("OrgServersSettingsPage search indexing", () => {
             fixtures.org.policies.embeddings = origEmbeddings
         }
     })
+
+    it("shows shared knowledge as on by default and saves it off when the owner unticks it", async () => {
+        mockAuthFetch.mockClear()
+        mockAuthFetch.mockResolvedValue(new Response(JSON.stringify({ status: "success", data: {} }), { status: 200 }))
+        render(<OrgSecuritySettingsPage />)
+        const box = screen.getByLabelText(/Let drafts learn from shared knowledge/) as HTMLInputElement
+        expect(box.checked).toBe(true)
+        fireEvent.click(box)
+        fireEvent.click(screen.getByRole("button", { name: "Save security & standards" }))
+        await waitFor(() => expect(mockAuthFetch.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(true))
+        const put = mockAuthFetch.mock.calls.find((c) => c[1]?.method === "PUT")
+        expect(JSON.parse(put![1].body as string).policies.allowSharedKnowledge).toBe(false)
+    })
 })
