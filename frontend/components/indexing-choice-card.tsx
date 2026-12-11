@@ -137,6 +137,11 @@ export function IndexingChoiceCard() {
                 when a teammate finalizes or edits it, and teammates who have not made the same choice find it by keyword search. A teammate who
                 regenerates a document searches with their own settings while doing so.
             </p>
+            <p className="text-xs text-muted-foreground">
+                Shared knowledge from other people is indexed by the shared indexing. If you use your own key and keep shared knowledge on,
+                the words of a search are also sent to the shared indexing, only to find those shared passages. Turn shared knowledge off
+                below to keep every search on your own key.
+            </p>
         </fieldset>
     )
 }

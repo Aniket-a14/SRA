@@ -6,7 +6,7 @@ import { getEmbeddingModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
 import { traverseGraph } from './graphService.js';
 import { analysisVisibilitySql, resolveProjectAccess } from '../../utils/ownership.js';
-import { canReadSharedPool, sharedPoolSql } from '../sharedKnowledgeService.js';
+import { getPoolReadAccess, sharedPoolSql } from '../sharedKnowledgeService.js';
 
 // Global token limit for context injection (Layer 5 policy)
 // Increased to 32k tokens to leverage Gemini 2.5 Pro/Flash capacity while staying within Free Tier TPM limits.
@@ -129,13 +129,28 @@ export const retrieveContext = async (queryText, options = {}) => {
         // The shared pool is a second source next to the reader's own work, not a replacement:
         // it ignores the project filter (it is other people's work) and its rows are anonymous.
         // Off, the query is exactly what it was before the pool existed.
-        const readPool = await canReadSharedPool(userId, resolvedOrgId);
+        const poolAccess = await getPoolReadAccess(userId, resolvedOrgId);
+        const readPool = poolAccess.allowed;
         const visibilitySql = readPool
             ? Prisma.sql`(${ownVisibilitySql} OR ${sharedPoolSql(userId)})`
             : ownVisibilitySql;
         // Own visibility is three-valued (a project-less row owned by someone else makes it NULL, not
         // false), and NOT NULL is NULL. IS NOT TRUE turns every non-true case into a definite answer.
         const fromPoolSql = readPool ? Prisma.sql`((${ownVisibilitySql}) IS NOT TRUE)` : Prisma.sql`false`;
+
+        // Pool chunks are embedded by the platform, and dense search only matches vectors from the
+        // same model. A reader who indexes with their own key would match the pool by keyword only,
+        // so their query is embedded a second time by the platform, for the pool search alone.
+        // Reading the pool is their own switch (usePool), and this is the only thing it sends out.
+        // It starts now so it runs beside the reader's own embedding instead of after it.
+        const poolEmbedPromise = poolAccess.ownKey && typeof embeddingSvc.embedTextWithMeta === 'function'
+            ? Promise.resolve()
+                .then(() => embeddingSvc.embedTextWithMeta(queryText, { organizationId: null, userId: null, purpose: 'rag_query' }))
+                .catch((poolEmbedErr) => {
+                    logger.warn({ msg: '[RAG Service] Platform query embedding for the shared pool failed; pool matches by keyword only', error: poolEmbedErr.message });
+                    return null;
+                })
+            : null;
 
         const embedStart = Date.now();
         let vectorStr = null;
@@ -160,16 +175,31 @@ export const retrieveContext = async (queryText, options = {}) => {
         } catch (embedErr) {
             logger.warn({ msg: '[RAG Service] Dense embedding failed, continuing with lexical/graph fallback', error: embedErr.message });
         }
+
+        let poolVectorStr = null;
+        let poolEmbeddingModel = null;
+        const poolRes = poolEmbedPromise ? await poolEmbedPromise : null;
+        if (Array.isArray(poolRes?.vector) && poolRes.vector.length > 0 && poolRes.embeddingModel) {
+            poolVectorStr = `[${poolRes.vector.join(',')}]`;
+            poolEmbeddingModel = poolRes.embeddingModel;
+        }
         const embedMs = Date.now() - embedStart;
 
         const sparseActiveChunkSql = Prisma.sql`kc."isActive" = true`;
-        const denseActiveChunkSql = Prisma.sql`
+        const denseActiveChunkSqlFor = (model) => Prisma.sql`
             kc."isActive" = true
-            AND (${queryEmbeddingModel}::text IS NULL OR kc."embeddingModel" = ${queryEmbeddingModel})
+            AND (${model}::text IS NULL OR kc."embeddingModel" = ${model})
         `;
 
-        const runDenseSearch = async (db, exactScan = false) => {
-            if (!vectorStr) return [];
+        // Own work and pool by default; the second pass for own-key readers passes pool-only.
+        const runDenseSearch = async (db, exactScan = false, {
+            vector = vectorStr,
+            model = queryEmbeddingModel,
+            visibility = visibilitySql,
+            fromPool = fromPoolSql
+        } = {}) => {
+            if (!vector) return [];
+            const denseActiveChunkSql = denseActiveChunkSqlFor(model);
             if (typeof db.$executeRawUnsafe === 'function') {
                 if (exactScan) {
                     await db.$executeRawUnsafe('SET LOCAL enable_indexscan = off').catch(() => {});
@@ -192,16 +222,16 @@ export const retrieveContext = async (queryText, options = {}) => {
                     kc.tags,
                     kc."qualityScore",
                     kc."sourceAnalysisId",
-                    1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
+                    1 - (kc.embedding <=> ${vector}::vector) as similarity,
                     COALESCE(p.name, a.title, 'Historical Project') as source_title,
-                    ${fromPoolSql} as from_pool
+                    ${fromPool} as from_pool
                 FROM "KnowledgeChunk" kc
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
                 WHERE kc.embedding IS NOT NULL
                 AND ${denseActiveChunkSql}
-                AND ${visibilitySql}
-                ORDER BY kc.embedding <=> ${vectorStr}::vector ASC
+                AND ${visibility}
+                ORDER BY kc.embedding <=> ${vector}::vector ASC
                 LIMIT ${overfetchLimit};
             `;
         };
@@ -219,6 +249,13 @@ export const retrieveContext = async (queryText, options = {}) => {
         );
 
         const runDenseTx = (exactScan) => runBoundedRagTx((db) => runDenseSearch(db, exactScan));
+        // Second dense pass for own-key readers: the pool only, in the platform's vector space.
+        const runPoolDenseTx = () => runBoundedRagTx((db) => runDenseSearch(db, false, {
+            vector: poolVectorStr,
+            model: poolEmbeddingModel,
+            visibility: sharedPoolSql(userId),
+            fromPool: Prisma.sql`true`
+        }));
 
         const runSparseQuery = (db) => (
             sparseQueryInput.length > 2
@@ -278,6 +315,21 @@ export const retrieveContext = async (queryText, options = {}) => {
                 underfill = true;
                 dense = await runDenseTx(true).catch(() => dense);
             }
+            if (poolVectorStr) {
+                const poolDense = await runPoolDenseTx().catch((err) => {
+                    logger.warn({ msg: '[RAG Service] Shared pool dense search failed; pool matches by keyword only', error: err.message });
+                    return [];
+                });
+                if (poolDense.length > 0) {
+                    const best = new Map();
+                    for (const m of [...dense, ...poolDense]) {
+                        const prev = best.get(m.id);
+                        if (!prev || (m.similarity ?? 0) > (prev.similarity ?? 0)) best.set(m.id, m);
+                    }
+                    dense = [...best.values()].sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+                }
+            }
+
             return { denseMatches: dense, sparseMatches: sparse, denseMs: dMs, sparseMs: sMs, underfillFallback: underfill };
         });
 

@@ -267,6 +267,20 @@ describe('plan allowance', () => {
             await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ used: 1, remaining: 2, resetsAt: null });
         });
 
+        it('reports when a paid individual plan runs to, and null where there is no such date', async () => {
+            const end = new Date(NOW.getTime() + 20 * DAY);
+            userFindUnique.mockResolvedValue({ plan: 'PRO', planPeriodEnd: end, planSubscriptionId: 'sub_pro', teamExtraSeats: 0 });
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'PRO', periodEnd: end.toISOString() });
+
+            userFindUnique.mockResolvedValue({ plan: 'PRO', planPeriodEnd: null, planSubscriptionId: null, teamExtraSeats: 0 });
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'PRO', periodEnd: null });
+
+            userFindUnique.mockResolvedValue({ plan: 'PERSONAL', planPeriodEnd: null, planSubscriptionId: null });
+            orgFindMany.mockResolvedValue([]);
+            useFindMany.mockResolvedValue(uses(2));
+            await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({ plan: 'PERSONAL', periodEnd: null });
+        });
+
         it('reports unlimited for Pro and Team (with seat/viewer counts), and the trial end for a trial organization', async () => {
             userFindUnique.mockResolvedValue({ plan: 'PRO', planPeriodEnd: new Date(NOW.getTime() + DAY), planSubscriptionId: 'sub_pro', teamExtraSeats: 0 });
             await expect(getPlanUsage('u1', { db, now: NOW })).resolves.toMatchObject({

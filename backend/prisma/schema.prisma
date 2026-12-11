@@ -52,6 +52,9 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   hasPersonalWorkspace Boolean  @default(true)
+  // First time this person started an organization trial. Survives deleting the organization, so a
+  // new trial cannot be bought by deleting and recreating it. Null = never started one.
+  orgTrialUsedAt       DateTime?
   // Which of the user's own provider keys builds their search index (GEMINI or OPENAI). Null means
   // the shared platform indexing. Only read for work outside an organization: an organization's own
   // embeddings policy decides for everything in it. Never falls back to the platform when set.

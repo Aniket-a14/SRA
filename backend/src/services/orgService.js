@@ -248,6 +248,10 @@ export function formatOrganizationSummary(org, myRole = 'OWNER') {
 }
 
 export async function createOrganizationInTx(tx, userId, { name, slug, domain = null, branding = null, initialPolicies }) {
+    // The free trial is used from the first organization on, and the mark outlives it.
+    if (typeof tx.$executeRaw === 'function') {
+        await tx.$executeRaw`UPDATE "User" SET "orgTrialUsedAt" = NOW() WHERE id = ${userId} AND "orgTrialUsedAt" IS NULL`;
+    }
     return tx.organization.create({
         data: {
             name: String(name || '').trim(),
@@ -325,31 +329,74 @@ export async function listOrganizations(userId) {
     }));
 }
 
-/**
- * One free trial at a time per owner. Every organization starts with a 7 day trial that also
- * lifts the owner's personal limits, so without this a person could open a new organization
- * each week and never pay. An organization that is paid, canceled or suspended does not count;
- * one that is still in its trial, or whose trial ended without a plan, does. Known gap: an
- * owner who deletes the unpaid organization can start a new trial, since nothing survives the
- * delete to remember it. Closing that needs a marker on the user. Runs inside the
- * creating transaction under a lock on the owner's row, so two requests cannot both pass.
- */
-export async function assertNoOpenTrial(tx, userId, now = new Date()) {
-    if (typeof tx.$queryRaw === 'function') {
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
-    }
+/** Owned organizations that are in their trial, or whose trial ended without a plan. */
+async function findOpenTrialOrgs(tx, userId, now) {
     const owned = await tx.organization.findMany({
         where: { ownerId: userId },
         select: { id: true, name: true, createdAt: true, billing: { select: { status: true, onboardingStatus: true, trialEndsAt: true } } }
     });
-    const open = (owned || []).find((org) => {
-        const { reason } = evaluateOrgAccess(org, now);
-        return reason === 'trial' || reason === 'trial_ended';
-    });
-    if (open) {
+    return {
+        owned: owned || [],
+        open: (owned || []).filter((org) => {
+            const { reason } = evaluateOrgAccess(org, now);
+            return reason === 'trial' || reason === 'trial_ended';
+        })
+    };
+}
+
+/**
+ * One free organization trial per owner. Every organization starts with a 7 day trial that also
+ * lifts the owner's personal limits, so without limits a person could open a new organization
+ * each week and never pay. Two rules, checked together:
+ *  1. Never two open trials: an organization still in its trial, or whose trial ended without a
+ *     plan, blocks creating another (ORG_TRIAL_IN_USE).
+ *  2. The trial comes with the first organization: User.orgTrialUsedAt is stamped when it is
+ *     created and survives deleting it. After that, a new organization is allowed only while the
+ *     owner holds a paid one (ORG_TRIAL_USED), so delete-and-recreate no longer buys a new trial.
+ *     A paying owner's later organizations do get their own trial: they are customers adding a workspace.
+ * Runs inside the creating transaction under a lock on the owner's row, so two requests cannot
+ * both pass. The stamp itself is written by createOrganizationInTx.
+ */
+export async function assertNoOpenTrial(tx, userId, now = new Date()) {
+    let trialUsedAt = null;
+    if (typeof tx.$queryRaw === 'function') {
+        const rows = await tx.$queryRaw`SELECT id, "orgTrialUsedAt" FROM "User" WHERE id = ${userId} FOR UPDATE`;
+        trialUsedAt = rows?.[0]?.orgTrialUsedAt || null;
+    }
+    const { owned, open } = await findOpenTrialOrgs(tx, userId, now);
+    if (open.length > 0) {
         throw httpError(
             409,
-            `You already have an organization on a free trial (${open.name}). Activate a plan for it before you create another.`,
+            `You already have an organization on a free trial (${open[0].name}). Activate a plan for it before you create another.`,
+            'ORG_TRIAL_IN_USE'
+        );
+    }
+    const holdsPaidOrg = owned.some((org) => evaluateOrgAccess(org, now).reason === 'paid');
+    if (trialUsedAt && !holdsPaidOrg) {
+        throw httpError(
+            409,
+            `You have already used your free organization trial. Write to ${SUPPORT_EMAIL} and we will help you set up another.`,
+            'ORG_TRIAL_USED'
+        );
+    }
+}
+
+/**
+ * An organization handed to a new owner must not give them a second open trial. Only applies
+ * while the transferred organization is itself in its trial; a paid one carries no trial.
+ */
+export async function assertTransferKeepsOneTrial(tx, targetUserId, organization, now = new Date()) {
+    const { reason } = evaluateOrgAccess(organization, now);
+    if (reason !== 'trial' && reason !== 'trial_ended') return;
+    // Same lock the creating path takes, so a transfer and a create cannot both pass.
+    if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${targetUserId} FOR UPDATE`;
+    }
+    const { open } = await findOpenTrialOrgs(tx, targetUserId, now);
+    if (open.length > 0) {
+        throw httpError(
+            409,
+            'The new owner already has an organization on a free trial. They need to activate a plan for it before they can take over this one.',
             'ORG_TRIAL_IN_USE'
         );
     }
@@ -614,6 +661,17 @@ export async function transferOrgOwnership(userId, orgIdOrSlug, { userId: target
                 `This organization has an active paid plan, and its billing stays with the current owner. Write to ${SUPPORT_EMAIL} to move billing to the new owner first.`,
                 'ORG_TRANSFER_BLOCKED_BY_BILLING'
             );
+        }
+        // Handing over an organization that is still in its trial must not leave the new owner with
+        // two open trials.
+        const transferred = await tx.organization.findUnique({
+            where: { id: organization.id },
+            select: { id: true, name: true, createdAt: true, billing: { select: { status: true, onboardingStatus: true, trialEndsAt: true } } }
+        });
+        if (transferred) await assertTransferKeepsOneTrial(tx, targetUserId, transferred);
+        // Whoever holds an organization has had its trial; deleting it must not hand them a new one.
+        if (typeof tx.$executeRaw === 'function') {
+            await tx.$executeRaw`UPDATE "User" SET "orgTrialUsedAt" = NOW() WHERE id = ${targetUserId} AND "orgTrialUsedAt" IS NULL`;
         }
         await tx.organization.update({ where: { id: organization.id }, data: { ownerId: targetUserId } });
         const promoted = await tx.organizationMember.updateMany({ where: { id: target.id }, data: { role: 'OWNER' } });

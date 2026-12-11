@@ -186,7 +186,7 @@ export async function countTeamSeatsUsed(ownerId, { db = prisma } = {}) {
  *   by that organization alone.
  *   teamWorkspace: set when the analysis is in a project of a team outside any organization. Work
  *   there is decided by the team owner's Team plan alone.
- * @returns {Promise<{ allowance: Allowance, hasBillingPortal: boolean, extraSeats?: number }>}
+ * @returns {Promise<{ allowance: Allowance, hasBillingPortal: boolean, extraSeats?: number, periodEnd?: Date | null }>}
  */
 async function resolveAllowanceWithPortal(userId, { db = prisma, now = new Date(), organizationId = null, teamWorkspace = null } = {}) {
     if (organizationId) {
@@ -230,7 +230,8 @@ async function resolveAllowanceWithPortal(userId, { db = prisma, now = new Date(
         return {
             allowance: { unlimited: true, source, trialEndsAt: null, blocked: null },
             hasBillingPortal,
-            extraSeats
+            extraSeats,
+            periodEnd: user.planPeriodEnd || null
         };
     }
 
@@ -384,7 +385,7 @@ export async function recordAllowanceUse(userId, analysisId, { db = prisma } = {
  * @param {{ db?: typeof prisma, now?: Date }} [opts]
  */
 export async function getPlanUsage(userId, { db = prisma, now = new Date() } = {}) {
-    const { allowance, hasBillingPortal, extraSeats = 0 } = await resolveAllowanceWithPortal(userId, { db, now });
+    const { allowance, hasBillingPortal, extraSeats = 0, periodEnd = null } = await resolveAllowanceWithPortal(userId, { db, now });
     if (allowance.unlimited || PERSONAL_DAILY_ANALYSES === 0) {
         const plan = allowance.source === 'organization'
             ? 'ORGANIZATION'
@@ -413,6 +414,8 @@ export async function getPlanUsage(userId, { db = prisma, now = new Date() } = {
             resetsAt: null,
             trialEndsAt: allowance.trialEndsAt ? allowance.trialEndsAt.toISOString() : null,
             hasBillingPortal,
+            // Last paid instant of an individual Pro or Team plan. Null for organizations and ops grants.
+            periodEnd: periodEnd ? new Date(periodEnd).toISOString() : null,
             teamSeats
         };
     }
@@ -427,6 +430,7 @@ export async function getPlanUsage(userId, { db = prisma, now = new Date() } = {
         resetsAt: nextFreeAt ? nextFreeAt.toISOString() : null,
         trialEndsAt: null,
         hasBillingPortal,
+        periodEnd: null,
         teamSeats: null
     };
 }

@@ -101,17 +101,28 @@ export async function decideContribution({ authorId, actorId, projectId = null }
  * everyone in it). Fail closed on any lookup error.
  */
 export async function canReadSharedPool(userId, organizationId = null, { db = prisma } = {}) {
+    return (await getPoolReadAccess(userId, organizationId, { db })).allowed;
+}
+
+/**
+ * Same decision as canReadSharedPool, plus whether the reader indexes with their own key. Pool
+ * chunks are embedded by the platform, so for those readers the search also needs a platform
+ * embedding of the query. Fails closed: any lookup error is "not allowed".
+ */
+export async function getPoolReadAccess(userId, organizationId = null, { db = prisma } = {}) {
+    const denied = { allowed: false, ownKey: false };
     try {
-        if (!userId || typeof db.user?.findUnique !== 'function') return false;
-        const user = await db.user.findUnique({ where: { id: userId }, select: { usePool: true } });
-        if (!user || user.usePool === false) return false;
+        if (!userId || typeof db.user?.findUnique !== 'function') return denied;
+        const user = await db.user.findUnique({ where: { id: userId }, select: { usePool: true, indexingProvider: true } });
+        if (!user || user.usePool === false) return denied;
         if (organizationId) {
             const org = await db.organization.findUnique({ where: { id: organizationId }, select: { policies: true } });
-            if (!org || org.policies?.allowSharedKnowledge === false) return false;
+            if (!org || org.policies?.allowSharedKnowledge === false) return denied;
         }
-        return true;
+        // Inside an organization its own embeddings policy decides; the personal choice never applies there.
+        return { allowed: true, ownKey: !organizationId && Boolean(user.indexingProvider) };
     } catch {
-        return false;
+        return denied;
     }
 }
 

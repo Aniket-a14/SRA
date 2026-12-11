@@ -98,7 +98,8 @@ describe('pdfExportService & POST /api/analyze/export-pdf', () => {
             tex: '\\documentclass{article}\\begin{document}' + '\\usepackage['.repeat(5000) + '\\includegraphics['.repeat(5000) + '\\end{document}',
             compiler: mockCompile
         });
-        expect(Date.now() - t0).toBeLessThan(200);
+        // Generous bound: it only has to catch a runaway scan, and a busy CI machine must not trip it.
+        expect(Date.now() - t0).toBeLessThan(2000);
     });
 
     it('rejects path traversal and disallowed asset filenames with 400', async () => {

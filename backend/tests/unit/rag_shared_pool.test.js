@@ -21,8 +21,10 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
         organization: { findUnique: mockOrgFind }
     }
 }));
+const mockEmbedMeta = jest.fn();
 jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
-    embedText: jest.fn().mockResolvedValue(new Array(768).fill(0.1))
+    embedText: jest.fn().mockResolvedValue(new Array(768).fill(0.1)),
+    embedTextWithMeta: mockEmbedMeta
 }));
 jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => ({ traverseGraph: jest.fn().mockResolvedValue('') }));
 jest.unstable_mockModule('../../src/config/logger.js', () => ({
@@ -55,6 +57,10 @@ beforeEach(() => {
     jest.clearAllMocks();
     delete process.env.MOCK_AI;
     mockQueryRaw.mockResolvedValue([]);
+    mockEmbedMeta.mockImplementation(async (_text, ctx = {}) => ({
+        vector: new Array(768).fill(ctx.userId ? 0.2 : 0.1),
+        embeddingModel: ctx.userId ? 'gemini-embedding-001' : '@cf/baai/bge-base-en-v1.5'
+    }));
     mockUserFind.mockResolvedValue({ usePool: true });
     mockOrgFind.mockResolvedValue({ policies: {} });
 });
@@ -152,5 +158,78 @@ describe('the pool stays out of reuse and chunk search', () => {
         const { searchGoldStandardFragments } = await import('../../src/services/knowledge/ragService.js');
         await searchGoldStandardFragments('login flow', null, 'reader');
         for (const sql of queries()) expect(sql).not.toContain('sharedPool');
+    });
+});
+
+
+describe('readers who index with their own key', () => {
+    const ownKey = () => mockUserFind.mockResolvedValue({ usePool: true, indexingProvider: 'GEMINI' });
+    const denseQueries = () => queries().filter((sql) => sql.includes('kc.embedding <=>'));
+
+    it('also gets the query embedded by the platform, with no user or organization attached', async () => {
+        ownKey();
+        await retrieveContext('payment gateway', opts);
+        const contexts = mockEmbedMeta.mock.calls.map((c) => c[1]);
+        expect(contexts).toHaveLength(2);
+        expect(contexts).toContainEqual(expect.objectContaining({ userId: 'reader' }));
+        expect(contexts).toContainEqual({ organizationId: null, userId: null, purpose: 'rag_query' });
+    });
+
+    it('searches the pool alone with the platform vector, and own work only with their own', async () => {
+        ownKey();
+        await retrieveContext('payment gateway', opts);
+        const dense = denseQueries();
+        expect(dense).toHaveLength(2);
+        const [ownPass, poolPass] = dense;
+        expect(ownPass).toMatch(/\) OR \( kc\."sharedPool" = true/);
+        expect(poolPass).toContain('kc."sharedPool" = true');
+        expect(poolPass).not.toMatch(/\) OR \( kc\."sharedPool"/);
+        expect(poolPass).toContain('true as from_pool');
+        const poolCall = mockQueryRaw.mock.calls.find((c) => flatten(c[0], c.slice(1)).includes('true as from_pool'));
+        const bound = JSON.stringify(poolCall.slice(1));
+        expect(bound).toContain('@cf/baai/bge-base-en-v1.5');
+        expect(bound).not.toContain('gemini-embedding-001');
+        expect(bound).toContain('[0.1,0.1');
+        expect(bound).not.toContain('[0.2,0.2');
+    });
+
+    it('does nothing extra for a reader on the shared platform index', async () => {
+        await retrieveContext('payment gateway', opts);
+        expect(mockEmbedMeta).toHaveBeenCalledTimes(1);
+        expect(denseQueries()).toHaveLength(1);
+    });
+
+    it('does nothing extra when they turned the pool off', async () => {
+        mockUserFind.mockResolvedValue({ usePool: false, indexingProvider: 'GEMINI' });
+        await retrieveContext('payment gateway', opts);
+        expect(mockEmbedMeta).toHaveBeenCalledTimes(1);
+        for (const sql of queries()) expect(sql).not.toContain('sharedPool');
+    });
+
+    it('does nothing extra inside an organization: its own embeddings policy decides', async () => {
+        ownKey();
+        await retrieveContext('payment gateway', { ...opts, organizationId: 'org-1' });
+        expect(mockEmbedMeta).toHaveBeenCalledTimes(1);
+        expect(denseQueries()).toHaveLength(1);
+    });
+
+    it('still answers when the platform embedding fails, falling back to keyword matches for the pool', async () => {
+        ownKey();
+        mockEmbedMeta.mockImplementation(async (_t, ctx = {}) => {
+            if (!ctx.userId) throw new Error('cloudflare down');
+            return { vector: new Array(768).fill(0.2), embeddingModel: 'gemini-embedding-001' };
+        });
+        mockQueryRaw.mockResolvedValue([row({ from_pool: true })]);
+        const out = await retrieveContext('payment gateway', opts);
+        expect(denseQueries()).toHaveLength(1);
+        expect(out).toHaveLength(1);
+    });
+
+    it('returns pool matches from the platform pass without a title or analysis id', async () => {
+        ownKey();
+        mockQueryRaw.mockResolvedValue([row({ from_pool: true, id: 'p1' })]);
+        const out = await retrieveContext('payment gateway', opts);
+        expect(out).toHaveLength(1);
+        expect(out[0]).toMatchObject({ id: 'p1', fromPool: true, sourceTitle: null, sourceAnalysisId: null });
     });
 });
