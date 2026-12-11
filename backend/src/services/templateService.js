@@ -389,11 +389,12 @@ export async function updateTemplate(userId, id, patch = {}) {
             });
             const nextVersion = (latest?.version || existing.version || 1) + 1;
             const nextIsDefault = patch.isDefault !== undefined ? Boolean(patch.isDefault) : existing.isDefault;
-            // The new version inherits the default flag, so the version it replaces gives it up.
-            // Without this, editing the spec of a default template left two defaults in the same
-            // scope and category: the old row kept its flag and the new row copied it. (When the
-            // patch sets isDefault itself, the updateMany above has already cleared every row.)
-            if (nextIsDefault && existing.isDefault && !patch.isDefault) {
+            // The version being replaced always gives up the default flag: the new version either
+            // inherits it or, when the patch says isDefault: false, drops it. Left on the old row,
+            // editing the spec of a default template produced two defaults in one scope and
+            // category (or a default stuck on a superseded version). When the patch sets
+            // isDefault: true, the updateMany above has already cleared every row.
+            if (existing.isDefault && !patch.isDefault) {
                 await tx.documentTemplate.update({
                     where: { id: existing.id },
                     data: { isDefault: false }
