@@ -32,6 +32,7 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: prisma 
 jest.unstable_mockModule('../../src/config/redis.js', () => ({ getRedisClient: jest.fn(() => null) }));
 
 const { hardDeleteUser, requestAccountDeletion } = await import('../../src/services/auth/accountDeletionService.js');
+const { createOrganization, assertNoOpenTrial, transferOrgOwnership } = await import('../../src/services/orgService.js');
 
 const suite = url ? describe : describe.skip;
 
@@ -135,6 +136,20 @@ suite('account purge on a real database', () => {
         expect((await survivor(shared.analysis.id)).analysis.userId).toBe(admin.id);
     });
 
+    it('marks the successor of a purged organization as having had its trial', async () => {
+        const owner = await user('owner');
+        const admin = await user('admin');
+        await org(owner, [[admin, 'ADMIN']]);
+        expect((await prisma.user.findUnique({ where: { id: admin.id } })).orgTrialUsedAt).toBeNull();
+
+        await hardDeleteUser(owner.id);
+
+        expect((await prisma.user.findUnique({ where: { id: admin.id } })).orgTrialUsedAt).toBeInstanceOf(Date);
+        // The new owner deleting that organization cannot start another trial.
+        await prisma.organization.deleteMany({});
+        await expect(prisma.$transaction((tx) => assertNoOpenTrial(tx, admin.id))).rejects.toMatchObject({ code: 'ORG_TRIAL_USED' });
+    });
+
     it('erases a sole-member organization together with its owner', async () => {
         const owner = await user('owner');
         const acme = await org(owner);
@@ -172,5 +187,72 @@ suite('account purge on a real database', () => {
         await prisma.user.delete({ where: { id: other.id } });
 
         expect((await prisma.analysisSuite.findUnique({ where: { id: suiteRow.id } })).createdById).toBeNull();
+    });
+
+    describe('organization trial rules against Postgres', () => {
+        const mk = async (name = 'o') => user(name);
+
+        it('lets a first organization through and stamps the owner', async () => {
+            const owner = await mk();
+            const created = await createOrganization(owner.id, { name: 'First Org' });
+            expect(created.ownerId ?? owner.id).toBe(owner.id);
+            expect((await prisma.user.findUnique({ where: { id: owner.id } })).orgTrialUsedAt).toBeInstanceOf(Date);
+        });
+
+        it('refuses a second organization while the first is in trial', async () => {
+            const owner = await mk();
+            await createOrganization(owner.id, { name: 'First Org' });
+            await expect(createOrganization(owner.id, { name: 'Second Org' })).rejects.toMatchObject({ code: 'ORG_TRIAL_IN_USE' });
+        });
+
+        it('refuses delete-and-recreate: the mark survives the delete', async () => {
+            const owner = await mk();
+            const first = await createOrganization(owner.id, { name: 'First Org' });
+            await prisma.organization.delete({ where: { id: first.id } });
+            await expect(createOrganization(owner.id, { name: 'Again Org' })).rejects.toMatchObject({ code: 'ORG_TRIAL_USED' });
+            expect(await prisma.organization.count({ where: { ownerId: owner.id } })).toBe(0);
+        });
+
+        it('allows another organization while the owner holds a paid one', async () => {
+            const owner = await mk();
+            const first = await createOrganization(owner.id, { name: 'First Org' });
+            await prisma.organizationBilling.upsert({
+                where: { organizationId: first.id },
+                create: { organizationId: first.id, status: 'ACTIVE', onboardingStatus: 'ACTIVE' },
+                update: { status: 'ACTIVE', onboardingStatus: 'ACTIVE' }
+            });
+            const second = await createOrganization(owner.id, { name: 'Second Org' });
+            expect(second.id).not.toBe(first.id);
+        });
+
+        it('lets two concurrent creates through only once', async () => {
+            const owner = await mk();
+            const results = await Promise.allSettled([
+                createOrganization(owner.id, { name: 'Race A' }),
+                createOrganization(owner.id, { name: 'Race B' })
+            ]);
+            expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+            expect(await prisma.organization.count({ where: { ownerId: owner.id } })).toBe(1);
+        });
+
+        it('stamps the new owner on a transfer, so deleting the organization does not reset it', async () => {
+            const owner = await mk('giver');
+            const taker = await mk('taker');
+            const first = await createOrganization(owner.id, { name: 'Handover Org' });
+            await prisma.organizationMember.create({ data: { organizationId: first.id, userId: taker.id, role: 'ADMIN' } });
+            await transferOrgOwnership(owner.id, first.id, { userId: taker.id });
+            expect((await prisma.user.findUnique({ where: { id: taker.id } })).orgTrialUsedAt).toBeInstanceOf(Date);
+            await prisma.organization.delete({ where: { id: first.id } });
+            await expect(createOrganization(taker.id, { name: 'Fresh Org' })).rejects.toMatchObject({ code: 'ORG_TRIAL_USED' });
+        });
+
+        it('refuses a transfer that would give the new owner a second open trial', async () => {
+            const giver = await mk('giver');
+            const taker = await mk('taker');
+            const given = await createOrganization(giver.id, { name: 'Given Org' });
+            await createOrganization(taker.id, { name: 'Takers Org' });
+            await prisma.organizationMember.create({ data: { organizationId: given.id, userId: taker.id, role: 'ADMIN' } });
+            await expect(transferOrgOwnership(giver.id, given.id, { userId: taker.id })).rejects.toMatchObject({ code: 'ORG_TRIAL_IN_USE' });
+        });
     });
 });
