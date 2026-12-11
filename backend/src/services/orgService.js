@@ -810,12 +810,13 @@ export async function detachTeamFromOrg(userId, orgIdOrSlug, teamId) {
  */
 export async function orgHeadcount(db, organizationId) {
     const openInvite = { organizationId, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } };
-    const [viewerMembers, allMembers, viewerInvites, allInvites] = await Promise.all([
-        db.organizationMember.count({ where: { organizationId, role: ORG_VIEWER_ROLE } }),
-        db.organizationMember.count({ where: { organizationId } }),
-        db.organizationInvite.count({ where: { ...openInvite, role: ORG_VIEWER_ROLE } }),
-        db.organizationInvite.count({ where: openInvite })
-    ]);
+    // One after the other, not Promise.all: callers pass the interactive transaction `tx`, which
+    // runs on a single pg client, and firing several queries at once on one client is deprecated
+    // in pg 8 and removed in pg 9 (Linear ANI-8). Four small counts cost little in sequence.
+    const viewerMembers = await db.organizationMember.count({ where: { organizationId, role: ORG_VIEWER_ROLE } });
+    const allMembers = await db.organizationMember.count({ where: { organizationId } });
+    const viewerInvites = await db.organizationInvite.count({ where: { ...openInvite, role: ORG_VIEWER_ROLE } });
+    const allInvites = await db.organizationInvite.count({ where: openInvite });
     return {
         people: (allMembers - viewerMembers) + (allInvites - viewerInvites),
         viewers: viewerMembers + viewerInvites
