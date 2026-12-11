@@ -1385,6 +1385,19 @@ model OrganizationQuoteRequest {
   @@map("organization_quote_requests")
 }
 
+/// One row per reminder email already sent, so the daily job never sends the same one twice.
+/// (kind, subjectId, marker) names it, e.g. ("TRIAL_2_DAYS", orgId, "2026-12-16").
+model BillingReminderLog {
+  id        String   @id @default(uuid())
+  kind      String
+  subjectId String
+  marker    String
+  sentAt    DateTime @default(now())
+
+  @@unique([kind, subjectId, marker])
+  @@map("billing_reminder_log")
+}
+
 model BillingWebhookEvent {
   id              String   @id @default(uuid())
   provider        String   @default("DODO")
