@@ -1,5 +1,7 @@
 terraform {
-  required_version = ">= 1.0"
+  # 1.1 or later: from 1.1 the pg backend makes states.name UNIQUE itself. Terraform 1.0 relied on
+  # the states_by_name index for that, which skip_index_creation below no longer creates.
+  required_version = ">= 1.1"
 
   required_providers {
     vercel = {
