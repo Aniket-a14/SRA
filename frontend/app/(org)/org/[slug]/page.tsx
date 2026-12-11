@@ -62,7 +62,6 @@ export default function OrganizationCockpitPage() {
     const onboardingStatus = billing?.onboardingStatus || "NEEDS_SETUP";
     const activeSeats = membersCount + invitesCount;
     const complianceProfile = organization?.policies?.complianceProfile;
-    const region = organization?.policies?.region;
     const domainLocked = Boolean(organization?.policies?.security?.restrictInvitesToDomain && organization?.domain);
 
     return (
@@ -72,7 +71,7 @@ export default function OrganizationCockpitPage() {
             title={organization?.name || "Organization"}
             subtitle={
                 complianceProfile
-                    ? `${complianceProfile}${region ? ` · ${region} region` : ""} · Templates, suites and governed specs`
+                    ? `${complianceProfile} · Templates, suites and governed specs`
                     : "Templates, suites and documents shared across your organization."
             }
             actions={
@@ -155,12 +154,11 @@ export default function OrganizationCockpitPage() {
                         </Section>
                     )}
 
-                    {onboardingStatus === "ACTIVE" && (complianceProfile || region || domainLocked) && (
+                    {onboardingStatus === "ACTIVE" && (complianceProfile || domainLocked) && (
                         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card/40 px-4 py-3 text-xs">
                             <CheckCircle2 className="h-4 w-4 text-green-600" />
                             <span className="font-medium">Tailored Environment Active</span>
                             {complianceProfile && <StatusBadge>{complianceProfile}</StatusBadge>}
-                            {region && <StatusBadge>Region: {region}</StatusBadge>}
                             <StatusBadge>Default: {defaultStandardLabel}</StatusBadge>
                             {domainLocked && <StatusBadge tone="success">Domain-locked (@{organization.domain})</StatusBadge>}
                         </div>

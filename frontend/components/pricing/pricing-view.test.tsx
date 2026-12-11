@@ -73,6 +73,15 @@ describe("PricingView & Pricing Catalog", () => {
         expect(resolveTierAction(personal, "monthly")).toEqual({ href: personal.fallbackHref });
     });
 
+    it("separates running your own indexing server from the dedicated server we run, and prices only the second", () => {
+        render(<PricingView />);
+        const own = screen.getByText("Run your own indexing server").closest("tr")!;
+        const dedicated = screen.getByText("Dedicated indexing server we run for you").closest("tr")!;
+        expect(own.textContent).not.toMatch(/\$/);
+        expect(dedicated.textContent).toContain("Add-on, from $299/month");
+        expect(screen.queryByText("Keep document indexing on your own server")).toBeNull();
+    });
+
     it("renders all four plan columns in the comparison table", () => {
         render(<PricingView />);
         const headers = screen.getAllByRole("columnheader").map((el) => el.textContent?.trim());

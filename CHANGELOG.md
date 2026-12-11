@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Organization Plan
+- **Changed** the setup wizard and Organization settings to stop asking for a region, since nothing used it. Regions already saved are kept.
+- **Changed** the pricing page to separate running your own indexing server from the dedicated server we run for you, and to show only the second as an add-on from $299 a month.
 - **Added** reminder emails to an organization owner on day 5 and day 7 of the trial, so the end of it is never a surprise.
 - **Added** a list in the admin Attention tab of plans set up by hand that are ending soon, with reminder emails to our team 14 and 3 days before a Team plan ends and once a year for an Organization.
 - **Added** a button in the admin Organizations tab to send a one-off payment link for the $149 setup of a dedicated server added after the plan was bought.

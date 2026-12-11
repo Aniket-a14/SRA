@@ -39,13 +39,6 @@ const PROVIDERS = [
     { id: "GROQ", label: "Groq" },
 ] as const;
 
-const REGIONS = [
-    { id: "US", label: "United States (US)" },
-    { id: "EU", label: "European Union (EU)" },
-    { id: "INDIA", label: "India (IN)" },
-    { id: "APAC", label: "Asia Pacific (APAC)" },
-] as const;
-
 const COMPLIANCE_PROFILES = [
     "GxP / 21 CFR Part 11",
     "ISO/IEC/IEEE 29148 Enterprise",
@@ -130,9 +123,6 @@ export function OrgOnboardingWizard({
     );
     const [customComplianceProfile, setCustomComplianceProfile] = useState(
         existingIntake?.customComplianceProfile || existingPolicies.customComplianceProfile || ""
-    );
-    const [region, setRegion] = useState<"US" | "EU" | "INDIA" | "APAC">(
-        (existingIntake?.region as "US" | "EU" | "INDIA" | "APAC") || existingPolicies.region || "US"
     );
     const [idPrefix, setIdPrefix] = useState(existingIntake?.idPrefix || existingPolicies.idPrefix || "REQ");
     const [idPrefixesByCategory, setIdPrefixesByCategory] = useState<Record<string, string>>(
@@ -431,7 +421,6 @@ export function OrgOnboardingWizard({
                     ...(complianceProfile === "Custom" || customComplianceProfile.trim()
                         ? { customComplianceProfile: customComplianceProfile.trim() || null }
                         : {}),
-                    region,
                     idPrefix: idPrefix.trim() || undefined,
                     ...(Object.keys(cleanCategoryPrefixes).length > 0 ? { idPrefixesByCategory: cleanCategoryPrefixes } : {}),
                     ...(customPrefixNotes.trim() ? { customPrefixNotes: customPrefixNotes.trim() } : {}),
@@ -587,11 +576,6 @@ export function OrgOnboardingWizard({
                                     />
                                 </Field>
                             )}
-                            <Field label="Deployment & data region">
-                                <NativeSelect aria-label="Deployment region" value={region} onChange={(e) => setRegion(e.target.value as "US" | "EU" | "INDIA" | "APAC")}>
-                                    {REGIONS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-                                </NativeSelect>
-                            </Field>
                             <Field label="Compliance & engineering profile">
                                 <NativeSelect aria-label="Compliance profile" value={complianceProfile} onChange={(e) => setComplianceProfile(e.target.value)}>
                                     {COMPLIANCE_PROFILES.map((p) => <option key={p} value={p}>{p}</option>)}
@@ -1245,7 +1229,7 @@ export function OrgOnboardingWizard({
                             </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                 <div>
-                                    Organization: {organizationName} ({region})
+                                    Organization: {organizationName}
                                     {complianceProfile === "Custom" && customComplianceProfile ? ` · ${customComplianceProfile}` : ` · ${complianceProfile}`}
                                 </div>
                                 {!savesDirectly && <div>Contact: {opsContactEmail || "Missing email"}</div>}
