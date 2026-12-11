@@ -36,7 +36,7 @@ jest.unstable_mockModule('fs/promises', () => {
 
 // 2. Dynamically import the mocked modules and backupService
 const { execFile } = await import('child_process');
-const { default: backupService } = await import('../../src/services/backupService.js');
+const { default: backupService, parseExtensions, parsePolicyRoles, findUnparsedExtensionStatements, countTocTables } = await import('../../src/services/backupService.js');
 
 const POOLER = 'postgresql://postgres.testref:pwd@aws-1.supabase.com:6543/postgres?pgbouncer=true';
 const DIRECT = 'postgresql://postgres.testref:pwd@aws-1.supabase.com:5432/postgres';
@@ -271,5 +271,118 @@ describe('BackupService: failure reporting', () => {
             expect.any(Object),
             expect.any(Function)
         );
+    });
+});
+
+describe('BackupService: reading what a backup needs (restore drill)', () => {
+    const PRE_DATA = [
+        '-- PostgreSQL database dump',
+        'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;',
+        'CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;',
+        'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;',
+        'COMMENT ON EXTENSION vector IS \'vector data type\';',
+        'CREATE TABLE public."User" (id text);'
+    ].join('\n');
+
+    it('reads each extension with the schema it lives in, unquoting names', () => {
+        expect(parseExtensions(PRE_DATA)).toEqual([
+            { name: 'vector', schema: 'extensions' },
+            { name: 'uuid-ossp', schema: 'extensions' },
+            { name: 'pg_trgm', schema: 'public' }
+        ]);
+    });
+
+    it('follows a move: pg_trgm in extensions is reported in extensions', () => {
+        const moved = 'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;';
+        expect(parseExtensions(moved)).toEqual([{ name: 'pg_trgm', schema: 'extensions' }]);
+    });
+
+    it('ignores anything that is not a plain identifier, since names reach a shell loop', () => {
+        const hostile = [
+            'CREATE EXTENSION IF NOT EXISTS "a;touch x" WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA "e x";',
+            'CREATE EXTENSION IF NOT EXISTS $(id) WITH SCHEMA extensions;'
+        ].join('\n');
+        expect(parseExtensions(hostile)).toEqual([]);
+    });
+
+    it('returns nothing for a dump with no extensions', () => {
+        expect(parseExtensions('CREATE TABLE public."User" (id text);')).toEqual([]);
+    });
+
+    it('counts only ordinary tables in the schema from the pg_restore listing', () => {
+        const listing = [
+            ';',
+            '240; 1259 16400 TABLE public User postgres',
+            '241; 1259 16410 TABLE public Project postgres',
+            '242; 1259 16420 TABLE graphql schema_version postgres',
+            '243; 1259 16430 VIEW public ProjectView postgres',
+            '244; 1259 16440 SEQUENCE public seq postgres',
+            '3500; 0 16400 TABLE DATA public User postgres',
+            '3501; 2606 16450 CONSTRAINT public User User_pkey postgres'
+        ].join('\n');
+        expect(countTocTables(listing)).toBe(2);
+        expect(countTocTables(listing, 'graphql')).toBe(1);
+        expect(countTocTables('')).toBe(0);
+    });
+
+    it('reads the roles policies are written TO, whatever the statement layout', () => {
+        const sql = [
+            'CREATE POLICY "tenant" ON public."User" FOR SELECT TO sra_api_role, "sra-worker" USING ((id = 1));',
+            'CREATE POLICY admin_all ON public.a',
+            '    TO sra_admin_role',
+            '    USING (true) WITH CHECK (true);',
+            'CREATE POLICY everyone ON public.b FOR ALL TO PUBLIC USING (true);',
+            'CREATE POLICY implicit ON public.c USING (true);',
+            'ALTER TABLE public.a OWNER TO postgres;',
+            'GRANT SELECT ON public.a TO reader;'
+        ].join('\n');
+        // Ownership and grants are skipped by the drill's restore flags, so only policies count.
+        expect(parsePolicyRoles(sql)).toEqual(['sra-worker', 'sra_admin_role', 'sra_api_role']);
+        expect(parsePolicyRoles('')).toEqual([]);
+    });
+
+    it('reports extension statements it had to ignore instead of dropping them silently', () => {
+        const sql = [
+            'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS "odd name" WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA "my schema";'
+        ].join('\n');
+        expect(findUnparsedExtensionStatements(sql)).toEqual([
+            'CREATE EXTENSION IF NOT EXISTS "odd name" WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA "my schema";'
+        ]);
+        expect(findUnparsedExtensionStatements('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;')).toEqual([]);
+    });
+
+    it('inspectBackup reads a plain dump with pg_restore, touches no database, and returns both facts', async () => {
+        execFile.mockImplementation((cmd, args, options, cb) => {
+            if (typeof options === 'function') cb = options;
+            const out = args.includes('-l')
+                ? '240; 1259 16400 TABLE public User postgres\n241; 1259 16410 TABLE public Project postgres\n'
+                : PRE_DATA;
+            cb(null, { stdout: out, stderr: '' });
+        });
+
+        const result = await backupService.inspectBackup('sample.sql');
+
+        expect(result.tables).toBe(2);
+        expect(result.extensions.map((e) => e.name)).toEqual(['vector', 'uuid-ossp', 'pg_trgm']);
+        expect(result.roles).toEqual([]);
+        expect(result.skipped).toEqual([]);
+        const calls = execFile.mock.calls.map((c) => [c[0], ...c[1]]);
+        expect(calls).toContainEqual(['pg_restore', '--section=pre-data', '--section=post-data', '-f', '-', 'backups/sample.sql']);
+        expect(calls).toContainEqual(['pg_restore', '-l', 'backups/sample.sql']);
+        // Reading a dump never opens a connection: no -h/-d flags anywhere.
+        for (const [, ...args] of calls) {
+            expect(args).not.toContain('-h');
+            expect(args).not.toContain('-d');
+        }
+    });
+
+    it('inspectBackup fails when the backup file is missing instead of returning an empty result', async () => {
+        const fs = (await import('fs/promises')).default;
+        fs.access.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+        await expect(backupService.inspectBackup('missing.sql')).rejects.toThrow(/ENOENT/);
     });
 });

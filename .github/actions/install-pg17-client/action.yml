@@ -1,0 +1,46 @@
+name: Install PostgreSQL 17 client
+description: >-
+  Installs postgresql-client-17 from the PGDG repository and puts it first on PATH for this and
+  every later step. Used by the nightly backup and by the CI job that exercises its restore drill,
+  so both run the same client.
+runs:
+  using: composite
+  steps:
+    # History, kept because it explains the shape: this step used to be titled "Install PostgreSQL 17
+    # client" and installed 16.14, because `apt-key add` is a no-op on Ubuntu 24.04. The pgdg repo
+    # stayed untrusted, apt silently fell back to Ubuntu's own postgresql-client-16, and the
+    # `pg_dump --version` line printed the wrong version without failing. Once the database moved
+    # to PostgreSQL 17 every backup aborted on "server version mismatch". It is fixed by trusting the
+    # repo with a signed-by keyring and by asserting the result instead of printing it.
+    - name: Install PostgreSQL client
+      shell: bash
+      env:
+        PG_MAJOR: '17'
+      run: |
+        set -euo pipefail
+        sudo install -d /usr/share/postgresql-common/pgdg
+        # gpg runs unprivileged and the write is done by tee. Under `sudo gpg -o …` it
+        # tries to open /dev/tty, which a runner does not have, and dies with
+        # "cannot open '/dev/tty'".
+        curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+          | gpg --dearmor --batch --yes \
+          | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg > /dev/null
+        echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] \
+          https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+          | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+        sudo apt-get update
+        sudo apt-get install -y "postgresql-client-${PG_MAJOR}"
+
+        # Installing the package is not enough. The runner image ships PostgreSQL 16 and
+        # puts its bin directory ahead on PATH, so a bare `pg_dump` still resolved to 16
+        # even with 17 installed — which is the whole failure, one layer down. Put the
+        # versioned bin directory first, for this step and every later one.
+        echo "/usr/lib/postgresql/${PG_MAJOR}/bin" >> "$GITHUB_PATH"
+        export PATH="/usr/lib/postgresql/${PG_MAJOR}/bin:$PATH"
+
+        INSTALLED=$(pg_dump --version | grep -oP '\d+' | head -1)
+        echo "pg_dump resolved to: $(command -v pg_dump) (major $INSTALLED)"
+        if [ "$INSTALLED" -lt "$PG_MAJOR" ]; then
+          echo "::error::Expected pg_dump >= $PG_MAJOR but got $INSTALLED. pg_dump cannot dump a newer server, so the backup would abort."
+          exit 1
+        fi

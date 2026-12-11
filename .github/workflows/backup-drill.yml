@@ -1,0 +1,187 @@
+name: Backup Restore Drill
+
+# Runs the nightly backup's restore drill against a fixture database on every change that can
+# break it. On 2026-12-11 the nightly drill failed because a migration moved pg_trgm to another
+# schema, and nothing outside the 02:00 UTC run executed that code. This job is that missing run:
+# it migrates a Supabase-shaped database, takes a real backup with backup-cli, then restores it with
+# the same script the nightly workflow uses.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/automated-backup.yml'
+      - '.github/workflows/backup-drill.yml'
+      - '.github/scripts/**'
+      - '.github/actions/install-pg17-client/**'
+      - 'backend/prisma/migrations/**'
+      - 'backend/prisma/schema.prisma'
+      - 'backend/src/services/backupService.js'
+      - 'backend/scripts/backup-cli.js'
+      - 'backend/tests/unit/backup_service.test.js'
+      - 'backend/package.json'
+      - 'backend/src/config/logger.js'
+      - 'pnpm-lock.yaml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/automated-backup.yml'
+      - '.github/workflows/backup-drill.yml'
+      - '.github/scripts/**'
+      - '.github/actions/install-pg17-client/**'
+      - 'backend/prisma/migrations/**'
+      - 'backend/prisma/schema.prisma'
+      - 'backend/src/services/backupService.js'
+      - 'backend/scripts/backup-cli.js'
+      - 'backend/tests/unit/backup_service.test.js'
+      - 'backend/package.json'
+      - 'backend/src/config/logger.js'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-drill-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard-tests:
+    name: Guard and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Workflow guard tests
+        run: node --test .github/scripts/workflows-config.test.mjs
+
+      - name: Backup service unit tests
+        working-directory: ./backend
+        run: pnpm exec jest tests/unit/backup_service.test.js
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
+          MOCK_AI: 'true'
+
+  drill:
+    name: Drill (${{ matrix.layout }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # pg_trgm moved to `extensions` by migration 20261211180000, as on Supabase today.
+          - layout: pg_trgm in extensions
+            skip_migration: ''
+          # The same migration refuses on a database where the role lacks privilege, and pg_trgm
+          # stays in `public`. The drill must follow whichever layout the dump has.
+          - layout: pg_trgm left in public
+            skip_migration: '20261211180000'
+    services:
+      # Two separate servers, as in production (Supabase) and the nightly drill container. Roles
+      # are cluster-wide, so a single shared server would hide a role the drill failed to create.
+      source_db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      drill_db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sra_restore_drill
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SOURCE_URL: postgresql://postgres:postgres@localhost:5433/source_db
+      DRILL_URL: postgresql://postgres:postgres@localhost:5434/sra_restore_drill
+      BACKUP_ENCRYPTION_KEY: ci-drill-key-not-a-secret
+      BACKUP_ENCRYPTION_SALT: ci-drill-salt-not-a-secret
+      BACKUP_DIR: ./backups
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Install PostgreSQL client
+        uses: ./.github/actions/install-pg17-client
+
+      - name: Build a Supabase-shaped source database from the real migrations
+        env:
+          SKIP_MIGRATION: ${{ matrix.skip_migration }}
+        run: |
+          set -euo pipefail
+          admin=postgresql://postgres:postgres@localhost:5433/postgres
+          psql "$admin" -v ON_ERROR_STOP=1 -c "CREATE DATABASE source_db"
+          # Supabase keeps extensions in their own schema and puts it on the search_path.
+          psql "$SOURCE_URL" -v ON_ERROR_STOP=1 -q -c "
+            CREATE SCHEMA extensions;
+            CREATE EXTENSION vector SCHEMA extensions;
+            CREATE EXTENSION \"uuid-ossp\" SCHEMA extensions;
+            ALTER DATABASE source_db SET search_path TO public, extensions;"
+          applied=0
+          for dir in backend/prisma/migrations/*/; do
+            name=$(basename "$dir")
+            [ -f "$dir/migration.sql" ] || continue
+            if [ -n "$SKIP_MIGRATION" ] && [ "${name%%_*}" = "$SKIP_MIGRATION" ]; then
+              echo "Skipping $name"
+              continue
+            fi
+            psql "$SOURCE_URL" -v ON_ERROR_STOP=1 -q -f "$dir/migration.sql" > /dev/null
+            applied=$((applied + 1))
+          done
+          echo "Applied $applied migrations"
+          psql "$SOURCE_URL" -Atc "SELECT e.extname || ' in ' || n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace ORDER BY 1"
+
+      - name: Take a real backup with backup-cli
+        working-directory: ./backend
+        env:
+          DATABASE_URL: ${{ env.SOURCE_URL }}
+          DIRECT_URL: ${{ env.SOURCE_URL }}
+        run: |
+          set -euo pipefail
+          node scripts/backup-cli.js create
+          node scripts/backup-cli.js verify "$(basename "$(ls -t backups/*.enc | head -1)")"
+
+      - name: Run the restore drill (the same script the nightly backup runs)
+        working-directory: ./backend
+        env:
+          DATABASE_URL: ${{ env.DRILL_URL }}
+          DIRECT_URL: ${{ env.DRILL_URL }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/run-restore-drill.sh "$(basename "$(ls -t backups/*.enc | head -1)")"

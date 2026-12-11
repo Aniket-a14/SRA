@@ -11,6 +11,84 @@ const execFileAsync = promisify(execFile);
 // Supabase's transaction pooler. PgBouncer in transaction mode cannot serve pg_dump.
 const TRANSACTION_POOLER_PORT = 6543;
 
+// An extension or schema name as pg_dump writes it, bare or double-quoted ("uuid-ossp").
+// Only plain identifiers are accepted: these names end up in a shell loop in the restore drill.
+const SQL_NAME = '("(?:[A-Za-z0-9_-]+)"|[A-Za-z0-9_]+)';
+const CREATE_EXTENSION_RE = new RegExp(
+    `^CREATE EXTENSION IF NOT EXISTS ${SQL_NAME} WITH SCHEMA ${SQL_NAME};$`,
+    'gm'
+);
+
+const unquote = (name) => name.replace(/^"|"$/g, '');
+
+/**
+ * Extensions a dump creates, with the schema each one lives in, read from the SQL that
+ * `pg_restore --section=pre-data --section=post-data -f -` prints (policies are post-data). The restore drill uses this to build its
+ * database the way production is, instead of a hardcoded copy that goes stale when a
+ * migration moves an extension (pg_trgm did, and the drill failed on `extensions.gin_trgm_ops`).
+ *
+ * @param {string} sql
+ * @returns {{ name: string, schema: string }[]}
+ */
+export function parseExtensions(sql) {
+    return [...sql.matchAll(CREATE_EXTENSION_RE)].map((m) => ({
+        name: unquote(m[1]),
+        schema: unquote(m[2])
+    }));
+}
+
+/**
+ * `CREATE EXTENSION` statements that parseExtensions did not understand (a name that needs
+ * quoting beyond letters, digits, "_" and "-", an unexpected clause). They are dropped on purpose,
+ * since the names reach a shell loop, but the drill reports them so the cause is not hidden
+ * behind a later, misleading restore error.
+ *
+ * @param {string} sql
+ * @returns {string[]}
+ */
+export function findUnparsedExtensionStatements(sql) {
+    const parsed = new Set([...sql.matchAll(CREATE_EXTENSION_RE)].map((m) => m[0]));
+    return (sql.match(/^CREATE EXTENSION .*$/gm) || []).filter((line) => !parsed.has(line));
+}
+
+// Names a policy may be granted to that are not roles.
+const NOT_A_ROLE = new Set(['public', 'current_user', 'current_role', 'session_user']);
+
+/**
+ * Roles the dump's row-level-security policies are written TO. A restore fails with
+ * `role "x" does not exist` when one is missing, even with --no-owner and --no-privileges, because
+ * policies are not privileges. The drill creates each as NOLOGIN instead of keeping a list by hand.
+ *
+ * @param {string} sql
+ * @returns {string[]} sorted, unique, plain identifiers only
+ */
+export function parsePolicyRoles(sql) {
+    const roles = new Set();
+    for (const [statement] of sql.matchAll(/^CREATE POLICY [^;]*?;$/gms)) {
+        const clause = statement.match(/\sTO\s+((?:"[A-Za-z0-9_-]+"|[A-Za-z0-9_]+)(?:\s*,\s*(?:"[A-Za-z0-9_-]+"|[A-Za-z0-9_]+))*)\s*(?:USING|WITH CHECK|;|$)/ms);
+        if (!clause) continue;
+        for (const raw of clause[1].split(',')) {
+            const role = unquote(raw.trim());
+            if (!NOT_A_ROLE.has(role.toLowerCase())) roles.add(role);
+        }
+    }
+    return [...roles].sort();
+}
+
+/**
+ * Number of ordinary tables the dump holds in a schema, from `pg_restore -l`. The drill
+ * compares it with what it restored, so a restore that drops tables fails instead of
+ * passing a fixed floor.
+ *
+ * @param {string} listing output of `pg_restore -l`
+ * @param {string} [schema]
+ * @returns {number}
+ */
+export function countTocTables(listing, schema = 'public') {
+    const re = new RegExp(`^\\d+; \\d+ \\d+ TABLE ${schema} `, 'm');
+    return listing.split('\n').filter((line) => re.test(line)).length;
+}
+
 /**
  * Automated Backup Service
  * Handles database backups, encryption, and retention management
@@ -420,6 +498,44 @@ class BackupService {
         } finally {
             if (isEncrypted && restorePath !== backupPath) {
                 await fs.unlink(restorePath).catch(() => {});
+            }
+        }
+    }
+
+    /**
+     * Read what a backup will need from the database it is restored into, without restoring:
+     * the extensions (with their schemas), the roles its policies name, and how many tables it
+     * holds in `public`. It also proves the file decrypts and that pg_restore can read it.
+     * Decrypts to a temporary file next to the backup and always removes it.
+     *
+     * @param {string} backupFileName
+     * @returns {Promise<{ extensions: { name: string, schema: string }[], roles: string[], skipped: string[], tables: number }>}
+     */
+    async inspectBackup(backupFileName) {
+        const backupPath = path.join(this.backupDir, backupFileName);
+        const isEncrypted = backupFileName.endsWith('.enc');
+        let readPath = backupPath;
+        try {
+            await fs.access(backupPath);
+            if (isEncrypted) {
+                readPath = backupPath.replace('.enc', '');
+                await this.decryptBackup(backupPath, readPath);
+            }
+            const options = { maxBuffer: 256 * 1024 * 1024 };
+            const [preData, toc] = await Promise.all([
+                execFileAsync('pg_restore', ['--section=pre-data', '--section=post-data', '-f', '-', readPath], options),
+                execFileAsync('pg_restore', ['-l', readPath], options)
+            ]);
+            const sql = String(preData.stdout);
+            return {
+                extensions: parseExtensions(sql),
+                roles: parsePolicyRoles(sql),
+                skipped: findUnparsedExtensionStatements(sql),
+                tables: countTocTables(String(toc.stdout))
+            };
+        } finally {
+            if (isEncrypted && readPath !== backupPath) {
+                await fs.unlink(readPath).catch(() => {});
             }
         }
     }
