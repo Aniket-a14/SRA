@@ -262,15 +262,22 @@ The SRA CLI (\`sra-srs-cli\`) enables developers to integrate requirements engin
                     {
                         id: "auth-methods",
                         title: "Authentication Methods",
-                        content: `**On your machine: sign in with email and password**
+                        content: `**On your machine: sign in with your browser**
 \`\`\`bash
-sra auth login
+sra auth login --browser
 sra auth status
 sra auth logout
 \`\`\`
-The password is exchanged for an API key with read and write access that expires after 90 days. The key is kept in \`~/.config/sra/credentials.json\`, readable only by you. Add \`--admin\` if you need to delete things, send invites, or create and revoke API keys and AI provider keys. \`sra auth logout\` revokes the key.
+This opens the SRA website. Sign in the way you normally do, with Google, GitHub or a password, and choose **Approve**. The command then stores an API key with read and write access that expires after 90 days, in \`~/.config/sra/credentials.json\`, readable only by you. Add \`--admin\` if you need to delete things, send invites, or create and revoke API keys and AI provider keys. \`sra auth logout\` revokes the key. If no browser opens, the command prints the link; it only works in a browser on the same computer.
 
-**Google or GitHub accounts: use a key from Settings**
+Running \`sra auth login\` with no options asks which way you want to sign in.
+
+**Email and password, for scripts**
+\`\`\`bash
+sra auth login --email you@example.com --password-stdin
+\`\`\`
+
+**No browser on the machine: use a key from Settings**
 \`\`\`bash
 sra auth login --with-token
 \`\`\`

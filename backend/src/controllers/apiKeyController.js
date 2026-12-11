@@ -1,4 +1,5 @@
 import { createApiKey, listApiKeys, revokeApiKey, API_KEY_SCOPES } from '../services/auth/apiKeyService.js';
+import { issueCliAuthCode, redeemCliAuthCode } from '../services/auth/cliLoginService.js';
 
 export const createKey = async (req, res, next) => {
     try {
@@ -57,6 +58,34 @@ export const revokeCurrentKey = async (req, res, next) => {
         }
         await revokeApiKey(req.user.apiKeyId, req.user.userId);
         res.json({ message: "Key revoked" });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * GET /auth/cli/config: where the CLI sends the person to approve a sign-in. Public, and only a
+ * URL: the CLI cannot know the website address from the API address on a self-hosted platform.
+ */
+export const cliLoginConfig = (req, res) => {
+    const web = (process.env.FRONTEND_URL || 'http://localhost:3001').replace(/\/$/, '');
+    res.json({ authorizeUrl: `${web}/cli/authorize` });
+};
+
+/** POST /auth/cli/authorize: a signed-in person approves a CLI sign-in; returns the one-time code. */
+export const authorizeCliLogin = async (req, res, next) => {
+    try {
+        const code = await issueCliAuthCode({ userId: req.user.userId, ...req.body });
+        res.status(201).json({ code });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/** POST /auth/cli/token: the CLI redeems the code with its verifier and receives the API key. */
+export const redeemCliLogin = async (req, res, next) => {
+    try {
+        res.status(201).json(await redeemCliAuthCode(req.body));
     } catch (error) {
         next(error);
     }

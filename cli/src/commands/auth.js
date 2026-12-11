@@ -3,6 +3,7 @@ import inquirer from 'inquirer';
 import { api, describeError, isTrustedHost, statusOf } from '../api/api-client.js';
 import { configManager } from '../config/config-manager.js';
 import { credentialsPath, deleteCredential, getCredential, resolveAuth, saveCredential } from '../config/credentials.js';
+import { buildAuthorizeUrl, checkAuthorizeUrl, listenForCallback, makePkce, openBrowser } from '../lib/browser-login.js';
 import { resolveBackendUrl } from '../lib/url.js';
 import { logger } from '../utils/logger.js';
 import { readStdin } from '../utils/stdin.js';
@@ -45,7 +46,7 @@ async function loginWithKey(backendUrl) {
 
 async function loginWithPassword(backendUrl, options, previous) {
     if (!options.passwordStdin && !isInteractive()) {
-        throw new Error('No terminal to ask for a password. Use --password-stdin with --email, or --with-token.');
+        throw new Error('No terminal to ask for a password. Use --browser, --with-token, or --password-stdin with --email.');
     }
     const email = options.email
         || (options.passwordStdin ? null : await ask({ type: 'input', message: 'Email:' }));
@@ -86,10 +87,71 @@ async function loginWithPassword(backendUrl, options, previous) {
     }
 }
 
+const BROWSER_MAX_DAYS = 365;
+
+/**
+ * Sign in through the website: Google, GitHub or password, whichever the account uses.
+ * The website hands a one-time code back to a port opened here, and the key is minted only
+ * when that code is redeemed with the secret this process never sent anywhere.
+ */
+async function loginWithBrowser(backendUrl, options, previous) {
+    const days = Number(options.expiresIn) || DEFAULT_KEY_DAYS;
+    if (days > BROWSER_MAX_DAYS) throw new Error(`Browser sign-in keys last at most ${BROWSER_MAX_DAYS} days.`);
+    const scopes = options.admin ? ['read', 'write', 'admin'] : ['read', 'write'];
+    const name = options.name || keyName();
+
+    const { authorizeUrl } = await api.get('/api/auth/cli/config', { baseURL: backendUrl, anonymous: true });
+    const pkce = makePkce();
+    const listener = await listenForCallback({ state: pkce.state, timeoutMs: options.timeoutMs });
+
+    let code;
+    try {
+        const url = buildAuthorizeUrl(checkAuthorizeUrl(authorizeUrl), {
+            port: listener.port, state: pkce.state, challenge: pkce.challenge, name, scopes, days
+        });
+        const opened = options.open === false ? false : await openBrowser(url);
+        logger.info(opened ? 'Opened your browser to approve this sign-in.' : 'Open this address in a browser on this computer to approve the sign-in:');
+        if (!opened) logger.info(url);
+        else logger.info(`If it did not open, use: ${url}`);
+        logger.info('Waiting for approval (Ctrl+C to cancel)...');
+        ({ code } = await listener.result);
+    } finally {
+        listener.close();
+    }
+
+    const key = await api.post('/api/auth/cli/token', { code, verifier: pkce.verifier }, { baseURL: backendUrl, anonymous: true });
+    const user = await api.get('/api/auth/me', { baseURL: backendUrl, headers: { Authorization: `Bearer ${key.rawKey}` } });
+
+    // Signing in again replaces this machine's key rather than piling them up. The old key revokes itself.
+    if (previous?.createdByCli && previous.token) {
+        await api.delete('/api/auth/keys/current', { baseURL: backendUrl, headers: { Authorization: `Bearer ${previous.token}` } }).catch(() => {});
+    }
+    return { token: key.rawKey, keyId: key.id, email: user.email, scopes: key.scopes, expiresAt: key.expiresAt, createdByCli: true };
+}
+
+/** Which way to sign in: an explicit flag wins; otherwise ask when there is a terminal. */
+async function chooseMethod(options) {
+    if (options.withToken) return 'token';
+    if (options.browser) return 'browser';
+    if (options.email || options.passwordStdin) return 'password';
+    if (!isInteractive()) {
+        throw new Error('No terminal to ask how to sign in. Use --browser, --with-token, or --password-stdin with --email.');
+    }
+    return ask({
+        type: 'select',
+        message: 'How do you want to sign in?',
+        choices: [
+            { name: 'Open my browser (Google, GitHub or password)', value: 'browser' },
+            { name: 'Email and password', value: 'password' },
+            { name: 'Paste an API key', value: 'token' }
+        ]
+    });
+}
+
 /**
  * Sign in to the platform and keep an API key for this machine.
  *
- * @param {{ email?: string, passwordStdin?: boolean, withToken?: boolean, admin?: boolean,
+ * @param {{ email?: string, passwordStdin?: boolean, withToken?: boolean, browser?: boolean, open?: boolean, admin?: boolean,
  *           name?: string, expiresIn?: string, backendUrl?: string, json?: boolean }} [options]
  */
 export async function authLogin(options = {}) {
@@ -105,13 +167,16 @@ export async function authLogin(options = {}) {
 
     const previous = await getCredential(backendUrl);
     let credential;
+    let authMethod = null;
     try {
-        credential = options.withToken
-            ? await loginWithKey(backendUrl)
-            : await loginWithPassword(backendUrl, options, previous);
+        const method = await chooseMethod(options);
+        if (method === 'password') authMethod = 'password';
+        credential = method === 'token' ? await loginWithKey(backendUrl)
+            : method === 'browser' ? await loginWithBrowser(backendUrl, options, previous)
+                : await loginWithPassword(backendUrl, options, previous);
     } catch (error) {
-        if (!options.withToken && statusOf(error) === 401) {
-            return fail('Sign-in failed', 'Wrong email or password. If you sign in with Google or GitHub, create a key in the web app under Settings and use `sra auth login --with-token`.');
+        if (authMethod === 'password' && statusOf(error) === 401) {
+            return fail('Sign-in failed', 'Wrong email or password. If you sign in with Google or GitHub, run `sra auth login --browser`.');
         }
         return fail('Sign-in failed', error.response ? describeError(error) : error.message);
     }

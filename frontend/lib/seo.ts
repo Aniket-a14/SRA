@@ -128,6 +128,7 @@ export function buildRobotsConfig(): MetadataRoute.Robots {
         disallow: [
           "/api/",
           "/auth/",
+          "/cli/",
           "/analysis/",
           "/projects/",
           "/teams/",

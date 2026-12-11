@@ -30,21 +30,30 @@ pnpm dlx sra-srs-cli doctor     # or run without installing
 ## Signing in
 
 ```bash
-sra auth login                 # asks for email and password
+sra auth login                 # asks how: your browser, email and password, or a pasted key
+sra auth login --browser       # opens your browser; works for Google and GitHub accounts
 sra auth status                # who am I, and where does the credential come from
 sra auth logout                # revoke this machine's key and forget it
 ```
 
-`sra auth login` exchanges your password for an API key (read and write, 90 days) and stores it
-in `~/.config/sra/credentials.json`, readable only by you. The password is never stored, and
-there is no password flag, so it cannot end up in shell history.
+`sra auth login` ends with an API key (read and write, 90 days) stored in
+`~/.config/sra/credentials.json`, readable only by you. With `--browser` you sign in on the
+website the way you normally do, Google and GitHub included, and approve the command there; the CLI
+never sees a password. With a password the key is exchanged for it, and the password is never
+stored: there is no password flag, so it cannot end up in shell history.
+
+`--browser` listens on a free port on `127.0.0.1` for one reply, and asks the website for a key
+only after you approve. If no browser opens, it prints the link. The link works only in a browser
+on the same computer. Over SSH, create a key under Settings and use `--with-token`.
 
 | Option | Use |
 |---|---|
 | `--admin` | The key may also delete, invite and manage provider keys. |
-| `--with-token` | Paste or pipe a key made under Settings. For Google and GitHub sign-ins. |
+| `--browser` | Approve in your browser. For Google, GitHub or password accounts. |
+| `--no-open` | With `--browser`, print the link instead of opening it. |
+| `--with-token` | Paste or pipe a key made under Settings. For machines without a browser. |
 | `--email <email> --password-stdin` | Scripts: `pass show sra \| sra auth login --email you@example.com --password-stdin` |
-| `--expires-in <days>` | Lifetime of the key. |
+| `--expires-in <days>` | Lifetime of the key (at most 365 with `--browser`). |
 
 In CI, skip the login and set `SRA_API_KEY`. The order of precedence is environment variable,
 then a `token` in `sra.config.json`, then the stored login. A stored key is only ever sent to
