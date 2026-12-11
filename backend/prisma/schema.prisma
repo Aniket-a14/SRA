@@ -104,6 +104,7 @@ model User {
   platformAdminInvitesAccepted PlatformAdminInvite[]   @relation("PlatformAdminAcceptedBy")
   adminAlertAcknowledgements AdminAlertAcknowledgement[]
   orgCheckoutTokens          OrganizationCheckoutToken[]
+  orgQuoteRequests           OrganizationQuoteRequest[]
 
   @@index([deletedAt])
 }
@@ -1035,6 +1036,7 @@ model Organization {
   auditLogs      AuditLog[]
   billing        OrganizationBilling?
   checkoutTokens OrganizationCheckoutToken[]
+  quoteRequests  OrganizationQuoteRequest[]
 
   @@index([ownerId])
   @@map("organizations")
@@ -1345,6 +1347,9 @@ model OrganizationCheckoutToken {
   createdByUserId      String?
   tokenHash            String    @unique
   dodoSessionId        String?
+  // The hosted checkout address and the plan it was for, so an open checkout can be reused
+  checkoutUrl          String?
+  configKey            String?
   expiresAt            DateTime
   usedAt               DateTime?
   usedBySubscriptionId String?
@@ -1355,6 +1360,29 @@ model OrganizationCheckoutToken {
 
   @@index([organizationId, expiresAt])
   @@map("organization_checkout_tokens")
+}
+
+// An owner whose order is over the online limit asks us for a quote; ops answer by email.
+model OrganizationQuoteRequest {
+  id                String   @id @default(uuid())
+  organizationId    String
+  requestedByUserId String?
+  contactEmail      String
+  note              String?
+  cycle             String
+  people            Int
+  serverRegion      String?
+  totalCents        Int
+  status            String   @default("OPEN")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestedByUser User?        @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([status, createdAt])
+  @@map("organization_quote_requests")
 }
 
 model BillingWebhookEvent {
