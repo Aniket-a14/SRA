@@ -7,6 +7,7 @@ import { encryptData, maskSensitiveData } from '../utils/dataEncryption.js';
 import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
 import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
 import { orderLimitCents } from './billing/orderLimit.js';
+import { ORG_VIEWER_CAP, ORG_VIEWER_ROLE } from './planService.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -569,8 +570,13 @@ export async function transferOrgOwnership(userId, orgIdOrSlug, { userId: target
         // the new owner unable to change or cancel it, and the old one unable to either.
         const billing = await tx.organizationBilling.findUnique({
             where: { organizationId: organization.id },
-            select: { status: true, dodoSubscriptionId: true }
+            select: { status: true, dodoSubscriptionId: true, seatLimit: true }
         });
+        // An Auditor who becomes owner stops being a free viewer, and the previous owner stays on as
+        // an administrator, so the move adds one person. It needs a free seat like any invite would.
+        if (target.role === ORG_VIEWER_ROLE) {
+            assertRoomFor('OWNER', await orgHeadcount(tx, organization.id), billing?.seatLimit ?? 10);
+        }
         if (billing?.dodoSubscriptionId && ['ACTIVE', 'PAST_DUE'].includes(billing.status)) {
             throw httpError(
                 409,
@@ -709,6 +715,37 @@ export async function detachTeamFromOrg(userId, orgIdOrSlug, teamId) {
     return updated;
 }
 
+/**
+ * Headcount of one organization: paid people and free viewers (read-only Auditors), members plus
+ * open invites. People are what the seat limit counts; viewers have their own free cap.
+ */
+export async function orgHeadcount(db, organizationId) {
+    const openInvite = { organizationId, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } };
+    const [viewerMembers, allMembers, viewerInvites, allInvites] = await Promise.all([
+        db.organizationMember.count({ where: { organizationId, role: ORG_VIEWER_ROLE } }),
+        db.organizationMember.count({ where: { organizationId } }),
+        db.organizationInvite.count({ where: { ...openInvite, role: ORG_VIEWER_ROLE } }),
+        db.organizationInvite.count({ where: openInvite })
+    ]);
+    return {
+        people: (allMembers - viewerMembers) + (allInvites - viewerInvites),
+        viewers: viewerMembers + viewerInvites
+    };
+}
+
+/** Throws when one more person (or viewer) would go over what the organization has. */
+function assertRoomFor(role, { people, viewers }, seatLimit) {
+    if (role === ORG_VIEWER_ROLE) {
+        if (viewers >= ORG_VIEWER_CAP) {
+            throw httpError(403, `This organization already has ${ORG_VIEWER_CAP} viewers, the most it includes. Remove a viewer or an open viewer invite first.`, 'VIEWER_LIMIT_REACHED');
+        }
+        return;
+    }
+    if (people >= seatLimit) {
+        throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Remove a member or an open invite, or add seats from the billing page. Auditors are free viewers and do not use a seat. If your plan is set up by us, write to ${SUPPORT_EMAIL}.`, 'SEAT_LIMIT_REACHED');
+    }
+}
+
 export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', email = null, expiresInDays = 7 }) {
     const { organization, capabilities } = await assertOrgCapability(orgIdOrSlug, userId, 'canManageMembers');
 
@@ -734,22 +771,17 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
 
     // People are what an organization pays for, so the seat limit applies to every organization:
     // trial, paid, hand-managed or cancelled. One with no billing row counts as the default 10.
-    const [billing, membersCount, pendingInvitesCount] = await Promise.all([
+    // Read-only Auditors are free viewers with a cap of their own and never use a seat.
+    const [billing, headcount] = await Promise.all([
         typeof prisma.organizationBilling?.findUnique === 'function'
             ? prisma.organizationBilling.findUnique({
                 where: { organizationId: organization.id },
                 select: { seatLimit: true }
             })
             : null,
-        prisma.organizationMember.count({ where: { organizationId: organization.id } }),
-        prisma.organizationInvite.count({
-            where: { organizationId: organization.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }
-        })
+        orgHeadcount(prisma, organization.id)
     ]);
-    const seatLimit = billing?.seatLimit ?? 10;
-    if (membersCount + pendingInvitesCount >= seatLimit) {
-        throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Remove a member or an open invite, or add seats from the billing page. If your plan is set up by us, write to ${SUPPORT_EMAIL}.`, 'SEAT_LIMIT_REACHED');
-    }
+    assertRoomFor(role, headcount, billing?.seatLimit ?? 10);
 
     const rawToken = crypto.randomBytes(24).toString('base64url');
     const tokenHash = hashToken(rawToken);
@@ -906,6 +938,15 @@ export async function updateOrgMemberRole(userId, orgIdOrSlug, targetUserId, nex
         err.statusCode = 403;
         err.code = 'FORBIDDEN';
         throw err;
+    }
+
+    // Moving between viewer and person changes which allowance the member uses, so the new one must
+    // have room. A change that keeps them in the same group never needs it.
+    if ((existing.role === ORG_VIEWER_ROLE) !== (nextRole === ORG_VIEWER_ROLE)) {
+        const billing = typeof prisma.organizationBilling?.findUnique === 'function'
+            ? await prisma.organizationBilling.findUnique({ where: { organizationId: organization.id }, select: { seatLimit: true } })
+            : null;
+        assertRoomFor(nextRole, await orgHeadcount(prisma, organization.id), billing?.seatLimit ?? 10);
     }
 
     const updated = await prisma.$transaction(async (tx) => {

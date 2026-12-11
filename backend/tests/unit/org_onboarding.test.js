@@ -374,12 +374,13 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
     });
 
     describe('seats are enforced for every organization', () => {
-        const counts = (members, invites) => {
-            mockPrisma.organizationMember.count.mockResolvedValue(members);
-            mockPrisma.organizationInvite.count.mockResolvedValue(invites);
+        // `members`/`invites` are everyone; `viewerMembers`/`viewerInvites` are the read-only Auditors among them.
+        const counts = (members, invites, viewerMembers = 0, viewerInvites = 0) => {
+            mockPrisma.organizationMember.count.mockImplementation(async ({ where }) => (where?.role === 'AUDITOR' ? viewerMembers : members));
+            mockPrisma.organizationInvite.count.mockImplementation(async ({ where }) => (where?.role === 'AUDITOR' ? viewerInvites : invites));
             mockPrisma.organizationInvite.create.mockResolvedValue({ id: 'inv-1', organizationId: 'org-1', email: 'a@acme-bio.com', role: 'MEMBER', expiresAt: new Date() });
         };
-        const invite = () => createOrgInvite('user-owner', 'acme-bio', { role: 'MEMBER', email: 'a@acme-bio.com' });
+        const invite = (role = 'MEMBER') => createOrgInvite('user-owner', 'acme-bio', { role, email: 'a@acme-bio.com' });
 
         it('refuses the invite that would pass the people they bought', async () => {
             counts(2, 1);
@@ -407,6 +408,41 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             await expect(invite()).resolves.toBeTruthy();
             counts(8, 2);
             await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED', statusCode: 403 });
+        });
+    });
+
+    describe('read-only Auditors are free viewers', () => {
+        const counts = (members, invites, viewerMembers = 0, viewerInvites = 0) => {
+            mockPrisma.organizationMember.count.mockImplementation(async ({ where }) => (where?.role === 'AUDITOR' ? viewerMembers : members));
+            mockPrisma.organizationInvite.count.mockImplementation(async ({ where }) => (where?.role === 'AUDITOR' ? viewerInvites : invites));
+            mockPrisma.organizationInvite.create.mockResolvedValue({ id: 'inv-1', organizationId: 'org-1', email: 'a@acme-bio.com', role: 'AUDITOR', expiresAt: new Date() });
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 10 });
+        };
+        const invite = (role) => createOrgInvite('user-owner', 'acme-bio', { role, email: 'a@acme-bio.com' });
+
+        it('an Auditor invite is allowed when every paid seat is taken', async () => {
+            counts(10, 0, 0, 0);
+            await expect(invite('MEMBER')).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+            await expect(invite('AUDITOR')).resolves.toBeTruthy();
+        });
+
+        it('Auditors already in the organization do not use up the paid seats', async () => {
+            counts(14, 1, 5, 1); // 9 members + 0 person invites = 9 people, so one more fits
+            await expect(invite('MEMBER')).resolves.toBeTruthy();
+            counts(15, 1, 5, 0); // 10 members + 1 person invite = 11 people
+            await expect(invite('MEMBER')).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+        });
+
+        it('allows 30 viewers (members plus open invites) and refuses the 31st', async () => {
+            counts(31, 2, 29, 1);
+            await expect(invite('AUDITOR')).rejects.toMatchObject({ statusCode: 403, code: 'VIEWER_LIMIT_REACHED' });
+            counts(30, 1, 28, 1);
+            await expect(invite('AUDITOR')).resolves.toBeTruthy();
+        });
+
+        it('the seat message tells people that Auditors are free', async () => {
+            counts(10, 0);
+            await expect(invite('MEMBER')).rejects.toThrow(/Auditors are free viewers and do not use a seat/);
         });
     });
 

@@ -68,8 +68,9 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
             },
             _count: {
                 select: {
-                    members: true,
-                    invites: true,
+                    // Paid people only: read-only Auditors are free viewers and never use a seat.
+                    members: { where: { role: { not: 'AUDITOR' } } },
+                    invites: { where: { role: { not: 'AUDITOR' } } },
                     providerKeys: true,
                     teams: true,
                     projects: true

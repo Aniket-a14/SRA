@@ -49,6 +49,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const TEAM_BASE_SEATS = 5;
 export const TEAM_SEATS = TEAM_BASE_SEATS;
 export const TEAM_VIEWER_CAP = 20;
+/**
+ * Organization: read-only Auditors are viewers. They never take one of the paid people seats, and
+ * an organization may have this many at no cost (Team has 20; an organization has more, since a
+ * higher plan includes everything the lower one does).
+ */
+export const ORG_VIEWER_ROLE = 'AUDITOR';
+export const ORG_VIEWER_CAP = 30;
 export const MAX_EXTRA_SEATS = 50;
 export const SEAT_ROLES = new Set(['OWNER', 'ADMIN', 'EDITOR']);
 

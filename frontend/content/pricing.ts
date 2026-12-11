@@ -116,12 +116,12 @@ export const PRICING_TIERS: PricingTier[] = [
         annualPrice: 79,
         customPriceLabel: "From $79/month",
         priceNote: "7 day free trial, no card needed",
-        unit: "includes 10 people, then $12/person/month",
+        unit: "includes 10 people and 30 viewers, then $12/person/month",
         ctaLabel: "Create Organization workspace",
         fallbackHref: "/auth/login?mode=org&action=register",
         highlights: [
             "Everything in Team, across many teams in one place, with unlimited analyses",
-            "$79/month base plan includes 10 people, then $12 per extra person each month",
+            "$79/month base plan includes 10 people plus 30 free viewers (Auditors), then $12 per extra person each month",
             "Dedicated server from $299/month, plus a one-time $149 setup charge when selected",
             "Annual billing includes 2 months free",
             "Six roles, from Owner to Auditor",
@@ -139,7 +139,7 @@ export const PRICING_COMPARISON: ComparisonRow[] = [
     { category: "Specification & AI", feature: "Check against your notes and quality score on every draft", personal: true, pro: true, team: true, organization: true },
     { category: "Specification & AI", feature: "Your own AI provider keys", personal: "Your keys", pro: "Your keys", team: "Your keys", organization: "Yours or company keys" },
     { category: "Specification & AI", feature: "Your own Word or PDF templates", personal: "Private", pro: "Private", team: "Shared with the team", organization: "Company-wide" },
-    { category: "Workspaces & Governance", feature: "Team seats and viewers", personal: "1 person", pro: "1 person", team: "5 seats + 20 viewers", organization: "10 included, then $12 each" },
+    { category: "Workspaces & Governance", feature: "Team seats and viewers", personal: "1 person", pro: "1 person", team: "5 seats + 20 viewers", organization: "10 included + 30 viewers, then $12 each" },
     { category: "Workspaces & Governance", feature: "Shared projects, comments and live editing", personal: false, pro: false, team: true, organization: true },
     { category: "Workspaces & Governance", feature: "Many teams in one organization", personal: false, pro: false, team: false, organization: true },
     { category: "Workspaces & Governance", feature: "Six roles, including Approver and Auditor", personal: false, pro: false, team: false, organization: true },
@@ -169,7 +169,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How are paid plans billed?",
         answer:
-            "Pro is $12 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 17% on Pro and 20% on Team. Organization is $79 a month and includes 10 people, then $12 a month for each extra person, with dedicated servers from $299 a month and a one-time $149 setup charge when selected. Organization annual billing includes 2 months free. Payments go through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices.",
+            "Pro is $12 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 17% on Pro and 20% on Team. Organization is $79 a month and includes 10 people plus 30 read-only viewers (Auditors), then $12 a month for each extra person, with dedicated servers from $299 a month and a one-time $149 setup charge when selected. Organization annual billing includes 2 months free. Payments go through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices.",
     },
     {
         question: "How does the Organization trial work?",

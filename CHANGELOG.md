@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - **Added** admin checks for the 14-day refund window and the setup fee refund rule, a record of when work on a dedicated server starts, and automatic deletion of billing records after 7 years.
 
 ### Organization Plan
+- **Changed** read-only Auditors in an organization to be free viewers: up to 30 of them on top of the 10 included people, and they no longer use up a seat.
 - **Changed** the seat limit to apply to every organization, including trials and plans set up by hand, so an invite is refused once the people and open invites reach the limit.
 - **Changed** the setup wizard and Organization settings to stop asking for a region, since nothing used it. Regions already saved are kept.
 - **Changed** the pricing page to separate running your own indexing server from the dedicated server we run for you, and to show only the second as an add-on from $299 a month.

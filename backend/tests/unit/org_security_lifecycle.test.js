@@ -212,6 +212,36 @@ describe('invites cannot outlive the inviter authority', () => {
     });
 });
 
+describe('moving a member between viewer and person', () => {
+    const people = () => db.rows.organizationMember.filter((m) => m.organizationId === 'org' && m.role !== 'AUDITOR').length;
+    const viewers = () => db.rows.organizationMember.filter((m) => m.organizationId === 'org' && m.role === 'AUDITOR').length;
+
+    it('refuses to make an Auditor a person when every paid seat is taken, and changes nothing', async () => {
+        db.seed('organizationBilling', { organizationId: 'org', status: 'ACTIVE', dodoSubscriptionId: 'sub_1', seatLimit: people() });
+        await expect(updateOrgMemberRole('owner', 'org', 'auditor', 'MEMBER')).rejects.toMatchObject({ statusCode: 403, code: 'SEAT_LIMIT_REACHED' });
+        expect(db.rows.organizationMember.find((m) => m.userId === 'auditor').role).toBe('AUDITOR');
+    });
+
+    it('lets an Auditor become a person once a seat is free', async () => {
+        db.seed('organizationBilling', { organizationId: 'org', status: 'ACTIVE', dodoSubscriptionId: 'sub_1', seatLimit: people() + 1 });
+        await updateOrgMemberRole('owner', 'org', 'auditor', 'MEMBER');
+        expect(db.rows.organizationMember.find((m) => m.userId === 'auditor').role).toBe('MEMBER');
+    });
+
+    it('making a person an Auditor frees their seat and is allowed while viewers have room', async () => {
+        db.seed('organizationBilling', { organizationId: 'org', status: 'ACTIVE', dodoSubscriptionId: 'sub_1', seatLimit: people() });
+        const before = people();
+        await updateOrgMemberRole('owner', 'org', 'approver', 'AUDITOR');
+        expect(people()).toBe(before - 1);
+    });
+
+    it('refuses to add a 31st viewer by role change', async () => {
+        for (let i = viewers(); i < 30; i++) db.seed('organizationMember', { organizationId: 'org', userId: `viewer-${i}`, role: 'AUDITOR' });
+        expect(viewers()).toBe(30);
+        await expect(updateOrgMemberRole('owner', 'org', 'approver', 'AUDITOR')).rejects.toMatchObject({ statusCode: 403, code: 'VIEWER_LIMIT_REACHED' });
+    });
+});
+
 describe('deleting an organization', () => {
     it('hands non-team org projects and their documents to the org owner, not their creators', async () => {
         await deleteOrganization('owner', 'org');
@@ -222,6 +252,37 @@ describe('deleting an organization', () => {
         // Team projects stay governed by their surviving team.
         expect(db.get('project', 'teamLinked').userId).toBe('teammate');
         expect(db.get('team', 'orgTeam').organizationId).toBeNull();
+    });
+});
+
+describe('ownership transfer and viewers', () => {
+    const people = () => db.rows.organizationMember.filter((m) => m.organizationId === 'org' && m.role !== 'AUDITOR').length;
+
+    it('refuses to hand ownership to an Auditor when no paid seat is free, and changes nothing', async () => {
+        db.seed('organizationBilling', { organizationId: 'org', status: 'TRIALING', dodoSubscriptionId: null, seatLimit: people() });
+        await expect(transferOrgOwnership('owner', 'org', { userId: 'auditor' })).rejects.toMatchObject({ statusCode: 403, code: 'SEAT_LIMIT_REACHED' });
+        expect(db.get('organization', 'org').ownerId).toBe('owner');
+        expect(db.rows.organizationMember.find((m) => m.userId === 'auditor').role).toBe('AUDITOR');
+    });
+
+    it('hands ownership to an Auditor when a seat is free', async () => {
+        db.seed('organizationBilling', { organizationId: 'org', status: 'TRIALING', dodoSubscriptionId: null, seatLimit: people() + 1 });
+        await transferOrgOwnership('owner', 'org', { userId: 'auditor' });
+        expect(db.get('organization', 'org').ownerId).toBe('auditor');
+    });
+
+    it('open person invites count against a viewer becoming a person', async () => {
+        db.seed('organizationBilling', { organizationId: 'org', status: 'ACTIVE', dodoSubscriptionId: 'sub_1', seatLimit: people() + 1 });
+        orgInvite('open-person-invite', { role: 'MEMBER' });
+        await expect(updateOrgMemberRole('owner', 'org', 'auditor', 'MEMBER')).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+    });
+
+    it('open viewer invites count toward the 30 viewer cap', async () => {
+        const viewers = () => db.rows.organizationMember.filter((m) => m.organizationId === 'org' && m.role === 'AUDITOR').length;
+        for (let i = viewers(); i < 28; i++) db.seed('organizationMember', { organizationId: 'org', userId: `viewer-${i}`, role: 'AUDITOR' });
+        orgInvite('open-viewer-invite', { role: 'AUDITOR' }); // 28 members + 1 open invite = 29 viewers
+        await expect(updateOrgMemberRole('owner', 'org', 'approver', 'AUDITOR')).resolves.toBeTruthy(); // the 30th
+        await expect(createOrgInvite('owner', 'org', { role: 'AUDITOR', email: 'v31@acme.test' })).rejects.toMatchObject({ code: 'VIEWER_LIMIT_REACHED' });
     });
 });
 

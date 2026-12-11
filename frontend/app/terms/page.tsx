@@ -110,13 +110,13 @@ export default function TermsPage() {
             <p>
                 A paid Team or Organization plan includes a number of seats: Team includes 5
                 people who write and edit, plus 20 viewers who cannot edit; Organization includes
-                10 people. Extra people are billed per person, per month or per year on annual
+                10 people, plus 30 viewers (read-only Auditors) who do not use a seat. Extra people are billed per person, per month or per year on annual
                 billing, as shown at checkout.
             </p>
             <p>
                 The seat limit applies to every organization, including a trial. An invite is
                 refused once the people already in the organization plus its open invites reach
-                the limit. The Organization owner is the billing contact, and an organization with
+                the limit; Auditors are counted against the viewer limit instead. The Organization owner is the billing contact, and an organization with
                 an active paid plan cannot change owner until billing has moved to the new owner.
                 Write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> to arrange that.
             </p>
