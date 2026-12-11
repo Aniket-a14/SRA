@@ -172,6 +172,10 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         })
         : null;
     const savesDirectly = existingBilling?.status !== 'MANUAL';
+    // Ops suspended this organization: its settings are not the customer's to change meanwhile.
+    if (existingBilling?.onboardingStatus === 'SUSPENDED') {
+        throw httpError(403, 'This organization is suspended, so its setup cannot be changed. Contact support.', 'ORG_SUSPENDED');
+    }
     const suppliedEmail = payload.opsContactEmail ? String(payload.opsContactEmail).trim().toLowerCase() : '';
     if (!savesDirectly && !suppliedEmail) {
         throw httpError(400, 'Valid technical contact email is required', 'VALIDATION_FAILED');
@@ -459,7 +463,9 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             orgSlug: organization.slug,
             orgName: intakeJson.organizationName,
             domain: intakeJson.domain || 'none',
-            setupContact: opsContactEmail || 'none given',
+            // Only a request we must answer carries who to write to. A save that merely mentions
+            // something by hand names the organization; its contact is on the admin page.
+            ...(savesDirectly ? {} : { setupContact: opsContactEmail || 'none given' }),
             planTier: billing.planTier,
             billingStatus: billing.status,
             region: payload.region,

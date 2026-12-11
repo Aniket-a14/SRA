@@ -301,6 +301,19 @@ describe("Orders over the online limit", () => {
         expect(screen.getByRole("link", { name: "aniketsahaworkspace@gmail.com" })).toBeTruthy()
     })
 
+    it("a sent request does not carry over to a different plan: the form comes back", async () => {
+        api.quote.mockResolvedValueOnce({ kind: "sent", updated: false })
+        render(<OrganizationBillingPanel organization={capped()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "US" } })
+        fireEvent.change(screen.getByRole("textbox", { name: "Email to reply to" }), { target: { value: "buyer@example.com" } })
+        fireEvent.click(screen.getByRole("button", { name: "Request a quote" }))
+        expect(await screen.findByText(/We have your request/)).toBeTruthy()
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "EU" } })
+        expect(screen.queryByText(/We have your request/)).toBeNull()
+        expect(screen.getByRole("button", { name: "Request a quote" })).toBeTruthy()
+    })
+
     it("goes back to the normal flow when the choices come back under the limit", () => {
         render(<OrganizationBillingPanel organization={capped()} onRefresh={vi.fn()} />)
         fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })

@@ -9,6 +9,7 @@ import prisma from '../../config/prisma.js';
 import { assertOrgAccess } from '../../utils/ownership.js';
 import { notifyPlatformOps } from '../superAdmin/opsNotifier.js';
 import { buildOrgInvoice } from './orgPricing.js';
+import { orderLimitCents } from './orderLimit.js';
 import { billingError } from './dodoApi.js';
 import { ErrorCodes } from '../../utils/errorCodes.js';
 
@@ -18,10 +19,16 @@ export const QUOTE_OPEN_STATUS = 'OPEN';
 export async function createOrgQuoteRequest(
     userId,
     orgIdOrSlug,
-    { cycle, people, serverRegion = null, contactEmail, note = null, db = prisma, fetchImpl = fetch } = {}
+    { cycle, people, serverRegion = null, contactEmail, note = null, env = process.env, db = prisma, fetchImpl = fetch } = {}
 ) {
     const { organization } = await assertOrgAccess(orgIdOrSlug, userId, 'OWNER', db);
     const invoice = buildOrgInvoice({ cycle, people, serverRegion });
+
+    // A quote is for an order the online checkout would refuse. Anything else can simply be bought.
+    const limit = orderLimitCents(env);
+    if (limit === null || invoice.subtotalCents <= limit) {
+        throw billingError('This plan can be bought online, so it does not need a quote.', 422, ErrorCodes.VALIDATION_FAILED);
+    }
 
     const email = String(contactEmail || '').trim().toLowerCase();
     if (!email) {

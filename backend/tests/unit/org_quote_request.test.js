@@ -31,7 +31,7 @@ function makeDb({ ownerId = 'owner-1', open = null } = {}) {
     };
 }
 const ask = (db, extra = {}) => createOrgQuoteRequest('owner-1', 'acme', {
-    cycle: 'annual', people: 40, serverRegion: 'US', contactEmail: ' Buyer@Example.com ', note: ' need an invoice ', db, ...extra
+    cycle: 'annual', people: 40, serverRegion: 'US', contactEmail: ' Buyer@Example.com ', note: ' need an invoice ', db, env: { BILLING_MAX_ORDER_CENTS: '250000' }, ...extra
 });
 
 beforeEach(() => notify.mockClear());
@@ -73,12 +73,22 @@ describe('createOrgQuoteRequest', () => {
 
     it('lets only the owner ask, and needs an address', async () => {
         // An admin of the organization is not its owner; a stranger does not even learn it exists.
-        await expect(createOrgQuoteRequest('admin-1', 'acme', { cycle: 'monthly', people: 5, contactEmail: 'a@b.co', db: makeDb() }))
+        await expect(createOrgQuoteRequest('admin-1', 'acme', { env: { BILLING_MAX_ORDER_CENTS: '250000' }, cycle: 'annual', people: 90, contactEmail: 'a@b.co', db: makeDb() }))
             .rejects.toMatchObject({ statusCode: 403 });
-        await expect(createOrgQuoteRequest('someone-else', 'acme', { cycle: 'monthly', people: 5, contactEmail: 'a@b.co', db: makeDb() }))
+        await expect(createOrgQuoteRequest('someone-else', 'acme', { env: { BILLING_MAX_ORDER_CENTS: '250000' }, cycle: 'annual', people: 90, contactEmail: 'a@b.co', db: makeDb() }))
             .rejects.toMatchObject({ statusCode: 404 });
         await expect(ask(makeDb(), { contactEmail: '   ' })).rejects.toMatchObject({ statusCode: 400 });
         expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('only takes a quote for an order the online checkout would refuse', async () => {
+        const db = makeDb();
+        // Exactly at the cap is still bought online; one cent over is quoted. No cap means nothing is quoted.
+        await expect(ask(db, { cycle: 'monthly', people: 5, serverRegion: null })).rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/bought online/) });
+        await expect(ask(db, { env: {} })).rejects.toMatchObject({ statusCode: 422 });
+        await expect(ask(db, { env: { BILLING_MAX_ORDER_CENTS: '872900' } })).rejects.toMatchObject({ statusCode: 422 });
+        await expect(ask(db, { env: { BILLING_MAX_ORDER_CENTS: '872899' } })).resolves.toMatchObject({ updated: false });
+        expect(db.rows).toHaveLength(1);
     });
 
     it('refuses an unknown region or a people count that is not a whole number, as a checkout would', async () => {

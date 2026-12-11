@@ -232,14 +232,15 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             ['approval notes', { customApprovalNotes: 'Two approvers for IQ' }],
             ['provider notes', { otherProvidersNotes: 'We also use Mistral' }],
             ['prefix notes', { customPrefixNotes: 'Per-site prefixes' }]
-        ])('pages ops when a paid org asks for something by hand through %s, naming no contact', async (_label, extra) => {
+        ])('pages ops when a paid org asks for something by hand through %s, with no contact address in the notice', async (_label, extra) => {
             paid('ACTIVE');
             mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25 }));
             await submitOrgOnboarding('user-owner', 'acme-bio', { ...savedBody, ...extra });
             expect(mockNotifyOps).toHaveBeenCalledWith(expect.objectContaining({
                 eventType: 'ORG_SETTINGS_SAVED_WITH_NOTES',
-                fields: expect.objectContaining({ setupContact: 'none given' })
+                fields: expect.not.objectContaining({ setupContact: expect.anything() })
             }));
+            expect(JSON.stringify(mockNotifyOps.mock.calls)).not.toMatch(/@/);
         });
 
         it('still sends a request (and needs the contact email) only for an organization we run by hand', async () => {
@@ -286,8 +287,15 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
                 };
                 expect(await run('NEEDS_SETUP')).toMatchObject({ onboardingStatus: 'ACTIVE' });
                 expect(await run('IN_PROGRESS')).not.toHaveProperty('onboardingStatus');
-                expect(await run('SUSPENDED')).not.toHaveProperty('onboardingStatus');
                 expect(await run('ACTIVE')).not.toHaveProperty('onboardingStatus');
+            });
+
+            it('a suspended organization cannot change its setup, and nothing is written', async () => {
+                mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'TRIALING', dodoSubscriptionId: null, onboardingStatus: 'SUSPENDED', dedicatedServerRegion: null });
+                await expect(submitOrgOnboarding('user-owner', 'acme-bio', savedBody)).rejects.toMatchObject({ statusCode: 403, code: 'ORG_SUSPENDED' });
+                expect(mockPrisma.organization.update).not.toHaveBeenCalled();
+                expect(mockPrisma.organizationBilling.upsert).not.toHaveBeenCalled();
+                expect(mockPrisma.team.create).not.toHaveBeenCalled();
             });
 
             it('still pages ops, with no deadline, for the old free dedicated-server request, but not when a server was bought', async () => {

@@ -286,7 +286,7 @@ export function OrganizationBillingPanel({
                                 </Field>
                             </div>
                             {(changeOverLimit || serverOverLimit) ? (
-                                <OrgQuoteRequest orgSlug={organization.slug} plan={{ cycle: planCycle, people: changedPlan.people, serverRegion }}
+                                <OrgQuoteRequest key={`${planCycle}:${changedPlan.people}:${serverRegion}`} orgSlug={organization.slug} plan={{ cycle: planCycle, people: changedPlan.people, serverRegion }}
                                     totalCents={changedPlan.recurringSubtotalCents} limitCents={limitCents} />
                             ) : !planPreview ? <Button type="button" variant="outline" onClick={handleChangePlanPreview} disabled={loading || !validPeople(people, memberCount) || (people === billing?.seatLimit && serverRegion === (billing?.dedicatedServerRegion ?? null))}>{loading ? "Checking price..." : "Preview change"}</Button> : (
                                 <div className="space-y-3 rounded-lg border border-border p-4" aria-label="Confirm organization plan change">
@@ -310,7 +310,7 @@ export function OrganizationBillingPanel({
                     <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion}
                         memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} serversHref={serversHref} onChange={updateChoices} />
                     {(newOverLimit || serverOverLimit) && canStartCheckout ? (
-                        <OrgQuoteRequest orgSlug={organization.slug} plan={{ cycle, people: newInvoice.people, serverRegion }}
+                        <OrgQuoteRequest key={`${cycle}:${newInvoice.people}:${serverRegion}`} orgSlug={organization.slug} plan={{ cycle, people: newInvoice.people, serverRegion }}
                             totalCents={newInvoice.subtotalCents} limitCents={limitCents} />
                     ) : !preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading || !validPeople(people, memberCount)}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
                         <div className="space-y-4 rounded-lg border border-border p-4" aria-label="Organization invoice preview">
