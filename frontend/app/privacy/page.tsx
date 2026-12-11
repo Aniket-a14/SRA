@@ -143,7 +143,10 @@ export default function PrivacyPage() {
                         <td>
                             Passages of your requirements, turned into search data so earlier
                             work can be found. These calls are made with our keys, not yours,
-                            unless you choose your own key for this in Settings (below).
+                            unless you choose your own key for this in Settings (below). If you
+                            use your own key and keep shared knowledge on, the words of a
+                            search for shared passages are also turned into search data by
+                            Cloudflare, so they can be matched against the shared passages.
                         </td>
                     </tr>
                     <tr>

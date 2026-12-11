@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Plans and Pricing
-- **Changed** organizations so each person can have one organization on a free trial at a time. Activate a plan for it before creating another.
+- **Changed** search for people who index with their own key so it also finds shared knowledge by meaning, not only by keyword.
+- **Added** a Billing page under Settings with your plan, usage bars, the date you are paid through, the next plan up, and a link to invoices.
+- **Changed** organizations so each person gets one free trial, which deleting the organization no longer resets. Another organization needs a paid one, or a note to us.
 - **Changed** the Organization audit log to be kept 7 years. Audit records for personal and team activity stay 90 days.
 - **Fixed** the pricing page: collaboration (inviting people, comments, live editing) is shown as open on every plan, with the managed team workspace as the paid part; Pro no longer lists what Personal already has; the annual toggle says "Save up to 20%"; the answer about using personal and organization workspaces is correct.
 - **Added** the fair-use limit (50 analyses in 24 hours, 10 at once) and the online seat ceilings (50 extra Team seats, 10,000 Organization people) to the pricing page, Terms and docs.

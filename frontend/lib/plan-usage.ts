@@ -27,6 +27,8 @@ export interface PlanUsage {
     trialEndsAt?: string | null
     /** True when the account has a paid subscription managed through the Dodo customer portal. */
     hasBillingPortal?: boolean
+    /** Last paid instant of an individual Pro or Team plan. Null for Personal, organizations and ops grants. */
+    periodEnd?: string | null
     /** Seat and viewer usage for Team plan accounts. */
     teamSeats?: TeamSeatsUsage | null
 }
