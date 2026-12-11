@@ -18,7 +18,8 @@ export const signToken = (payload) => {
 
 export const verifyToken = (token) => {
     try {
-        return jwt.verify(token, JWT_SECRET);
+        // Pinned to the algorithm signToken uses, so a token can never pick how it is checked.
+        return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     } catch (_error) {
         return null;
     }

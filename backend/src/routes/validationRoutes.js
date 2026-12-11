@@ -1,7 +1,8 @@
 import express from 'express';
 import { validateRequirements } from '../services/validationService.js';
 import { resolveProviderForUser } from '../services/providers/providerKeyService.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, requireScope } from '../middleware/authMiddleware.js';
+import { aiLimiter } from '../middleware/rateLimiters.js';
 import { validate } from '../middleware/validationMiddleware.js';
 import { validateRequirementsSchema } from '../utils/validationSchemas.js';
 
@@ -12,7 +13,9 @@ const router = express.Router();
 // drain on the platform Gemini quota that BYOK makes unfundable anyway.
 router.use(authenticate);
 
-router.post('/', validate(validateRequirementsSchema), async (req, res, next) => {
+// Same gates as POST /analysis/:id/validate, which does the same LLM call: the AI rate limit,
+// and 'write' scope, so a read-only API key cannot spend the owner's provider credits.
+router.post('/', aiLimiter, requireScope('write'), validate(validateRequirementsSchema), async (req, res, next) => {
     try {
         const srsData = req.body;
 
