@@ -185,19 +185,23 @@ describe('@sra/pdf-renderer service', () => {
             delete process.env.PDF_WORKER_SECRET;
             process.env.PDF_RATE_LIMIT = '1';
             const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
-            const mockCompiler = jest.fn().mockResolvedValue({ success: true, pdfBuffer: Buffer.from('%PDF-1.7 ok') });
-            const app = createApp({ compiler: mockCompiler });
-            const compile = (ip) => request(app).post('/compile').set('X-Forwarded-For', ip).send({ tex });
+            try {
+                const mockCompiler = jest.fn().mockResolvedValue({ success: true, pdfBuffer: Buffer.from('%PDF-1.7 ok') });
+                const app = createApp({ compiler: mockCompiler });
+                const compile = (ip) => request(app).post('/compile').set('X-Forwarded-For', ip).send({ tex });
 
-            expect((await compile('203.0.113.10')).status).toBe(200);
-            expect((await compile('203.0.113.10')).status).toBe(429);
-            // A different caller behind the same proxy still has its own budget.
-            expect((await compile('198.51.100.7')).status).toBe(200);
+                expect((await compile('203.0.113.10')).status).toBe(200);
+                expect((await compile('203.0.113.10')).status).toBe(429);
+                // A different caller behind the same proxy still has its own budget.
+                expect((await compile('198.51.100.7')).status).toBe(200);
 
-            // express-rate-limit reports a misconfigured trust proxy through console.error.
-            const validationErrors = errors.mock.calls.filter((args) => args.some((a) => `${a?.code ?? ''} ${a?.message ?? a}`.includes('ERR_ERL')));
-            expect(validationErrors).toEqual([]);
-            errors.mockRestore();
+                // express-rate-limit reports a misconfigured trust proxy through console.error.
+                const validationErrors = errors.mock.calls.filter((args) => args.some((a) => `${a?.code ?? ''} ${a?.message ?? a}`.includes('ERR_ERL')));
+                expect(validationErrors).toEqual([]);
+            } finally {
+                // Restored even when an assertion above fails, so later tests keep console.error.
+                errors.mockRestore();
+            }
         });
     });
 });
