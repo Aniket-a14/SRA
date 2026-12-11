@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/legal/legal-page";
 import { createPageMetadata } from "@/lib/seo";
+import { SUPPORT_EMAIL } from "@/lib/contact";
 
 export const metadata: Metadata = createPageMetadata({
     title: "Privacy Policy",
@@ -23,13 +24,16 @@ export default function PrivacyPage() {
             eyebrow="Legal"
             title="Privacy Policy"
             summary="What we collect, why we have it, who else sees it, how long we keep it, and what you can require us to do about it."
-            lastUpdated="10 December 2026"
+            lastUpdated="11 December 2026"
         >
             <h2>Who we are</h2>
             <p>
                 SRA (Smart Requirements Analyzer) turns stakeholder text into structured
-                requirements specifications. For the personal data described here, the
-                operator of this deployment is the data controller.
+                requirements specifications. SRA is operated by Aniket Saha, India, who is the
+                data controller for the personal data described here. You can write to us at{" "}
+                <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. Because we operate from
+                India, India&apos;s Digital Personal Data Protection Act, 2023 applies as well as
+                the laws named below.
             </p>
 
             <h2>What we collect</h2>
@@ -51,6 +55,13 @@ export default function PrivacyPage() {
                     Settings, encrypted at rest with AES-256-GCM. We show you only a masked
                     form, and they are never returned to your browser or included in a data
                     export.
+                </li>
+                <li>
+                    <strong>Billing details</strong> — for a paid plan, your name, email address
+                    and billing country, which Dodo Payments collects at checkout and shares with
+                    us together with the plan, its status and its dates. For an Organization we
+                    also keep the billing contact, the plan, the seat count, the dedicated server
+                    region and the payment status. We never receive card numbers.
                 </li>
             </ul>
 
@@ -92,6 +103,11 @@ export default function PrivacyPage() {
                         <td>Keeping accounts secure; investigating abuse</td>
                         <td>IP, user agent, session and audit records</td>
                         <td>Legitimate interests (6(1)(f))</td>
+                    </tr>
+                    <tr>
+                        <td>Taking payment, tax and invoices; giving you the right plan; reminders about your plan</td>
+                        <td>Billing details, plan status and dates, email address</td>
+                        <td>Contract (6(1)(b)); legal obligation (6(1)(c)) for tax records</td>
                     </tr>
                     <tr>
                         <td>Understanding aggregate usage</td>
@@ -149,7 +165,8 @@ export default function PrivacyPage() {
                         <td>Dodo Payments</td>
                         <td>
                             Dodo Payments processes payment details; SRA never sees or stores card
-                            numbers.
+                            numbers. As Merchant of Record it also holds your name, email address
+                            and billing country for tax and invoices.
                         </td>
                     </tr>
                 </tbody>
@@ -197,6 +214,11 @@ export default function PrivacyPage() {
                 <li>
                     <strong>Deleted accounts</strong> — 30 days, then permanently erased. See
                     below.
+                </li>
+                <li>
+                    <strong>Billing records</strong> — 7 years, because financial records must be
+                    kept for that long. Deleting your account does not delete them; they are kept
+                    without your content.
                 </li>
             </ul>
 

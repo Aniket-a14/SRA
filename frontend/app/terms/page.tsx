@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage } from "@/components/legal/legal-page";
 import { createPageMetadata } from "@/lib/seo";
+import { SUPPORT_EMAIL } from "@/lib/contact";
 
 export const metadata: Metadata = createPageMetadata({
     title: "Terms of Service",
@@ -16,7 +17,7 @@ export default function TermsPage() {
             eyebrow="Legal"
             title="Terms of Service"
             summary="What you can expect from SRA, what we expect from you, and the limits on both."
-            lastUpdated="10 December 2026"
+            lastUpdated="11 December 2026"
         >
             <h2>1. What this service is</h2>
             <p>
@@ -64,14 +65,78 @@ export default function TermsPage() {
                 </li>
             </ul>
 
-            <h2>4. Paid plans and billing</h2>
+            <h2>4. Plans and billing</h2>
             <p>
-                Team payments are processed by Dodo Payments, the Merchant of Record and
-                reseller, which handles payment, tax, invoices and refunds. Subscriptions renew
-                until cancelled; you cancel from Settings &gt; Manage billing.
+                Personal is free, with the daily limits shown on the pricing page. Pro, Team
+                and Organization are paid plans. Prices are on the pricing page and are charged
+                in US dollars unless checkout shows otherwise. Tax is added at checkout where it
+                applies.
+            </p>
+            <p>
+                Payments are processed by Dodo Payments, the Merchant of Record and reseller,
+                which handles payment, tax, invoices and refunds. We never see your card number.
+            </p>
+            <ul>
+                <li>
+                    <strong>Renewal and cancelling.</strong> Subscriptions renew each month or each
+                    year, as you chose, until cancelled. You cancel from Settings &gt; Manage
+                    billing; an Organization owner does it from the organization billing page.
+                    After you cancel, the plan stays until the end of the period you already
+                    paid for.
+                </li>
+                <li>
+                    <strong>Failed payments.</strong> If a renewal payment fails, Dodo Payments retries
+                    it and we may mark the plan past due. If payment keeps failing, the
+                    subscription can end, and the paid plan ends with it. Nothing you created is
+                    deleted for a failed payment.
+                </li>
+                <li>
+                    <strong>Price changes</strong> apply from your next renewal, and we will give
+                    notice before they take effect.
+                </li>
+                <li>
+                    <strong>Refunds.</strong> You can ask for a refund within 14 days of your first
+                    payment for a plan. After 14 days we do not refund, except where the law
+                    requires it or we charged you in error. A full refund ends the paid plan it
+                    covered; a partial refund does not.
+                </li>
+                <li>
+                    <strong>Disputes.</strong> If a payment is disputed with your bank, the paid plan
+                    it covered ends until the dispute is settled in our favour.
+                </li>
+            </ul>
+
+            <h2>5. Seats and people</h2>
+            <p>
+                A paid Team or Organization plan includes a number of seats: Team includes 5
+                people who write and edit, plus 20 viewers who cannot edit; Organization includes
+                10 people. Extra people are billed per person, per month or per year on annual
+                billing, as shown at checkout.
+            </p>
+            <p>
+                The seat limit applies to every organization, including a trial. An invite is
+                refused once the people already in the organization plus its open invites reach
+                the limit. The Organization owner is the billing contact, and an organization with
+                an active paid plan cannot change owner until billing has moved to the new owner.
+                Write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> to arrange that.
             </p>
 
-            <h2>5. Your content</h2>
+            <h2>6. Organization trial, dedicated servers and setup</h2>
+            <p>
+                A new Organization is free for 7 days, with no card. When the trial ends, new
+                analyses pause until an owner activates a plan. Nothing is deleted. We email the
+                owner on day 5 and day 7 of the trial.
+            </p>
+            <p>
+                An Organization can run its own indexing server at no extra charge, or add a
+                dedicated indexing server that we run for it, billed monthly or yearly by region.
+                A dedicated server has a one-time setup fee. The setup fee is refundable until our
+                team starts work on the server, and not after. Our team sets the server up and
+                gives an estimate, not a guarantee, of when it will be ready. Until then, search
+                uses keywords only.
+            </p>
+
+            <h2>7. Your content</h2>
             <p>
                 You keep all rights to the text you submit and the specifications produced
                 from it. You grant us only the narrow licence needed to run the service:
@@ -90,7 +155,7 @@ export default function TermsPage() {
                 other people that you have no basis to share.
             </p>
 
-            <h2>6. Acceptable use</h2>
+            <h2>8. Acceptable use</h2>
             <p>Do not use SRA to:</p>
             <ul>
                 <li>Break the law, or infringe anyone&apos;s rights.</li>
@@ -106,7 +171,7 @@ export default function TermsPage() {
                 <li>Resell access to the platform without a written agreement with us.</li>
             </ul>
 
-            <h2>7. What the output is, and is not</h2>
+            <h2>9. What the output is, and is not</h2>
             <p>
                 Specifications are produced by language models. They can be wrong, incomplete
                 or internally inconsistent, and they can be confidently wrong. The quality
@@ -122,7 +187,7 @@ export default function TermsPage() {
                 and do not use it unreviewed for any safety-critical or regulated system.
             </p>
 
-            <h2>8. Availability</h2>
+            <h2>10. Availability</h2>
             <p>
                 We offer no uptime guarantee. The service depends on third parties — model
                 providers, hosting, queueing — and may be unavailable, and model providers may
@@ -131,7 +196,7 @@ export default function TermsPage() {
                 tool exists for exactly that.
             </p>
 
-            <h2>9. Ending your use</h2>
+            <h2>11. Ending your use</h2>
             <p>
                 You can delete your account at any time from Settings. Deletion takes effect
                 immediately and the data is erased after 30 days, during which you can restore
@@ -139,7 +204,7 @@ export default function TermsPage() {
                 breaches these terms, and will give notice where it is reasonable to do so.
             </p>
 
-            <h2>10. Disclaimer and liability</h2>
+            <h2>12. Disclaimer and liability</h2>
             <p>
                 The service is provided &quot;as is&quot;, without warranties of any kind to
                 the fullest extent the law allows. We are not liable for indirect or
@@ -152,14 +217,22 @@ export default function TermsPage() {
                 consumer, your statutory rights are unaffected.
             </p>
 
-            <h2>11. Changes</h2>
+            <h2>13. Changes</h2>
             <p>
                 We may update these terms. Material changes will be announced in the app
                 before taking effect, and the date above will change. Continuing to use the
                 service after that means you accept the revised terms.
             </p>
 
-            <h2>12. Related policies</h2>
+            <h2>14. Who we are and governing law</h2>
+            <p>
+                SRA is operated by Aniket Saha, India. You can write to us at{" "}
+                <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. These terms are governed by
+                the laws of India. Where the law where you live gives you consumer rights
+                that cannot be waived, those rights are not affected.
+            </p>
+
+            <h2>15. Related policies</h2>
             <p>
                 See also our <Link href="/privacy">Privacy Policy</Link>, which forms part of these
                 terms.
