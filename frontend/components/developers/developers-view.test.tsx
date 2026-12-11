@@ -50,4 +50,33 @@ describe("DevelopersView", () => {
             expect(container.querySelector(`a[href="${href}"]`), href).not.toBeNull()
         }
     })
+
+    it("tells a newcomer what SRA is and where to sign up, before any command", () => {
+        const { container } = render(<DevelopersView />)
+        const hero = container.querySelector("h1")!.parentElement!
+        expect(hero.textContent).toMatch(/turns a brief or your existing code into a requirements document/i)
+        expect(hero.querySelector('a[href="/auth/signup"]')).not.toBeNull()
+    })
+
+    it("does not start a new user with a command that fails for them", () => {
+        // sra doctor reports an error until an AI key is added, so the first block must not run it.
+        const { container } = render(<DevelopersView />)
+        const firstBlock = container.querySelector("pre")!.textContent!
+        expect(firstBlock).toContain(INSTALL_COMMAND)
+        expect(firstBlock).not.toMatch(/sra doctor/)
+    })
+
+    it("says where the web-route key comes from, and how to check and remove each route", () => {
+        render(<DevelopersView />)
+        const text = document.body.textContent!
+        expect(text).toMatch(/Create a read-only API key under Settings, API keys/)
+        expect(text).toContain("claude mcp list")
+        expect(text).toContain("claude mcp remove sra")
+        expect(text).toMatch(/approve the new sra server/i)
+    })
+
+    it("says the limit is the tool list, not the key", () => {
+        render(<DevelopersView />)
+        expect(document.body.textContent).toMatch(/limit is this list of tools, not the key/i)
+    })
 })

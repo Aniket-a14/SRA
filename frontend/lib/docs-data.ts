@@ -268,7 +268,7 @@ sra auth login
 sra auth status
 sra auth logout
 \`\`\`
-The password is exchanged for an API key with read and write access that expires after 90 days. The key is kept in \`~/.config/sra/credentials.json\`, readable only by you. Add \`--admin\` if you need to delete things, send invites or manage provider keys. \`sra auth logout\` revokes the key.
+The password is exchanged for an API key with read and write access that expires after 90 days. The key is kept in \`~/.config/sra/credentials.json\`, readable only by you. Add \`--admin\` if you need to delete things, send invites, or create and revoke API keys and AI provider keys. \`sra auth logout\` revokes the key.
 
 **Google or GitHub accounts: use a key from Settings**
 \`\`\`bash
@@ -278,7 +278,7 @@ sra auth login --with-token
 **CI/CD: set an environment variable, no login step**
 \`\`\`bash
 export SRA_API_KEY=paste_your_key_here
-sra doctor
+sra list
 \`\`\``
                     }
                 ]
@@ -363,7 +363,7 @@ sra resume --provider gemini --model <id>      # or continue on another model
 
 ### Check your setup
 
-\`sra doctor\` checks your Node version, whether you are signed in, that the platform is reachable, and that you have an AI key. It exits with an error when something is broken, so it also works as a first step in CI.
+\`sra doctor\` checks your Node version, whether you are signed in, that the platform is reachable, and that you have an AI key. It exits with an error when something is broken, and it counts a missing AI key as broken, even though reading, checking and exporting work without one. Do not gate a CI step on it unless that job generates documents.
 
 ### Settings the tool reads
 
@@ -435,11 +435,13 @@ It uses the same account and the same documents as the web app. A summary page w
 | \`sra_generate_contracts\` | OpenAPI, database schema and test drafts from the requirements | read |
 | \`sra_check_traceability\` | The links between requirements and files. Recording a new link needs write access | read, or write to record |
 | \`sra_list_templates\` | The document templates you can use | read |
-| \`sra_export_table\` | A document as CSV, TSV, ReqIF or an Excel file | read |
+| \`sra_export_table\` | A document as CSV, TSV or ReqIF text, or an Excel file as base64 text | read |
 | \`sra_suite_traces\` | The state of a validation document set and links that no longer hold | read |
 
 #### What it cannot do
-An assistant cannot start an analysis, spend your AI quota, delete anything or change your account. The only thing it can write is a link between a requirement and a file.`,
+These tools cannot start an analysis, spend your AI quota, delete anything or change your account, and the only thing they can write is a link between a requirement and a file. The limit is this list of tools, not the key: the key is an ordinary API key, so use a read-only one unless the assistant needs to record links.
+
+They need at least one document in your account to be useful.`,
                 subsections: []
             },
             {
@@ -451,9 +453,13 @@ An assistant cannot start an analysis, spend your AI quota, delete anything or c
                     {
                         id: "mcp-local",
                         title: "On your machine",
-                        content: `Install the command line tool, sign in, and run \`sra mcp-setup\` in your project folder. It adds the configuration for Claude Code (\`.mcp.json\`), Cursor (\`.cursor/mcp.json\`) and Codex (\`.codex/config.toml\`). The assistant starts \`sra mcp\` itself and uses your sign-in, so no key is written into the project.
+                        content: `Install the command line tool, sign in, and run \`sra mcp-setup\` in your project folder. It adds the configuration for Claude Code (\`.mcp.json\`), Cursor (\`.cursor/mcp.json\`) and Codex (\`.codex/config.toml\`). The assistant starts \`sra mcp\` itself and uses your sign-in, so no key is written into the project. All three files are written whichever assistant you use, and your other servers in them are kept.
 
-Restart the assistant afterwards so it reads the new file. If the assistant cannot see your sign-in, set \`SRA_API_KEY\` in the environment it starts from.`,
+**Then approve the server and check it.** A new project server has to be approved before it runs. In Claude Code, run \`claude\` in the folder, approve **sra**, then run \`claude mcp list\`: \`sra\` should show as connected, and you can ask *"List my SRA projects"*. In Cursor and Codex, enable or trust the new server in their MCP settings and restart.
+
+If the assistant cannot see your sign-in, set \`SRA_API_KEY\` in the environment it starts from.
+
+**To remove it**, delete the \`sra\` entry from the config file.`,
                         codeSnippet: {
                             language: "bash",
                             code: `npm install -g sra-srs-cli
@@ -464,14 +470,14 @@ sra mcp-setup`
                     {
                         id: "mcp-hosted",
                         title: "Over the web",
-                        content: `For an assistant that cannot run \`sra\`, connect to \`https://sra-backend-six.vercel.app/api/v1/mcp\` and send an API key as a bearer token. Create the key under **Settings**, or with \`sra keys create\`. Every request is independent, so there is no session to keep open. A request without a key, or with a revoked one, is answered with 401. If your client does not expand \`\${SRA_API_KEY}\` inside JSON headers, paste the key directly.`,
+                        content: `For an assistant that cannot run \`sra\`, connect to \`https://sra-backend-six.vercel.app/api/v1/mcp\` and send an API key as a bearer token. Create a read-only key under **Settings**, **API keys**, or with \`sra keys create assistant --scopes read\` (this needs \`sra auth login --admin\`), and put it in \`SRA_API_KEY\` first. Claude Code stores the key in its own configuration. Every request is independent, so there is no session to keep open. A request without a key, or with a revoked one, is answered with 401. If your client does not expand \`\${SRA_API_KEY}\` inside JSON headers, paste the key directly. To disconnect, run \`claude mcp remove sra\` and revoke the key under **Settings**.`,
                         codeSnippet: {
                             language: "bash",
                             tabs: [
                                 {
                                     label: "Claude Code",
                                     language: "bash",
-                                    code: `claude mcp add --transport http sra https://sra-backend-six.vercel.app/api/v1/mcp \\\n  --header "Authorization: Bearer $SRA_API_KEY"`
+                                    code: `export SRA_API_KEY=your_read_only_key\nclaude mcp add --transport http sra \\\n  https://sra-backend-six.vercel.app/api/v1/mcp \\\n  --header "Authorization: Bearer $SRA_API_KEY"`
                                 },
                                 {
                                     label: "Any client (JSON)",
@@ -493,7 +499,7 @@ sra mcp-setup`
 | :--- | :--- |
 | \`read\` | Read documents, search, export and check |
 | \`write\` | Everything in read, plus recording links and pushing results |
-| \`admin\` | Everything in write, plus deleting, invites and managing keys |
+| \`admin\` | Everything in write, plus deleting, invites, and creating or revoking API keys and AI keys |
 
 For an assistant that only needs to look things up, use a read-only key. A call that needs more than the key allows is refused with *Missing required API key scope* (over HTTP) or *This API key lacks the "write" scope* (over local stdio), and the assistant sees that message.
 
@@ -506,12 +512,13 @@ A key made by \`sra auth login\` has read and write access and expires after 90 
                 summary: "The usual causes, and how to tell them apart.",
                 content: `| What you see | Likely cause and fix |
 | :--- | :--- |
-| The assistant lists no SRA tools | The config was not read. Check the file \`sra mcp-setup\` wrote is in the folder you opened, then restart the assistant |
-| *Unauthorized* | The key has expired or been revoked, or the client sent a literal \`\${SRA_API_KEY}\` without expanding it. Run \`sra auth login\` again, or set/paste a real \`SRA_API_KEY\` |
+| The assistant lists no SRA tools | A new project server has to be approved first. In Claude Code, run \`claude\` in the folder, approve **sra**, then check \`claude mcp list\`. In Cursor and Codex, enable or trust the server in their MCP settings. Also check the config file is in the folder you opened, then restart |
+| *Unauthorized* on the local route | Your sign-in has expired or been revoked. Run \`sra auth login\` again, or set a new \`SRA_API_KEY\` |
+| *Unauthorized* on the web route | The key in the header has expired or been revoked, or the client sent a literal \`\${SRA_API_KEY}\` without expanding it. Create a new key under **Settings**, **API keys**, and paste it into the header |
 | *Missing required API key scope: "write"* or *lacks the "write" scope* | The key is read-only and the assistant tried to record a link. Use a key with write access |
 | *Analysis not found* | The ID belongs to another account, or has been deleted. Ask the assistant to list your projects first |
 
-Run \`sra doctor\` to check your Node version, sign-in and connection in one go.`,
+Run \`sra doctor\` to check your Node version, sign-in and connection in one go. It reports an error until you have added an AI key, which the assistant tools do not need.`,
                 subsections: []
             }
         ]

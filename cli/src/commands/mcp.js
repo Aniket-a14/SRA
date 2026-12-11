@@ -12,6 +12,7 @@ import { serializeReqIf } from '../lib/contracts/reqif.js';
 import { generateContractsBundle } from '../lib/contracts/codegen.js';
 import { logger } from '../utils/logger.js';
 import { CLI_VERSION } from '../lib/version.js';
+import { DEFAULT_BACKEND_URL } from '../lib/url.js';
 
 /**
  * An assistant reads a tool error literally. A raw axios failure says "Request failed with
@@ -204,6 +205,19 @@ export async function mcpServe() {
 }
 
 /**
+ * The environment block written for Claude Code and Cursor. Both variables carry a default
+ * because Claude Code warns "Missing environment variables" about a bare `${NAME}` that is
+ * unset, and an editor that cannot expand one passes the text through. The CLI treats an
+ * empty key as "use the stored sign-in" and resolves the address default itself.
+ */
+function mcpClientEnv() {
+    return {
+        SRA_API_KEY: '${SRA_API_KEY:-}',
+        SRA_BACKEND_URL: `\${SRA_BACKEND_URL:-${DEFAULT_BACKEND_URL}}`
+    };
+}
+
+/**
  * Write env-var-only MCP config files for Codex CLI, Claude Code, and Cursor.
  * Never persists API tokens in repository files.
  */
@@ -237,10 +251,7 @@ export async function mcpSetup(options = {}) {
         sra: {
             command: 'sra',
             args: ['mcp'],
-            env: {
-                SRA_API_KEY: '${SRA_API_KEY:-}',
-                SRA_BACKEND_URL: '${SRA_BACKEND_URL}'
-            }
+            env: mcpClientEnv()
         }
     };
     await fs.writeFile(claudePath, `${JSON.stringify(existingClaude, null, 2)}\n`, 'utf8');
@@ -256,10 +267,7 @@ export async function mcpSetup(options = {}) {
         sra: {
             command: 'sra',
             args: ['mcp'],
-            env: {
-                SRA_API_KEY: '${SRA_API_KEY}',
-                SRA_BACKEND_URL: '${SRA_BACKEND_URL}'
-            }
+            env: mcpClientEnv()
         }
     };
     await fs.writeFile(cursorPath, `${JSON.stringify(existingCursor, null, 2)}\n`, 'utf8');

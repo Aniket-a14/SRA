@@ -8,6 +8,7 @@ import {
     INSTALL_COMMAND,
     KEY_SCOPES,
     MCP_HOSTED_CLAUDE_CODE,
+    MCP_CONFIRM,
     MCP_HOSTED_JSON,
     MCP_LOCAL_SETUP,
     MCP_PROMPTS,
@@ -51,16 +52,25 @@ export function DevelopersView() {
                 <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-12 pb-14">
                     <Eyebrow>Command line &amp; AI assistants</Eyebrow>
                     <h1 className="text-5xl md:text-7xl font-display tracking-tight leading-[0.95] mb-6">
-                        Your requirements,
+                        Requirements in your terminal
                         <br />
-                        where you already work.
+                        and your coding assistant.
                     </h1>
-                    <p className="text-lg text-muted-foreground max-w-2xl leading-relaxed mb-8">
-                        Run SRA from a terminal or a CI job, and let Claude Code, Cursor or Codex read your
-                        documents and see which code a change touches. Same account, same documents as the web app.
+                    <p className="text-lg text-muted-foreground max-w-2xl leading-relaxed mb-3">
+                        SRA turns a brief or your existing code into a requirements document and keeps it linked to the code.
+                        Use it from a terminal or a CI job, and let Claude Code, Cursor or Codex read the documents and see
+                        which code a change touches.
+                    </p>
+                    <p className="text-base text-muted-foreground max-w-2xl leading-relaxed mb-8">
+                        It is the same account and the same documents as the web app.{" "}
+                        <Link href="/auth/signup" className="underline underline-offset-4 text-foreground">Create a free account</Link>{" "}
+                        first if you do not have one.
                     </p>
                     <div className="max-w-xl">
-                        <DocsCodeBlock title="Install" language="bash" code={`${INSTALL_COMMAND}\nsra auth login\nsra doctor`} className="my-0" />
+                        <DocsCodeBlock title="Install and sign in" language="bash" code={`${INSTALL_COMMAND}\nsra auth login\nsra auth status`} className="my-0" />
+                        <p className="text-xs text-muted-foreground mt-2">
+                            <span className="font-mono">sra auth status</span> shows the account you are signed in as. Then try <span className="font-mono">sra formats</span> to see the document types you can create.
+                        </p>
                     </div>
                     <div className="flex flex-wrap gap-x-6 gap-y-3 mt-6 text-sm">
                         <a href="#cli" className="inline-flex items-center gap-2 underline underline-offset-4">
@@ -79,7 +89,9 @@ export function DevelopersView() {
                     <p className="text-sm text-muted-foreground mt-6 max-w-xl">
                         Needs Node.js 26 or newer. Free to install from{" "}
                         <a href={NPM_URL} className="underline underline-offset-4" rel="noopener noreferrer" target="_blank">npm</a>.
-                        Creating documents uses your own AI key, as it does in the web app. Reading, checking and exporting do not.
+                        Creating documents uses your own AI key (Settings, AI keys), as it does in the web app. Reading,
+                        checking and exporting do not. <span className="font-mono">sra doctor</span> shows what is missing, and reports
+                        an error until an AI key is added.
                     </p>
                 </div>
             </div>
@@ -87,7 +99,7 @@ export function DevelopersView() {
             <Section
                 id="cli"
                 eyebrow="Command line"
-                title="Four things people use it for"
+                title="Create, connect, check, hand over"
                 intro="Every command takes --help, and the ones that print results take --json for scripts."
             >
                 <div className="grid gap-px bg-foreground/10 border border-foreground/10 md:grid-cols-2">
@@ -125,17 +137,30 @@ export function DevelopersView() {
                     <div className="min-w-0">
                         <h3 className="text-xl font-display mb-2">On your machine</h3>
                         <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-                            The easiest way. <span className="font-mono">sra mcp-setup</span> adds the config for Claude Code, Cursor
-                            and Codex to the current folder. It never writes a key into the project; the assistant starts{" "}
+                            For an assistant on the same computer. <span className="font-mono">sra mcp-setup</span> adds an{" "}
+                            <span className="font-mono">sra</span> entry to the config files for Claude Code, Cursor and Codex in the
+                            current folder, and keeps your other servers. It writes no key; the assistant starts{" "}
                             <span className="font-mono">sra mcp</span> and uses your sign-in.
                         </p>
                         <DocsCodeBlock title="In your project folder" language="bash" code={MCP_LOCAL_SETUP} className="my-0" />
+                        <ol className="list-decimal pl-5 mt-3 space-y-1.5 text-sm text-muted-foreground leading-relaxed">
+                            <li>
+                                Open the assistant in that folder and approve the new <span className="font-mono">sra</span> server when
+                                it asks. In Claude Code, run <span className="font-mono">claude</span> there first.
+                            </li>
+                            <li>
+                                Check it is connected: in Claude Code, <span className="font-mono">{MCP_CONFIRM}</span> shows{" "}
+                                <span className="font-mono">sra</span> as connected.
+                            </li>
+                            <li>To remove it, delete the <span className="font-mono">sra</span> entry from the config file.</li>
+                        </ol>
                     </div>
                     <div className="min-w-0">
                         <h3 className="text-xl font-display mb-2">Over the web</h3>
                         <p className="text-sm text-muted-foreground leading-relaxed mb-3">
-                            For an assistant that runs somewhere else, connect to this address with an API key. Each
-                            request is independent, so there is no session to keep alive.
+                            For an assistant that runs somewhere else. Create a read-only API key under Settings, API keys, put it in{" "}
+                            <span className="font-mono">SRA_API_KEY</span>, then connect to this address. Each request is independent, so
+                            there is no session to keep alive.
                             <span className="block font-mono text-xs text-foreground mt-2 break-all">{HOSTED_MCP_URL}</span>
                         </p>
                         <DocsCodeBlock
@@ -146,7 +171,9 @@ export function DevelopersView() {
                             className="my-0"
                         />
                         <p className="text-xs text-muted-foreground mt-2">
-                            If your client does not expand <span className="font-mono">{"${SRA_API_KEY}"}</span> inside JSON headers, paste the key directly.
+                            Claude Code stores the key in its own config. If a client does not expand{" "}
+                            <span className="font-mono">{"${SRA_API_KEY}"}</span> inside JSON headers, paste the key directly. To disconnect,
+                            run <span className="font-mono">claude mcp remove sra</span> and revoke the key in Settings.
                         </p>
                     </div>
                 </div>
@@ -190,11 +217,13 @@ export function DevelopersView() {
                     </table>
                 </div>
                 <p className="text-sm text-muted-foreground mt-4 max-w-2xl">
-                    The assistant cannot start an analysis, spend your AI quota, delete anything or change your account.
-                    The only thing it can write is a link between a requirement and a file.
+                    These tools cannot start an analysis, spend your AI quota, delete anything or change your account, and the
+                    only thing they can write is a link between a requirement and a file. The limit is this list of tools, not the
+                    key: the key is an ordinary API key, so use a read-only one unless the assistant needs to record links.
                 </p>
 
-                <h3 className="text-xl font-display mt-14 mb-4">Things worth asking</h3>
+                <h3 className="text-xl font-display mt-14 mb-2">Example requests</h3>
+                <p className="text-sm text-muted-foreground mb-4">They need at least one document in your account.</p>
                 <ul className="grid gap-3 md:grid-cols-2">
                     {MCP_PROMPTS.map((prompt) => (
                         <li key={prompt} className="flex gap-3 border border-foreground/10 p-4 text-sm">

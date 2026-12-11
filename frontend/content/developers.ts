@@ -96,14 +96,16 @@ export const MCP_TOOLS: McpTool[] = [
         note: "Recording a new link needs a key with write access.",
     },
     { name: "sra_list_templates", does: "The document templates you can use.", access: "read" },
-    { name: "sra_export_table", does: "A document as CSV, TSV, ReqIF or an Excel file.", access: "read" },
+    { name: "sra_export_table", does: "A document as CSV, TSV or ReqIF text, or an Excel file as base64 text.", access: "read" },
     { name: "sra_suite_traces", does: "The state of a validation document set and any links that no longer hold.", access: "read" },
 ]
 
 export const MCP_LOCAL_SETUP = `sra auth login
 sra mcp-setup`
 
-export const MCP_HOSTED_CLAUDE_CODE = `claude mcp add --transport http sra ${HOSTED_MCP_URL} \\
+export const MCP_HOSTED_CLAUDE_CODE = `export SRA_API_KEY=your_read_only_key
+claude mcp add --transport http sra \\
+  ${HOSTED_MCP_URL} \\
   --header "Authorization: Bearer $SRA_API_KEY"`
 
 export const MCP_HOSTED_JSON = `{
@@ -115,6 +117,8 @@ export const MCP_HOSTED_JSON = `{
     }
   }
 }`
+
+export const MCP_CONFIRM = `claude mcp list`
 
 export const MCP_PROMPTS = [
     "Which requirements does the login change touch, and in which files?",
@@ -131,7 +135,7 @@ export interface KeyScope {
 export const KEY_SCOPES: KeyScope[] = [
     { scope: "read", allows: "Read documents, search, export and check." },
     { scope: "write", allows: "Everything in read, plus recording links and pushing results." },
-    { scope: "admin", allows: "Everything in write, plus deleting, invites, and managing keys." },
+    { scope: "admin", allows: "Everything in write, plus deleting, invites, and creating or revoking API keys and AI keys." },
 ]
 
 export interface Fix {
@@ -142,22 +146,26 @@ export interface Fix {
 export const TROUBLESHOOTING: Fix[] = [
     {
         problem: "Nothing works and you are not sure why",
-        fix: "Run sra doctor. It checks your Node version, your sign-in, the platform and your AI keys, and exits with an error if something is broken.",
+        fix: "Run sra doctor. It checks your Node version, your sign-in, the platform and your AI keys, and exits with an error if something is broken. It reports an error until you have added an AI key, even though reading and exporting work without one.",
     },
     {
-        problem: "Unauthorized",
-        fix: "The key has expired or been revoked. Run sra auth login again, or set a new SRA_API_KEY.",
+        problem: "Unauthorized from the command line",
+        fix: "Your sign-in has expired or been revoked. Run sra auth login again, or set a new SRA_API_KEY.",
+    },
+    {
+        problem: "Unauthorized from an assistant on the web route",
+        fix: "The API key in its header has expired or been revoked. Create a new key under Settings, API keys, and replace it in the header or in SRA_API_KEY.",
     },
     {
         problem: "An analysis stopped",
-        fix: "sra status shows why. Your work is kept: run sra resume, or sra resume --provider and --model to continue on a different model.",
+        fix: "sra status shows why. Your work is kept: run sra resume, or sra resume --provider <name> --model <id> to continue on a different model.",
     },
     {
         problem: "Generating needs an AI key",
         fix: "Add your own key under Settings, AI keys. Reading, checking and exporting do not need one.",
     },
     {
-        problem: "The assistant cannot see the tools",
-        fix: "Check that the folder has the config sra mcp-setup wrote, then restart the assistant so it reads it. For hosted HTTP JSON configs, replace ${SRA_API_KEY} with your key if your client does not expand variables in headers.",
+        problem: "The assistant lists no SRA tools",
+        fix: "A new project server has to be approved first. In Claude Code, run claude in the folder, approve sra, then check with claude mcp list. In Cursor and Codex, enable or trust the new server in their MCP settings, then restart. For the web route, replace ${SRA_API_KEY} in a JSON config with the key itself if your client does not expand variables in headers.",
     },
 ]

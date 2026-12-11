@@ -7,8 +7,10 @@ import {
     HOSTED_MCP_URL,
     INSTALL_COMMAND,
     KEY_SCOPES,
+    MCP_HOSTED_CLAUDE_CODE,
     MCP_HOSTED_JSON,
     MCP_TOOLS,
+    TROUBLESHOOTING,
 } from "@/content/developers"
 import { DOCS_CATEGORIES, getDocCategory } from "@/lib/docs-data"
 import { buildSitemapEntries } from "@/lib/seo"
@@ -81,6 +83,32 @@ describe("the developers page tells the truth about the command line tool", () =
     it("describes the same key scopes the backend accepts", () => {
         const schemas = read("backend/src/utils/validationSchemas.js")
         for (const row of KEY_SCOPES) expect(schemas).toContain(`'${row.scope}'`)
+    })
+})
+
+describe("setup instructions stay safe to follow", () => {
+    it("never tells CI to run sra doctor, which fails without an AI key", () => {
+        const ci = CLI_WORKFLOWS.find((flow) => flow.id === "ci")!
+        expect(ci.code).not.toMatch(/sra doctor/)
+        expect(JSON.stringify(getDocCategory("cli"))).not.toMatch(/export SRA_API_KEY=paste_your_key_here\\nsra doctor/)
+    })
+
+    it("gives the hosted Claude Code command a key to send, and no bare placeholder first", () => {
+        expect(MCP_HOSTED_CLAUDE_CODE.split("\n")[0]).toMatch(/^export SRA_API_KEY=/)
+    })
+
+    it("describes the approval step in both the page data and the docs chapter", () => {
+        const chapter = JSON.stringify(getDocCategory("mcp"))
+        expect(chapter).toMatch(/approve/i)
+        expect(chapter).toContain("claude mcp list")
+        expect(chapter).toContain("claude mcp remove sra")
+        expect(TROUBLESHOOTING.some((item) => /approved first/i.test(item.fix))).toBe(true)
+    })
+
+    it("uses one wording for what admin can do", () => {
+        const admin = KEY_SCOPES.find((row) => row.scope === "admin")!.allows
+        expect(admin).toMatch(/creating or revoking API keys and AI keys/)
+        expect(JSON.stringify(getDocCategory("mcp"))).toContain("creating or revoking API keys and AI keys")
     })
 })
 
