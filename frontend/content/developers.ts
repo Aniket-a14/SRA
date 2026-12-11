@@ -120,6 +120,14 @@ export const MCP_HOSTED_JSON = `{
 
 export const MCP_CONFIRM = `claude mcp list`
 
+export const MCP_CODEX_LOCAL = `codex mcp add sra -- sra mcp
+codex mcp list`
+
+export const MCP_HOSTED_CODEX = `export SRA_API_KEY=your_read_only_key
+codex mcp add sra-hosted \\
+  --url ${HOSTED_MCP_URL} \\
+  --bearer-token-env-var SRA_API_KEY`
+
 export const MCP_PROMPTS = [
     "Which requirements does the login change touch, and in which files?",
     "List the requirements in the payments document that have no test linked.",
@@ -166,6 +174,6 @@ export const TROUBLESHOOTING: Fix[] = [
     },
     {
         problem: "The assistant lists no SRA tools",
-        fix: "A new project server has to be approved first. In Claude Code, run claude in the folder, approve sra, then check with claude mcp list. In Cursor and Codex, enable or trust the new server in their MCP settings, then restart. For the web route, replace ${SRA_API_KEY} in a JSON config with the key itself if your client does not expand variables in headers.",
+        fix: "A new project server has to be approved first. In Claude Code, run claude in the folder, approve sra, then check with claude mcp list. In Cursor, enable the new server in its MCP settings, then restart. In Codex, project config only loads in a trusted folder: run codex mcp list, and if sra is missing, run codex mcp add sra -- sra mcp. For the web route, replace ${SRA_API_KEY} in a JSON config with the key itself if your client does not expand variables in headers.",
     },
 ]
