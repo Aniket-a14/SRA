@@ -112,7 +112,7 @@ export function OrgOnboardingWizard({
     // A dedicated server is bought in Billing. The wizard shows it when the plan has one (or when an
     // earlier request for one is on file) and otherwise points to Billing, so it cannot be asked for
     // here without paying.
-    // Mirrors the server, which decides for real: paid through checkout means nothing to wait for.
+    // Mirrors the server, which decides for real: only an organization we run by hand sends a request.
     const savesDirectly = savesSetupDirectly(organization);
     const dedicatedServer = describeDedicatedServer(organization);
     const dedicatedAvailable = dedicatedServer.owned || Boolean(existingIntake?.needsDedicatedTei);
@@ -1067,7 +1067,9 @@ export function OrgOnboardingWizard({
                                     checked={ssoRequested}
                                     onChange={(e) => setSsoRequested(e.target.checked)}
                                 />
-                                Request SSO / SAML &amp; custom IP allowlist setup during 24-48h provisioning
+                                {savesDirectly
+                                    ? "Tell us you want SSO / SAML and a custom IP allowlist (coming soon, we will be in touch)"
+                                    : "Request SSO / SAML & custom IP allowlist setup during 24-48h provisioning"}
                             </label>
                             {ssoRequested && (
                                 <Field label="IP allowlist / SSO IdP notes (optional)">

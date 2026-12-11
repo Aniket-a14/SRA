@@ -186,6 +186,8 @@ export interface OrganizationBillingSummary {
     hasBillingPortal?: boolean;
     /** Paid through checkout (active or past due with a subscription). The same for every role. */
     paidViaCheckout?: boolean;
+    /** The most one online checkout may cost, in cents. Missing or null means there is no cap. */
+    orderLimitCents?: number | null;
     currentPeriodEnd?: string | null;
     trialEndsAt?: string | null;
     onboardingStatus: OrgOnboardingStatus;

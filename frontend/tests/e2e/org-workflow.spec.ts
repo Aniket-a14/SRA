@@ -105,8 +105,10 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
             activatedAt: string | null;
             opsNotes: string | null;
         } = {
-            planTier: "TRIAL",
-            status: "TRIALING",
+            // An organization our team sets up by hand is the one kind that still sends a 24-48h
+            // request; every other organization saves its setup directly (covered by unit tests).
+            planTier: "ORGANIZATION",
+            status: "MANUAL",
             seatLimit: 10,
             onboardingStatus: "NEEDS_SETUP",
             opsContactEmail: null,

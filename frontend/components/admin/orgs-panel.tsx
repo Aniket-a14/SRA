@@ -253,6 +253,20 @@ export function OrgsPanel({
                         </div>
                     </form>
 
+                    {selectedOrg.quoteRequest && (
+                        <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-xs" aria-label="Quote request">
+                            <div className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">Quote requested (order over the online limit)</div>
+                            <div>
+                                {selectedOrg.quoteRequest.people} people, {selectedOrg.quoteRequest.cycle}
+                                {selectedOrg.quoteRequest.serverRegion ? `, ${selectedOrg.quoteRequest.serverRegion} server` : ""}, about{" "}
+                                {new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(selectedOrg.quoteRequest.totalCents / 100)}
+                            </div>
+                            <div>Reply to: {selectedOrg.quoteRequest.contactEmail}</div>
+                            {selectedOrg.quoteRequest.note && <div className="text-muted-foreground">Note: {selectedOrg.quoteRequest.note}</div>}
+                            <div className="text-muted-foreground">Asked {new Date(selectedOrg.quoteRequest.createdAt).toLocaleString()}. It leaves the Attention list once you set the organization up (use Set up customer).</div>
+                        </div>
+                    )}
+
                     {(selectedOrg.billing.intake || selectedOrg.billing.opsContactEmail) && (
                         <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">

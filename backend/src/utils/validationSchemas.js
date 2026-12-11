@@ -1216,6 +1216,17 @@ export const orgBillingCheckoutSchema = z.object({
     })
 });
 
+export const orgQuoteRequestSchema = z.object({
+    params: z.object({ id: z.string().trim().min(1) }),
+    body: z.object({
+        cycle: z.enum(['monthly', 'annual']),
+        people: z.number().int().min(1).max(10000),
+        serverRegion: z.string().trim().max(32).nullable().optional(),
+        contactEmail: z.string().trim().toLowerCase().email().max(254),
+        note: z.string().trim().max(1000).nullable().optional()
+    })
+});
+
 export const orgPlanChangeSchema = z.object({
     params: z.object({ id: z.string().trim().min(1) }),
     body: z.object({

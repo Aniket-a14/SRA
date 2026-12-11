@@ -31,7 +31,9 @@ const tagLimiter = (name) => (req, _res, next) => {
 jest.unstable_mockModule('../../src/middleware/rateLimiters.js', () => ({
     authLimiter: tagLimiter('auth'),
     aiLimiter: tagLimiter('ai'),
-    apiLimiter: tagLimiter('api')
+    apiLimiter: tagLimiter('api'),
+    billingPreviewLimiter: tagLimiter('billing-preview'),
+    quoteRequestLimiter: tagLimiter('quote-request')
 }));
 
 const respond = (req, res) => res.status(200).json({ handler: true, body: req.body });
@@ -42,7 +44,7 @@ jest.unstable_mockModule('../../src/controllers/orgController.js', () => stubs([
     'getOrg', 'getOrgAuditLogs', 'getOrgDocuments', 'getOrgKeys', 'getOrgOnboarding', 'getOrgProjects', 'getOrgs', 'patchOrgMember',
     'postAcceptOrgInvite', 'postAttachTeam', 'postLeaveOrg', 'postOrg', 'postOrgInvite', 'postOrgOnboarding', 'postOrgOnboardingFile', 'postOrgProject',
     'postOrgTeam', 'postOrgTestTei', 'postTransferOwnership', 'putOrg', 'putOrgKey',
-    'postOrgBillingCheckout', 'postOrgBillingPortal', 'postOrgBillingPreview', 'postOrgPlanChange', 'postOrgPlanPreview'
+    'postOrgBillingCheckout', 'postOrgBillingPortal', 'postOrgBillingPreview', 'postOrgPlanChange', 'postOrgPlanPreview', 'postOrgQuoteRequest'
 ]));
 jest.unstable_mockModule('../../src/controllers/suiteController.js', () => stubs([
     'deleteSuiteTrace', 'getSuiteDetail', 'getSuites', 'getSuiteTraces', 'postAttachSuiteNode',
@@ -98,6 +100,7 @@ const EXPECTED = {
         'post /:id/billing/preview': 'admin',
         'post /:id/billing/checkout': 'admin',
         'post /:id/billing/plan/preview': 'admin',
+        'post /:id/billing/quote': 'admin',
         'post /:id/billing/plan': 'admin',
         'post /:id/billing/portal': 'admin'
     },
@@ -172,5 +175,26 @@ describe('POST /templates/compile-upload', () => {
         limited.length = 0;
         await call('templates', 'post /compile-upload', ['write']);
         expect(limited).toContain('ai POST /compile-upload');
+    });
+});
+
+describe('organization billing routes that cost a Dodo call or an email', () => {
+    it.each([
+        ['post /:id/billing/preview', 'billing-preview POST /x/billing/preview'],
+        ['post /:id/billing/plan/preview', 'billing-preview POST /x/billing/plan/preview'],
+        ['post /:id/billing/quote', 'quote-request POST /x/billing/quote']
+    ])('%s runs behind its rate limiter', async (route, tag) => {
+        limited.length = 0;
+        const body = route.endsWith('/quote')
+            ? { cycle: 'annual', people: 40, contactEmail: 'a@b.co' }
+            : route.endsWith('/plan/preview') ? { people: 5 } : { cycle: 'monthly', people: 5 };
+        const res = await call('organizations', route, ['admin'], body);
+        expect(res.status).toBe(200);
+        expect(limited).toContain(tag);
+    });
+
+    it('the quote route validates its body before reaching the handler', async () => {
+        const res = await call('organizations', 'post /:id/billing/quote', ['admin'], { cycle: 'annual', people: 40, contactEmail: 'not-an-address' });
+        expect(res.status).toBe(400);
     });
 });

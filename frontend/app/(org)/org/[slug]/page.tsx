@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ORG_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import { describeOrgTrial } from "@/lib/plan-usage";
+import { savesSetupDirectly } from "@/lib/dedicated-server";
 import type { DocumentTemplateRecord, OrgAuditLogEntry, OrgDocumentSummary, OrgProviderKeySummary } from "@/types/organization";
 
 export default function OrganizationCockpitPage() {
@@ -111,7 +112,9 @@ export default function OrganizationCockpitPage() {
                                     Configure your AI providers, indexing server, standards, and security rules
                                 </div>
                                 <p className="text-xs text-muted-foreground">
-                                    Your workspace is active right now. Submit your custom setup checklist so our team can finish dedicated server or SSO provisioning within 24-48 hours.
+                                    {savesSetupDirectly(organization)
+                                        ? "Your workspace is active right now. Choose your standards, templates and security rules in the setup wizard. Saved settings apply right away."
+                                        : "Your workspace is active right now. Submit your custom setup checklist so our team can finish dedicated server or SSO provisioning within 24-48 hours."}
                                 </p>
                             </div>
                             <Button asChild className={primaryActionClass}>

@@ -68,7 +68,8 @@ function makeDb({ ownerId = 'owner-1', members = 1, billing = null, roster = [] 
         invites: 0,
         now: new Date('2026-12-10T12:00:00.000Z'),
         locks: [],
-        calls: []
+        calls: [],
+        txChain: Promise.resolve()
     };
     const pick = (row, select) => {
         if (!row) return null;
@@ -127,6 +128,18 @@ function makeDb({ ownerId = 'owner-1', members = 1, billing = null, roster = [] 
             }),
             count: jest.fn(async ({ where }) => state.tokens.filter((t) => t.organizationId === where.organizationId
                 && new Date(t.createdAt || state.now) > where.createdAt.gt).length),
+            findFirst: jest.fn(async ({ where }) => {
+                const rows = state.tokens
+                    .filter((t) => {
+                        const created = new Date(t.createdAt || state.now);
+                        if (t.organizationId !== where.organizationId || t.usedAt !== null || !(created > where.createdAt.gt)) return false;
+                        if (!where.OR) return where.checkoutUrl?.not === null ? t.checkoutUrl != null : true;
+                        return where.OR.some((c) => (c.checkoutUrl?.not === null ? t.checkoutUrl != null : created > c.createdAt.gt));
+                    })
+                    .sort((a, b) => new Date(b.createdAt || state.now) - new Date(a.createdAt || state.now));
+                const t = rows[0];
+                return t ? { checkoutUrl: t.checkoutUrl, configKey: t.configKey, dodoSessionId: t.dodoSessionId, createdByUserId: t.createdByUserId, createdAt: new Date(t.createdAt || state.now) } : null;
+            }),
             findUnique: jest.fn(async ({ where }) => {
                 const t = state.tokens.find((row) => row.tokenHash === where.tokenHash);
                 return t ? { id: t.id, organizationId: t.organizationId, usedAt: t.usedAt, expiresAt: t.expiresAt } : null;
@@ -147,8 +160,17 @@ function makeDb({ ownerId = 'owner-1', members = 1, billing = null, roster = [] 
             return [];
         }),
         $transaction: jest.fn(async (cb) => {
-            state.calls.push('tx');
-            return cb(db);
+            // One transaction at a time per organization, as the advisory lock guarantees.
+            const turn = state.txChain;
+            let release;
+            state.txChain = new Promise((resolve) => { release = resolve; });
+            await turn;
+            try {
+                state.calls.push('tx');
+                return await cb(db);
+            } finally {
+                release();
+            }
         })
     };
     return db;
@@ -278,7 +300,8 @@ describe('createOrgCheckout', () => {
         ]);
 
         const withServer = makeFetch();
-        await createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 4, serverRegion: 'INDIA', env: process.env, db, fetchImpl: withServer.fetchImpl, now: NOW });
+        // A later checkout: one link stays open for 30 minutes, so the first has gone stale by then.
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 4, serverRegion: 'INDIA', env: process.env, db, fetchImpl: withServer.fetchImpl, now: new Date(NOW.getTime() + 31 * 60 * 1000) });
         expect(withServer.log.dodo[0].body.product_cart).toEqual([
             { product_id: 'pdt_org_y', quantity: 1, addons: [{ addon_id: 'adn_seat_y', quantity: 4 }, { addon_id: 'adn_in_y', quantity: 1 }] },
             { product_id: 'pdt_setup', quantity: 1 }
@@ -449,6 +472,7 @@ describe('organization activation webhook', () => {
         const raw = await buyAndGetToken(db);
         const { fetchImpl } = makeFetch({ subscription: liveSub() });
         db.state.calls.length = 0;
+        db.state.locks.length = 0;
         await webhook(db, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: raw } }, fetchImpl);
         expect(db.state.locks[0]).toBe('org-plan-sub:sub_org_1');
         // Inside the transaction the lock comes before any billing read.
@@ -460,7 +484,7 @@ describe('organization activation webhook', () => {
     it('a second paid subscription never replaces the tracked one: ops refund the duplicate', async () => {
         const db = makeDb();
         const first = await buyAndGetToken(db);
-        const second = await buyAndGetToken(db);
+        const second = await buyAndGetToken(db, { now: new Date(NOW.getTime() + 31 * 60 * 1000) });
         const a = makeFetch({ subscription: liveSub() });
         await webhook(db, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: first } }, a.fetchImpl);
         const b = makeFetch({ subscription: liveSub({ subscription_id: 'sub_org_2', addons: [{ addon_id: 'adn_seat', quantity: 50 }] }) });
@@ -536,7 +560,7 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
         for (const opts of [{ cycle: 'annual', people: 19 }, { cycle: 'annual', people: 2, serverRegion: 'US' }]) {
             for (const fn of [previewOrgCheckout, createOrgCheckout]) {
                 await expect(fn('owner-1', 'acme', { ...opts, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
-                    .rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/limited to \$3,000 per order.*monthly billing/) });
+                    .rejects.toMatchObject({ statusCode: 422, code: 'BILL_005', message: expect.stringMatching(/limited to \$3,000 per order.*monthly billing/) });
             }
         }
         expect(f.log.dodo).toHaveLength(0);
@@ -590,13 +614,13 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
         const db = makeDb();
         db.state.tokens.push({ id: 'old', organizationId: 'org-1', usedAt: null, createdAt: new Date(NOW.getTime() - 3 * 24 * 3600 * 1000), expiresAt: new Date(NOW.getTime() - 2 * 24 * 3600 * 1000) });
         for (let i = 0; i < 10; i += 1) {
-            db.state.tokens.push({ id: `t${i}`, organizationId: 'org-1', usedAt: null, createdAt: new Date(NOW.getTime() - 60 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000) });
+            db.state.tokens.push({ id: `t${i}`, organizationId: 'org-1', usedAt: null, createdAt: new Date(NOW.getTime() - 10 * 60 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000) });
         }
         const f = makeFetch();
         await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
             .rejects.toMatchObject({ statusCode: 429 });
         expect(db.state.tokens.find((t) => t.id === 'old')).toBeUndefined();
-        expect(f.log.dodo).toHaveLength(0);
+        expect(f.log.dodo.filter((c) => c.url.endsWith('/checkouts'))).toHaveLength(0);
     });
 
     it('counts open invitations as seats, in checkout and in plan changes', async () => {
@@ -844,5 +868,132 @@ describe('organization refunds and disputes', () => {
         const firstOrgRead = db.organizationBilling.findUnique.mock.invocationCallOrder[0];
         const orgLockCall = db.$queryRaw.mock.invocationCallOrder[db.state.locks.indexOf('org-plan-sub:sub_org_1')];
         expect(orgLockCall).toBeLessThan(firstOrgRead);
+    });
+});
+
+
+describe('one open checkout per organization', () => {
+    const buy = (db, f, opts = {}) => createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW, ...opts });
+    const minutes = (n) => new Date(NOW.getTime() + n * 60 * 1000);
+
+    it('remembers the address and the plan on the stored link', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        expect(db.state.tokens[0]).toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_1', configKey: 'monthly:7:none' });
+    });
+
+    it('starting the same plan again hands back the same link and calls Dodo and the database for nothing new', async () => {
+        const db = makeDb();
+        const first = makeFetch();
+        await buy(db, first);
+        const second = makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_SECOND' });
+        const out = await buy(db, second, { now: minutes(10) });
+        expect(out).toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_1', reused: true });
+        expect(db.state.tokens).toHaveLength(1);
+        expect(second.log.dodo.filter((c) => c.url.endsWith('/checkouts'))).toHaveLength(0);
+    });
+
+    it('a different plan while one is open is refused, with the minutes left', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        const f = makeFetch();
+        await expect(buy(db, f, { people: 9, now: minutes(10) })).rejects.toMatchObject({
+            statusCode: 409, code: 'BILL_006', message: expect.stringMatching(/already open.*about 20 minutes/)
+        });
+        await expect(buy(db, f, { serverRegion: 'EU', now: minutes(29) })).rejects.toMatchObject({ message: expect.stringMatching(/about 1 minute\./) });
+        expect(f.log.dodo.filter((c) => c.url.endsWith('/checkouts'))).toHaveLength(0);
+        expect(db.state.tokens).toHaveLength(1);
+    });
+
+    it('after 30 minutes the old link no longer blocks or gets reused', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        const f = makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_NEW' });
+        const out = await buy(db, f, { people: 9, now: minutes(31) });
+        expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_NEW');
+        expect(out.reused).toBeUndefined();
+        expect(db.state.tokens).toHaveLength(2);
+    });
+
+    it('a link that was paid (used) is not open, so the next purchase is a new one', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        db.state.tokens[0].usedAt = minutes(5);
+        const f = makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_NEW' });
+        const out = await buy(db, f, { people: 9, now: minutes(6) });
+        expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_NEW');
+    });
+
+    it('another organization is not affected, and a failed Dodo call leaves nothing open', async () => {
+        const db = makeDb();
+        await expect(buy(db, makeFetch({ fail: '/checkouts' }))).rejects.toBeTruthy();
+        expect(db.state.tokens).toHaveLength(0);
+        const out = await buy(db, makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_OK' }), { people: 9 });
+        expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_OK');
+    });
+
+    it('does not reuse a link when the organization can no longer start a checkout', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        db.state.billing = { id: 'bill-1', organizationId: 'org-1', status: 'ACTIVE', dodoSubscriptionId: 'sub_1' };
+        await expect(buy(db, makeFetch(), { now: minutes(5) })).rejects.toMatchObject({ statusCode: 409, code: 'BILL_002' });
+    });
+});
+
+
+describe('one open checkout survives two requests at once', () => {
+    const buy = (db, f, opts = {}) => createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW, ...opts });
+
+    it('two simultaneous requests: one opens the checkout, the other is told one is being opened, and Dodo makes one session', async () => {
+        const db = makeDb();
+        const a = makeFetch();
+        const b = makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_B' });
+        const results = await Promise.allSettled([buy(db, a), buy(db, b)]);
+        const ok = results.filter((r) => r.status === 'fulfilled');
+        const failed = results.filter((r) => r.status === 'rejected');
+        expect(ok).toHaveLength(1);
+        expect(failed).toHaveLength(1);
+        expect(failed[0].reason).toMatchObject({ statusCode: 409, code: 'BILL_006', message: expect.stringMatching(/already being opened/) });
+        expect(db.state.tokens).toHaveLength(1);
+        expect([a, b].reduce((n, f) => n + f.log.dodo.filter((c) => c.url.endsWith('/checkouts')).length, 0)).toBe(1);
+    });
+
+    it('two simultaneous requests for different plans also open only one checkout', async () => {
+        const db = makeDb();
+        const results = await Promise.allSettled([buy(db, makeFetch()), buy(db, makeFetch(), { people: 9 })]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect(db.state.tokens).toHaveLength(1);
+    });
+
+    it('takes the organization lock before looking for an open checkout', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        expect(db.state.locks).toContain('org-plan-org:org-1');
+        expect(db.state.calls.indexOf('lock')).toBeGreaterThan(db.state.calls.indexOf('tx'));
+    });
+
+    it('a reservation Dodo never finished stops blocking after two minutes', async () => {
+        const db = makeDb();
+        db.state.tokens.push({ id: 'stale', organizationId: 'org-1', createdByUserId: 'owner-1', usedAt: null, createdAt: new Date(NOW.getTime() - 5 * 60 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000), checkoutUrl: null, configKey: 'monthly:7:none' });
+        await expect(buy(db, makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_OK' }))).resolves.toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_OK' });
+        db.state.tokens.push({ id: 'fresh', organizationId: 'org-1', createdByUserId: 'owner-1', usedAt: null, createdAt: new Date(NOW.getTime() - 30 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000), checkoutUrl: null, configKey: 'monthly:7:none' });
+        db.state.tokens = db.state.tokens.filter((t) => t.id === 'fresh');
+        await expect(buy(db, makeFetch())).rejects.toMatchObject({ code: 'BILL_006' });
+    });
+
+    it('does not hand one owner another owner\'s link, which carries that owner\'s email', async () => {
+        const db = makeDb();
+        await buy(db, makeFetch());
+        db.state.tokens[0].createdByUserId = 'owner-2';
+        const f = makeFetch();
+        await expect(buy(db, f)).rejects.toMatchObject({ statusCode: 409, code: 'BILL_006', message: expect.stringMatching(/started by another owner/) });
+        expect(f.log.dodo.filter((c) => c.url.endsWith('/checkouts'))).toHaveLength(0);
+    });
+
+    it('a failed Dodo price check or session removes the reservation so a retry works at once', async () => {
+        const db = makeDb();
+        await expect(buy(db, makeFetch({ fail: '/checkouts' }))).rejects.toBeTruthy();
+        expect(db.state.tokens).toHaveLength(0);
+        await expect(buy(db, makeFetch())).resolves.toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_1' });
     });
 });

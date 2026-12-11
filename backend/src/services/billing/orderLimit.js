@@ -33,9 +33,10 @@ export function assertWithinOrderLimit(totalCents, env = process.env) {
     const limit = orderLimitCents(env);
     if (limit === null || totalCents <= limit) return;
     const dollars = `$${(limit / 100).toLocaleString('en-US')}`;
+    // Its own code, so a page can offer "Request a quote" for this refusal and not for others.
     throw billingError(
-        `Online checkout is limited to ${dollars} per order for now, and this plan is over it. Choose monthly billing or fewer people, or contact us and we will set it up for you.`,
+        `Online checkout is limited to ${dollars} per order for now, and this plan is over it. Choose monthly billing or fewer people, or request a quote and we will set it up for you.`,
         422,
-        ErrorCodes.VALIDATION_FAILED
+        ErrorCodes.BILLING_ORDER_OVER_LIMIT
     );
 }

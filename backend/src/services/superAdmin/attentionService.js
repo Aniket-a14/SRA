@@ -11,7 +11,7 @@ const SEVERITY_RANK = {
     INFO: 2
 };
 
-function buildSignals({ vercel, github, dbOps, orgOps = null }) {
+export function buildSignals({ vercel, github, dbOps, orgOps = null, quoteRequests = [] }) {
     const signals = [];
 
     // 1. Infrastructure & Database Probes
@@ -250,7 +250,40 @@ function buildSignals({ vercel, github, dbOps, orgOps = null }) {
         }
     }
 
+    // 8. Quote requests from owners whose order was over the online limit
+    for (const quote of quoteRequests) {
+        const server = quote.serverRegion ? `, ${quote.serverRegion} server` : '';
+        // No address or note here: the Attention list carries no customer detail. Both are on the
+        // organization's page in the Organizations tab.
+        signals.push({
+            fingerprint: `billing:org:quote:${quote.id}`,
+            category: 'BILLING',
+            severity: 'WARNING',
+            title: `Quote requested: ${quote.organization?.slug || 'organization'}`,
+            summary: `${quote.people} people, ${quote.cycle}${server}, about $${(quote.totalCents / 100).toLocaleString('en-US')}. Open the organization to see who to reply to.`,
+            actionTab: 'orgs'
+        });
+    }
+
     return signals.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9));
+}
+
+/**
+ * Open quote requests that still need an answer. One leaves this list once the organization has a
+ * plan (paid online, or set up by hand), and after 30 days so an old one cannot sit here forever.
+ */
+export async function listOpenQuoteRequests(db) {
+    if (typeof db.organizationQuoteRequest?.findMany !== 'function') return [];
+    const rows = await db.organizationQuoteRequest.findMany({
+        where: { status: 'OPEN', createdAt: { gt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        select: {
+            id: true, cycle: true, people: true, serverRegion: true, totalCents: true,
+            organization: { select: { slug: true, billing: { select: { status: true } } } }
+        }
+    });
+    return rows.filter((row) => !['ACTIVE', 'MANUAL'].includes(row.organization?.billing?.status));
 }
 
 /**
@@ -261,7 +294,7 @@ export async function getAttentionOverview({
     bypassCache = false,
     db = prisma
 } = {}) {
-    const [vercel, dbOps, orgOps, activeAcks] = await Promise.all([
+    const [vercel, dbOps, orgOps, activeAcks, quoteRequests] = await Promise.all([
         getVercelOverview({ bypassCache }),
         getDbOpsOverview({ db }),
         typeof db.organization?.findMany === 'function'
@@ -270,13 +303,14 @@ export async function getAttentionOverview({
         db.adminAlertAcknowledgement.findMany({
             where: { expiresAt: { gt: new Date() } },
             select: { fingerprint: true, expiresAt: true, note: true }
-        })
+        }),
+        listOpenQuoteRequests(db).catch(() => [])
     ]);
 
     const github = await getGithubOverview({ vercelOverview: vercel, bypassCache });
     const ackMap = new Map(activeAcks.map((a) => [a.fingerprint, a]));
 
-    const allSignals = buildSignals({ vercel, github, dbOps, orgOps }).map((sig) => {
+    const allSignals = buildSignals({ vercel, github, dbOps, orgOps, quoteRequests }).map((sig) => {
         const ack = ackMap.get(sig.fingerprint);
         return {
             ...sig,

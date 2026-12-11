@@ -68,9 +68,11 @@ export const orgBillingHref = (slug: string) => `/org/${encodeURIComponent(slug)
 export const orgServersHref = (slug: string) => `/org/${encodeURIComponent(slug)}/settings/servers`
 
 /**
- * An organization that has paid through checkout has nothing to wait on us for: its setup
- * preferences are saved and applied at once. The server makes the same call from billing.
+ * Saving the setup preferences needs no one on our side, so every organization saves directly: they
+ * apply at once, with no contact email and no 24-48h request. Only an organization we run by hand
+ * (MANUAL) still sends a request, because for it our team does the work. The server makes the same
+ * call from billing.
  */
 export function savesSetupDirectly(organization: Pick<OrganizationRecord, "billing"> | null | undefined): boolean {
-    return Boolean(organization?.billing?.paidViaCheckout)
+    return organization?.billing?.status !== "MANUAL"
 }

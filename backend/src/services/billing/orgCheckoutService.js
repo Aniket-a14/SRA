@@ -34,6 +34,12 @@ const CHECKOUT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 // Checkouts one organization may start in an hour. Each one stores a row, so this bounds the table
 // as well as stopping a runaway client; a person comparing prices never gets near it.
 const MAX_CHECKOUTS_PER_HOUR = 10;
+// One checkout link is open per organization at a time. Starting the same plan again hands back the
+// same link, so paying twice for one purchase is not something the buttons can lead to.
+const OPEN_CHECKOUT_WINDOW_MS = 30 * 60 * 1000;
+// A checkout that has been reserved but has no address yet (Dodo is still making it) blocks others
+// only briefly, so a crash in between cannot lock an organization out for half an hour.
+const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const OPS_MANAGED_ORG_MESSAGE = "This organization's plan was set up by our team, so it cannot be changed here. Contact support to change it.";
 
 const SERVER_ADDON_ENV_KEYS = Object.freeze({
@@ -42,6 +48,24 @@ const SERVER_ADDON_ENV_KEYS = Object.freeze({
     EU: { monthly: 'DODO_ADDON_ORG_SERVER_EU_ID', annual: 'DODO_ADDON_ORG_SERVER_EU_ANNUAL_ID' },
     APAC: { monthly: 'DODO_ADDON_ORG_SERVER_APAC_ID', annual: 'DODO_ADDON_ORG_SERVER_APAC_ANNUAL_ID' }
 });
+
+/**
+ * The same organization lock the activation webhook takes (orgPlanBilling.lockOrgBilling), so starting
+ * a checkout and activating a plan never interleave. Held only until the transaction ends.
+ */
+async function lockOrganization(tx, organizationId) {
+    if (typeof tx?.$queryRaw !== 'function') return;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`org-plan-org:${organizationId}`}, 0))::text AS locked`;
+}
+
+async function runInTransaction(db, fn) {
+    return typeof db.$transaction === 'function' ? db.$transaction(fn) : fn(db);
+}
+
+/** What a checkout is for, so the same choices can reuse an open link. */
+export function checkoutConfigKey(invoice) {
+    return `${invoice.cycle}:${invoice.people}:${invoice.serverRegion || 'none'}`;
+}
 
 export function hashCheckoutToken(rawToken) {
     return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
@@ -345,22 +369,10 @@ export async function createOrgCheckout(
 
     await assertOrgCanStartCheckout(db, organization, invoice);
 
-    // Expired, unused links are dead weight; and bound how many one organization can start.
+    // Expired, unused links are dead weight.
     await db.organizationCheckoutToken.deleteMany?.({
         where: { organizationId: organization.id, usedAt: null, expiresAt: { lt: now } }
     }).catch(() => {});
-    const recent = typeof db.organizationCheckoutToken.count === 'function'
-        ? await db.organizationCheckoutToken.count({
-            where: { organizationId: organization.id, createdAt: { gt: new Date(now.getTime() - 60 * 60 * 1000) } }
-        })
-        : 0;
-    if (recent >= MAX_CHECKOUTS_PER_HOUR) {
-        throw billingError(
-            'Too many checkouts were started for this organization in the last hour. Finish one of them, or wait a little before starting another.',
-            429,
-            ErrorCodes.RATE_LIMIT_EXCEEDED
-        );
-    }
 
     // Check Dodo's price for this exact cart before the buyer can pay it. An outage of the preview
     // endpoint does not block buying; a price that differs from the invoice does.
@@ -375,17 +387,76 @@ export async function createOrgCheckout(
         logger.warn({ msg: 'dodo org checkout price check unavailable', organizationId: organization.id, error: err?.message });
     }
 
+    // Look for an open checkout and reserve this one in a single step under the organization lock, so
+    // two requests at once (two tabs, a double click) cannot both start a checkout. The reservation is
+    // a token row with no address yet; the address is added once Dodo has made the session.
     const rawToken = crypto.randomBytes(24).toString('base64url');
     const tokenHash = hashCheckoutToken(rawToken);
-    const tokenRecord = await db.organizationCheckoutToken.create({
-        data: {
-            organizationId: organization.id,
-            createdByUserId: user.id,
-            tokenHash,
-            expiresAt: new Date(now.getTime() + CHECKOUT_TOKEN_TTL_MS)
-        },
-        select: { id: true }
+    const configKey = checkoutConfigKey(invoice);
+    const reserved = await runInTransaction(db, async (tx) => {
+        await lockOrganization(tx, organization.id);
+        const open = typeof tx.organizationCheckoutToken.findFirst === 'function'
+            ? await tx.organizationCheckoutToken.findFirst({
+                where: {
+                    organizationId: organization.id,
+                    usedAt: null,
+                    createdAt: { gt: new Date(now.getTime() - OPEN_CHECKOUT_WINDOW_MS) },
+                    // Either a finished link, or one still being made (it only blocks for a short while).
+                    OR: [
+                        { checkoutUrl: { not: null } },
+                        { createdAt: { gt: new Date(now.getTime() - RESERVATION_WINDOW_MS) } }
+                    ]
+                },
+                orderBy: { createdAt: 'desc' },
+                select: { checkoutUrl: true, configKey: true, dodoSessionId: true, createdAt: true, createdByUserId: true }
+            })
+            : null;
+        if (open) {
+            if (!open.checkoutUrl) {
+                throw billingError(
+                    'A checkout is already being opened for this organization. Wait a moment and try again.',
+                    409,
+                    ErrorCodes.BILLING_CHECKOUT_OPEN
+                );
+            }
+            // Only the person who started it gets the same link back: it carries their email.
+            if (open.configKey === configKey && open.createdByUserId === user.id) {
+                return { reuse: { checkoutUrl: open.checkoutUrl, sessionId: open.dodoSessionId || null } };
+            }
+            const minutesLeft = Math.max(1, Math.ceil((open.createdAt.getTime() + OPEN_CHECKOUT_WINDOW_MS - now.getTime()) / 60000));
+            throw billingError(
+                `A checkout${open.createdByUserId === user.id ? ' for a different plan' : ' started by another owner'} is already open for this organization. Finish it, or try again in about ${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}.`,
+                409,
+                ErrorCodes.BILLING_CHECKOUT_OPEN
+            );
+        }
+        // Each one stores a row, so this bounds the table as well as stopping a runaway client.
+        const recent = typeof tx.organizationCheckoutToken.count === 'function'
+            ? await tx.organizationCheckoutToken.count({
+                where: { organizationId: organization.id, createdAt: { gt: new Date(now.getTime() - 60 * 60 * 1000) } }
+            })
+            : 0;
+        if (recent >= MAX_CHECKOUTS_PER_HOUR) {
+            throw billingError(
+                'Too many checkouts were started for this organization in the last hour. Finish one of them, or wait a little before starting another.',
+                429,
+                ErrorCodes.RATE_LIMIT_EXCEEDED
+            );
+        }
+        const row = await tx.organizationCheckoutToken.create({
+            data: {
+                organizationId: organization.id,
+                createdByUserId: user.id,
+                tokenHash,
+                configKey,
+                expiresAt: new Date(now.getTime() + CHECKOUT_TOKEN_TTL_MS)
+            },
+            select: { id: true }
+        });
+        return { tokenId: row.id };
     });
+    if (reserved.reuse) return { ...reserved.reuse, invoice, reused: true };
+    const tokenRecord = { id: reserved.tokenId };
 
     const base = frontendUrl(env);
     const body = {
@@ -424,6 +495,12 @@ export async function createOrgCheckout(
             data: { dodoSessionId: String(payload.session_id) }
         }).catch(() => {});
     }
+    await db.organizationCheckoutToken.update?.({
+        where: { id: tokenRecord.id },
+        data: { checkoutUrl: String(payload.checkout_url) }
+    })?.catch?.((err) => {
+        logger.warn({ msg: 'could not remember the open org checkout', organizationId: organization.id, error: err?.message });
+    });
 
     logger.info({ msg: 'dodo org checkout created', organizationId: organization.id, cycle: invoice.cycle, people: invoice.people, hasServer: Boolean(invoice.serverRegion) });
     return {

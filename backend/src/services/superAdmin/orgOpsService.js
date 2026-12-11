@@ -57,6 +57,12 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                     updatedAt: true
                 }
             },
+            quoteRequests: {
+                where: { status: 'OPEN' },
+                orderBy: { createdAt: 'desc' },
+                take: 1,
+                select: { cycle: true, people: true, serverRegion: true, totalCents: true, contactEmail: true, note: true, createdAt: true }
+            },
             _count: {
                 select: {
                     members: true,
@@ -119,6 +125,13 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
                     : (billing.activatedAt || null),
                 intake: billing.intakeJson || null
             },
+            // Only while the organization still has no plan: once paid or set up by hand it is answered.
+            quoteRequest: org.quoteRequests?.[0] && !['ACTIVE', 'MANUAL'].includes(billing.status)
+                ? {
+                    ...org.quoteRequests[0],
+                    createdAt: org.quoteRequests[0].createdAt instanceof Date ? org.quoteRequests[0].createdAt.toISOString() : org.quoteRequests[0].createdAt
+                }
+                : null,
             readiness: {
                 hasProviderKey,
                 ...readiness,

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 import {
     buildOrgInvoice,
+    orderOverLimit,
     requestOrgBillingPreview,
+    requestOrgCheckout,
+    requestOrgQuote,
     requestOrgPlanChange,
     requestOrgPlanPreview,
     type OrgRegion,
@@ -95,5 +98,65 @@ describe("Organization billing price and response guards", () => {
         const wrongTotal = { ...invoice, subtotalCents: invoice.subtotalCents + 100 }
         authFetch.mockResolvedValueOnce(jsonResponse({ invoice: wrongTotal, taxPreview: null }))
         expect((await requestOrgBillingPreview(authFetch, "acme", plan)).kind).toBe("error")
+    })
+})
+
+
+describe("Orders over the online limit", () => {
+    const overLimit = () => new Response(JSON.stringify({ error: { code: "BILL_005", message: "Over the limit." } }), { status: 422 })
+
+    it("compares an order to the limit, and never refuses when there is none", () => {
+        expect(orderOverLimit(250000, 250000)).toBe(false)
+        expect(orderOverLimit(250001, 250000)).toBe(true)
+        for (const none of [null, undefined, 0]) expect(orderOverLimit(99999999, none)).toBe(false)
+    })
+
+    it("the example that matters: annual with a server is over $2,500, the same plan monthly is not", () => {
+        expect(orderOverLimit(buildOrgInvoice({ cycle: "annual", people: 5, serverRegion: "US" }).subtotalCents, 250000)).toBe(true)
+        expect(orderOverLimit(buildOrgInvoice({ cycle: "monthly", people: 5, serverRegion: "US" }).subtotalCents, 250000)).toBe(false)
+        expect(orderOverLimit(buildOrgInvoice({ cycle: "annual", people: 5, serverRegion: null }).subtotalCents, 250000)).toBe(false)
+    })
+
+    it("turns the server's BILL_005 refusal into an over-limit result on every request, not a plain error", async () => {
+        authFetch.mockImplementation(async () => overLimit())
+        const choice = { cycle: "annual" as const, people: 5, serverRegion: "US" as const }
+        expect(await requestOrgBillingPreview(authFetch, "acme", choice)).toEqual({ kind: "over-limit", message: "Over the limit." })
+        expect(await requestOrgCheckout(authFetch, "acme", choice)).toEqual({ kind: "over-limit", message: "Over the limit." })
+        expect(await requestOrgPlanPreview(authFetch, "acme", { people: 90, serverRegion: null })).toEqual({ kind: "over-limit", message: "Over the limit." })
+        expect(await requestOrgPlanChange(authFetch, "acme", { people: 90, serverRegion: null })).toEqual({ kind: "over-limit", message: "Over the limit." })
+        authFetch.mockReset()
+    })
+
+    it("a 422 with another code stays an ordinary error", async () => {
+        authFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "VAL_001", message: "Nope." } }), { status: 422 }))
+        expect(await requestOrgBillingPreview(authFetch, "acme", { cycle: "monthly", people: 2, serverRegion: null })).toEqual({ kind: "error", message: "Nope." })
+    })
+})
+
+describe("requestOrgQuote", () => {
+    const plan = { cycle: "annual" as const, people: 40, serverRegion: "US" as const }
+
+    it("sends the plan, the address and the note to the quote route", async () => {
+        authFetch.mockResolvedValueOnce(jsonResponse({ id: "q1", updated: false }))
+        const out = await requestOrgQuote(authFetch, "acme", { ...plan, contactEmail: " buyer@example.com ", note: " need an invoice " })
+        expect(out).toEqual({ kind: "sent", updated: false })
+        const [url, init] = authFetch.mock.calls.at(-1)!
+        expect(String(url)).toMatch(/\/organizations\/acme\/billing\/quote$/)
+        expect(JSON.parse(init.body)).toEqual({ cycle: "annual", people: 40, serverRegion: "US", contactEmail: "buyer@example.com", note: "need an invoice" })
+    })
+
+    it("leaves the note out when it is empty, and reports an update to an earlier request", async () => {
+        authFetch.mockResolvedValueOnce(jsonResponse({ id: "q1", updated: true }))
+        expect(await requestOrgQuote(authFetch, "acme", { ...plan, contactEmail: "a@b.co", note: "   " })).toEqual({ kind: "sent", updated: true })
+        expect(JSON.parse(authFetch.mock.calls.at(-1)![1].body)).not.toHaveProperty("note")
+    })
+
+    it("maps sign-in, server and network failures to plain results", async () => {
+        authFetch.mockResolvedValueOnce(new Response("{}", { status: 401 }))
+        expect(await requestOrgQuote(authFetch, "acme", { ...plan, contactEmail: "a@b.co" })).toEqual({ kind: "signin" })
+        authFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Only the owner can ask." } }), { status: 403 }))
+        expect(await requestOrgQuote(authFetch, "acme", { ...plan, contactEmail: "a@b.co" })).toEqual({ kind: "error", message: "Only the owner can ask." })
+        authFetch.mockRejectedValueOnce(new Error("offline"))
+        expect((await requestOrgQuote(authFetch, "acme", { ...plan, contactEmail: "a@b.co" })).kind).toBe("error")
     })
 })
