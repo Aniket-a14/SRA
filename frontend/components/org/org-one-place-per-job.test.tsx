@@ -228,7 +228,7 @@ describe("Review fixes: the paid rule is the same for every role, and the copy f
         const preview = screen.getByRole("button", { name: "Preview change" }) as HTMLButtonElement
         fireEvent.change(input, { target: { value: "1" } })
         expect(input.value).toBe("1")
-        expect(screen.getByRole("alert").textContent).toMatch(/At least 3/)
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 10: the base plan includes 10 people/)
         expect(preview.disabled).toBe(true)
         fireEvent.change(input, { target: { value: "12" } })
         expect(input.value).toBe("12")
@@ -241,7 +241,7 @@ describe("Review fixes: the paid rule is the same for every role, and the copy f
         const preview = screen.getByRole("button", { name: "Preview invoice" }) as HTMLButtonElement
         fireEvent.change(input, { target: { value: "1" } })
         expect(input.value).toBe("1")
-        expect(screen.getByRole("alert").textContent).toMatch(/At least 3 \(your current members\)/)
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 10: the base plan includes 10 people/)
         expect(preview.disabled).toBe(true)
         fireEvent.change(input, { target: { value: "12" } })
         expect(input.value).toBe("12")

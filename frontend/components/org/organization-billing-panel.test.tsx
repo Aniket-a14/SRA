@@ -44,8 +44,9 @@ function organization(
 describe("Organization billing panel", () => {
     it("shows monthly and annual itemized totals and keeps coming-soon features unavailable", () => {
         const { rerender } = render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
-        expect(screen.getByText("Organization base plan")).toBeTruthy()
-        expect(screen.getByText("$79.00")).toBeTruthy()
+        expect(screen.getByText("Organization base plan (includes 10 people)")).toBeTruthy()
+        expect(screen.getByText("People (10 of 10 included)")).toBeTruthy()
+        expect(screen.getAllByText("$79.00").length).toBeGreaterThan(0)
         expect(screen.getByText("Your 7-day trial needs no card and uses keyword search only.")).toBeTruthy()
         for (const label of ["SSO / SAML", "IP allowlist", "Custom index (Qdrant or Pinecone)"]) {
             expect(screen.getByText(label)).toBeTruthy()
@@ -58,8 +59,22 @@ describe("Organization billing panel", () => {
         expect(screen.getAllByText(/2 months free/).length).toBeGreaterThan(0)
     })
 
+    it("10 people cost only the base plan, each person past 10 adds one charge, and fewer than 10 is refused", () => {
+        render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        const input = screen.getByRole("spinbutton", { name: "People" }) as HTMLInputElement
+        const preview = screen.getByRole("button", { name: "Preview invoice" }) as HTMLButtonElement
+        expect(input.value).toBe("10")
+        expect(screen.getByText("People (10 of 10 included)")).toBeTruthy()
+        fireEvent.change(input, { target: { value: "11" } })
+        expect(screen.getByText("Extra people (1 beyond the 10 included)")).toBeTruthy()
+        expect(screen.getAllByText("$91.00").length).toBeGreaterThan(0)
+        fireEvent.change(input, { target: { value: "9" } })
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 10: the base plan includes 10 people/)
+        expect(preview.disabled).toBe(true)
+    })
+
     it("locks choices during and after preview, refuses mismatched preview, and checks out exact choices", async () => {
-        const plan = { cycle: "annual" as const, people: 5, serverRegion: "APAC" as const }
+        const plan = { cycle: "annual" as const, people: 15, serverRegion: "APAC" as const }
         const invoice = buildOrgInvoice(plan)
         let resolvePreview!: (value: unknown) => void
         api.billingPreview.mockReturnValueOnce(new Promise((resolve) => { resolvePreview = resolve }))
@@ -67,7 +82,7 @@ describe("Organization billing panel", () => {
         api.openCheckout.mockClear()
         render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
         fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "15" } })
         fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "APAC" } })
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
         expect(screen.getByRole("combobox", { name: "Dedicated indexing server" })).toBeDisabled()
@@ -227,13 +242,13 @@ describe("Organization checkout return", () => {
     })
 
     it("shows no tax and labels the total before tax until Dodo knows the billing country", async () => {
-        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null }
+        const plan = { cycle: "monthly" as const, people: 13, serverRegion: null }
         const invoice = buildOrgInvoice(plan)
         const unknownCountry = { subtotalCents: invoice.subtotalCents, discountCents: 0, taxCents: 0, totalCents: invoice.subtotalCents, currency: "USD", billingCountry: null, nextBillingDate: null }
         api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: unknownCountry })
         const { unmount } = render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
         fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "monthly" } })
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "3" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "13" } })
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
         await screen.findByRole("button", { name: "Continue to payment" })
         const dialog = screen.getByLabelText("Organization invoice preview")
@@ -245,7 +260,7 @@ describe("Organization checkout return", () => {
         api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: { ...unknownCountry, taxCents: 900, totalCents: invoice.subtotalCents + 900, billingCountry: "DE" } })
         render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
         fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "monthly" } })
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "3" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "13" } })
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
         await screen.findByRole("button", { name: "Continue to payment" })
         const taxed = screen.getByLabelText("Organization invoice preview").textContent || ""
@@ -254,13 +269,13 @@ describe("Organization checkout return", () => {
     })
 
     it("makes the buttons usable again when the page comes back from the payment page", async () => {
-        const plan = { cycle: "monthly" as const, people: 3, serverRegion: null }
+        const plan = { cycle: "monthly" as const, people: 13, serverRegion: null }
         const invoice = buildOrgInvoice(plan)
         api.billingPreview.mockResolvedValueOnce({ kind: "preview", invoice, taxPreview: null })
         api.checkout.mockResolvedValueOnce({ kind: "redirect", url: "https://pay.example/c" })
         render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
         fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "monthly" } })
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "3" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "13" } })
         fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
         fireEvent.click(await screen.findByRole("button", { name: "Continue to payment" }))
         await screen.findByRole("button", { name: "Opening payment..." })
@@ -327,9 +342,9 @@ describe("Orders over the online limit", () => {
     it("an order exactly at the limit still goes to payment", () => {
         // $79 + 5 x $12 = $139 monthly; set the limit to exactly that.
         render(<OrganizationBillingPanel organization={capped("TRIALING", { orderLimitCents: 13900 })} onRefresh={vi.fn()} />)
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "15" } })
         expect(screen.getByRole("button", { name: "Preview invoice" })).toBeTruthy()
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "6" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "16" } })
         expect(screen.queryByRole("button", { name: "Preview invoice" })).toBeNull()
     })
 
@@ -347,7 +362,7 @@ describe("Orders over the online limit", () => {
         expect(await screen.findByRole("button", { name: "Request a quote" })).toBeTruthy()
         expect(screen.queryByRole("alert")).toBeNull()
         // Changing the choices clears it.
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "4" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "14" } })
         expect(await screen.findByRole("button", { name: "Preview invoice" })).toBeTruthy()
     })
 
@@ -355,20 +370,20 @@ describe("Orders over the online limit", () => {
         // 10 people monthly with a US server is $79 + $120 + $299 = $498/month; limit $600.
         const active = () => capped("ACTIVE", { orderLimitCents: 60000, billingCycle: "monthly", seatLimit: 10, dedicatedServerRegion: "US" })
         const { unmount } = render(<OrganizationBillingPanel organization={active()} onRefresh={vi.fn()} />)
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "20" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "30" } })
         expect(screen.getByRole("button", { name: "Request a quote" })).toBeTruthy()
         expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull()
         unmount()
 
         render(<OrganizationBillingPanel organization={active()} onRefresh={vi.fn()} />)
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "15" } })
         expect(screen.getByRole("button", { name: "Preview change" })).toBeTruthy()
         expect(screen.queryByRole("button", { name: "Request a quote" })).toBeNull()
     })
 
     it("a plan already above the limit (set up by hand) can still shrink without a quote", () => {
         render(<OrganizationBillingPanel organization={capped("ACTIVE", { orderLimitCents: 10000, billingCycle: "monthly", seatLimit: 50 })} onRefresh={vi.fn()} />)
-        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "40" } })
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "50" } })
         expect(screen.getByRole("button", { name: "Preview change" })).toBeTruthy()
     })
 

@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Organization Plan
+- **Changed** the Organization base plan to include 10 people. You pay $12 a month only for each person beyond 10, so a workspace of 10 costs just the $79 base.
 - **Changed** invites for an organization that has paid to stop at the number of people it bought, and fixed the setup page, billing page and admin setup form for organizations that are past due, suspended or set up by hand.
 - **Changed** the setup wizard so every Organization saves its settings straight away, trial or paid. Only an Organization set up by our team still sends a request.
 - **Changed** the dedicated indexing server to be added in one place, Billing. Servers & indexing and the setup wizard now show its status instead of offering it again, and an organization that has paid saves its setup settings straight away instead of sending a request to us.

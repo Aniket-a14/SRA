@@ -4,8 +4,14 @@ import { formatChargeAmount, type ImmediateCharge } from "@/lib/team-checkout"
 
 export type OrgRegion = "US" | "INDIA" | "EU" | "APAC"
 
-export const MIN_ORG_SEATS = 1
+/** People the base plan already covers. Only people beyond this are charged for. */
+export const ORG_INCLUDED_PEOPLE = 10
+/** The base plan always covers 10, so fewer would pay the same and still get 10 seats. */
+export const MIN_ORG_SEATS = ORG_INCLUDED_PEOPLE
 export const MAX_ORG_SEATS = 10000
+
+/** People who are charged for on top of the base plan. */
+export const extraOrgPeople = (people: number) => Math.max(0, people - ORG_INCLUDED_PEOPLE)
 
 export const ORG_BASE_PRICE_CENTS: Record<PricingBillingCycle, number> = {
     monthly: 7900,
@@ -104,12 +110,13 @@ export function buildOrgInvoice({
     const cleanPeople = clampOrgSeats(people)
     const baseUnitCents = ORG_BASE_PRICE_CENTS[cycle]
     const seatUnitCents = ORG_SEAT_PRICE_CENTS[cycle]
-    const seatsTotalCents = cleanPeople * seatUnitCents
+    const extraPeople = extraOrgPeople(cleanPeople)
+    const seatsTotalCents = extraPeople * seatUnitCents
 
     const items: OrgInvoiceLineItem[] = [
         {
             id: "base",
-            label: "Organization base plan",
+            label: `Organization base plan (includes ${ORG_INCLUDED_PEOPLE} people)`,
             quantity: 1,
             unitAmountCents: baseUnitCents,
             amountCents: baseUnitCents,
@@ -117,8 +124,10 @@ export function buildOrgInvoice({
         },
         {
             id: "seats",
-            label: `People (${cleanPeople} ${cleanPeople === 1 ? "person" : "people"})`,
-            quantity: cleanPeople,
+            label: extraPeople > 0
+                ? `Extra people (${extraPeople} beyond the ${ORG_INCLUDED_PEOPLE} included)`
+                : `People (${cleanPeople} of ${ORG_INCLUDED_PEOPLE} included)`,
+            quantity: extraPeople,
             unitAmountCents: seatUnitCents,
             amountCents: seatsTotalCents,
             cadence: cycle,
@@ -154,7 +163,7 @@ export function buildOrgInvoice({
     const subtotalCents = recurringSubtotalCents + oneTimeSubtotalCents
     const monthlyRecurringEquiv =
         ORG_BASE_PRICE_CENTS.monthly
-        + cleanPeople * ORG_SEAT_PRICE_CENTS.monthly
+        + extraOrgPeople(cleanPeople) * ORG_SEAT_PRICE_CENTS.monthly
         + (serverMeta ? serverMeta.monthlyCents : 0)
 
     return {

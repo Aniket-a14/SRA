@@ -41,7 +41,7 @@ describe("PricingView & Pricing Catalog", () => {
         expect(byId("team").highlights.join(" ")).toMatch(/\$10 a month/);
         expect(byId("organization").highlights.join(" ")).toMatch(/unlimited analyses/i);
         expect(byId("organization").customPriceLabel).toBe("From $79/month");
-        expect(byId("organization").highlights.join(" ")).toMatch(/\$79\/month base plan plus \$12 per person/);
+        expect(byId("organization").highlights.join(" ")).toMatch(/\$79\/month base plan includes 10 people, then \$12 per extra person/);
         expect(byId("organization").highlights.join(" ")).toMatch(/dedicated server from \$299\/month, plus a one-time \$149 setup charge/i);
         expect(byId("organization").highlights.join(" ")).toMatch(/annual billing includes 2 months free/i);
         expect(byId("organization").priceNote).toMatch(/7 day free trial/);

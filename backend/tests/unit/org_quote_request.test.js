@@ -31,7 +31,7 @@ function makeDb({ ownerId = 'owner-1', open = null } = {}) {
     };
 }
 const ask = (db, extra = {}) => createOrgQuoteRequest('owner-1', 'acme', {
-    cycle: 'annual', people: 40, serverRegion: 'US', contactEmail: ' Buyer@Example.com ', note: ' need an invoice ', db, env: { BILLING_MAX_ORDER_CENTS: '250000' }, ...extra
+    cycle: 'annual', people: 50, serverRegion: 'US', contactEmail: ' Buyer@Example.com ', note: ' need an invoice ', db, env: { BILLING_MAX_ORDER_CENTS: '250000' }, ...extra
 });
 
 beforeEach(() => notify.mockClear());
@@ -44,12 +44,12 @@ describe('createOrgQuoteRequest', () => {
         // 790 base + 40 x 120 + 2,990 US server + 149 setup = $8,729
         expect(db.rows[0]).toMatchObject({
             organizationId: 'org-1', requestedByUserId: 'owner-1', contactEmail: 'buyer@example.com', note: 'need an invoice',
-            cycle: 'annual', people: 40, serverRegion: 'US', totalCents: 872900
+            cycle: 'annual', people: 50, serverRegion: 'US', totalCents: 872900
         });
         expect(notify).toHaveBeenCalledTimes(1);
         expect(notify.mock.calls[0][0]).toMatchObject({
             eventType: 'ORG_QUOTE_REQUESTED',
-            fields: { orgSlug: 'acme', cycle: 'annual', people: 40, serverRegion: 'US', totalUsd: 8729 }
+            fields: { orgSlug: 'acme', cycle: 'annual', people: 50, serverRegion: 'US', totalUsd: 8729 }
         });
     });
 
@@ -64,18 +64,18 @@ describe('createOrgQuoteRequest', () => {
     it('a second ask while one is open updates it instead of adding another', async () => {
         const db = makeDb();
         await ask(db);
-        const out = await ask(db, { people: 60, contactEmail: 'other@example.com' });
+        const out = await ask(db, { people: 70, contactEmail: 'other@example.com' });
         expect(out).toEqual({ id: 'q1', updated: true });
         expect(db.rows).toHaveLength(1);
-        expect(db.rows[0]).toMatchObject({ people: 60, contactEmail: 'other@example.com' });
+        expect(db.rows[0]).toMatchObject({ people: 70, contactEmail: 'other@example.com' });
         expect(notify.mock.calls[1][0].summary).toMatch(/Updated an earlier request/);
     });
 
     it('lets only the owner ask, and needs an address', async () => {
         // An admin of the organization is not its owner; a stranger does not even learn it exists.
-        await expect(createOrgQuoteRequest('admin-1', 'acme', { env: { BILLING_MAX_ORDER_CENTS: '250000' }, cycle: 'annual', people: 90, contactEmail: 'a@b.co', db: makeDb() }))
+        await expect(createOrgQuoteRequest('admin-1', 'acme', { env: { BILLING_MAX_ORDER_CENTS: '250000' }, cycle: 'annual', people: 100, contactEmail: 'a@b.co', db: makeDb() }))
             .rejects.toMatchObject({ statusCode: 403 });
-        await expect(createOrgQuoteRequest('someone-else', 'acme', { env: { BILLING_MAX_ORDER_CENTS: '250000' }, cycle: 'annual', people: 90, contactEmail: 'a@b.co', db: makeDb() }))
+        await expect(createOrgQuoteRequest('someone-else', 'acme', { env: { BILLING_MAX_ORDER_CENTS: '250000' }, cycle: 'annual', people: 100, contactEmail: 'a@b.co', db: makeDb() }))
             .rejects.toMatchObject({ statusCode: 404 });
         await expect(ask(makeDb(), { contactEmail: '   ' })).rejects.toMatchObject({ statusCode: 400 });
         expect(notify).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ describe('createOrgQuoteRequest', () => {
     it('only takes a quote for an order the online checkout would refuse', async () => {
         const db = makeDb();
         // Exactly at the cap is still bought online; one cent over is quoted. No cap means nothing is quoted.
-        await expect(ask(db, { cycle: 'monthly', people: 5, serverRegion: null })).rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/bought online/) });
+        await expect(ask(db, { cycle: 'monthly', people: 15, serverRegion: null })).rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/bought online/) });
         await expect(ask(db, { env: {} })).rejects.toMatchObject({ statusCode: 422 });
         await expect(ask(db, { env: { BILLING_MAX_ORDER_CENTS: '872900' } })).rejects.toMatchObject({ statusCode: 422 });
         await expect(ask(db, { env: { BILLING_MAX_ORDER_CENTS: '872899' } })).resolves.toMatchObject({ updated: false });
@@ -93,12 +93,12 @@ describe('createOrgQuoteRequest', () => {
 
     it('refuses an unknown region or a people count that is not a whole number, as a checkout would', async () => {
         await expect(ask(makeDb(), { serverRegion: 'MARS' })).rejects.toBeTruthy();
-        await expect(ask(makeDb(), { people: 0 })).rejects.toBeTruthy();
+        await expect(ask(makeDb(), { people: 9 })).rejects.toBeTruthy();
     });
 });
 
 describe('the request schema', () => {
-    const body = { cycle: 'annual', people: 40, serverRegion: 'US', contactEmail: 'Buyer@Example.com', note: 'hi' };
+    const body = { cycle: 'annual', people: 50, serverRegion: 'US', contactEmail: 'Buyer@Example.com', note: 'hi' };
     const parse = (b) => orgQuoteRequestSchema.safeParse({ params: { id: 'acme' }, body: b });
     it('accepts a normal request and lowercases the address', () => {
         const r = parse(body);
@@ -131,12 +131,12 @@ describe('what ops see', () => {
         quoteRequests: quotes,
         _count: { members: 1, invites: 0, providerKeys: 0, teams: 0, projects: 0 }
     });
-    const quote = { cycle: 'annual', people: 40, serverRegion: 'US', totalCents: 872900, contactEmail: 'buyer@example.com', note: null, createdAt: new Date('2026-12-11') };
+    const quote = { cycle: 'annual', people: 50, serverRegion: 'US', totalCents: 872900, contactEmail: 'buyer@example.com', note: null, createdAt: new Date('2026-12-11') };
     const list = (rows) => listOrgOnboardingOps({ db: { organization: { findMany: jest.fn(async () => rows) } } });
 
     it('shows the open request, with its reply address, on the organization row', async () => {
         const out = await list([orgRow('TRIALING', [quote])]);
-        expect(out.organizations[0].quoteRequest).toMatchObject({ people: 40, contactEmail: 'buyer@example.com', createdAt: '2026-12-11T00:00:00.000Z' });
+        expect(out.organizations[0].quoteRequest).toMatchObject({ people: 50, contactEmail: 'buyer@example.com', createdAt: '2026-12-11T00:00:00.000Z' });
     });
     it('hides it once the organization has a plan (paid online, or set up by hand)', async () => {
         for (const status of ['ACTIVE', 'MANUAL']) {
