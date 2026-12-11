@@ -31,6 +31,21 @@ describe("PricingView & Pricing Catalog", () => {
         expect(screen.getByText("From $79/month")).toBeTruthy();
     });
 
+    it("lets a long price line wrap inside its card instead of running past it", () => {
+        render(<PricingView />);
+        // The Organization price is a long label with a long unit line. The row must wrap, the label
+        // must be the smaller size, and neither may be wider than the card (checked in a browser at
+        // 320 to 1440 px; jsdom has no layout, so this pins the classes that make it hold).
+        const label = screen.getByText("From $79/month");
+        expect(label.className).toContain("text-4xl");
+        expect(label.className).not.toContain("text-5xl");
+        expect(label.parentElement?.className).toContain("flex-wrap");
+        const unit = screen.getByText("includes 10 people, then $12/person/month");
+        expect(unit.className).toContain("min-w-0");
+        // A plain price keeps the large size.
+        expect(screen.getByText("$0").className).toContain("text-5xl");
+    });
+
     it("states workspace limits, Pro solo scope, Team seats/viewers, and exact Organization copy", () => {
         const byId = (id: string) => PRICING_TIERS.find((t) => t.id === id)!;
         expect(byId("personal").highlights[0]).toMatch(/3 analyses a day/);

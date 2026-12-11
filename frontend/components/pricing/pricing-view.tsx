@@ -119,11 +119,11 @@ export function PricingView() {
                                 </p>
 
                                 <div className="mt-6 pb-6 border-b border-foreground/10">
-                                    <div className="flex items-baseline gap-2">
-                                        <span className="text-5xl font-display tracking-tight">
+                                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                                        <span className={`${tier.customPriceLabel ? "text-4xl" : "text-5xl"} max-w-full font-display tracking-tight`}>
                                             {tier.customPriceLabel ?? `$${price}`}
                                         </span>
-                                        <span className="text-xs font-mono text-muted-foreground uppercase tracking-wide">
+                                        <span className="min-w-0 text-xs font-mono text-muted-foreground uppercase tracking-wide">
                                             {tier.unit}
                                         </span>
                                     </div>
