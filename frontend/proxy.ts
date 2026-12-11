@@ -46,6 +46,7 @@ function isStaticPublicPath(pathname: string): boolean {
         pathname === "/privacy" ||
         pathname === "/terms" ||
         pathname === "/changelog" ||
+        pathname === "/developers" ||
         pathname === "/docs" ||
         pathname.startsWith("/docs/")
     );
