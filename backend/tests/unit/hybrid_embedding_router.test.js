@@ -8,6 +8,7 @@ const mockRedisExpire = jest.fn();
 const mockResolveProviderKey = jest.fn();
 const mockCallCloudflareDriver = jest.fn();
 const mockCallHuggingFaceFeatureDriver = jest.fn();
+const mockCallGeminiEmbeddingDriver = jest.fn();
 const mockCallOpenAiCompatDriver = jest.fn();
 const mockDnsLookup = jest.fn();
 
@@ -48,6 +49,7 @@ jest.unstable_mockModule('../../src/services/knowledge/embeddings/drivers.js', (
     assertVectorWidth,
     callCloudflareDriver: mockCallCloudflareDriver,
     callHuggingFaceFeatureDriver: mockCallHuggingFaceFeatureDriver,
+    callGeminiEmbeddingDriver: mockCallGeminiEmbeddingDriver,
     callOpenAiCompatDriver: mockCallOpenAiCompatDriver
 }));
 
@@ -56,6 +58,7 @@ const {
     resetRouterStateForTests,
     getEmbeddingRouterStatus,
     BGE_CANONICAL_MODEL,
+    GEMINI_CANONICAL_MODEL,
     VOYAGE_CANONICAL_MODEL,
     JINA_CANONICAL_MODEL
 } = await import('../../src/services/knowledge/embeddings/router.js');
@@ -92,6 +95,7 @@ describe('Hybrid Embedding Drivers & Router', () => {
         mockCallCloudflareDriver.mockReset();
         mockCallHuggingFaceFeatureDriver.mockReset();
         mockCallOpenAiCompatDriver.mockReset();
+        mockCallGeminiEmbeddingDriver.mockReset();
         mockDnsLookup.mockReset().mockResolvedValue([{ address: '34.120.55.10', family: 4 }]);
         resetRouterStateForTests();
     });
@@ -352,6 +356,75 @@ describe('Hybrid Embedding Drivers & Router', () => {
                 apiKey: 'sk-org-byok',
                 extraBody: { dimensions: 768 }
             }));
+        });
+
+        describe('org_byok_gemini', () => {
+            const geminiOrg = (extra = {}) => ({
+                id: 'org-gem',
+                policies: { embeddings: { mode: 'org_byok_gemini', provisioningStatus: 'ACTIVE', ...extra } }
+            });
+
+            it('indexes with the organization Gemini key as documents, and never touches Cloudflare', async () => {
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-org' });
+                mockCallGeminiEmbeddingDriver.mockResolvedValueOnce([vec768(0.3)]);
+
+                const res = await routeEmbeddingBatch({ texts: ['Requirement'], organizationId: 'org-gem', userId: 'user-1', purpose: 'knowledge_ingest' });
+
+                expect(res.driverId).toBe('org_gemini:org-gem');
+                expect(res.embeddingModel).toBe(GEMINI_CANONICAL_MODEL);
+                expect(mockResolveProviderKey).toHaveBeenCalledWith('user-1', 'GEMINI', 'gemini-embedding-001', { organizationId: 'org-gem' });
+                expect(mockCallGeminiEmbeddingDriver).toHaveBeenCalledWith({
+                    texts: ['Requirement'], apiKey: 'AIza-org', model: 'gemini-embedding-001', taskType: 'RETRIEVAL_DOCUMENT'
+                });
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+                expect(mockCallOpenAiCompatDriver).not.toHaveBeenCalled();
+            });
+
+            it('embeds searches as queries', async () => {
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-org' });
+                mockCallGeminiEmbeddingDriver.mockResolvedValueOnce([vec768(0.3)]);
+                await routeEmbeddingBatch({ texts: ['find login rules'], organizationId: 'org-gem', userId: 'user-1', purpose: 'rag_query' });
+                expect(mockCallGeminiEmbeddingDriver.mock.calls[0][0].taskType).toBe('RETRIEVAL_QUERY');
+            });
+
+            it('falls back to keyword search, not to Cloudflare, when the organization has no Gemini key', async () => {
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
+                mockResolveProviderKey.mockRejectedValueOnce(new Error('No GEMINI API key configured.'));
+                const res = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-gem', userId: 'user-1' });
+                expect(res.vectors).toBeNull();
+                expect(res.skippedReason).toBe('ORG_GEMINI_KEY_UNAVAILABLE');
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it('falls back to keyword search, not to Cloudflare, when Gemini fails', async () => {
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-org' });
+                mockCallGeminiEmbeddingDriver.mockRejectedValueOnce(new Error('HTTP 429'));
+                const res = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-gem', userId: 'user-1' });
+                expect(res.vectors).toBeNull();
+                expect(res.skippedReason).toBe('ISOLATED_DRIVER_UNAVAILABLE');
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it('honors a configured geminiModel and refuses to search another vector space', async () => {
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg({ geminiModel: 'gemini-embedding-2' }));
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-org' });
+                mockCallGeminiEmbeddingDriver.mockResolvedValueOnce([vec768(0.3)]);
+                const res = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-gem', userId: 'user-1' });
+                expect(res.embeddingModel).toBe('gemini/gemini-embedding-2-768');
+
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
+                const mismatch = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-gem', userId: 'user-1', preferredModel: BGE_CANONICAL_MODEL });
+                expect(mismatch.skippedReason).toBe('ORG_MODEL_MISMATCH');
+            });
+
+            it('needs a user to find the key', async () => {
+                mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
+                const res = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-gem' });
+                expect(res.skippedReason).toBe('ORG_BYOK_NO_USER');
+            });
         });
     });
 });

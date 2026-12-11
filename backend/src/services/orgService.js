@@ -62,6 +62,7 @@ export function sanitizeOrgPolicies(policies) {
             opsManagedTeiUrl: safeEmbeddings.opsManagedTeiUrl || null,
             allowThirdPartyEmbeddings: Boolean(safeEmbeddings.allowThirdPartyEmbeddings),
             openaiModel: safeEmbeddings.openaiModel || null,
+            geminiModel: safeEmbeddings.geminiModel || null,
             hasPrivateTeiToken: Boolean(encryptedTeiToken || safeEmbeddings.hasPrivateTeiToken),
             maskedTeiToken: safeEmbeddings.maskedTeiToken || null,
             ...(safeEmbeddings.provisionedAt ? { provisionedAt: safeEmbeddings.provisionedAt } : {}),
@@ -131,7 +132,7 @@ export async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingP
     const opsManagedTeiUrl = prevEmb.opsManagedTeiUrl || null;
     const nextProvisioningStatus = prevEmb.provisioningStatus === 'SUSPENDED' && !nextPrivateTeiUrl
         ? 'SUSPENDED'
-        : (nextPrivateTeiUrl || opsManagedTeiUrl || nextMode === 'org_byok_openai' || nextMode === 'platform_hybrid')
+        : (nextPrivateTeiUrl || opsManagedTeiUrl || nextMode === 'org_byok_openai' || nextMode === 'org_byok_gemini' || nextMode === 'platform_hybrid')
             ? 'ACTIVE'
             : 'PENDING_DEDICATED_TEI';
 
@@ -146,6 +147,9 @@ export async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingP
         openaiModel: incEmb.openaiModel !== undefined
             ? (incEmb.openaiModel ? String(incEmb.openaiModel).trim() : null)
             : (prevEmb.openaiModel || null),
+        geminiModel: incEmb.geminiModel !== undefined
+            ? (incEmb.geminiModel ? String(incEmb.geminiModel).trim() : null)
+            : (prevEmb.geminiModel || null),
         hasPrivateTeiToken,
         maskedTeiToken,
         ...(prevEmb.embeddingModel ? { embeddingModel: prevEmb.embeddingModel } : {}),

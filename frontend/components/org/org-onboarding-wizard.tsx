@@ -788,6 +788,13 @@ export function OrgOnboardingWizard({
                                     dedicated: false,
                                 },
                                 {
+                                    id: "gemini",
+                                    title: "Organization Gemini Embeddings",
+                                    desc: "Use your organization's Gemini API key (stored later in AI Keys) for vector indexing. Google's free tier may use the text to improve its products.",
+                                    mode: "org_byok_gemini" as OrgEmbeddingMode,
+                                    dedicated: false,
+                                },
+                                {
                                     id: "lexical",
                                     title: "Keyword-Only Search (Zero External Egress)",
                                     desc: "Postgres keyword search only. Zero vectors or text ever leave your database.",

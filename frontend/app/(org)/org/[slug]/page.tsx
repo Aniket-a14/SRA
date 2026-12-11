@@ -253,7 +253,7 @@ export default function OrganizationCockpitPage() {
                                         </StatusBadge>
                                     </div>
                                     <p className="mt-0.5 text-xs text-muted-foreground">
-                                        Configure private TEI, OpenAI embeddings, or keyword-only indexing.
+                                        Configure a private indexing server, your OpenAI or Gemini key, or keyword-only search.
                                     </p>
                                 </div>
                                 <Link href={`/org/${organization.slug}/settings/servers`} className={`${subtleLinkClass} flex shrink-0 items-center gap-1`}>

@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Search Indexing
+- **Added** "Your Gemini key" as a search indexing choice for an organization, next to its own server, its OpenAI key and SRA shared indexing. Text goes to Google on the organization's own key, and the settings page says so.
 - **Removed** OpenAI as a search indexing provider. Indexing runs on Cloudflare, with the other free and low-cost options as fallbacks, and the Privacy Policy no longer lists OpenAI for indexing.
 
 ### Legal

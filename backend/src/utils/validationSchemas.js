@@ -730,6 +730,7 @@ const orgEmbeddingPolicySchema = z.object({
         'lexical_only',
         'zero_third_party_tei',
         'org_byok_openai',
+        'org_byok_gemini',
         'platform_hybrid'
     ]).optional(),
     provisioningStatus: z.enum(['PENDING_DEDICATED_TEI', 'ACTIVE', 'SUSPENDED']).optional(),
@@ -737,7 +738,8 @@ const orgEmbeddingPolicySchema = z.object({
     privateTeiToken: z.string().trim().max(512).nullable().optional(),
     clearPrivateTeiToken: z.boolean().optional(),
     allowThirdPartyEmbeddings: z.boolean().optional(),
-    openaiModel: z.string().trim().max(120).optional()
+    openaiModel: z.string().trim().max(120).optional(),
+    geminiModel: z.string().trim().max(120).regex(/^[a-z0-9][a-z0-9.-]*$/i).optional()
 }).passthrough();
 
 const orgSecurityPolicySchema = z.object({
@@ -823,7 +825,7 @@ export const orgOnboardingSchema = z.object({
         otherProviders: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
         otherProvidersNotes: z.string().trim().max(2000).nullable().optional(),
         requireOrgProviderKeys: z.boolean().default(false),
-        indexingMode: z.enum(['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'platform_hybrid', 'custom']),
+        indexingMode: z.enum(['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'org_byok_gemini', 'platform_hybrid', 'custom']),
         needsDedicatedTei: z.boolean().default(false),
         privateTeiUrl: z.string().trim().max(512).nullable().optional(),
         privateTeiToken: z.string().trim().max(512).nullable().optional(),

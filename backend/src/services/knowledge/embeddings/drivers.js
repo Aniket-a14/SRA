@@ -306,3 +306,72 @@ export async function callOpenAiCompatDriver({
 
     return items.map((item) => assertVectorWidth(item?.embedding, driverLabel));
 }
+
+/** Gemini's batch embedding endpoint (v1beta). The key travels only in the x-goog-api-key header. */
+const GEMINI_EMBED_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+/** Texts per batchEmbedContents call. Google does not publish a cap; 100 keeps requests small. */
+const GEMINI_BATCH_SIZE = 100;
+
+function l2Normalize(vec) {
+    const norm = Math.sqrt(vec.reduce((sum, x) => sum + x * x, 0));
+    return norm > 0 ? vec.map((x) => x / norm) : vec;
+}
+
+/**
+ * Gemini embeddings on an organization's own Gemini key (`gemini-embedding-001` by default).
+ * Asks for 768 dimensions and normalizes the result, which Google requires callers to do for
+ * gemini-embedding-001 below its native 3072. gemini-embedding-001 takes `taskType`
+ * (RETRIEVAL_DOCUMENT when indexing, RETRIEVAL_QUERY when searching). gemini-embedding-2 rejects
+ * `taskType` and instead reads the task from a prefix on the text, so it gets Google's documented
+ * prefixes: "task: search result | query: ..." and "title: none | text: ...".
+ */
+export async function callGeminiEmbeddingDriver({
+    texts,
+    apiKey,
+    model = 'gemini-embedding-001',
+    taskType = 'RETRIEVAL_DOCUMENT',
+    timeoutMs = 15000
+}) {
+    if (!apiKey) throw new Error('[Gemini Embeddings] No API key');
+    const cleanModel = String(model).replace(/^models\//, '');
+    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(cleanModel)) throw new Error('[Gemini Embeddings] Invalid model id');
+    const endpoint = `${GEMINI_EMBED_BASE}/models/${cleanModel}:batchEmbedContents`;
+    const usesPrefixes = /^gemini-embedding-2/.test(cleanModel);
+    const isQuery = taskType === 'RETRIEVAL_QUERY';
+    const prepare = (text) => {
+        const t = String(text ?? '');
+        if (!usesPrefixes) return t;
+        return isQuery ? `task: search result | query: ${t}` : `title: none | text: ${t}`;
+    };
+
+    const out = [];
+    for (let i = 0; i < texts.length; i += GEMINI_BATCH_SIZE) {
+        const batch = texts.slice(i, i + GEMINI_BATCH_SIZE);
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(timeoutMs),
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({
+                requests: batch.map((text) => ({
+                    model: `models/${cleanModel}`,
+                    content: { parts: [{ text: prepare(text) }] },
+                    embedContentConfig: usesPrefixes
+                        ? { outputDimensionality: CANONICAL_EMBEDDING_DIMENSIONS }
+                        : { taskType, outputDimensionality: CANONICAL_EMBEDDING_DIMENSIONS }
+                }))
+            })
+        });
+        if (!res.ok) {
+            const errBody = await res.text().catch(() => '');
+            throw makeProviderHttpError('Gemini Embeddings', res.status, errBody.split(apiKey).join('[key]'));
+        }
+        const payload = await res.json();
+        const items = Array.isArray(payload?.embeddings) ? payload.embeddings : null;
+        if (!items || items.length !== batch.length) {
+            throw new Error(`[Gemini Embeddings] Unexpected embedding count ${items?.length ?? 0} for ${batch.length} inputs`);
+        }
+        for (const item of items) out.push(l2Normalize(assertVectorWidth(item?.values, 'Gemini Embeddings')));
+    }
+    return out;
+}
