@@ -6,6 +6,20 @@ import { createSSEStream } from '../utils/sseWriter.js';
 import logger from '../config/logger.js';
 import { resolveAnalysisAccess } from '../utils/ownership.js';
 
+/**
+ * How long one progress stream may stay open before the server ends it.
+ *
+ * Vercel stops any invocation at 300 seconds and reports "Task timed out after 300 seconds".
+ * The progress stream used to stay open until the analysis finished, so a run that took longer
+ * than five minutes, or a tab left open on a stuck run, held the function until Vercel killed it
+ * (Linear ANI-7). The stream now ends on its own a little before that, without a terminal event.
+ * The web app's useAnalysisProgress reconnects when a stream ends without one, and the CLI falls
+ * back to polling, so nobody loses progress. The jitter keeps many open tabs from reconnecting
+ * at the same moment. Same window as the collaboration stream (COLLAB_LIMITS).
+ */
+export const PROGRESS_STREAM_ROTATE_MIN_MS = 220_000;
+export const PROGRESS_STREAM_ROTATE_MAX_MS = 250_000;
+
 export const streamAnalysisProgress = async (req, res, next) => {
     const { id } = req.params;
 
@@ -66,11 +80,13 @@ export const streamAnalysisProgress = async (req, res, next) => {
     const subscriber = redis.duplicate();
     let closed = false;
     let reauthTimer = null;
+    let rotationTimer = null;
 
     const cleanup = () => {
         if (closed) return;
         closed = true;
         if (reauthTimer) clearInterval(reauthTimer);
+        if (rotationTimer) clearTimeout(rotationTimer);
         subscriber.unsubscribe().catch(() => {});
         subscriber.quit().catch(() => {});
         sse.close();
@@ -131,6 +147,12 @@ export const streamAnalysisProgress = async (req, res, next) => {
         }
     }, 20_000);
     if (reauthTimer.unref) reauthTimer.unref();
+
+    // End the stream before Vercel's 300-second limit; the client reconnects (see above).
+    const rotateMs = PROGRESS_STREAM_ROTATE_MIN_MS +
+        Math.floor(Math.random() * (PROGRESS_STREAM_ROTATE_MAX_MS - PROGRESS_STREAM_ROTATE_MIN_MS));
+    rotationTimer = setTimeout(cleanup, rotateMs);
+    if (rotationTimer.unref) rotationTimer.unref();
 
     req.on('close', cleanup);
 };

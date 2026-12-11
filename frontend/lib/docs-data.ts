@@ -444,7 +444,7 @@ Responses have this shape:
                     {
                         id: "get-stream",
                         title: "Follow progress: GET /api/v1/analyze/:id/stream",
-                        content: `A stream of server-sent events. The last one has \`"terminal": true\`.
+                        content: `A stream of server-sent events. The last one has \`"terminal": true\`. The server also ends each stream after about four minutes, before the hosting time limit; if the body ends without a terminal event, the analysis is still running, so reconnect to the same URL (or poll \`GET /api/v1/analyze/:id\`) to keep following it.
 \`\`\`http
 GET /api/v1/analyze/dc71920c-14e2-4bf0-ab7c-211818f3206a/stream
 Accept: text/event-stream
