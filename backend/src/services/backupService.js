@@ -11,6 +11,46 @@ const execFileAsync = promisify(execFile);
 // Supabase's transaction pooler. PgBouncer in transaction mode cannot serve pg_dump.
 const TRANSACTION_POOLER_PORT = 6543;
 
+// An extension or schema name as pg_dump writes it, bare or double-quoted ("uuid-ossp").
+// Only plain identifiers are accepted: these names end up in a shell loop in the restore drill.
+const SQL_NAME = '("(?:[A-Za-z0-9_-]+)"|[A-Za-z0-9_]+)';
+const CREATE_EXTENSION_RE = new RegExp(
+    `^CREATE EXTENSION IF NOT EXISTS ${SQL_NAME} WITH SCHEMA ${SQL_NAME};$`,
+    'gm'
+);
+
+const unquote = (name) => name.replace(/^"|"$/g, '');
+
+/**
+ * Extensions a dump creates, with the schema each one lives in, read from the SQL that
+ * `pg_restore --section=pre-data -f -` prints. The restore drill uses this to build its
+ * database the way production is, instead of a hardcoded copy that goes stale when a
+ * migration moves an extension (pg_trgm did, and the drill failed on `extensions.gin_trgm_ops`).
+ *
+ * @param {string} sql
+ * @returns {{ name: string, schema: string }[]}
+ */
+export function parseExtensions(sql) {
+    return [...sql.matchAll(CREATE_EXTENSION_RE)].map((m) => ({
+        name: unquote(m[1]),
+        schema: unquote(m[2])
+    }));
+}
+
+/**
+ * Number of ordinary tables the dump holds in a schema, from `pg_restore -l`. The drill
+ * compares it with what it restored, so a restore that drops tables fails instead of
+ * passing a fixed floor.
+ *
+ * @param {string} listing output of `pg_restore -l`
+ * @param {string} [schema]
+ * @returns {number}
+ */
+export function countTocTables(listing, schema = 'public') {
+    const re = new RegExp(`^\\d+; \\d+ \\d+ TABLE ${schema} `, 'm');
+    return listing.split('\n').filter((line) => re.test(line)).length;
+}
+
 /**
  * Automated Backup Service
  * Handles database backups, encryption, and retention management
@@ -420,6 +460,40 @@ class BackupService {
         } finally {
             if (isEncrypted && restorePath !== backupPath) {
                 await fs.unlink(restorePath).catch(() => {});
+            }
+        }
+    }
+
+    /**
+     * Read what a backup will need from the database it is restored into, without restoring:
+     * the extensions (with their schemas) and how many tables it holds in `public`.
+     * Decrypts to a temporary file next to the backup and always removes it.
+     *
+     * @param {string} backupFileName
+     * @returns {Promise<{ extensions: { name: string, schema: string }[], tables: number }>}
+     */
+    async inspectBackup(backupFileName) {
+        const backupPath = path.join(this.backupDir, backupFileName);
+        const isEncrypted = backupFileName.endsWith('.enc');
+        let readPath = backupPath;
+        try {
+            await fs.access(backupPath);
+            if (isEncrypted) {
+                readPath = backupPath.replace('.enc', '');
+                await this.decryptBackup(backupPath, readPath);
+            }
+            const options = { maxBuffer: 256 * 1024 * 1024 };
+            const [preData, toc] = await Promise.all([
+                execFileAsync('pg_restore', ['--section=pre-data', '-f', '-', readPath], options),
+                execFileAsync('pg_restore', ['-l', readPath], options)
+            ]);
+            return {
+                extensions: parseExtensions(String(preData.stdout)),
+                tables: countTocTables(String(toc.stdout))
+            };
+        } finally {
+            if (isEncrypted && readPath !== backupPath) {
+                await fs.unlink(readPath).catch(() => {});
             }
         }
     }

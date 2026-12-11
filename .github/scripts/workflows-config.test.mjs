@@ -97,25 +97,61 @@ test('CLI CI triggers on workspace dependencies, contracts, and workflow changes
   assert.match(cliWorkflow, /pnpm run test:cli/);
 });
 
-test('automated-backup workflow provisions pg_trgm, vector, and uuid-ossp before pg_restore', () => {
+const stepNames = (workflow) => [...workflow.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1].trim());
+
+test('the backup drill builds its database from the backup, with no hardcoded extension layout', () => {
   const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
-  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;/);
-  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS \\"uuid-ossp\\" SCHEMA extensions;/);
-  // pg_trgm moved to `extensions` in production (migration 20261211180000). A dump from there
-  // refers to `extensions.gin_trgm_ops`, so the drill database must have it in the same place;
-  // with SCHEMA public the restore fails and the backup is never uploaded.
-  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;/);
-  assert.doesNotMatch(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;/);
+  const prepare = fs.readFileSync(path.join(ROOT, '.github/scripts/prepare-restore-drill.sh'), 'utf8');
+
+  // The 2026-12-11 failure: a hardcoded `pg_trgm SCHEMA public` while production had moved it.
+  // Neither file may name an extension in a CREATE EXTENSION line; both read it from the dump.
+  assert.doesNotMatch(backupWorkflow, /CREATE EXTENSION/);
+  assert.match(backupWorkflow, /backup-cli\.js inspect "\$BACKUP_NAME"/);
+  assert.match(backupWorkflow, /prepare-restore-drill\.sh/);
+  assert.doesNotMatch(prepare, /CREATE EXTENSION IF NOT EXISTS (?!%I)/);
+  assert.match(prepare, /format\('CREATE EXTENSION IF NOT EXISTS %I SCHEMA %I', :'ext', :'sch'\)/);
+
+  // The app schema cannot exist without the vector type; a dump that lists none is an error.
+  assert.match(prepare, /\$2=="vector"/);
 });
 
-test('the backup drill follows production when a migration moves pg_trgm', () => {
-  // Reads the migrations, so a later move fails here, not at 02:00 UTC.
+test('the backup drill checks every table, not a floor', () => {
   const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
+  assert.match(backupWorkflow, /\[ "\$TABLE_COUNT" -eq "\$EXPECTED" \]/);
+  assert.doesNotMatch(backupWorkflow, /Expected >= 15 restored tables/);
+});
+
+test('the backup is uploaded before the drill, so a drill problem cannot discard it', () => {
+  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
+  const names = stepNames(backupWorkflow);
+  const at = (prefix) => {
+    const index = names.findIndex((name) => name.startsWith(prefix));
+    assert.notEqual(index, -1, `step "${prefix}" not found in: ${names.join(' | ')}`);
+    return index;
+  };
+  assert.ok(at('Verify backup integrity') < at('Upload verified backup to artifact storage'));
+  assert.ok(at('Upload verified backup to artifact storage') < at('Restore drill'));
+  assert.ok(at('Upload verified backup to S3/R2') < at('Restore drill'));
+  // The drill still gates the run: failure notice and success notice come after it.
+  assert.ok(at('Restore drill') < at('Notify on failure'));
+  assert.ok(at('Restore drill') < at('Send success notification'));
+});
+
+test('every migration that moves or creates an extension is covered by the drill reading the dump', () => {
+  // Any such migration changes where the dump says an extension lives. That is safe only while
+  // the drill derives its layout from the dump, which the first test pins. This test makes the
+  // coupling visible: it lists the migrations in question so a reviewer sees what the drill
+  // is following, and fails if the drill ever stops reading the dump.
   const migrationsDir = path.join(ROOT, 'backend/prisma/migrations');
-  const moves = fs.readdirSync(migrationsDir)
-    .filter((name) => /move_pg_trgm_to_extensions_schema/.test(name))
-    .map((name) => fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8'))
-    .join('\n');
-  assert.match(moves, /ALTER EXTENSION pg_trgm SET SCHEMA extensions/);
-  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;/);
+  const touching = fs.readdirSync(migrationsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .filter((entry) => {
+      const file = path.join(migrationsDir, entry.name, 'migration.sql');
+      return fs.existsSync(file)
+        && /(ALTER|CREATE) EXTENSION/i.test(fs.readFileSync(file, 'utf8'));
+    })
+    .map((entry) => entry.name);
+  assert.ok(touching.length > 0, 'expected at least the migrations that create vector and pg_trgm');
+  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
+  assert.match(backupWorkflow, /backup-cli\.js inspect/, `drill must read the dump; extension migrations: ${touching.join(', ')}`);
 });

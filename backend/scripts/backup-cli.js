@@ -10,6 +10,7 @@
  *   node backup-cli.js restore <file>   - Restore from backup
  *   node backup-cli.js cleanup          - Remove old backups
  *   node backup-cli.js verify <file>    - Verify backup integrity
+ *   node backup-cli.js inspect <file>   - Print the extensions and table count a backup needs
  */
 
 import dotenv from 'dotenv';
@@ -110,6 +111,24 @@ program
         } catch (error) {
             spinner.fail(chalk.red('Restoration failed'));
             console.error(chalk.red(error.message));
+            process.exit(1);
+        }
+    });
+
+// Inspect backup command. Machine-readable on purpose: the restore drill greps these lines out of
+// stdout (the logger prints there too), so each one starts with a fixed tag and fields are tab separated.
+//   EXTENSION<TAB>name<TAB>schema
+//   TABLES<TAB>count
+program
+    .command('inspect <filename>')
+    .description('Print the extensions (with schema) and public table count a backup holds, without restoring')
+    .action(async (filename) => {
+        try {
+            const { extensions, tables } = await backupService.inspectBackup(filename);
+            for (const { name, schema } of extensions) console.log(`EXTENSION\t${name}\t${schema}`);
+            console.log(`TABLES\t${tables}`);
+        } catch (error) {
+            console.error(chalk.red(`Inspect failed: ${error.message}`));
             process.exit(1);
         }
     });

@@ -119,40 +119,6 @@ jobs:
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found to verify"; exit 1; }
           node scripts/backup-cli.js verify "$(basename "$LATEST_BACKUP")"
 
-      - name: Restore drill against ephemeral Postgres 17 database
-        working-directory: ./backend
-        env:
-          # Strictly isolated to ephemeral CI service container — never points to production
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/sra_restore_drill
-          DIRECT_URL: postgresql://postgres:postgres@localhost:5433/sra_restore_drill
-          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
-          BACKUP_ENCRYPTION_SALT: ${{ secrets.BACKUP_ENCRYPTION_SALT }}
-          BACKUP_DIR: ./backups
-        run: |
-          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
-          [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
-          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c "
-            CREATE SCHEMA IF NOT EXISTS extensions;
-            GRANT USAGE ON SCHEMA extensions TO PUBLIC;
-            CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;
-            CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\" SCHEMA extensions;
-            -- pg_trgm lives in `extensions`, as on Supabase since migration
-            -- 20261211180000_move_pg_trgm_to_extensions_schema. pg_dump then writes the trigram
-            -- indexes as `extensions.gin_trgm_ops`, and a drill with pg_trgm in `public` fails
-            -- the restore on exactly that name. Keep this line in step with production.
-            CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;
-            ALTER DATABASE sra_restore_drill SET search_path TO public, extensions;
-            DO \$\$ BEGIN
-              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_api_role') THEN CREATE ROLE sra_api_role NOLOGIN; END IF;
-              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_worker_role') THEN CREATE ROLE sra_worker_role NOLOGIN; END IF;
-            END \$\$;
-          "
-          node scripts/backup-cli.js restore "$(basename "$LATEST_BACKUP")" --yes --schema public --no-owner
-          TABLE_COUNT=$(psql "$DIRECT_URL" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
-          echo "Restored public tables: $TABLE_COUNT"
-          [ "${TABLE_COUNT:-0}" -ge 15 ] || { echo "Expected >= 15 restored tables, got $TABLE_COUNT"; exit 1; }
-          rm -f backups/*.sql
-
       - name: Upload verified backup to artifact storage
         uses: actions/upload-artifact@v7
         with:
@@ -182,6 +148,43 @@ jobs:
           ENDPOINT_ARG=""
           [ -n "$BACKUP_S3_ENDPOINT" ] && ENDPOINT_ARG="--endpoint-url ${BACKUP_S3_ENDPOINT}"
           aws s3 cp "$LATEST_BACKUP" "s3://${BACKUP_S3_BUCKET%/}/sra-backups/$(basename "$LATEST_BACKUP")" $ENDPOINT_ARG --only-show-errors
+
+      # The drill runs AFTER both uploads. It checks that the backup restores; it must not decide
+      # whether the backup is kept. On 2026-12-11 a drill-only problem (a database set up
+      # differently from production) stopped the upload of a backup that had already passed the
+      # integrity check, and that day had no backup at all. A failing drill still fails the run
+      # and opens the alert; it just no longer throws the backup away.
+      - name: Restore drill against ephemeral Postgres 17 database
+        working-directory: ./backend
+        env:
+          # Strictly isolated to ephemeral CI service container — never points to production
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/sra_restore_drill
+          DIRECT_URL: postgresql://postgres:postgres@localhost:5433/sra_restore_drill
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_ENCRYPTION_SALT: ${{ secrets.BACKUP_ENCRYPTION_SALT }}
+          BACKUP_DIR: ./backups
+        run: |
+          set -euo pipefail
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
+          BACKUP_NAME=$(basename "$LATEST_BACKUP")
+
+          # Build the drill database from the backup itself: the extensions it creates and the
+          # schema each lives in. No hardcoded copy of production to fall out of step with.
+          # The logger shares stdout, so keep only the tagged lines.
+          node scripts/backup-cli.js inspect "$BACKUP_NAME" | grep -E $'^(EXTENSION|TABLES)\t' > "$RUNNER_TEMP/backup-inspect.txt"
+          cat "$RUNNER_TEMP/backup-inspect.txt"
+          bash ../.github/scripts/prepare-restore-drill.sh "$RUNNER_TEMP/backup-inspect.txt"
+
+          node scripts/backup-cli.js restore "$BACKUP_NAME" --yes --schema public --no-owner
+
+          # Exact, not a floor: every table the dump holds in public must be restored.
+          EXPECTED=$(awk -F'\t' '$1=="TABLES" {print $2}' "$RUNNER_TEMP/backup-inspect.txt")
+          TABLE_COUNT=$(psql "$DIRECT_URL" -Atc "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';")
+          echo "Restored public tables: $TABLE_COUNT (backup holds $EXPECTED)"
+          [ "${EXPECTED:-0}" -ge 15 ] || { echo "Backup lists only ${EXPECTED:-0} public tables, expected at least 15"; exit 1; }
+          [ "$TABLE_COUNT" -eq "$EXPECTED" ] || { echo "Restored $TABLE_COUNT public tables but the backup holds $EXPECTED"; exit 1; }
+          rm -f backups/*.sql
 
       - name: Cleanup old backups
         working-directory: ./backend
