@@ -350,29 +350,20 @@ jobs:
         env:
           IS_PROD: ${{ needs.changes.outputs.is_prod }}
           DEPLOY_URL: ${{ steps.deploy.outputs.url }}
-          # Vercel "Protection Bypass for Automation" secret. Preview deployments sit behind
-          # Vercel Authentication, so the health check sends this header to reach them.
-          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
           TARGET_URL="$DEPLOY_URL"
-          CURL_ARGS=()
           if [ "$IS_PROD" = "true" ]; then
             TARGET_URL="https://sra-pdf-renderer.vercel.app"
-          elif [ -n "$VERCEL_AUTOMATION_BYPASS_SECRET" ]; then
-            CURL_ARGS=(-H "x-vercel-protection-bypass: ${VERCEL_AUTOMATION_BYPASS_SECRET}")
           fi
           RESPONSE=""
           for _ in $(seq 1 6); do
-            RESPONSE=$(curl -fsS "${CURL_ARGS[@]}" "${TARGET_URL}/health/live" || true)
+            RESPONSE=$(curl -fsS "${TARGET_URL}/health/live" || true)
             if [[ "$RESPONSE" == *"\"status\":\"UP\""* ]]; then
               echo "$RESPONSE"
               exit 0
             fi
             sleep 5
           done
-          if [[ "$RESPONSE" == *"Vercel Authentication"* && -z "$VERCEL_AUTOMATION_BYPASS_SECRET" ]]; then
-            echo "::error::The preview is behind Vercel Authentication. Add the project's Protection Bypass for Automation secret as the VERCEL_AUTOMATION_BYPASS_SECRET repository secret."
-          fi
           echo "::error::PDF renderer health check failed after retries: $RESPONSE"
           exit 1
 
