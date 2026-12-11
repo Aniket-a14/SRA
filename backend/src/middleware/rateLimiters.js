@@ -4,6 +4,7 @@ import { getRedisClient } from '../config/redis.js';
 import { redactRedisError } from '../utils/redisErrors.js';
 import { RedisWithMemoryFallbackStore } from './rateLimitStore.js';
 import { log } from './logger.js';
+import { isWorkerPath } from '../utils/workerPath.js';
 
 // Setup Redis Store Factory
 const redisClient = getRedisClient();
@@ -96,7 +97,10 @@ export const pdfLimiter = rateLimit({
     },
 });
 
-// General purpose limiter for standard API routes
+// General purpose limiter for standard API routes.
+// Worker routes are skipped: every QStash delivery arrives from the same few QStash addresses,
+// so counting them per address put all background jobs in one bucket, and a burst of jobs got
+// 429s and was retried. Worker routes are guarded by workerUnverifiedLimiter instead.
 export const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 1000, // Higher limit for general API usage
@@ -104,6 +108,7 @@ export const apiLimiter = rateLimit({
     legacyHeaders: false,
     passOnStoreError: true,
     logger: rateLimitLogger,
+    skip: (req) => isWorkerPath(req.originalUrl || req.url),
     store: createStore('rl:api:'), // Unique store with prefix
     message: {
         error: "Too many requests, please try again later.",
@@ -155,5 +160,24 @@ export const quoteRequestLimiter = rateLimit({
     message: {
         error: "You have sent several quote requests. We have them and will reply by email.",
         message: "You have sent several quote requests. We have them and will reply by email.",
+    },
+});
+
+// Worker routes: only requests that fail the QStash signature check (401) count, per address.
+// A genuine delivery is signed, so it never uses up the budget, however many jobs QStash sends
+// at once; someone probing the worker without a valid signature is cut off after a few tries.
+export const workerUnverifiedLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: Number(process.env.WORKER_UNVERIFIED_RATE_LIMIT) || 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    passOnStoreError: true,
+    logger: rateLimitLogger,
+    skipSuccessfulRequests: true,
+    requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+    store: createStore('rl:worker-unverified:'),
+    message: {
+        error: "Too many unsigned worker requests.",
+        message: "Too many unsigned worker requests.",
     },
 });

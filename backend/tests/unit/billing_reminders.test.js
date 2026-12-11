@@ -358,10 +358,10 @@ describe('runBillingReminders', () => {
 });
 
 describe('billing reminders worker', () => {
-    it('the route is signed and rate limited like reconcile, and the controller reports the sweep', async () => {
+    it('the route is signed and guarded like reconcile, and the controller reports the sweep', async () => {
         const fs = await import('node:fs');
         const routes = fs.readFileSync(new URL('../../src/routes/workerRoutes.js', import.meta.url), 'utf8');
-        expect(routes).toMatch(/router\.post\(['"]\/billing-reminders['"],\s*verifyQStash,\s*apiLimiter,\s*billingRemindersJob\)/);
+        expect(routes).toMatch(/router\.post\(['"]\/billing-reminders['"],\s*verified,\s*billingRemindersJob\)/);
         const controller = fs.readFileSync(new URL('../../src/controllers/workerController.js', import.meta.url), 'utf8');
         expect(controller).toContain('runBillingReminders');
     });

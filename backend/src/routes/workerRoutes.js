@@ -2,7 +2,7 @@ import express from 'express';
 import { processJob, reconcileJobs, billingRemindersJob, handleDeadLetterJob, extractGraphJob, backfillKnowledgeJob } from '../controllers/workerController.js';
 import { Receiver } from "@upstash/qstash";
 import { log } from '../middleware/logger.js';
-import { aiLimiter, apiLimiter } from '../middleware/rateLimiters.js';
+import { workerUnverifiedLimiter } from '../middleware/rateLimiters.js';
 
 const router = express.Router();
 
@@ -59,11 +59,16 @@ const verifyQStash = async (req, res, next) => {
     }
 };
 
-router.post('/process', verifyQStash, aiLimiter, processJob);
-router.post('/extract-graph', verifyQStash, aiLimiter, extractGraphJob);
-router.post('/backfill-knowledge', verifyQStash, apiLimiter, backfillKnowledgeJob);
-router.post('/reconcile', verifyQStash, apiLimiter, reconcileJobs);
-router.post('/billing-reminders', verifyQStash, apiLimiter, billingRemindersJob);
-router.post('/dlq', verifyQStash, apiLimiter, handleDeadLetterJob);
+// workerUnverifiedLimiter runs first and counts only requests that fail verification, so a
+// burst of genuine QStash deliveries (which all come from the same few addresses) is never
+// refused, while unsigned probing is cut off. The global API limiter skips worker paths.
+const verified = [workerUnverifiedLimiter, verifyQStash];
+
+router.post('/process', verified, processJob);
+router.post('/extract-graph', verified, extractGraphJob);
+router.post('/backfill-knowledge', verified, backfillKnowledgeJob);
+router.post('/reconcile', verified, reconcileJobs);
+router.post('/billing-reminders', verified, billingRemindersJob);
+router.post('/dlq', verified, handleDeadLetterJob);
 
 export default router;
