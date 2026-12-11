@@ -414,7 +414,10 @@ export const refreshToken = async (req, res, next) => {
         // Issue new Access Token
         const newAccessToken = signToken({ userId: session.userId, email: session.user.email, sessionId: session.id });
 
-        setRefreshCookie(res, newRefreshToken);
+        // null: a concurrent refresh rotated this session first. The token this request
+        // presented is still valid as that rotation's predecessor, so the cookie is left alone
+        // rather than replaced with a token the database never stored.
+        if (newRefreshToken) setRefreshCookie(res, newRefreshToken);
         const enrichedUser = await Promise.resolve(getUserById(session.userId)).catch(() => null);
         res.json({ token: newAccessToken, user: enrichedUser || toPublicUser(session.user) });
     } catch (error) {

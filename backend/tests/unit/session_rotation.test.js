@@ -22,7 +22,11 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
                 return { ...row };
             }),
             findUnique: jest.fn(async ({ where }) => (matches(where) ? { ...row, user: { deletedAt: null } } : null)),
-            update: jest.fn(async ({ data }) => {
+            update: jest.fn(async ({ where, data }) => {
+                // Like Prisma: a where that no longer matches the row is P2025, not a write.
+                if (!row || row.id !== where.id || (where.tokenHash && row.tokenHash !== where.tokenHash)) {
+                    throw Object.assign(new Error('Record to update not found.'), { code: 'P2025' });
+                }
                 Object.assign(row, data);
                 return { ...row };
             }),
@@ -66,6 +70,25 @@ describe('refresh token rotation', () => {
 
         // tokens[2] was issued but never presented: the client may still hold tokens[1].
         expect(await refresh(tokens[1])).toEqual(expect.any(String));
+    });
+
+    it('lets only one of two simultaneous refreshes rotate, and keeps both tabs signed in', async () => {
+        const [first] = await chain(0);
+
+        // Two tabs present the same cookie at once: both validate before either rotates.
+        const a = await validateSession(first);
+        const b = await validateSession(first);
+        const winner = await rotateSession(a, 'ua', null);
+        const loser = await rotateSession(b, 'ua', null);
+
+        expect(winner).toEqual(expect.any(String));
+        // The loser writes nothing, so it cannot overwrite the winner's token with one the
+        // browser may never receive; its own cookie stays as it was.
+        expect(loser).toBeNull();
+
+        // Whichever response the browser applies last, the cookie it ends up with still works.
+        expect(await validateSession(first)).not.toBeNull();
+        expect(await refresh(winner)).toEqual(expect.any(String));
     });
 
     it('keeps the delivered token usable across two lost responses in a row', async () => {

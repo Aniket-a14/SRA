@@ -142,7 +142,10 @@ export const validateSession = async (refreshToken) => {
         if (session?.successorConfirmed) {
             // The replacement is known to have arrived, so the browser is not the one
             // presenting this. Someone copied it; end the session rather than serve both.
-            await prisma.session.update({ where: { id: session.id }, data: { revoked: true } });
+            // revokeSession also drops the live-session cache entry. Flagging the row alone
+            // left every access token on this session working for up to a minute, because
+            // isSessionActive answers from that cache before it looks at the row.
+            await revokeSession(session.id);
             return null;
         }
     }
@@ -165,7 +168,8 @@ export const validateSession = async (refreshToken) => {
  * @param {Object} oldSession
  * @param {string} newUserAgent
  * @param {string} newIp
- * @returns {Promise<string>} New Refresh Token
+ * @returns {Promise<string|null>} New refresh token, or null when a concurrent request
+ *   rotated the session first (the presented token then stays valid as its predecessor).
  */
 export const rotateSession = async (oldSession, newUserAgent, newIp) => {
     // Revoke old session (or delete it? Revoke allows tracking history).
@@ -187,20 +191,33 @@ export const rotateSession = async (oldSession, newUserAgent, newIp) => {
         ? oldSession.tokenHash
         : (oldSession.prevTokenHash ?? null);
 
-    // Update the existing session ID with new token (Rotation)
-    await prisma.session.update({
-        where: { id: oldSession.id },
-        data: {
-            tokenHash: hashRefreshToken(newRefreshToken),
-            prevTokenHash,
-            successorConfirmed: false,
-            expiresAt: newExpiresAt,
-            lastUsedAt: new Date(),
-            userAgent: newUserAgent || oldSession.userAgent, // Update UA if changed?
-            ipAddress: newIp || oldSession.ipAddress,
-            location
-        }
-    });
+    // Update the existing session ID with new token (Rotation).
+    //
+    // The write only lands if the row still holds the token this request read. Two tabs that
+    // refresh at the same moment both read the same row; without this check both rotations
+    // succeed, the second overwrites the first, and whichever tab's Set-Cookie the browser
+    // applies last may carry a token the database never kept — a forced sign-out one refresh
+    // later. The loser of the race gets null and leaves the cookie as it is: its token is now
+    // the winner's predecessor, which stays valid until the winner's token is first used.
+    try {
+        await prisma.session.update({
+            where: { id: oldSession.id, tokenHash: oldSession.tokenHash },
+            data: {
+                tokenHash: hashRefreshToken(newRefreshToken),
+                prevTokenHash,
+                successorConfirmed: false,
+                expiresAt: newExpiresAt,
+                lastUsedAt: new Date(),
+                userAgent: newUserAgent || oldSession.userAgent, // Update UA if changed?
+                ipAddress: newIp || oldSession.ipAddress,
+                location
+            }
+        });
+    } catch (error) {
+        // P2025: no row matched, so another request rotated this session first.
+        if (error?.code === 'P2025') return null;
+        throw error;
+    }
 
     cacheLiveSession(oldSession.id, oldSession.userId, newExpiresAt);
     return newRefreshToken;

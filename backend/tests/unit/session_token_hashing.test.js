@@ -12,6 +12,7 @@ import crypto from 'crypto';
 const mockSessionCreate = jest.fn();
 const mockSessionFindUnique = jest.fn();
 const mockSessionUpdate = jest.fn().mockResolvedValue({});
+const mockSessionDeleteMany = jest.fn().mockResolvedValue({ count: 1 });
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
@@ -19,7 +20,7 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
             create: mockSessionCreate,
             findUnique: mockSessionFindUnique,
             update: mockSessionUpdate,
-            deleteMany: jest.fn()
+            deleteMany: mockSessionDeleteMany
         }
     }
 }));
@@ -154,10 +155,9 @@ describe('validateSession — rotation grace', () => {
 
         // The browser has the newer token, so whoever presents this one copied it.
         await expect(validateSession('replayed')).resolves.toBeNull();
-        expect(mockSessionUpdate).toHaveBeenCalledWith({
-            where: { id: 'sid' },
-            data: { revoked: true }
-        });
+        // Ended through revokeSession, which also drops the live-session cache entry, so the
+        // session's access tokens stop working at once rather than when that entry expires.
+        expect(mockSessionDeleteMany).toHaveBeenCalledWith({ where: { id: 'sid' } });
     });
 
     it('confirms the successor the first time the current token is presented', async () => {
