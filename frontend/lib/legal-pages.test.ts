@@ -53,7 +53,7 @@ describe("public legal pages", () => {
         expect(privacy).toContain("7 years")
     })
 
-    it("does not list Resend until email is configured in production", () => {
-        expect(read("privacy")).not.toMatch(/Resend/)
+    it("lists Resend as the email processor, now that production email is configured", () => {
+        expect(read("privacy")).toContain("Resend (email)")
     })
 })

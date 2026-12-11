@@ -162,6 +162,14 @@ export default function PrivacyPage() {
                         <td>OAuth sign-in, if you choose it</td>
                     </tr>
                     <tr>
+                        <td>Resend (email)</td>
+                        <td>
+                            Your email address and the text of the message, for plan reminders such
+                            as the end of an Organization trial, and for notes from our team about
+                            your setup.
+                        </td>
+                    </tr>
+                    <tr>
                         <td>Dodo Payments</td>
                         <td>
                             Dodo Payments processes payment details; SRA never sees or stores card
