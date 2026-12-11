@@ -12,7 +12,7 @@ const navLinks = [
   { name: "Features", href: "/#features" },
   { name: "How it works", href: "/#how-it-works" },
   { name: "Quality", href: "/#architecture" },
-  { name: "CLI", href: "/#developers" },
+  { name: "CLI & MCP", href: "/developers" },
   { name: "Docs", href: "/docs" },
   { name: "Pricing", href: "/pricing" },
   { name: "Changelog", href: "/changelog" },

@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Command line and AI assistants
+- **Added** a `/developers` page covering the command line tool and the MCP server (install, the four common jobs, every MCP tool and the key it needs, keys and scopes, quick fixes), plus an "AI Assistants (MCP)" chapter in the docs. Both are linked from the site navigation, footer, command palette and sitemap.
+- **Fixed** `sra analyze`, `resume`, `reverse` and `status` (including `status --watch`) not saying why a run failed. They now print the reason the platform recorded, and `status --json` carries it as `failureReason`.
+- **Fixed** `sra mcp` answering "Request failed with status code 400". Tool errors now carry the platform's own sentence, and ids are URL-encoded.
+- **Fixed** an editor leaving `${SRA_BACKEND_URL}` or `${SRA_API_KEY}` unexpanded in an MCP config: the CLI now ignores such values (and honours a `${NAME:-default}` fallback) instead of using them as the address or key.
+- **Changed** the CLI to 5.0.2. Publish with `npm publish` from `cli/` to ship the `org_byok_gemini` embedding mode that 5.0.1 lacks.
+
 ### Getting Started
 - **Added** a key box to the Projects page for new accounts, with Settings and AI keys in the sidebar and AI providers first on the Settings page, so a first sign-in no longer has to hunt for where to paste an API key. The box offers Gemini, OpenAI, Claude, Grok and Groq, each with a link to where that key is created, and the Settings page shows it too until a key is saved.
 - **Changed** the model lists on New analysis and Resume to stop showing "N of N requests left", which only some providers report. A model is only marked when it has no quota left.
@@ -120,6 +127,13 @@ All notable changes to this project will be documented in this file.
 - **Locked** single-click Web workspace exports in `DocumentCanvas` to the analysis's native generated format.
 
 ## [Unreleased]
+
+### Command line and AI assistants
+- **Added** a `/developers` page covering the command line tool and the MCP server (install, the four common jobs, every MCP tool and the key it needs, keys and scopes, quick fixes), plus an "AI Assistants (MCP)" chapter in the docs. Both are linked from the site navigation, footer, command palette and sitemap.
+- **Fixed** `sra analyze`, `resume`, `reverse` and `status` (including `status --watch`) not saying why a run failed. They now print the reason the platform recorded, and `status --json` carries it as `failureReason`.
+- **Fixed** `sra mcp` answering "Request failed with status code 400". Tool errors now carry the platform's own sentence, and ids are URL-encoded.
+- **Fixed** an editor leaving `${SRA_BACKEND_URL}` or `${SRA_API_KEY}` unexpanded in an MCP config: the CLI now ignores such values (and honours a `${NAME:-default}` fallback) instead of using them as the address or key.
+- **Changed** the CLI to 5.0.2. Publish with `npm publish` from `cli/` to ship the `org_byok_gemini` embedding mode that 5.0.1 lacks.
 
 ### Modernization pass (evidence-scoped audit, see docs/MODERNIZATION.md)
 - **Added** structured validation of every LLM provider's output against the same schema Gemini's `responseSchema` was already constrained to (`src/utils/geminiSchemaToZod.js`, converts the existing `SchemaType` descriptors to zod). OpenAI/Claude/Grok output previously reached persistence with only best-effort syntactic JSON repair, no shape check. One immediate corrective retry on a mismatch before the stage fails explicitly with `AI_STRUCTURED_OUTPUT_INVALID`.

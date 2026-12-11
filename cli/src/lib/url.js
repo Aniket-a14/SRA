@@ -10,7 +10,24 @@ export function normalizeBackendUrl(url) {
 
 export const DEFAULT_BACKEND_URL = 'https://sra-backend-six.vercel.app';
 
+/**
+ * Extract an environment variable value only when it is actually expanded.
+ * Editors that fail to expand `${NAME}` or `${NAME:-default}` pass the literal
+ * placeholder through; if a `:-default` is present we resolve that default, and
+ * otherwise reject any value still containing `${...}`.
+ */
+export function usableEnv(value) {
+    if (typeof value !== 'string') return undefined;
+    let resolved = value.trim();
+    const fallback = resolved.match(/^\$\{[A-Za-z_][A-Za-z0-9_]*:-(.*)\}$/);
+    if (fallback) {
+        resolved = fallback[1].trim();
+    }
+    if (!resolved || /\$\{[^}]*\}/.test(resolved)) return undefined;
+    return resolved;
+}
+
 /** The platform a command talks to: explicit flag, then project config, environment, default. */
 export function resolveBackendUrl(config = {}, explicit = null) {
-    return normalizeBackendUrl(explicit || config?.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL);
+    return normalizeBackendUrl(explicit || config?.backendUrl || usableEnv(process.env.SRA_BACKEND_URL) || DEFAULT_BACKEND_URL);
 }

@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
-import { followAnalysis, describeStage } from '../lib/progress.js';
+import { followAnalysis, describeStage, reportFailure, fetchFailureReason } from '../lib/progress.js';
 import { readSpec } from '../lib/spec.js';
 import { sync } from './sync.js';
 
@@ -43,20 +43,27 @@ export async function status(options = {}) {
         return;
     }
 
-    const promptSettings = analysis.metadata?.promptSettings;
-    const summary = {
-        analysisId: analysis.id,
-        title: analysis.title,
-        status: analysis.status,
-        resultQuality: analysis.resultQuality,
-        version: analysis.version,
-        formatId: analysis.resultJson?.formatId || null,
-        projectId: analysis.projectId,
-        modelProvider: promptSettings?.modelProvider || null,
-        modelName: promptSettings?.modelName || null,
-        isFinalized: Boolean(analysis.isFinalized),
-        updatedAt: analysis.updatedAt
+    const buildSummary = (record) => {
+        const promptSettings = record.metadata?.promptSettings;
+        return {
+            analysisId: record.id,
+            title: record.title,
+            status: record.status,
+            resultQuality: record.resultQuality,
+            version: record.version,
+            formatId: record.resultJson?.formatId || null,
+            projectId: record.projectId,
+            modelProvider: promptSettings?.modelProvider || null,
+            modelName: promptSettings?.modelName || null,
+            isFinalized: Boolean(record.isFinalized),
+            failureReason: record.status === 'FAILED'
+                ? (record.metadata?.userFriendlyError || record.metadata?.failureReason || null)
+                : null,
+            updatedAt: record.updatedAt
+        };
     };
+
+    const summary = buildSummary(analysis);
 
     const modelLabel = [summary.modelProvider, summary.modelName].filter(Boolean).join(':');
     logger.raw('');
@@ -79,6 +86,7 @@ export async function status(options = {}) {
         logger.warn('Finished with a PARTIAL result — some sections were skipped upstream.');
     }
     if (summary.status === 'FAILED') {
+        if (!options.json && summary.failureReason) logger.error('Why it stopped', summary.failureReason);
         logger.warn(`The run failed. Checkpoints are kept — run ${chalk.bold('sra resume')} (or ${chalk.bold('sra resume --provider <name> --model <id>')}) to continue.`);
     }
 
@@ -107,10 +115,31 @@ export async function status(options = {}) {
         await sync({ analysis: analysisId, json: options.json, emitJson: false });
     } else {
         logger.stopSpinner(false, `Analysis ${outcome.status.toLowerCase()}.`);
+        if (outcome.status === 'FAILED') {
+            if (!options.json) {
+                await reportFailure(analysisId);
+                logger.info(`Checkpoints are kept — run ${chalk.bold('sra resume')} (or ${chalk.bold('sra resume --provider <name> --model <id>')}) to continue.`);
+            }
+        }
         process.exitCode = 1;
     }
 
-    if (options.json) logger.json({ ...summary, status: outcome.status, resultQuality: outcome.resultQuality });
+    if (options.json) {
+        let finalSummary = { ...summary, status: outcome.status, resultQuality: outcome.resultQuality };
+        try {
+            const refreshed = await api.get(`/api/analyze/${analysisId}?mode=sync`);
+            const latest = refreshed?.data || refreshed;
+            if (latest?.id) finalSummary = buildSummary(latest);
+        } catch {
+            if (outcome.status === 'FAILED') {
+                finalSummary.failureReason = await fetchFailureReason(analysisId);
+            }
+        }
+        if (outcome.status === 'FAILED' && !finalSummary.failureReason) {
+            finalSummary.failureReason = await fetchFailureReason(analysisId);
+        }
+        logger.json(finalSummary);
+    }
 }
 
 /** Warn when the local spec was taken from an older version than the platform now holds. */

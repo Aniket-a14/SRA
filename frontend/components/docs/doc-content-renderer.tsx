@@ -102,7 +102,7 @@ export function DocContentRenderer({ content, className }: DocContentRendererPro
                                 <thead>
                                     <tr className="border-b border-foreground/10 bg-muted/10 font-mono text-[11px] uppercase tracking-wider">
                                         {headers.map((h, hIdx) => (
-                                            <th key={hIdx} className="px-3.5 py-2.5 font-semibold text-foreground">
+                                            <th key={hIdx} className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 font-semibold text-foreground">
                                                 {renderInlineMarkdown(h)}
                                             </th>
                                         ))}
@@ -112,7 +112,7 @@ export function DocContentRenderer({ content, className }: DocContentRendererPro
                                     {rows.map((row, rIdx) => (
                                         <tr key={rIdx} className="hover:bg-muted/5 transition-colors">
                                             {row.map((cell, cIdx) => (
-                                                <td key={cIdx} className="px-3.5 py-2.5 text-foreground/80 leading-relaxed font-sans">
+                                                <td key={cIdx} className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 text-foreground/80 leading-relaxed font-sans">
                                                     {renderInlineMarkdown(cell)}
                                                 </td>
                                             ))}

@@ -13,6 +13,7 @@ const SOURCES = [
     'README.md',
     'cli/README.md',
     'frontend/lib/docs-data.ts',
+    'frontend/content/developers.ts',
     'frontend/components/docs/docs-overview-client.tsx',
     'frontend/components/landing/developers-section.tsx',
     'frontend/components/landing/how-it-works-section.tsx',

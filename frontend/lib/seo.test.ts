@@ -28,6 +28,7 @@ describe("SEO utilities and metadata builders", () => {
 
     expect(urls).toContain(SITE_URL);
     expect(urls).toContain(`${SITE_URL}/pricing`);
+    expect(urls).toContain(`${SITE_URL}/developers`);
     expect(urls).toContain(`${SITE_URL}/docs`);
     expect(urls).toContain(`${SITE_URL}/changelog`);
     expect(urls).toContain(`${SITE_URL}/privacy`);
@@ -47,7 +48,7 @@ describe("SEO utilities and metadata builders", () => {
     const rule = Array.isArray(robots.rules) ? robots.rules[0] : robots.rules;
 
     expect(robots.sitemap).toBe(`${SITE_URL}/sitemap.xml`);
-    expect(rule?.allow).toEqual(expect.arrayContaining(["/", "/pricing", "/docs", "/changelog", "/privacy", "/terms"]));
+    expect(rule?.allow).toEqual(expect.arrayContaining(["/", "/pricing", "/developers", "/docs", "/changelog", "/privacy", "/terms"]));
     expect(rule?.disallow).toEqual(
       expect.arrayContaining(["/api/", "/auth/", "/analysis/", "/projects/", "/teams/", "/org/", "/settings/"])
     );

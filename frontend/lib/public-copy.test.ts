@@ -37,7 +37,7 @@ const PUBLIC_FILES = [
     "lib/seo.ts",
 ]
 
-const DEVELOPER_CHAPTERS = new Set(["cli", "api"])
+const DEVELOPER_CHAPTERS = new Set(["cli", "mcp", "api"])
 
 const offences = (text: string) =>
     text.split("\n").flatMap((line) =>

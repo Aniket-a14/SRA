@@ -6,7 +6,7 @@ import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
 import { scanCodebase, buildDigest, findEvidence } from '../lib/scanner.js';
-import { followAnalysis, describeStage } from '../lib/progress.js';
+import { followAnalysis, describeStage, reportFailure } from '../lib/progress.js';
 import { fetchFormats, DEFAULT_FORMAT_ID } from '../lib/formats.js';
 import { buildGenerationSettings } from '../lib/providers.js';
 import { sync } from './sync.js';
@@ -127,6 +127,7 @@ export async function reverse(options = {}) {
     }
     if (job?.status === 'FAILED') {
         logger.stopSpinner(false, 'Analysis could not be queued by the platform.');
+        await reportFailure(analysisId);
         logger.info(`Run ${chalk.bold('sra resume')} to retry queueing (${analysisId}).`);
         process.exitCode = 1;
         return;
@@ -149,6 +150,7 @@ export async function reverse(options = {}) {
     if (outcome.status !== 'COMPLETED') {
         logger.stopSpinner(false, `Analysis ${outcome.status.toLowerCase()}.`);
         if (outcome.status === 'FAILED') {
+            await reportFailure(analysisId);
             logger.info(`Checkpoints are kept — run ${chalk.bold('sra resume')} (or ${chalk.bold('sra resume --provider <name> --model <id>')}) to continue.`);
         }
         process.exitCode = 1;

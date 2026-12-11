@@ -22,7 +22,8 @@ import {
     Database,
     Sparkles,
     BookOpen,
-    ArrowRight
+    ArrowRight,
+    Terminal
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 
@@ -313,6 +314,13 @@ export function CommandPalette({
                         <span>AI provider keys and settings</span>
                     </CommandItem>
                     <CommandItem
+                        value="action-developers"
+                        onSelect={() => handleSelect(() => router.push("/developers"))}
+                    >
+                        <Terminal className="mr-2 h-4 w-4 text-cyan-500" />
+                        <span>Command line and AI assistants (CLI &amp; MCP)</span>
+                    </CommandItem>
+                    <CommandItem
                         value="action-documentation"
                         onSelect={() => handleSelect(() => router.push("/docs"))}
                     >
@@ -352,6 +360,13 @@ export function CommandPalette({
                     >
                         <FileText className="mr-2 h-4 w-4 text-blue-500" />
                         <span>Docs: Command line</span>
+                    </CommandItem>
+                    <CommandItem
+                        value="docs-mcp"
+                        onSelect={() => handleSelect(() => router.push("/docs/mcp"))}
+                    >
+                        <FileText className="mr-2 h-4 w-4 text-emerald-500" />
+                        <span>Docs: AI assistants (MCP)</span>
                     </CommandItem>
                     <CommandItem
                         value="docs-api"

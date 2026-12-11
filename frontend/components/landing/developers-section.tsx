@@ -215,10 +215,10 @@ export function DevelopersSection() {
             <div className="mt-6 flex items-center justify-between gap-6 text-sm">
               <span className="text-muted-foreground font-mono text-xs">sra-srs-cli</span>
               <Link
-                href="/docs/cli"
+                href="/developers"
                 className="font-mono text-xs text-muted-foreground hover:text-foreground transition-colors"
               >
-                CLI &amp; MCP Reference &rarr;
+                Command line &amp; assistants &rarr;
               </Link>
             </div>
           </div>

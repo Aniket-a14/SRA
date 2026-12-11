@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
-import { followAnalysis, describeStage } from '../lib/progress.js';
+import { followAnalysis, describeStage, reportFailure } from '../lib/progress.js';
 import { buildResumeBody } from '../lib/providers.js';
 import { sync } from './sync.js';
 
@@ -63,6 +63,7 @@ export async function resume(options = {}) {
     if (outcome.status !== 'COMPLETED') {
         logger.stopSpinner(false, `Analysis ${outcome.status.toLowerCase()}.`);
         if (outcome.status === 'FAILED') {
+            await reportFailure(analysisId);
             logger.info(`Checkpoints remain saved — retry or switch models with ${chalk.bold('sra resume --provider <name> --model <id>')}.`);
         }
         process.exitCode = 1;
