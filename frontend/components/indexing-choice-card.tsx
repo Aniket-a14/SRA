@@ -129,8 +129,9 @@ export function IndexingChoiceCard() {
                 ))}
             </div>
             <p className="text-xs text-muted-foreground">
-                Documents indexed before you switch are found by keyword search only. A document is indexed with its author&apos;s choice, even
-                when a teammate finalizes it, and teammates who have not made the same choice find it by keyword search.
+                Documents indexed before you switch are found by keyword search only. A document is stored with its original author&apos;s choice, even
+                when a teammate finalizes or edits it, and teammates who have not made the same choice find it by keyword search. A teammate who
+                regenerates a document searches with their own settings while doing so.
             </p>
         </fieldset>
     )

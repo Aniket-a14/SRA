@@ -1012,10 +1012,17 @@ export const finalizeAnalysis = async (req, res, next) => {
         }
 
         const analysisOrgId = analysis.project?.organizationId || analysis.project?.team?.organizationId || null;
-        // Outside an organization the author's indexing choice decides where their text goes, not the finalizer's.
+        // Outside an organization the original author's indexing choice decides where their text goes,
+        // not the finalizer's. Editing or regenerating makes a new version owned by the editor, so the
+        // author is read from the first version in the chain.
+        let authorId = analysis.userId;
+        if (analysis.rootId && analysis.rootId !== analysis.id && !analysisOrgId) {
+            const root = await prisma.analysis.findUnique({ where: { id: analysis.rootId }, select: { userId: true } });
+            authorId = root?.userId || authorId;
+        }
         const embeddingUserId = embeddingOwnerId({
             organizationId: analysisOrgId,
-            analysisUserId: analysis.userId,
+            authorId,
             actorId: req.user.userId
         });
 

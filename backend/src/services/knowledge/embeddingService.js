@@ -269,7 +269,8 @@ export async function backfillMissingChunkVectors({
         : Prisma.sql`kc.embedding IS NULL`;
 
     // Outside an organization, a person who chose to index with their own key owns where their text
-    // goes. The background job never touches those rows: it runs unattended on the shared free
+    // goes. The owner is the author of the first version in the chain; edits and regenerations are
+    // new versions owned by whoever made them. The background job never touches those rows: it runs unattended on the shared free
     // quota, and spending someone's paid key while they are away is not what they agreed to. A
     // chunk that failed to index with their key stays keyword-searchable until they re-finalize.
     // Because these rows are left out here, one person with a dead key cannot fill the batch and
@@ -277,11 +278,12 @@ export async function backfillMissingChunkVectors({
     const rows = await prisma.$queryRaw`
         SELECT
             kc.id,
-            a."userId" AS "ownerId",
+            COALESCE(r."userId", a."userId") AS "ownerId",
             COALESCE(p."organizationId", t."organizationId") AS "organizationId",
             COALESCE(NULLIF(BTRIM(kc."chunkText"), ''), kc.content::text) AS "textToEmbed"
         FROM "KnowledgeChunk" kc
         JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+        LEFT JOIN "Analysis" r ON r.id = a."rootId"
         LEFT JOIN "Project" p ON a."projectId" = p.id
         LEFT JOIN "teams" t ON p."teamId" = t.id
         WHERE ${eligibilityFilter}
@@ -289,9 +291,9 @@ export async function backfillMissingChunkVectors({
           AND a."isFinalized" = true
           AND (
             COALESCE(p."organizationId", t."organizationId") IS NOT NULL
-            OR a."userId" IS NULL
+            OR COALESCE(r."userId", a."userId") IS NULL
             OR NOT EXISTS (
-              SELECT 1 FROM "User" u WHERE u.id = a."userId" AND u."indexingProvider" IS NOT NULL
+              SELECT 1 FROM "User" u WHERE u.id = COALESCE(r."userId", a."userId") AND u."indexingProvider" IS NOT NULL
             )
           )
           ${analysisFilter}

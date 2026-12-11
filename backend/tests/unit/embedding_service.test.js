@@ -150,8 +150,9 @@ describe('embeddingService batching, mget cache, input cap & org-isolated vector
         expect(selectSql).toContain('COALESCE(p."organizationId", t."organizationId") IS NOT NULL');
         const flat = selectSql.replace(/\s+/g, ' ');
         // The whole condition, so an extra `OR TRUE` or a dropped branch cannot slip past a substring check.
-        expect(flat).toContain('AND ( COALESCE(p."organizationId", t."organizationId") IS NOT NULL OR a."userId" IS NULL OR NOT EXISTS ( SELECT 1 FROM "User" u WHERE u.id = a."userId" AND u."indexingProvider" IS NOT NULL ) )');
-        expect(selectSql).toContain('a."userId" AS "ownerId"');
+        expect(flat).toContain('AND ( COALESCE(p."organizationId", t."organizationId") IS NOT NULL OR COALESCE(r."userId", a."userId") IS NULL OR NOT EXISTS ( SELECT 1 FROM "User" u WHERE u.id = COALESCE(r."userId", a."userId") AND u."indexingProvider" IS NOT NULL ) )');
+        expect(flat).toContain('COALESCE(r."userId", a."userId") AS "ownerId"');
+        expect(flat).toContain('LEFT JOIN "Analysis" r ON r.id = a."rootId"');
     });
 
     it('backfill names each author on shared-platform rows so the router can re-check their choice', async () => {

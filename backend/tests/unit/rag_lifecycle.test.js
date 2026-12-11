@@ -201,13 +201,14 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
     });
 
     describe('whose indexing choice governs the text when someone else finalizes', () => {
-        const draft = (project) => ({
+        // 'a-v2' is a version made by `versionOwner`; the first version in its chain was written by 'author'.
+        const draft = (project, versionOwner = 'author') => ({
             analysis: {
                 id: 'a-v2',
                 rootId: 'a-v1',
                 projectId: 'proj-1',
                 project,
-                userId: 'author',
+                userId: versionOwner,
                 isFinalized: false,
                 inputText: 'Billing reconciliation specification for multi-currency ledger.',
                 metadata: {},
@@ -218,6 +219,7 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
         });
         const finalizeAs = async (userId) => {
             process.env.MOCK_AI = 'false';
+            mockPrisma.analysis.findUnique.mockResolvedValue({ userId: 'author' });
             mockEmbedTextWithMeta.mockResolvedValue({ vector: Array(768).fill(0.1), embeddingModel: 'bge-base-en-v1.5' });
             mockEmbedBatchWithMeta.mockImplementation(async (texts) => ({ vectors: texts.map(() => Array(768).fill(0.1)), embeddingModel: 'bge-base-en-v1.5' }));
             const res = makeRes();
@@ -230,6 +232,14 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
             await finalizeAs('teammate');
             expect(mockEmbedTextWithMeta).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ userId: 'author', organizationId: null }));
             expect(mockEmbedBatchWithMeta).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ userId: 'author', organizationId: null }));
+        });
+
+        it('a version a teammate made by editing or regenerating is still indexed with the first author\'s choice', async () => {
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', organizationId: null, team: { organizationId: null } }, 'editor'));
+            await finalizeAs('editor');
+            expect(mockPrisma.analysis.findUnique).toHaveBeenCalledWith({ where: { id: 'a-v1' }, select: { userId: true } });
+            expect(mockEmbedTextWithMeta).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ userId: 'author' }));
+            expect(mockEmbedBatchWithMeta).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ userId: 'author' }));
         });
 
         it('organization work still embeds as the caller, because the organization policy decides there', async () => {
