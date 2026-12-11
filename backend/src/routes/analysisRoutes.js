@@ -57,7 +57,10 @@ router.post('/:id/chat/stream', aiLimiter, requireScope('write'), validate(chatS
 router.get('/:id/chat', requireScope('read'), validate(idParamSchema), getChatHistory);
 router.post('/expand-feature', aiLimiter, requireScope('write'), validate(expandFeatureSchema), expandFeature);
 router.post('/repair-diagram', aiLimiter, requireScope('write'), validate(repairDiagramSchema), repairDiagram);
-router.post('/export-pdf', pdfLimiter, requireScope('read'), validate(exportPdfSchema), exportPdf);
+// Compiles caller-supplied LaTeX (up to 2MB) on the PDF renderer, so it takes the same 'write'
+// scope as the other routes that make the server do work on the caller's input. Browser sessions
+// hold every scope; only a read-only API key is refused.
+router.post('/export-pdf', pdfLimiter, requireScope('write'), validate(exportPdfSchema), exportPdf);
 
 
 export default router;
