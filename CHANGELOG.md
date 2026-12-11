@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Command line and AI assistants
+- **Fixed** the approval page for `sra auth login --browser` opening blank, and the `/developers` page loading without its interactive parts (the code-block tabs). A new check fails the build if any page would ship without working scripts again.
 - **Added** `sra auth login --browser` (CLI 5.1.0): sign in to the command line through your browser, so Google and GitHub accounts no longer need a password or a hand-made key. `sra auth login` with no options now asks which way you want to sign in, and a failed password points you to the browser option.
 - **Added** a `/developers` page covering the command line tool and the MCP server (install, the four common jobs, every MCP tool and the key it needs, keys and scopes, quick fixes), plus an "AI Assistants (MCP)" chapter in the docs. Both are linked from the site navigation, footer, command palette and sitemap.
 - **Fixed** `sra analyze`, `resume`, `reverse` and `status` (including `status --watch`) not saying why a run failed. They now print the reason the platform recorded, and `status --json` carries it as `failureReason`.
