@@ -3,6 +3,7 @@ import {
     checkoutReturnTarget,
     clampExtraSeats,
     describeCheckoutReturn,
+    describeImmediateCharge,
     formatChargeAmount,
     openBillingPortal,
     openCheckout,
@@ -238,5 +239,22 @@ describe("describeCheckoutReturn: where to try again", () => {
         expect(failed("organization")).toMatch(/try again from Billing below\.$/)
         expect(failed("team")).toMatch(/try again from the pricing page\.$/)
         expect(failed("pro")).toMatch(/try again from the pricing page\.$/)
+    })
+})
+
+describe("describeImmediateCharge", () => {
+    const charge = (amount: number, customerCredits: number) => ({ amount, currency: "USD", tax: null, customerCredits })
+
+    it("says nothing is due only when there is no credit either", () => {
+        expect(describeImmediateCharge(charge(0, 0))).toBe("Nothing is due today.")
+    })
+
+    it("tells the customer they will be credited when the change leaves them owed money", () => {
+        expect(describeImmediateCharge(charge(0, 30500))).toBe("You will be credited $305.00. Nothing is due today, and the credit is taken off your next bills.")
+    })
+
+    it("shows what is due, and the credit that reduced it", () => {
+        expect(describeImmediateCharge(charge(1234, 0))).toBe("Due today: $12.34")
+        expect(describeImmediateCharge(charge(1234, 500))).toBe("Due today: $12.34, after a credit of $5.00.")
     })
 })

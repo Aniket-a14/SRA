@@ -1,3 +1,4 @@
+import { SUPPORT_EMAIL } from '../utils/contact.js';
 import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
@@ -553,6 +554,20 @@ export async function transferOrgOwnership(userId, orgIdOrSlug, { userId: target
     await prisma.$transaction(async (tx) => {
         if (await lockOrganizationOwner(tx, organization) !== userId) {
             throw httpError(409, 'Organization ownership changed concurrently');
+        }
+        // The Dodo customer, its invoices and the billing portal belong to the owner who paid, and
+        // only the owner may manage billing. Moving ownership under a live subscription would leave
+        // the new owner unable to change or cancel it, and the old one unable to either.
+        const billing = await tx.organizationBilling.findUnique({
+            where: { organizationId: organization.id },
+            select: { status: true, dodoSubscriptionId: true }
+        });
+        if (billing?.dodoSubscriptionId && ['ACTIVE', 'PAST_DUE'].includes(billing.status)) {
+            throw httpError(
+                409,
+                `This organization has an active paid plan, and its billing stays with the current owner. Write to ${SUPPORT_EMAIL} to move billing to the new owner first.`,
+                'ORG_TRANSFER_BLOCKED_BY_BILLING'
+            );
         }
         await tx.organization.update({ where: { id: organization.id }, data: { ownerId: targetUserId } });
         const promoted = await tx.organizationMember.updateMany({ where: { id: target.id }, data: { role: 'OWNER' } });

@@ -22,7 +22,7 @@ import {
     type OrgRegion,
     type OrgTaxPreview,
 } from "@/lib/org-billing"
-import { describeCheckoutReturn, formatChargeAmount, openBillingPortal, openCheckout } from "@/lib/team-checkout"
+import { describeCheckoutReturn, describeImmediateCharge, formatChargeAmount, openBillingPortal, openCheckout } from "@/lib/team-checkout"
 import { describeDedicatedServer, orgServersHref } from "@/lib/dedicated-server"
 import { OrgQuoteRequest } from "@/components/org/org-quote-request"
 import type { OrganizationRecord } from "@/types/organization"
@@ -433,8 +433,7 @@ function samePlan(a: Plan, b: Plan) {
 
 function describeOrgCharge(charge: PlanPreview["immediateCharge"]): string {
     if (!charge) return "Nothing is due today."
-    if (charge.amount <= 0) return "Nothing is due today."
-    return `Due today: ${new Intl.NumberFormat(undefined, { style: "currency", currency: charge.currency }).format(charge.amount / 100)}`
+    return describeImmediateCharge(charge)
 }
 
 function formatDate(value?: string | null) {

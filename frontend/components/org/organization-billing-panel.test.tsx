@@ -153,6 +153,17 @@ describe("Organization billing panel", () => {
         expect(await screen.findByText(/\$149\.00 server setup is billed separately by our team/)).toBeTruthy()
     })
 
+    it("shows a credit instead of \"Nothing is due today\" when the change leaves the customer owed money", async () => {
+        api.planPreview.mockResolvedValueOnce({ kind: "preview", cycle: "monthly", people: 12, seatLimit: 12,
+            serverRegion: null, immediateCharge: { amount: 0, currency: "USD", tax: null, customerCredits: 30500 },
+            setupFee: null, nextBillingDate: null })
+        render(<OrganizationBillingPanel organization={organization("ACTIVE")} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "12" } })
+        fireEvent.click(screen.getByRole("button", { name: "Preview change" }))
+        expect(await screen.findByText(/You will be credited \$305\.00\. Nothing is due today/)).toBeTruthy()
+        expect(screen.queryByText("Nothing is due today.")).toBeNull()
+    })
+
     it("hides the setup line when no server is added and keeps Preview change off for a no-op", async () => {
         api.planPreview.mockResolvedValueOnce({ kind: "preview", cycle: "monthly", people: 12, seatLimit: 12,
             serverRegion: null, immediateCharge: { amount: 0, currency: "USD", tax: null, customerCredits: 0 },
