@@ -14,6 +14,10 @@ terraform {
   # For offline validation only: terraform init -backend=false && terraform validate
   backend "pg" {
     schema_name = "terraform_remote_state"
+    # The backend's own `name text UNIQUE` column already gives states_name_key; its extra
+    # states_by_name index was an exact duplicate (Linear ANI-10) and is dropped by a migration.
+    # This stops `terraform init` from creating it again.
+    skip_index_creation = true
   }
 }
 

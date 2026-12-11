@@ -428,6 +428,7 @@ model ProjectInvite {
   invitedBy User    @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: Cascade)
 
   @@index([projectId, revokedAt, acceptedAt])
+  @@index([invitedById])
   @@map("project_invites")
 }
 
@@ -500,6 +501,8 @@ model AnalysisComment {
   @@index([analysisId, status, createdAt])
   @@index([analysisId, sectionId])
   @@index([parentId])
+  @@index([authorId])
+  @@index([resolvedById])
   @@map("analysis_comments")
 }
 
@@ -844,6 +847,8 @@ model AnalysisBaseline {
 
   @@index([projectId, state])
   @@index([state, updatedAt])
+  @@index([reviewedById])
+  @@index([submittedById])
   @@map("analysis_baselines")
 }
 
@@ -861,6 +866,7 @@ model BaselineAuditEvent {
   actor    User?            @relation("BaselineAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([baselineId, createdAt])
+  @@index([actorId])
   @@map("baseline_audit_events")
 }
 
@@ -961,6 +967,7 @@ model AnalysisSourceArtifact {
   @@index([userId, createdAt])
   @@index([analysisId])
   @@index([sha256])
+  @@index([projectId])
   @@map("analysis_source_artifacts")
 }
 
@@ -1093,6 +1100,7 @@ model OrganizationInvite {
 
   @@index([organizationId, revokedAt, acceptedAt])
   @@index([invitedById])
+  @@index([acceptedById])
   @@map("organization_invites")
 }
 
@@ -1200,6 +1208,7 @@ model AnalysisSuite {
   @@index([teamId, updatedAt(sort: Desc)])
   @@index([projectId])
   @@index([createdById])
+  @@index([blueprintId])
   @@map("analysis_suites")
 }
 
@@ -1255,6 +1264,8 @@ model PlatformAdmin {
   revokedBy User? @relation("PlatformAdminRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
 
   @@index([status])
+  @@index([grantedById])
+  @@index([revokedById])
   @@map("platform_admins")
 }
 
@@ -1274,6 +1285,8 @@ model PlatformAdminInvite {
   acceptedBy User? @relation("PlatformAdminAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
 
   @@index([email, revokedAt, acceptedAt])
+  @@index([acceptedById])
+  @@index([invitedById])
   @@map("platform_admin_invites")
 }
 
@@ -1289,6 +1302,7 @@ model AdminAlertAcknowledgement {
   acknowledgedBy User @relation(fields: [acknowledgedById], references: [id], onDelete: Cascade)
 
   @@index([expiresAt])
+  @@index([acknowledgedById])
   @@map("admin_alert_acknowledgements")
 }
 
@@ -1374,6 +1388,7 @@ model OrganizationCheckoutToken {
   createdByUser User?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, expiresAt])
+  @@index([createdByUserId])
   @@map("organization_checkout_tokens")
 }
 
@@ -1397,6 +1412,7 @@ model OrganizationQuoteRequest {
 
   @@index([organizationId, status])
   @@index([status, createdAt])
+  @@index([requestedByUserId])
   @@map("organization_quote_requests")
 }
 
