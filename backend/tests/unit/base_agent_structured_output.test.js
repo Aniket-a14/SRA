@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, jest } from '@jest/globals';
-import { SchemaType } from '@google/generative-ai';
+import { SchemaType } from '../../src/utils/schemaType.js';
 
 const recordTokenUsage = jest.fn();
 jest.unstable_mockModule('../../src/services/tokenUsageService.js', () => ({ recordTokenUsage }));

@@ -16,6 +16,7 @@
  * key is on. That is why they are preferred over any table of published limits: a Tier-4
  * OpenAI key and a free one report their own numbers without us having to know which is which.
  */
+import { geminiErrorBody } from './geminiErrorBody.js';
 
 /** `1s`, `6m0s`, `2h30m`, `88ms` → milliseconds. OpenAI's reset headers use this format. */
 function parseDuration(raw) {
@@ -104,7 +105,8 @@ export function parseQuotaFailure(error) {
     let limit = null;
     let retryAfterMs = null;
 
-    const details = error?.errorDetails || error?.details;
+    // errorDetails/details: the retired SDK and other providers. The body: @google/genai.
+    const details = error?.errorDetails || error?.details || geminiErrorBody(error)?.details;
     const blocks = Array.isArray(details) ? details : [];
     for (const block of blocks) {
         for (const violation of block?.violations || []) {

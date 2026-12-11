@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { SchemaType } from '@google/generative-ai';
+import { SchemaType } from '../../src/utils/schemaType.js';
 import { geminiSchemaToZod, summarizeZodIssues } from '../../src/utils/geminiSchemaToZod.js';
 
 describe('geminiSchemaToZod', () => {

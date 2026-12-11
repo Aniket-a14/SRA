@@ -5,9 +5,31 @@ import { authenticate } from '../middleware/authMiddleware.js';
 import { healthLimiter } from '../middleware/rateLimiters.js';
 import { getClusterTelemetrySnapshot, renderPrometheusMetrics } from '../utils/telemetry.js';
 import { getEmbeddingRouterStatus } from '../services/knowledge/embeddings/router.js';
+import logger from '../config/logger.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 const router = express.Router();
+
+/**
+ * `SELECT 1` against the database, bounded to 2s. Resolves to UP, DOWN (the query failed) or
+ * TIMEOUT. The reason is logged: the route used to swallow it, so a paused Supabase project
+ * looked identical to a bad password in every log, and the hourly health check failed for
+ * over a week with nothing to read.
+ */
+async function probeDatabase() {
+    let timer;
+    try {
+        return await Promise.race([
+            prisma.$queryRaw`SELECT 1`.then(() => 'UP').catch((error) => {
+                logger.warn({ msg: '[health] Database probe failed', code: error?.code, error: String(error?.message || error).split('\n').find(Boolean)?.slice(0, 200) });
+                return 'DOWN';
+            }),
+            new Promise((resolve) => { timer = setTimeout(() => resolve('TIMEOUT'), 2000); })
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 let isShuttingDown = false;
 export const markShuttingDown = () => {
@@ -50,10 +72,7 @@ router.get('/ready', healthLimiter, async (req, res) => {
 
     // Database check with 2000ms timeout
     try {
-        const dbResult = await Promise.race([
-            prisma.$queryRaw`SELECT 1`.then(() => 'UP').catch(() => 'DOWN'),
-            new Promise(resolve => setTimeout(() => resolve('TIMEOUT'), 2000))
-        ]);
+        const dbResult = await probeDatabase();
         services.database = dbResult;
         if (dbResult !== 'UP') {
             isHealthy = false;
@@ -118,10 +137,7 @@ router.get('/', healthLimiter, async (req, res) => {
     let isHealthy = true;
 
     try {
-        const dbResult = await Promise.race([
-            prisma.$queryRaw`SELECT 1`.then(() => 'UP').catch(() => 'DOWN'),
-            new Promise(resolve => setTimeout(() => resolve('TIMEOUT'), 2000))
-        ]);
+        const dbResult = await probeDatabase();
         health.services.database = dbResult;
         if (dbResult !== 'UP') {
             isHealthy = false;

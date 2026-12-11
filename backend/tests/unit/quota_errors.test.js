@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
 import { isExhaustedQuota, buildExhaustedQuotaError } from '../../src/utils/quotaErrors.js';
+import { dailyQuota429, perMinuteQuota429 } from '../helpers/genaiApiError.js';
 
 // The message below is copied verbatim from a production Vercel log (2026-07-25), where a
 // free-tier Gemini key hit its 20-requests/day cap and the pipeline retried it three times
@@ -46,6 +47,21 @@ describe('quotaErrors', () => {
             expect(isExhaustedQuota(new Error('AI Request Timeout'))).toBe(false);
             expect(isExhaustedQuota(new Error('[500] Internal error'))).toBe(false);
             expect(isExhaustedQuota(null)).toBe(false);
+        });
+    });
+
+    // The fixtures above use the retired SDK's message format. This is what @google/genai throws.
+    describe('on a @google/genai ApiError', () => {
+        it('treats a daily 429 as exhausted and a per-minute 429 as retryable', () => {
+            expect(isExhaustedQuota(dailyQuota429())).toBe(true);
+            expect(isExhaustedQuota(perMinuteQuota429())).toBe(false);
+        });
+
+        it('still names the limit and the model in the operator-facing error', () => {
+            const built = buildExhaustedQuotaError(dailyQuota429(), 'gemini-3.5-flash');
+            expect(built.message).toMatch(/gemini-3\.5-flash/);
+            expect(built.message).toMatch(/20 requests\/day/);
+            expect(built.quotaExhausted).toBe(true);
         });
     });
 

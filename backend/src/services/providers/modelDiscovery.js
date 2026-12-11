@@ -199,7 +199,9 @@ async function isGeminiModelCallable(apiKey, id, timeoutMs = 4500) {
 }
 
 async function discoverGemini(apiKey) {
-    // The @google/generative-ai JS SDK has no list-models call, so hit REST directly.
+    // Plain REST, kept as is through the move to @google/genai: it already returns the raw
+    // supportedGenerationMethods and token limits this filter reads, and the probe below
+    // needs per-model status codes.
     const res = await fetch(`${GEMINI_BASE}/models?pageSize=1000&key=${encodeURIComponent(apiKey)}`);
     if (!res.ok) {
         const err = new Error(`Gemini models list failed (${res.status})`);

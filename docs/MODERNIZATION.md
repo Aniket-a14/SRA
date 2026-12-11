@@ -117,11 +117,14 @@ caller" problem the audit was primed to expect.
 
 ## Deferred Work
 
-- **`@google/generative-ai` → `@google/genai` SDK migration**: real modernization target (the
-  legacy Gemini SDK, actively used in 5+ files including the embeddings path), but the repo's
-  own operational notes warn that changing the embedding client risks touching embedding output,
-  and changing the embedding model/dimensions invalidates every stored vector. Needs its own
-  pass with before/after embedding-output equivalence checks.
+- **`@google/generative-ai` → `@google/genai` SDK migration**: done on 2026-12-11 for generation,
+  token counting and the `SchemaType` descriptors (`providers/GeminiAdapter.js`,
+  `utils/schemaType.js`). The embeddings concern that held it back no longer applies: embeddings
+  go through direct REST calls (`services/knowledge/embeddings/drivers.js`), not the SDK, so no
+  stored vector can change. `SchemaType` keeps the old lowercase values so the schemas sent to
+  the API are byte-identical. Checked against the live API (generate with a response schema,
+  stream, count tokens, abort, rejected key) and by `tests/regression/gemini_sdk_wire.regression.test.js`,
+  which runs the real SDK against a stubbed fetch.
 - **zod v3 → v4**: breaking-change surface spans both frontend and backend validation schemas;
   v3 works correctly everywhere it's used today, no functional gap justifies the migration risk
   right now.

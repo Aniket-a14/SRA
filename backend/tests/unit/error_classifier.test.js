@@ -13,6 +13,17 @@ describe('isTransientProviderError & adapter classifyError', () => {
         expect(gemini.classifyError(streamErr).isServerError).toBe(true);
     });
 
+    it.each([
+        'Incomplete JSON segment at the end',
+        'exception parsing stream chunk SyntaxError: Unexpected token in JSON',
+        'Response body is empty',
+        'Gemini stream ended without a finish reason; the JSON may be incomplete.',
+    ])('flags the @google/genai truncated-stream error "%s" as transient, so the stage retries', (message) => {
+        const err = new Error(message);
+        expect(isTransientProviderError(err)).toBe(true);
+        expect(new GeminiAdapter('AIza-test').classifyError(err).isServerError).toBe(true);
+    });
+
     it('flags socket/network errors on Gemini, Claude, and OpenAI-compatible adapters', () => {
         const netErr = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
         const causeErr = new Error('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } });

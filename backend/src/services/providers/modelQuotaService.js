@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import logger from '../../config/logger.js';
 import crypto from 'crypto';
 import { normalizeProvider } from './index.js';
+import { geminiErrorBody } from '../../utils/geminiErrorBody.js';
 
 /**
  * Per-user, per-model quota bookkeeping.
@@ -63,7 +64,9 @@ const key = (userId, provider, modelName) => ({
 export function condenseProviderError(message) {
     if (!message) return null;
 
-    let text = String(message)
+    // @google/genai's message is the raw JSON body; the human sentence is its `error.message`.
+    const body = geminiErrorBody({ message });
+    let text = String(body?.message || message)
         // The structured detail array, always appended after the human sentences.
         .replace(/\s*\[\s*\{\s*"@type".*$/s, '')
         // SDK prefix and the endpoint URL add width without adding meaning.

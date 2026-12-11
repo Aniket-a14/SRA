@@ -1,4 +1,4 @@
-import { SchemaType } from '@google/generative-ai';
+import { SchemaType } from '../utils/schemaType.js';
 import { DFDAnalysisModelSchema, AdditionalDiagramsSchema } from '../utils/aiSchemas.js';
 
 const STR = { type: SchemaType.STRING };

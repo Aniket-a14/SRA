@@ -1,4 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
+import { genaiError } from '../helpers/genaiApiError.js';
 import { parseRateLimitHeaders, parseQuotaFailure, isPerDayQuota, parseRetryAfterMs } from '../../src/utils/rateLimitHeaders.js';
 
 /**
@@ -114,5 +115,20 @@ describe('parseRetryAfterMs', () => {
     it('falls back to "Please try again in X.Xs" message prose', () => {
         expect(parseRetryAfterMs(new Error('Rate limit reached. Please try again in 8.5s.'))).toBe(9000);
         expect(parseRetryAfterMs(new Error('Generic error without wait hint'))).toBeNull();
+    });
+});
+
+describe('parseQuotaFailure on a @google/genai error', () => {
+    it('reads the limit and retry delay from the body details when the sentence carries neither', () => {
+        const err = genaiError(429, {
+            status: 'RESOURCE_EXHAUSTED',
+            message: 'Quota exceeded.',
+            details: [
+                { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] },
+                { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '54s' }
+            ]
+        });
+        expect(parseQuotaFailure(err)).toEqual({ limit: 20, retryAfterMs: 54000 });
+        expect(isPerDayQuota(err)).toBe(true);
     });
 });

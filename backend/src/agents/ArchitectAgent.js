@@ -1,7 +1,7 @@
 import { BaseAgent } from './BaseAgent.js';
 import { constructMasterPrompt } from '../utils/prompts.js';
 import { ArchitectFoundationSchema, ArchitectDataSchema, ArchitectPrinciplesSchema } from '../utils/aiSchemas.js';
-import { SchemaType } from "@google/generative-ai";
+import { SchemaType } from "../utils/schemaType.js";
 import logger from '../config/logger.js';
 import { TEMPERATURES } from '../utils/llmGenerationConfig.js';
 import { stringifyForPrompt } from '../utils/promptCompaction.js';
