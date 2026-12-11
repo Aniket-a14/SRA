@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - **Changed** Organization billing to keep one checkout open at a time and to limit how often prices can be checked.
 
 ### Document Suites
+- **Changed** the command line tool to say plainly when a suite needs a paid plan, instead of reporting it as a forbidden key.
 - **Changed** document suites (a URS, FRS and design documents written together and linked) to need Pro, Team or Organization. The free Personal plan writes one specification at a time; the New suite page explains this and links to Pro. Existing suites stay readable and exportable.
 
 ### Pro & Team Workspaces
