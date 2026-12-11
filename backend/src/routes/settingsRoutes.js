@@ -7,6 +7,8 @@ import {
     previewTeamSeats,
     previewUpgradeToTeam,
     putIndexing,
+    getSharedKnowledgeSettings,
+    putSharedKnowledgeSettings,
     putProviderKey,
     refreshProviderKeyModels,
     removeProviderKey,
@@ -18,7 +20,7 @@ import {
 } from '../controllers/settingsController.js';
 import { authenticate, requireScope } from '../middleware/authMiddleware.js';
 import { validate } from '../middleware/validationMiddleware.js';
-import { indexingChoiceSchema, providerKeyBodySchema, providerParamSchema, verifyProviderKeySchema } from '../utils/validationSchemas.js';
+import { indexingChoiceSchema, sharedKnowledgeSchema, providerKeyBodySchema, providerParamSchema, verifyProviderKeySchema } from '../utils/validationSchemas.js';
 
 const router = express.Router();
 
@@ -48,6 +50,10 @@ router.post('/provider-keys/:provider/refresh', requireScope('admin'), validate(
 // sent, so it needs 'admin' like the keys themselves.
 router.get('/indexing', getIndexing);
 router.put('/indexing', requireScope('admin'), validate(indexingChoiceSchema), putIndexing);
+// Whether finalized work joins the shared pool, and whether drafts draw on it. It decides where a
+// person's text can end up, so it needs 'admin' like the indexing choice.
+router.get('/shared-knowledge', getSharedKnowledgeSettings);
+router.put('/shared-knowledge', requireScope('admin'), validate(sharedKnowledgeSchema), putSharedKnowledgeSettings);
 router.delete('/provider-keys/:provider', requireScope('admin'), validate(providerParamSchema), removeProviderKey);
 
 export default router;

@@ -93,7 +93,7 @@ export function UpgradeWorkspace() {
     }, [isLoading, token, cycle, plan, router, isProUser])
 
     const totalSeats = TEAM_BASE_SEATS + extraSeats
-    const monthlyBase = plan === "pro" ? (cycle === "annual" ? 15 : 19) : (cycle === "annual" ? 39 : 49)
+    const monthlyBase = plan === "pro" ? (cycle === "annual" ? 10 : 12) : (cycle === "annual" ? 39 : 49)
     const extraSeatPrice = cycle === "annual" ? 8 : 10
     const estimatedMonthly = plan === "team" ? monthlyBase + extraSeats * extraSeatPrice : monthlyBase
 

@@ -10,6 +10,7 @@ import { validateRequirements, autoFixRequirements } from '../services/validatio
 import { repairDiagram as aiRepairDiagram } from '../services/aiService.js';
 import * as embeddingSvc from '../services/knowledge/embeddingService.js';
 import { embeddingOwnerId } from '../services/knowledge/embeddings/owner.js';
+import { decideContribution } from '../services/sharedKnowledgeService.js';
 import { findReuseCandidate } from '../services/knowledge/reuseService.js';
 import { assertWithinQuota } from '../services/quotaService.js';
 import { expandFeatureContent } from '../services/featureService.js';
@@ -1026,6 +1027,14 @@ export const finalizeAnalysis = async (req, res, next) => {
             actorId: req.user.userId
         });
 
+        // Whether these chunks join the shared pool: decided once, here, from the original author's
+        // plan, switch and workspace. Team and organization work never does.
+        const { shared: sharedPool } = await decideContribution({
+            authorId,
+            actorId: req.user.userId,
+            projectId: analysis.projectId || null
+        });
+
         let embeddingVector = [];
         let signatureEmbeddingModel = null;
         try {
@@ -1347,6 +1356,7 @@ export const finalizeAnalysis = async (req, res, next) => {
                         ...(chunk.projectId ? { projectId: chunk.projectId } : {}),
                         ...(chunk.embeddingModel ? { embeddingModel: chunk.embeddingModel } : {}),
                         isActive: true,
+                        sharedPool,
                         hash: chunk.hash,
                         tags: chunk.tags,
                         qualityScore: chunk.qualityScore,

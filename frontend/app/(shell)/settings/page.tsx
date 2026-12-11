@@ -5,6 +5,7 @@ import { SecuritySettings } from "@/components/security-settings"
 import { ApiKeyManager } from "@/components/api-key-manager"
 import { ProviderKeyManager } from "@/components/provider-key-manager"
 import { IndexingChoiceCard } from "@/components/indexing-choice-card"
+import { SharedKnowledgeCard } from "@/components/shared-knowledge-card"
 import { PrivacySettings } from "@/components/privacy-settings"
 import { ModelQuotaPanel } from "@/components/model-quota-panel"
 import { PlanUsageNotice } from "@/components/plan-usage-notice"
@@ -64,6 +65,7 @@ export default function SettingsPage() {
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">AI providers</h2>
                     <ProviderKeyManager />
                     <IndexingChoiceCard />
+                    <SharedKnowledgeCard />
                 </div>
 
                 <div className="min-w-0 space-y-4">

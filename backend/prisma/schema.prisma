@@ -56,6 +56,13 @@ model User {
   // the shared platform indexing. Only read for work outside an organization: an organization's own
   // embeddings policy decides for everything in it. Never falls back to the platform when set.
   indexingProvider     AiProvider?
+  // Shared knowledge pool, Personal and Pro only. contributeToPool: finalized documents written
+  // outside any team or organization may be used as anonymous context for other people's drafts.
+  // Personal always shares (the stored value is ignored); only Pro can switch it off.
+  // usePool: this person's drafts may use what others shared. New accounts start with both on;
+  // accounts that existed before the pool shipped have it off, which only matters from Pro up.
+  contributeToPool     Boolean   @default(true)
+  usePool              Boolean   @default(true)
   // Individual subscription (Pro or Team). PERSONAL is the free plan with a daily cap on new
   // analyses; PRO and TEAM lift it. TEAM also unlocks shared team workspaces with 5 included seats
   // plus teamExtraSeats purchased via add-on. planPeriodEnd is the last paid instant: a cancelled
@@ -508,6 +515,10 @@ model KnowledgeChunk {
   tags             String[]
   sourceAnalysisId String
   isActive         Boolean                  @default(true)
+  // True only for chunks finalized by a Personal or Pro author outside any team or organization
+  // while contributing was on. Decided once at finalize; the read side re-checks the author, plan
+  // and project so a later move, plan change or opt-out withdraws them at once.
+  sharedPool       Boolean                  @default(false)
   supersededAt     DateTime?
   embeddingModel   String?
   createdAt        DateTime                 @default(now())
