@@ -37,6 +37,8 @@ const mockPrisma = {
     auditLog: {
         create: jest.fn().mockResolvedValue({})
     },
+    // The row lock the seat check runs under (SELECT ... FOR UPDATE on the organization).
+    $queryRaw: jest.fn(async () => [{ ownerId: 'user-owner' }]),
     $transaction: jest.fn(async (opsOrFn) => {
         if (typeof opsOrFn === 'function') return opsOrFn(mockPrisma);
         return Promise.all(opsOrFn);
@@ -409,6 +411,21 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             counts(8, 2);
             await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED', statusCode: 403 });
         });
+    });
+
+    it('counts seats and creates the invite under a lock on the organization row, so two invites cannot take the last seat', async () => {
+        mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 10 });
+        mockPrisma.organizationMember.count.mockResolvedValue(3);
+        mockPrisma.organizationInvite.count.mockResolvedValue(0);
+        mockPrisma.organizationInvite.create.mockResolvedValue({ id: 'inv-1', organizationId: 'org-1', email: 'a@acme-bio.com', role: 'MEMBER', expiresAt: new Date() });
+        mockPrisma.$queryRaw.mockClear();
+        await createOrgInvite('user-owner', 'acme-bio', { role: 'MEMBER', email: 'a@acme-bio.com' });
+
+        const lock = mockPrisma.$queryRaw.mock.calls.at(-1);
+        expect(lock[0].join('?')).toMatch(/FOR UPDATE/);
+        const lockedAt = mockPrisma.$queryRaw.mock.invocationCallOrder.at(-1);
+        expect(lockedAt).toBeLessThan(mockPrisma.organizationMember.count.mock.invocationCallOrder[0]);
+        expect(lockedAt).toBeLessThan(mockPrisma.organizationInvite.create.mock.invocationCallOrder[0]);
     });
 
     describe('read-only Auditors are free viewers', () => {
