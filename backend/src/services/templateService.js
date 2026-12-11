@@ -388,6 +388,17 @@ export async function updateTemplate(userId, id, patch = {}) {
                 select: { version: true }
             });
             const nextVersion = (latest?.version || existing.version || 1) + 1;
+            const nextIsDefault = patch.isDefault !== undefined ? Boolean(patch.isDefault) : existing.isDefault;
+            // The new version inherits the default flag, so the version it replaces gives it up.
+            // Without this, editing the spec of a default template left two defaults in the same
+            // scope and category: the old row kept its flag and the new row copied it. (When the
+            // patch sets isDefault itself, the updateMany above has already cleared every row.)
+            if (nextIsDefault && existing.isDefault && !patch.isDefault) {
+                await tx.documentTemplate.update({
+                    where: { id: existing.id },
+                    data: { isDefault: false }
+                });
+            }
             const created = await tx.documentTemplate.create({
                 data: {
                     name: (patch.name ?? existing.name).trim(),
@@ -401,7 +412,7 @@ export async function updateTemplate(userId, id, patch = {}) {
                     version: nextVersion,
                     specJson: nextSpec,
                     exportProfileJson: patch.exportProfileJson !== undefined ? patch.exportProfileJson : existing.exportProfileJson,
-                    isDefault: patch.isDefault !== undefined ? Boolean(patch.isDefault) : existing.isDefault
+                    isDefault: nextIsDefault
                 }
             });
             return formatTemplateDto(created);
