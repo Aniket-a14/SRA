@@ -64,10 +64,16 @@ describe('Phase 5 CLI: MCP client configuration generator & handlers', () => {
 
             const claudeJson = JSON.parse(await fs.readFile(path.join(tmpDir, '.mcp.json'), 'utf8'));
             expect(claudeJson.mcpServers.sra.env.SRA_API_KEY).toBe('${SRA_API_KEY:-}');
-            expect(claudeJson.mcpServers.sra.env.SRA_BACKEND_URL).toBe('${SRA_BACKEND_URL}');
+            // Claude Code warns "Missing environment variables" about a bare ${NAME} that is unset,
+            // so both variables carry a default.
+            expect(claudeJson.mcpServers.sra.env.SRA_BACKEND_URL).toBe('${SRA_BACKEND_URL:-https://sra-backend-six.vercel.app}');
+            for (const value of Object.values(claudeJson.mcpServers.sra.env)) {
+                expect(value).toMatch(/^\$\{[A-Z_]+:-.*\}$/);
+            }
 
             const cursorJson = JSON.parse(await fs.readFile(path.join(tmpDir, '.cursor/mcp.json'), 'utf8'));
             expect(cursorJson.mcpServers.sra.args).toEqual(['mcp']);
+            expect(cursorJson.mcpServers.sra.env).toEqual(claudeJson.mcpServers.sra.env);
         } finally {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }

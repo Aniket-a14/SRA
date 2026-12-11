@@ -23,7 +23,7 @@ const asError = (message) => ({
  * @param {string[]} [params.scopes] - Caller API key scopes (`read`, `write`, `admin`)
  * @param {string} [params.version]
  */
-export function createSraMcpServer({ handlers, scopes = ['read', 'write'], version = '5.0.2' }) {
+export function createSraMcpServer({ handlers, scopes = ['read', 'write'], version = '5.0.3' }) {
     const server = new McpServer({
         name: 'sra-mcp-server',
         version
