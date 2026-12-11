@@ -1,6 +1,7 @@
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
 import { purgeExpiredDeletions } from './auth/accountDeletionService.js';
+import { billingRecordCutoff } from './billing/refundPolicy.js';
 import { reconcileOutboxEvents } from './outboxRelayService.js';
 
 import {
@@ -59,6 +60,23 @@ export const pruneOrphanedDrafts = async () => {
 
     if (count > 0) {
         logger.info({ msg: '[Reconciliation] Pruned orphaned draft analyses', count, staleBefore });
+    }
+    return count;
+};
+
+/**
+ * Billing event records (one row per payment, renewal, refund or dispute notice we processed) are
+ * kept 7 years, as the Privacy page says, and then deleted. They hold no card data and no content,
+ * and deleting an account does not touch them.
+ */
+export const pruneBillingEvents = async (now = new Date()) => {
+    if (!prisma.billingWebhookEvent?.deleteMany) return 0;
+    const cutoff = billingRecordCutoff(now);
+    const { count } = await prisma.billingWebhookEvent.deleteMany({
+        where: { processedAt: { lt: cutoff } }
+    });
+    if (count > 0) {
+        logger.info({ msg: '[Reconciliation] Pruned billing event records past retention', count, cutoff });
     }
     return count;
 };
@@ -122,6 +140,7 @@ export const runReconciliation = async () => {
         outbox = await reconcileOutboxEvents(publishQStashMessage).catch(() => ({ claimed: 0, published: 0, pruned: 0 }));
     }
     const auditPruned = await pruneAuditLog();
+    const billingEventsPruned = await pruneBillingEvents().catch(() => 0);
     const semanticCachePruned = await pruneSemanticCache();
     await pruneCollabSyncReceipts().catch(() => 0);
     // Allowance ledger rows past twice the 24h window can no longer affect any limit.
@@ -144,6 +163,7 @@ export const runReconciliation = async () => {
         failedCount,
         prunedCount,
         auditPruned,
+        billingEventsPruned,
         semanticCachePruned,
         deletionsDue,
         accountsPurged,

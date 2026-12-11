@@ -6,6 +6,7 @@ const mockUpdateMany = jest.fn();
 const mockDeleteMany = jest.fn();
 const mockAuditDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
 const mockAllowanceDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
+const mockBillingEventDeleteMany = jest.fn().mockResolvedValue({ count: 0 });
 const mockWarn = jest.fn();
 
 jest.unstable_mockModule('../../src/config/logger.js', () => ({
@@ -23,7 +24,9 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
         // The sweep also prunes expired audit records now.
         auditLog: { deleteMany: mockAuditDeleteMany },
         // ...and the daily-allowance ledger.
-        analysisAllowanceUse: { deleteMany: mockAllowanceDeleteMany }
+        analysisAllowanceUse: { deleteMany: mockAllowanceDeleteMany },
+        // Billing event records are kept 7 years, then deleted.
+        billingWebhookEvent: { deleteMany: mockBillingEventDeleteMany }
     }
 }));
 
@@ -38,6 +41,7 @@ const {
     reconcileStaleInProgress,
     pruneOrphanedDrafts,
     runReconciliation,
+    pruneBillingEvents,
     STALE_IN_PROGRESS_THRESHOLD_MS,
     DRAFT_TTL_MS
 } = await import('../../src/services/reconciliationService.js');
@@ -56,6 +60,7 @@ describe('reconciliationService', () => {
         mockAuditDeleteMany.mockReset();
         mockAuditDeleteMany.mockResolvedValue({ count: 0 });
         mockPurgeExpiredDeletions.mockClear();
+        mockBillingEventDeleteMany.mockReset().mockResolvedValue({ count: 0 });
     });
 
     describe('reconcileStaleInProgress', () => {
@@ -129,6 +134,33 @@ describe('reconciliationService', () => {
         });
     });
 
+    describe('pruneBillingEvents', () => {
+        it('deletes only billing event records older than 7 years', async () => {
+            mockBillingEventDeleteMany.mockResolvedValue({ count: 3 });
+            const count = await pruneBillingEvents(new Date('2033-12-11T10:00:00Z'));
+            expect(count).toBe(3);
+            const where = mockBillingEventDeleteMany.mock.calls[0][0].where;
+            expect(where.processedAt.lt.toISOString()).toBe('2026-12-11T10:00:00.000Z');
+        });
+
+        it('is part of the sweep and reported in its summary', async () => {
+            mockDeleteMany.mockResolvedValue({ count: 0 });
+            mockUpdateMany.mockResolvedValue({ count: 0 });
+            mockBillingEventDeleteMany.mockResolvedValue({ count: 2 });
+            const summary = await runReconciliation();
+            expect(mockBillingEventDeleteMany).toHaveBeenCalledTimes(1);
+            expect(summary.billingEventsPruned).toBe(2);
+        });
+
+        it('does not stop the rest of the sweep when the delete fails', async () => {
+            mockDeleteMany.mockResolvedValue({ count: 0 });
+            mockUpdateMany.mockResolvedValue({ count: 0 });
+            mockBillingEventDeleteMany.mockRejectedValue(new Error('db down'));
+            const summary = await runReconciliation();
+            expect(summary.billingEventsPruned).toBe(0);
+        });
+    });
+
     describe('runReconciliation', () => {
         it('runs both sweeps and reports a combined summary', async () => {
             mockQueryRaw.mockResolvedValue([staleRow]);
@@ -141,6 +173,7 @@ describe('reconciliationService', () => {
                 failedCount: 1,
                 prunedCount: 4,
                 auditPruned: 0,
+                billingEventsPruned: 0,
                 semanticCachePruned: 0,
                 deletionsDue: 0,
                 accountsPurged: 0

@@ -173,6 +173,39 @@ describe('the server-ready mark on an organization', () => {
     });
 });
 
+describe('the work-started mark on an organization (setup fee refund rule)', () => {
+    it('is set by ops with a time, keeps the ready mark and every other setting, and is kept when ticked again', async () => {
+        const policies = { embeddings: { mode: 'zero_third_party_tei', serverReadyAt: '2026-12-01T00:00:00.000Z' } };
+        mockPrisma.organization.findUnique.mockResolvedValue(orgRow(policies));
+        mockPrisma.organizationBilling.upsert.mockResolvedValue(billingRow());
+        await updateOrgBillingOps({ orgId: ORG, patch: { dedicatedServerWorkStarted: true }, actorUserId: 'admin-1', db: mockPrisma });
+        const written = mockPrisma.organization.update.mock.calls[0][0].data.policies.embeddings;
+        expect(new Date(written.serverWorkStartedAt).getTime()).toBeGreaterThan(Date.now() - 5000);
+        expect(written).toMatchObject({ mode: 'zero_third_party_tei', serverReadyAt: '2026-12-01T00:00:00.000Z' });
+
+        mockPrisma.organization.update.mockClear();
+        mockPrisma.organization.findUnique.mockResolvedValue(orgRow({ embeddings: { mode: 'lexical_only', serverWorkStartedAt: '2026-12-02T00:00:00.000Z' } }));
+        await updateOrgBillingOps({ orgId: ORG, patch: { dedicatedServerWorkStarted: true }, actorUserId: 'admin-1', db: mockPrisma });
+        expect(mockPrisma.organization.update).not.toHaveBeenCalled();
+    });
+
+    it('is removed when ops untick it', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue(orgRow({ embeddings: { mode: 'lexical_only', serverWorkStartedAt: '2026-12-02T00:00:00.000Z' } }));
+        mockPrisma.organizationBilling.upsert.mockResolvedValue(billingRow());
+        await updateOrgBillingOps({ orgId: ORG, patch: { dedicatedServerWorkStarted: false }, actorUserId: 'admin-1', db: mockPrisma });
+        expect(mockPrisma.organization.update.mock.calls[0][0].data.policies.embeddings).toEqual({ mode: 'lexical_only' });
+    });
+
+    it('survives the owner saving settings and cannot be set or cleared by the owner', async () => {
+        const stored = { embeddings: { mode: 'lexical_only', serverWorkStartedAt: '2026-12-02T00:00:00.000Z' } };
+        expect(sanitizeOrgPolicies(stored).embeddings.serverWorkStartedAt).toBe('2026-12-02T00:00:00.000Z');
+        const { mergedPolicies } = await resolveUpdatedOrgPolicies(stored, { embeddings: { mode: 'platform_hybrid', serverWorkStartedAt: null } });
+        expect(mergedPolicies.embeddings.serverWorkStartedAt).toBe('2026-12-02T00:00:00.000Z');
+        const { mergedPolicies: fromNothing } = await resolveUpdatedOrgPolicies({ embeddings: { mode: 'lexical_only' } }, { embeddings: { serverWorkStartedAt: '2026-12-03T00:00:00.000Z' } });
+        expect(fromNothing.embeddings.serverWorkStartedAt).toBeUndefined();
+    });
+});
+
 describe('the confirmation email when ops set a plan up by hand', () => {
     it('is sent to the address ops typed, and only then, for an organization', async () => {
         mockPrisma.organization.findUnique.mockResolvedValue(orgRow({}));

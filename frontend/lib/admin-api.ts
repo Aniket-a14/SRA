@@ -267,6 +267,8 @@ export interface AdminOrgRecord {
         hasOpsManagedTei: boolean;
         hasPrivateTei: boolean;
         serverMarkedReady?: boolean;
+        /** Ops recorded that our team started work on the dedicated server (setup fee no longer refundable). */
+        serverWorkStarted?: boolean;
         membersCount: number;
         invitesCount: number;
         teamsCount: number;
@@ -316,6 +318,7 @@ export const ADMIN_ENDPOINTS = {
     userPlan: () => apiUrl("/api/v1/admin/users/plan"),
     orgTei: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/tei`),
     orgSetupInvite: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-invite`),
+    refundCheck: () => apiUrl(`/api/v1/admin/billing/refund-check`),
     orgSetupFeeLink: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-fee-link`),
     admins: () => apiUrl("/api/v1/admin/admins"),
     invites: () => apiUrl("/api/v1/admin/admins/invites"),
@@ -346,4 +349,17 @@ export function confirmationNote(confirmation: SetupConfirmation | undefined): s
 export function joinNotes(...notes: Array<string | null | undefined>): string | null {
     const kept = notes.filter((n): n is string => Boolean(n));
     return kept.length ? kept.join(" ") : null;
+}
+
+/** What the refund check answers. Never carries the customer's email. */
+export interface RefundCheckResult {
+    kind: "plan" | "setup";
+    eligible: boolean;
+    reason: string;
+    /** Plan only: when the 14-day window ends, and how many days are left. */
+    deadline?: string | null;
+    daysLeft?: number | null;
+    firstPaymentAt?: string;
+    /** Setup fee only. */
+    workStarted?: boolean;
 }

@@ -363,3 +363,61 @@ describe('Super Admin Zero-Content Organization Onboarding Ops', () => {
         }
     });
 });
+
+describe('Super Admin refund check route', () => {
+    const ORG = '11111111-1111-4111-8111-111111111111';
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('is for a full admin only, because it finds accounts by email and reads Dodo', async () => {
+        const res = await request(app).post('/api/v1/admin/billing/refund-check').send({ kind: 'setup', orgId: ORG });
+        expect(res.status).toBe(403);
+        expect(mockPrisma.organization.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('lets a full admin ask whether the setup fee is still refundable, with no Dodo call', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue({
+            id: ORG, slug: 'acme', policies: { embeddings: { mode: 'lexical_only' } }, billing: { dedicatedServerRegion: 'EU' }
+        });
+        const res = await request(app).post('/api/v1/admin/billing/refund-check').set('x-admin-role', 'FULL_ADMIN').send({ kind: 'setup', orgId: ORG });
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({ kind: 'setup', orgSlug: 'acme', eligible: true, workStarted: false });
+    });
+
+    it('says the setup fee is no longer refundable once work started', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue({
+            id: ORG, slug: 'acme', policies: { embeddings: { serverWorkStartedAt: '2026-12-05T00:00:00.000Z' } }, billing: { dedicatedServerRegion: 'EU' }
+        });
+        const res = await request(app).post('/api/v1/admin/billing/refund-check').set('x-admin-role', 'FULL_ADMIN').send({ kind: 'setup', orgId: ORG });
+        expect(res.body.data).toMatchObject({ eligible: false, workStarted: true });
+    });
+
+    it('reports an organization with no paid subscription as a 409, not a guess', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue({ slug: 'acme', billing: { dodoSubscriptionId: null } });
+        const res = await request(app).post('/api/v1/admin/billing/refund-check').set('x-admin-role', 'FULL_ADMIN').send({ kind: 'plan', orgId: ORG });
+        expect(res.status).toBe(409);
+    });
+
+    it('rejects a body without a kind, a bad email, or a bad organization id', async () => {
+        for (const body of [{}, { kind: 'plan', email: 'nope' }, { kind: 'setup', orgId: 'not-a-uuid' }, { kind: 'refund' }]) {
+            const res = await request(app).post('/api/v1/admin/billing/refund-check').set('x-admin-role', 'FULL_ADMIN').send(body);
+            expect(res.status).toBe(400);
+        }
+    });
+
+    it('accepts the work-started tick on the billing patch', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: ORG, slug: 'acme', policies: {}, billing: null });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue({
+            planTier: 'TRIAL', status: 'MANUAL', seatLimit: 10, onboardingStatus: 'ACTIVE', updatedAt: new Date()
+        });
+        mockPrisma.organization.update.mockResolvedValue({});
+        const res = await request(app)
+            .patch(`/api/v1/admin/orgs/${ORG}/billing`)
+            .set('x-admin-role', 'FULL_ADMIN')
+            .send({ dedicatedServerWorkStarted: true });
+        expect(res.status).toBe(200);
+        expect(mockPrisma.organization.update.mock.calls[0][0].data.policies.embeddings.serverWorkStartedAt).toBeTruthy();
+    });
+});

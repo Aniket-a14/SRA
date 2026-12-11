@@ -18,6 +18,7 @@ import {
     updateOrgBillingOps
 } from '../services/superAdmin/orgOpsService.js';
 import { createOrgSetupFeeLink } from '../services/billing/orgSetupFeeService.js';
+import { checkRefundEligibility } from '../services/superAdmin/refundCheckService.js';
 
 export const getAttention = async (req, res, next) => {
     try {
@@ -309,6 +310,19 @@ export const postOrgSetupInvite = async (req, res, next) => {
             userAgent: req.headers['user-agent']
         });
         return successResponse(res, data, 'Organization setup invite generated', 201);
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const postRefundCheck = async (req, res, next) => {
+    try {
+        const data = await checkRefundEligibility({
+            kind: req.body.kind,
+            email: req.body.email,
+            orgId: req.body.orgId
+        });
+        return successResponse(res, data, 'Refund check complete');
     } catch (error) {
         return next(error);
     }

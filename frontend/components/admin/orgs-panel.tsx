@@ -5,9 +5,10 @@ import { Building2, Check, Copy, CreditCard, KeyRound, Link2, Server } from "luc
 import { toast } from "sonner";
 import { Loading, NativeSelect, Notice, Section, StatusBadge } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
+import { RefundAnswer } from "@/components/admin/refund-answer";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { AdminOrgRecord, AdminOrgsOverview, PlatformAdminRole } from "@/lib/admin-api";
+import type { AdminOrgRecord, AdminOrgsOverview, PlatformAdminRole, RefundCheckResult } from "@/lib/admin-api";
 
 export interface OrgBillingUpdateInput {
     planTier?: AdminOrgRecord["billing"]["planTier"];
@@ -17,6 +18,8 @@ export interface OrgBillingUpdateInput {
     /** ISO time the 7 day trial ends. Only read while the status is TRIALING. */
     trialEndsAt?: string | null;
     opsNotes?: string | null;
+    /** Our team has started work on the dedicated server: the setup fee stops being refundable. */
+    dedicatedServerWorkStarted?: boolean;
 }
 
 /** "2026-12-16" from an ISO time, for a date input. */
@@ -42,6 +45,7 @@ export function OrgsPanel({
     onProvisionTei,
     onCreateSetupInvite,
     onCreateSetupFeeLink,
+    onCheckRefund,
 }: {
     data: AdminOrgsOverview | null;
     loading: boolean;
@@ -51,6 +55,8 @@ export function OrgsPanel({
     onCreateSetupInvite: (orgId: string, email: string) => Promise<string>;
     /** Creates the one-off $149 setup fee link (a payment, no subscription) and returns its URL. */
     onCreateSetupFeeLink?: (orgId: string, email: string) => Promise<string>;
+    /** Asks whether the plan refund window or the setup fee refund rule still applies. Changes nothing. */
+    onCheckRefund?: (orgId: string, kind: "plan" | "setup") => Promise<RefundCheckResult>;
 }) {
     const canMutate = callerRole === "FULL_ADMIN";
     const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
@@ -65,6 +71,8 @@ export function OrgsPanel({
     const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
     const [feeEmail, setFeeEmail] = useState("");
     const [feeLinkUrl, setFeeLinkUrl] = useState<string | null>(null);
+    const [workStarted, setWorkStarted] = useState(false);
+    const [refundAnswer, setRefundAnswer] = useState<RefundCheckResult | null>(null);
     const [busy, setBusy] = useState(false);
 
     if (loading && !data) {
@@ -89,6 +97,8 @@ export function OrgsPanel({
         setGeneratedInviteUrl(null);
         setFeeEmail("");
         setFeeLinkUrl(null);
+        setWorkStarted(Boolean(org.readiness.serverWorkStarted));
+        setRefundAnswer(null);
     };
 
     const handleSaveBilling = async (e: React.FormEvent) => {
@@ -111,6 +121,8 @@ export function OrgsPanel({
                     ? { trialEndsAt: `${trialEndsOn}T23:59:59.000Z` }
                     : {}),
                 opsNotes: opsNotes.trim() || null,
+                // Sent only when ticked or unticked, so saving other fields never moves the recorded time.
+                ...(workStarted !== Boolean(selectedOrg.readiness.serverWorkStarted) ? { dedicatedServerWorkStarted: workStarted } : {}),
             });
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not update organization billing");
@@ -179,6 +191,19 @@ export function OrgsPanel({
             setFeeEmail("");
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not create the payment link");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleRefundCheck = async (kind: "plan" | "setup") => {
+        if (!selectedOrg || !onCheckRefund) return;
+        setBusy(true);
+        setRefundAnswer(null);
+        try {
+            setRefundAnswer(await onCheckRefund(selectedOrg.id, kind));
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not check the refund");
         } finally {
             setBusy(false);
         }
@@ -269,6 +294,12 @@ export function OrgsPanel({
                             <span className="font-mono uppercase text-muted-foreground">Ops note (non-PII)</span>
                             <Input aria-label="Ops note" value={opsNotes} onChange={(e) => setOpsNotes(e.target.value)} placeholder="e.g. EU TEI ready" />
                         </label>
+                        {selectedOrg.billing.dedicatedServerRegion && (
+                            <label className="flex items-center gap-2 text-xs md:col-span-6">
+                                <input type="checkbox" aria-label="Work on the server has started" checked={workStarted} onChange={(e) => setWorkStarted(e.target.checked)} disabled={!canMutate} />
+                                <span>Our team has started work on the dedicated server. The setup fee is no longer refundable.</span>
+                            </label>
+                        )}
                         <div className="flex flex-wrap justify-end gap-2 md:col-span-6">
                             {selectedOrg.billing.onboardingStatus !== "ACTIVE" && (
                                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickActivate()}>
@@ -495,6 +526,27 @@ export function OrgsPanel({
                                     </div>
                                 )}
                             </form>
+                        )}
+
+                        {onCheckRefund && canMutate && (
+                            <div className="space-y-2">
+                                <div className="flex items-center gap-2 text-xs font-medium">
+                                    <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
+                                    Check a refund request
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    Terms: a plan can be refunded within 14 days of its first payment. The setup fee can be refunded until our team starts work on the server. This only answers the question; refund in Dodo yourself.
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleRefundCheck("plan")}>
+                                        Check plan refund window
+                                    </Button>
+                                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleRefundCheck("setup")}>
+                                        Check setup fee refund
+                                    </Button>
+                                </div>
+                                {refundAnswer && <RefundAnswer answer={refundAnswer} />}
+                            </div>
                         )}
                     </div>
                 </Section>

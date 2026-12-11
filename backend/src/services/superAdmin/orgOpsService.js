@@ -23,7 +23,8 @@ function extractReadinessFromPolicies(policies) {
         provisioningStatus: String(emb.provisioningStatus || 'PENDING_DEDICATED_TEI'),
         hasOpsManagedTei: Boolean(emb.opsManagedTeiUrl),
         hasPrivateTei: Boolean(emb.privateTeiUrl),
-        serverMarkedReady: Boolean(emb.serverReadyAt)
+        serverMarkedReady: Boolean(emb.serverReadyAt),
+        serverWorkStarted: Boolean(emb.serverWorkStartedAt)
     };
 }
 
@@ -278,18 +279,33 @@ export async function updateOrgBillingOps({
 
     // "The server is already set up": the customer's pages call it ready from now on, whether or
     // not its address has been saved yet. Unticking takes the mark off again.
+    // "Work started": our team has begun on the server. From then on the setup fee is no longer
+    // refundable (Terms section 6), so the moment is recorded, not inferred.
     let serverMarkedReady = extractReadinessFromPolicies(org.policies).serverMarkedReady;
-    if (patch.dedicatedServerReady !== undefined) {
-        const wantReady = patch.dedicatedServerReady === true;
-        if (wantReady !== serverMarkedReady) {
-            const basePolicies = org.policies && typeof org.policies === 'object' ? { ...org.policies } : {};
-            const { serverReadyAt: _previous, ...embeddings } = basePolicies.embeddings && typeof basePolicies.embeddings === 'object' ? basePolicies.embeddings : {};
-            await db.organization.update({
-                where: { id: org.id },
-                data: { policies: { ...basePolicies, embeddings: { ...embeddings, ...(wantReady ? { serverReadyAt: new Date().toISOString() } : {}) } } }
-            });
-            serverMarkedReady = wantReady;
-        }
+    const prevEmbeddings = org.policies && typeof org.policies === 'object' && org.policies.embeddings && typeof org.policies.embeddings === 'object'
+        ? org.policies.embeddings
+        : {};
+    const wasWorkStarted = Boolean(prevEmbeddings.serverWorkStartedAt);
+    const wantReady = patch.dedicatedServerReady === undefined ? serverMarkedReady : patch.dedicatedServerReady === true;
+    const wantWorkStarted = patch.dedicatedServerWorkStarted === undefined ? wasWorkStarted : patch.dedicatedServerWorkStarted === true;
+    if (wantReady !== serverMarkedReady || wantWorkStarted !== wasWorkStarted) {
+        const basePolicies = org.policies && typeof org.policies === 'object' ? { ...org.policies } : {};
+        const { serverReadyAt, serverWorkStartedAt, ...embeddings } = prevEmbeddings;
+        await db.organization.update({
+            where: { id: org.id },
+            data: {
+                policies: {
+                    ...basePolicies,
+                    embeddings: {
+                        ...embeddings,
+                        // Keep the original time when the box stays ticked.
+                        ...(wantReady ? { serverReadyAt: serverReadyAt || new Date().toISOString() } : {}),
+                        ...(wantWorkStarted ? { serverWorkStartedAt: serverWorkStartedAt || new Date().toISOString() } : {})
+                    }
+                }
+            }
+        });
+        serverMarkedReady = wantReady;
     }
 
     if (isTransitioningToActive && billing?.opsContactEmail) {

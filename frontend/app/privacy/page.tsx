@@ -224,9 +224,11 @@ export default function PrivacyPage() {
                     below.
                 </li>
                 <li>
-                    <strong>Billing records</strong> — 7 years, because financial records must be
-                    kept for that long. Deleting your account does not delete them; they are kept
-                    without your content.
+                    <strong>Billing records</strong> — 7 years, then deleted automatically. This
+                    is our log of each payment, renewal, refund and dispute notice we processed:
+                    what happened and when, never card details or your content. Deleting your
+                    account does not delete it. Dodo Payments keeps its own invoices and payment
+                    records under its own policy.
                 </li>
             </ul>
 

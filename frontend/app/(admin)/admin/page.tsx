@@ -15,6 +15,7 @@ import { VercelPanel } from "@/components/admin/vercel-panel";
 import { GithubPanel } from "@/components/admin/github-panel";
 import { DatabasePanel } from "@/components/admin/database-panel";
 import { AdminsPanel } from "@/components/admin/admins-panel";
+import { AccountRefundCheck } from "@/components/admin/account-refund-check";
 import {
     ADMIN_ENDPOINTS,
     confirmationNote,
@@ -26,6 +27,7 @@ import {
     type DbOpsOverview,
     type GithubOverview,
     type PlatformAdminRole,
+    type RefundCheckResult,
     type VercelOverview,
 } from "@/lib/admin-api";
 import { readApiJson } from "@/lib/org-api";
@@ -303,6 +305,24 @@ function SuperAdminPortalInner() {
         return data.checkoutUrl;
     };
 
+    const handleCheckRefund = async (orgId: string, kind: "plan" | "setup") => {
+        const res = await authFetch(ADMIN_ENDPOINTS.refundCheck(), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind, orgId }),
+        });
+        return readApiJson<RefundCheckResult>(res);
+    };
+
+    const handleCheckAccountRefund = async (email: string) => {
+        const res = await authFetch(ADMIN_ENDPOINTS.refundCheck(), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind: "plan", email }),
+        });
+        return readApiJson<RefundCheckResult>(res);
+    };
+
     const handleInviteAdmin = async (email: string, role: PlatformAdminRole) => {
         const res = await authFetch(ADMIN_ENDPOINTS.invites(), {
             method: "POST",
@@ -371,6 +391,9 @@ function SuperAdminPortalInner() {
                     onNavigateTab={setTab}
                 />
             )}
+            {activeTab === "orgs" && callerRole === "FULL_ADMIN" && (
+                <AccountRefundCheck onCheck={handleCheckAccountRefund} />
+            )}
             {activeTab === "orgs" && (
                 <OrgsPanel
                     data={orgs}
@@ -380,6 +403,7 @@ function SuperAdminPortalInner() {
                     onProvisionTei={handleProvisionOrgTei}
                     onCreateSetupInvite={handleCreateOrgSetupInvite}
                     onCreateSetupFeeLink={handleCreateOrgSetupFeeLink}
+                    onCheckRefund={handleCheckRefund}
                 />
             )}
             {activeTab === "setup" && (
