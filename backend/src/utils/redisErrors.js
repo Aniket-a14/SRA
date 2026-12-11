@@ -15,12 +15,23 @@
  * the arguments, which are where credentials and user data live.
  */
 
-// Greedy up to the last `@` before whitespace: a password may itself contain `/` or `@`, and
-// stopping at either would leave the rest of it visible. Masking a little too much is harmless.
-const URL_CREDENTIALS = /(rediss?:\/\/)\S*@/gi;
+// Greedy up to the last `@` before whitespace: a password may itself contain `/`, `@`, `?` or
+// `#` (a misconfigured REDIS_URL can hold it unencoded), and stopping at any of them would leave
+// the rest of it visible. Masking a little too much is harmless.
+const URL_CREDENTIALS = /(rediss?:\/\/)(\S*)@/gi;
+
+/**
+ * A span that crosses `?` or `#` and has no `:` is a query or fragment with an `@` in it, as in
+ * `redis://cache?next=user@other`, not credentials: a password always comes after a `:` in the
+ * userinfo. Masking it would hide the host and leave nothing secret behind.
+ */
+const isQueryOrFragmentOnly = (span) => /[?#]/.test(span) && !span.includes(':');
 
 /** Masks `redis://user:password@host` style credentials inside free text. */
-export const scrubRedisUrl = (text) => String(text ?? '').replace(URL_CREDENTIALS, '$1[Redacted]@');
+export const scrubRedisUrl = (text) => String(text ?? '').replace(
+    URL_CREDENTIALS,
+    (match, scheme, span) => (isQueryOrFragmentOnly(span) ? match : `${scheme}[Redacted]@`)
+);
 
 /**
  * A plain, log-safe copy of a Redis (or any) error.
