@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Organization Plan
+- **Added** a tick-box on the set-up-by-hand forms to email the customer a short confirmation, and a tick-box to show their dedicated indexing server as already set up.
+- **Changed** ownership transfer to wait while an organization has an active paid plan, and plan-change previews to show a credit when you are owed money.
 - **Changed** the Organization base plan to include 10 people. You pay $12 a month only for each person beyond 10, so a workspace of 10 costs just the $79 base.
 - **Changed** invites for an organization that has paid to stop at the number of people it bought, and fixed the setup page, billing page and admin setup form for organizations that are past due, suspended or set up by hand.
 - **Changed** the setup wizard so every Organization saves its settings straight away, trial or paid. Only an Organization set up by our team still sends a request.

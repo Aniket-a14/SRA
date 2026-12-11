@@ -64,7 +64,8 @@ export function sanitizeOrgPolicies(policies) {
             openaiModel: safeEmbeddings.openaiModel || null,
             hasPrivateTeiToken: Boolean(encryptedTeiToken || safeEmbeddings.hasPrivateTeiToken),
             maskedTeiToken: safeEmbeddings.maskedTeiToken || null,
-            ...(safeEmbeddings.provisionedAt ? { provisionedAt: safeEmbeddings.provisionedAt } : {})
+            ...(safeEmbeddings.provisionedAt ? { provisionedAt: safeEmbeddings.provisionedAt } : {}),
+            ...(safeEmbeddings.serverReadyAt ? { serverReadyAt: safeEmbeddings.serverReadyAt } : {})
         }
     };
 }
@@ -150,7 +151,9 @@ export async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingP
         ...(prevEmb.embeddingModel ? { embeddingModel: prevEmb.embeddingModel } : {}),
         ...(prevEmb.teiModelName ? { teiModelName: prevEmb.teiModelName } : {}),
         ...(encryptedTeiToken ? { encryptedTeiToken } : {}),
-        ...(prevEmb.provisionedAt ? { provisionedAt: prevEmb.provisionedAt } : {})
+        ...(prevEmb.provisionedAt ? { provisionedAt: prevEmb.provisionedAt } : {}),
+        // Set by ops, never by the owner: an incoming policy cannot add or remove it.
+        ...(prevEmb.serverReadyAt ? { serverReadyAt: prevEmb.serverReadyAt } : {})
     };
 
     const { embeddings: _discarded, ...restIncoming } = nextRaw;

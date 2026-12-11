@@ -87,6 +87,10 @@ const updateOrgBillingSchema = z.object({
         seatLimit: z.number().int().min(1).max(10000).optional(),
         // Where the customer's dedicated embedding server runs. A label for ops, never charged here.
         dedicatedServerRegion: z.enum(['US', 'INDIA', 'EU', 'APAC']).nullable().optional(),
+        // Ops tick "the server is already set up": the customer's pages show it as ready.
+        dedicatedServerReady: z.boolean().optional(),
+        // Send the customer a short "your plan is set up" email, to this address and only when given.
+        confirmationEmail: z.string().trim().toLowerCase().email().max(254).optional(),
         billingCycle: z.string().trim().max(24).nullable().optional(),
         // Extend (or end) the 7 day trial. Only read while status is TRIALING.
         trialEndsAt: z.string().datetime().nullable().optional(),
@@ -101,7 +105,9 @@ const updateUserPlanSchema = z.object({
         planPeriodEnd: z.string().datetime().nullable().optional(),
         teamExtraSeats: z.number().int().min(0).max(50).optional(),
         // What was agreed (price, invoice number). Kept in the audit trail only.
-        note: z.string().trim().max(240).nullable().optional()
+        note: z.string().trim().max(240).nullable().optional(),
+        // Send the customer a short "your plan is set up" email.
+        notifyCustomer: z.boolean().optional()
     })
 });
 

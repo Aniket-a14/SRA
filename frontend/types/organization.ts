@@ -89,6 +89,8 @@ export interface OrganizationEmbeddingPolicy {
     hasPrivateTeiToken?: boolean;
     maskedTeiToken?: string | null;
     provisionedAt?: string | null;
+    /** Set by our team when the dedicated server is already set up, even before its address is saved. */
+    serverReadyAt?: string | null;
 }
 
 export type OrgOnboardingStatus = 'NEEDS_SETUP' | 'IN_PROGRESS' | 'ACTIVE' | 'SUSPENDED';

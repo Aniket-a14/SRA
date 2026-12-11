@@ -4,6 +4,7 @@ import { logAuditEvent } from '../../middleware/auditLogger.js';
 import { truncateOpaqueId } from './logScrubber.js';
 import { validateTeiUrl } from '../knowledge/embeddings/drivers.js';
 import { notifyCustomerOrgActivated } from './opsNotifier.js';
+import { sendCustomerEmail, setUpByHandEmail } from '../customerEmail.js';
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://sra-xi.vercel.app').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -21,7 +22,8 @@ function extractReadinessFromPolicies(policies) {
         embeddingsMode: String(emb.mode || 'lexical_only'),
         provisioningStatus: String(emb.provisioningStatus || 'PENDING_DEDICATED_TEI'),
         hasOpsManagedTei: Boolean(emb.opsManagedTeiUrl),
-        hasPrivateTei: Boolean(emb.privateTeiUrl)
+        hasPrivateTei: Boolean(emb.privateTeiUrl),
+        serverMarkedReady: Boolean(emb.serverReadyAt)
     };
 }
 
@@ -267,6 +269,22 @@ export async function updateOrgBillingOps({
         update: updateData
     });
 
+    // "The server is already set up": the customer's pages call it ready from now on, whether or
+    // not its address has been saved yet. Unticking takes the mark off again.
+    let serverMarkedReady = extractReadinessFromPolicies(org.policies).serverMarkedReady;
+    if (patch.dedicatedServerReady !== undefined) {
+        const wantReady = patch.dedicatedServerReady === true;
+        if (wantReady !== serverMarkedReady) {
+            const basePolicies = org.policies && typeof org.policies === 'object' ? { ...org.policies } : {};
+            const { serverReadyAt: _previous, ...embeddings } = basePolicies.embeddings && typeof basePolicies.embeddings === 'object' ? basePolicies.embeddings : {};
+            await db.organization.update({
+                where: { id: org.id },
+                data: { policies: { ...basePolicies, embeddings: { ...embeddings, ...(wantReady ? { serverReadyAt: new Date().toISOString() } : {}) } } }
+            });
+            serverMarkedReady = wantReady;
+        }
+    }
+
     if (isTransitioningToActive && billing?.opsContactEmail) {
         const readiness = extractReadinessFromPolicies(org.policies);
         void notifyCustomerOrgActivated({
@@ -307,7 +325,22 @@ export async function updateOrgBillingOps({
         ? `This organization still has Dodo subscription ${org.billing.dodoSubscriptionId}. Cancel it in Dodo, or the customer keeps paying through Dodo for a plan you now manage by hand.`
         : null;
 
-    return { organizationId: org.id, slug: org.slug, billing, ...(warning ? { warning } : {}) };
+    // Only when ops asked for it, and only to the address they typed: nothing is read from an account.
+    let confirmation = null;
+    if (patch.confirmationEmail) {
+        const mail = setUpByHandEmail({
+            kind: 'org',
+            orgSlug: org.slug,
+            people: billing.seatLimit,
+            billingCycle: billing.billingCycle,
+            serverRegion: billing.dedicatedServerRegion,
+            serverReady: serverMarkedReady || extractReadinessFromPolicies(org.policies).hasOpsManagedTei
+        });
+        const result = await sendCustomerEmail({ to: patch.confirmationEmail, ...mail });
+        confirmation = { sent: result.sent, ...(result.sent ? {} : { reason: result.reason }) };
+    }
+
+    return { organizationId: org.id, slug: org.slug, billing, serverMarkedReady, ...(confirmation ? { confirmation } : {}), ...(warning ? { warning } : {}) };
 }
 
 /**

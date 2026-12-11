@@ -6,7 +6,7 @@ import type { OrganizationRecord } from "@/types/organization"
  *
  * - none:       no dedicated server on the plan.
  * - setting_up: bought, and our team is setting it up (usually 24-48 hours).
- * - ready:      set up and its address is saved.
+ * - ready:      set up: its address is saved, or our team marked it set up.
  */
 export type DedicatedServerPhase = "none" | "setting_up" | "ready"
 
@@ -37,6 +37,18 @@ export function describeDedicatedServer(
     const label = REGION_LABELS[region] || region
     const embeddings = organization?.policies?.embeddings
     const hasAddress = Boolean(embeddings?.opsManagedTeiUrl)
+    // Our team can mark the server as set up before its address is saved.
+    const markedReady = Boolean(embeddings?.serverReadyAt)
+
+    if (!hasAddress && markedReady) {
+        return {
+            owned: true,
+            phase: "ready",
+            regionLabel: label,
+            inUse: false,
+            text: `Your dedicated indexing server in ${label} is set up. Search switches to it as soon as our team connects it to your workspace.`,
+        }
+    }
 
     if (hasAddress) {
         const inUse = embeddings?.mode === "zero_third_party_tei"

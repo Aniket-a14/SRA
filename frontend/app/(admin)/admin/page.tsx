@@ -17,6 +17,9 @@ import { DatabasePanel } from "@/components/admin/database-panel";
 import { AdminsPanel } from "@/components/admin/admins-panel";
 import {
     ADMIN_ENDPOINTS,
+    confirmationNote,
+    joinNotes,
+    type SetupConfirmation,
     type AdminOrgsOverview,
     type AdminsOverview,
     type AttentionOverview,
@@ -250,10 +253,10 @@ function SuperAdminPortalInner() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
         });
-        const data = await readApiJson<{ warning?: string }>(res);
-        toast.success("Organization set up");
+        const data = await readApiJson<{ warning?: string; confirmation?: SetupConfirmation }>(res);
+        toast.success(data?.confirmation?.sent ? "Organization set up, confirmation email sent" : "Organization set up");
         await Promise.all([orgsQuery.mutate(), attentionQuery.mutate()]);
-        return data?.warning ?? null;
+        return joinNotes(data?.warning, confirmationNote(data?.confirmation));
     };
 
     const handleSetupTeam = async (input: TeamSetupInput): Promise<string | null> => {
@@ -262,9 +265,9 @@ function SuperAdminPortalInner() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
         });
-        const data = await readApiJson<{ warning?: string }>(res);
-        toast.success("Team set up");
-        return data?.warning ?? null;
+        const data = await readApiJson<{ warning?: string; confirmation?: SetupConfirmation }>(res);
+        toast.success(data?.confirmation?.sent ? "Team set up, confirmation email sent" : "Team set up");
+        return joinNotes(data?.warning, confirmationNote(data?.confirmation));
     };
 
     const handleProvisionOrgTei = async (orgId: string, opsManagedTeiUrl: string | null) => {

@@ -1,12 +1,13 @@
 import prisma from '../../config/prisma.js';
 import { auditAccountAction } from '../../middleware/auditLogger.js';
+import { sendCustomerEmail, setUpByHandEmail } from '../customerEmail.js';
 
 /**
  * Sets an individual account's plan by hand: for a Team payment whose checkout email does not
  * match any account, a refund, or a comped seat. Returns only what the portal needs, never the
  * email back.
  */
-export async function setUserPlanOps({ email, plan, planPeriodEnd = null, teamExtraSeats, note = null, actorUserId, db = prisma }) {
+export async function setUserPlanOps({ email, plan, planPeriodEnd = null, teamExtraSeats, note = null, notifyCustomer = false, actorUserId, db = prisma }) {
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const user = await db.user.findUnique({
         where: { email: normalizedEmail },
@@ -54,10 +55,21 @@ export async function setUserPlanOps({ email, plan, planPeriodEnd = null, teamEx
     // A paid plan with no end date never follows webhooks again, so a subscription still on the
     // account keeps charging the customer for a plan they now have for free. Say so at once.
     const liveSubscription = (updated.plan === 'PRO' || updated.plan === 'TEAM') && !updated.planPeriodEnd && user.planSubscriptionId;
+    // Only when ops ticked the box. The address is the one ops typed to find the account.
+    let confirmation = null;
+    if (notifyCustomer && updated.plan === 'TEAM') {
+        const result = await sendCustomerEmail({
+            to: normalizedEmail,
+            ...setUpByHandEmail({ kind: 'team', extraSeats: data.teamExtraSeats ?? user.teamExtraSeats, paidThrough: updated.planPeriodEnd })
+        });
+        confirmation = { sent: result.sent, ...(result.sent ? {} : { reason: result.reason }) };
+    }
+
     return {
         userId: updated.id,
         plan: updated.plan,
         planPeriodEnd: updated.planPeriodEnd,
+        ...(confirmation ? { confirmation } : {}),
         ...(liveSubscription ? {
             warning: `This account still has Dodo subscription ${user.planSubscriptionId}. Cancel it in Dodo, or the customer keeps paying for a plan granted here without an end date.`
         } : {})
