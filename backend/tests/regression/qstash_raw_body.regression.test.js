@@ -23,6 +23,7 @@ const processJob = jest.fn((req, res) => res.status(200).json({ reached: true, b
 jest.unstable_mockModule('../../src/controllers/workerController.js', () => ({
     processJob,
     reconcileJobs: jest.fn((req, res) => res.status(200).json({ ok: true })),
+    billingRemindersJob: jest.fn((req, res) => res.status(200).json({ ok: true })),
     extractGraphJob: jest.fn((req, res) => res.status(200).json({ ok: true })),
     backfillKnowledgeJob: jest.fn((req, res) => res.status(200).json({ ok: true })),
     handleDeadLetterJob: jest.fn((req, res) => res.status(200).json({ ok: true }))
@@ -72,6 +73,13 @@ describe('QStash signature is verified against the raw request body', () => {
         const path = '/api/worker/reconcile';
         const res = await request(app).post(path).set('Upstash-Signature', sign('', path));
         expect(res.status).toBe(200);
+    });
+
+    it('accepts the daily billing reminders delivery, and rejects it unsigned or signed for another path', async () => {
+        const path = '/api/worker/billing-reminders';
+        expect((await request(app).post(path).set('Upstash-Signature', sign('', path))).status).toBe(200);
+        expect((await request(app).post(path)).status).toBe(401);
+        expect((await request(app).post(path).set('Upstash-Signature', sign('', '/api/worker/reconcile'))).status).toBe(401);
     });
 
     it('distinguishes an empty delivery from a signed JSON object', async () => {

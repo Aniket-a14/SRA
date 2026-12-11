@@ -174,7 +174,7 @@ export async function updateOrgBillingOps({
 }) {
     const org = await db.organization.findUnique({
         where: { id: orgId },
-        select: { id: true, slug: true, policies: true, billing: { select: { onboardingStatus: true, opsContactEmail: true, intakeJson: true, status: true, dodoSubscriptionId: true } } }
+        select: { id: true, slug: true, policies: true, billing: { select: { onboardingStatus: true, opsContactEmail: true, intakeJson: true, status: true, dodoSubscriptionId: true, activatedAt: true } } }
     });
     if (!org) {
         const err = new Error('Organization not found');
@@ -249,6 +249,13 @@ export async function updateOrgBillingOps({
 
     const isTransitioningToActive = updateData.onboardingStatus === 'ACTIVE' && previousOnboardingStatus !== 'ACTIVE';
     if (isTransitioningToActive) {
+        updateData.activatedAt = new Date();
+    }
+    // Switching an organization to hand-managed starts its yearly review clock, even when its
+    // onboarding was already ACTIVE (or it never had a billing row, so its age says nothing).
+    // An organization with no billing row is created as MANUAL by the upsert below, so it counts too.
+    const effectiveStatus = updateData.status ?? (org.billing ? undefined : 'MANUAL');
+    if (!updateData.activatedAt && effectiveStatus === 'MANUAL' && org.billing?.status !== 'MANUAL' && !org.billing?.activatedAt) {
         updateData.activatedAt = new Date();
     }
 

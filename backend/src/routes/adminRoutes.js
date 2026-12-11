@@ -15,6 +15,7 @@ import {
     getVercel,
     getVercelLogs,
     patchOrgBilling,
+    postOrgSetupFeeLink,
     patchUserPlan,
     patchOrgTei,
     patchOrRevokeAdmin,
@@ -150,6 +151,7 @@ router.patch('/orgs/:orgId/billing', requireSuperAdmin('FULL_ADMIN'), validate(u
 router.patch('/users/plan', requireSuperAdmin('FULL_ADMIN'), validate(updateUserPlanSchema), patchUserPlan);
 router.patch('/orgs/:orgId/tei', requireSuperAdmin('FULL_ADMIN'), validate(provisionOrgTeiSchema), patchOrgTei);
 router.post('/orgs/:orgId/setup-invite', requireSuperAdmin('FULL_ADMIN'), validate(createOrgSetupInviteSchema), postOrgSetupInvite);
+router.post('/orgs/:orgId/setup-fee-link', requireSuperAdmin('FULL_ADMIN'), validate(createOrgSetupInviteSchema), postOrgSetupFeeLink);
 router.post('/admins/invites', requireSuperAdmin('FULL_ADMIN'), validate(createInviteSchema), postAdminInvite);
 router.delete('/admins/invites/:inviteId', requireSuperAdmin('FULL_ADMIN'), validate(idParamSchema('inviteId')), deleteAdminInvite);
 router.patch('/admins/:adminId', requireSuperAdmin('FULL_ADMIN'), validate(updateAdminRoleSchema), patchOrRevokeAdmin);

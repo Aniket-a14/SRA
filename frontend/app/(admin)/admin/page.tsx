@@ -292,6 +292,17 @@ function SuperAdminPortalInner() {
         return data.inviteUrl;
     };
 
+    const handleCreateOrgSetupFeeLink = async (orgId: string, email: string) => {
+        const res = await authFetch(ADMIN_ENDPOINTS.orgSetupFeeLink(orgId), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email }),
+        });
+        const data = await readApiJson<{ checkoutUrl: string }>(res);
+        toast.success("Payment link created. It works once and lasts 24 hours.");
+        return data.checkoutUrl;
+    };
+
     const handleInviteAdmin = async (email: string, role: PlatformAdminRole) => {
         const res = await authFetch(ADMIN_ENDPOINTS.invites(), {
             method: "POST",
@@ -368,6 +379,7 @@ function SuperAdminPortalInner() {
                     onUpdateBilling={handleUpdateOrgBilling}
                     onProvisionTei={handleProvisionOrgTei}
                     onCreateSetupInvite={handleCreateOrgSetupInvite}
+                    onCreateSetupFeeLink={handleCreateOrgSetupFeeLink}
                 />
             )}
             {activeTab === "setup" && (

@@ -1,5 +1,6 @@
 import { performAnalysis } from '../services/analysisService.js';
 import { runReconciliation } from '../services/reconciliationService.js';
+import { runBillingReminders } from '../services/billing/billingReminderService.js';
 import { enqueueContinuation } from '../services/queueService.js';
 import { extractGraph } from '../services/knowledge/graphService.js';
 import { GRAPH_JOB_RETRIES, mergeAnalysisMetadata, trackGraphExtraction } from '../services/knowledge/graphStatus.js';
@@ -139,6 +140,18 @@ export const reconcileJobs = async (req, res, next) => {
         return res.status(200).json({ success: true, ...summary });
     } catch (error) {
         log.error({ msg: "Reconciliation sweep failed", error: error.message });
+        next(error);
+    }
+};
+
+/** Daily QStash call: trial reminder emails to owners, and the hand-managed plans list to ops. */
+export const billingRemindersJob = async (req, res, next) => {
+    try {
+        const summary = await runBillingReminders();
+        log.info({ msg: 'Billing reminders sweep complete', trial: summary.trial, manual: summary.manual });
+        return res.status(200).json({ success: true, ...summary });
+    } catch (error) {
+        log.error({ msg: 'Billing reminders sweep failed', error: error.message });
         next(error);
     }
 };

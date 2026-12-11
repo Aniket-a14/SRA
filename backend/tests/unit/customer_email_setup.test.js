@@ -91,6 +91,43 @@ describe('setUpByHandEmail', () => {
     });
 });
 
+describe('switching an organization to hand-managed starts its yearly review clock', () => {
+    const run = async (billing, patch) => {
+        mockPrisma.organization.findUnique.mockResolvedValue(orgRow({}, billing));
+        mockPrisma.organizationBilling.upsert.mockResolvedValue(billingRow());
+        await updateOrgBillingOps({ orgId: ORG, patch, actorUserId: 'admin-1', db: mockPrisma });
+        return mockPrisma.organizationBilling.upsert.mock.calls[0][0];
+    };
+
+    it('stamps activatedAt on the switch to MANUAL when it was empty, even with onboarding already active', async () => {
+        const call = await run({ status: 'CANCELED', onboardingStatus: 'ACTIVE', activatedAt: null }, { status: 'MANUAL' });
+        expect(call.update.activatedAt).toBeInstanceOf(Date);
+        expect(call.update.activatedAt.getTime()).toBeGreaterThan(Date.now() - 5000);
+    });
+
+    it('stamps it for an organization with no billing row too, which the upsert creates as MANUAL', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue({ id: ORG, slug: 'acme', policies: {}, billing: null });
+        mockPrisma.organizationBilling.upsert.mockResolvedValue(billingRow());
+        await updateOrgBillingOps({ orgId: ORG, patch: { opsNotes: 'invoice 5' }, actorUserId: 'admin-1', db: mockPrisma });
+        const call = mockPrisma.organizationBilling.upsert.mock.calls[0][0];
+        expect(call.create.status).toBe('MANUAL');
+        expect(call.create.activatedAt).toBeInstanceOf(Date);
+        mockPrisma.organizationBilling.upsert.mockClear();
+
+        // A row that exists and is not MANUAL stays as it is when the patch carries no status.
+        const untouched = await run({ status: 'ACTIVE', onboardingStatus: 'ACTIVE', activatedAt: null }, { seatLimit: 30 });
+        expect(untouched.update).not.toHaveProperty('activatedAt');
+    });
+
+    it('keeps an existing activatedAt, and does not restamp an organization that is already MANUAL', async () => {
+        const kept = await run({ status: 'ACTIVE', onboardingStatus: 'ACTIVE', activatedAt: new Date('2026-01-01') }, { status: 'MANUAL' });
+        expect(kept.update).not.toHaveProperty('activatedAt');
+        mockPrisma.organizationBilling.upsert.mockClear();
+        const already = await run({ status: 'MANUAL', onboardingStatus: 'ACTIVE', activatedAt: null }, { status: 'MANUAL', seatLimit: 30 });
+        expect(already.update).not.toHaveProperty('activatedAt');
+    });
+});
+
 describe('the server-ready mark on an organization', () => {
     it('is set by ops, keeps every other embeddings setting, and shows as serverMarkedReady', async () => {
         const policies = { region: 'US', embeddings: { mode: 'zero_third_party_tei', provisioningStatus: 'PENDING_DEDICATED_TEI', opsManagedTeiUrl: null } };

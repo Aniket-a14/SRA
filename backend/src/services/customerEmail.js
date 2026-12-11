@@ -74,3 +74,27 @@ export function setUpByHandEmail({ kind, orgSlug = null, people = null, billingC
     lines.push('', `Sign in: ${FRONTEND_URL()}`, '', footer);
     return { subject: 'Your SRA Team plan is set up', text: lines.join('\n') };
 }
+
+/** Day 5 ('TRIAL_2_DAYS') and day 7 ('TRIAL_LAST_DAY') reminders to the owner of an organization on trial. */
+export function trialReminderEmail({ kind, orgName = null, orgSlug = null, endsAt = null } = {}) {
+    const name = orgName || orgSlug || 'your organization';
+    const ends = endsAt ? formatDay(endsAt) : null;
+    const billingUrl = orgSlug ? `${FRONTEND_URL()}/org/${encodeURIComponent(orgSlug)}/settings#billing` : FRONTEND_URL();
+    const lastDay = kind === 'TRIAL_LAST_DAY';
+    const lines = [
+        lastDay
+            ? `Today is the last day of your SRA trial for ${name}${ends ? ` (it ends on ${ends})` : ''}.`
+            : `Your 7-day SRA trial for ${name} ends in 2 days${ends ? `, on ${ends}` : ''}.`,
+        '',
+        'Your documents stay where they are. After the trial, starting new analyses needs a plan.',
+        `Choose a plan under Billing: ${billingUrl}`,
+        '',
+        'Nothing is charged unless you choose a plan.',
+        '',
+        footer
+    ];
+    return {
+        subject: lastDay ? 'Last day of your SRA Organization trial' : 'Your SRA Organization trial ends in 2 days',
+        text: lines.join('\n')
+    };
+}

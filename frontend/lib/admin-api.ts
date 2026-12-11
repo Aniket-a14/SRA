@@ -8,7 +8,7 @@ export interface AttentionAlert {
     severity: "CRITICAL" | "WARNING" | "INFO";
     title: string;
     summary: string;
-    actionTab: "attention" | "orgs" | "vercel" | "github" | "database" | "admins";
+    actionTab: "attention" | "orgs" | "setup" | "vercel" | "github" | "database" | "admins";
     externalUrl?: string | null;
     acknowledged: boolean;
     acknowledgedUntil: string | null;
@@ -316,6 +316,7 @@ export const ADMIN_ENDPOINTS = {
     userPlan: () => apiUrl("/api/v1/admin/users/plan"),
     orgTei: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/tei`),
     orgSetupInvite: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-invite`),
+    orgSetupFeeLink: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-fee-link`),
     admins: () => apiUrl("/api/v1/admin/admins"),
     invites: () => apiUrl("/api/v1/admin/admins/invites"),
     acceptInvite: () => apiUrl("/api/v1/admin/invites/accept"),

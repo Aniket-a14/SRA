@@ -1065,3 +1065,35 @@ describe('the base plan includes 10 people, and only people beyond that are char
         expect(f.log.dodo.find((c) => c.url.endsWith('/checkouts')).body.product_cart[0]).toEqual({ product_id: 'pdt_org', quantity: 1, addons: [{ addon_id: 'adn_eu', quantity: 1 }] });
     });
 });
+
+describe('a one-off setup fee payment cannot change a plan', () => {
+    const active = () => makeDb({ billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, currentPeriodEnd: new Date(FUTURE), dedicatedServerRegion: null, planTier: 'ORGANIZATION', onboardingStatus: 'ACTIVE' } });
+    const setupPayment = { payment_id: 'pay_setup', product_cart: [{ product_id: 'pdt_setup', quantity: 1 }], metadata: { kind: 'org_setup_fee', setupFeeOrganizationId: 'org-1' } };
+
+    it('a paid setup fee is ignored: no activation, no token spent, plan untouched', async () => {
+        const db = active();
+        const before = { ...db.state.billing };
+        const { fetchImpl, log } = makeFetch();
+        const result = await webhook(db, 'payment.succeeded', setupPayment, fetchImpl);
+        expect(result).toMatchObject({ processed: true, ignored: true });
+        expect(db.state.billing).toEqual(before);
+        expect(log.dodo).toHaveLength(0);
+    });
+
+    it('refunding the setup fee does not end the plan, and ops hear about it', async () => {
+        const db = active();
+        const before = { ...db.state.billing };
+        const { fetchImpl, log } = makeFetch({ payment: { payment_id: 'pay_setup', subscription_id: null } });
+        await webhook(db, 'refund.succeeded', { refund_id: 'r_setup', payment_id: 'pay_setup', is_partial: false }, fetchImpl);
+        expect(db.state.billing).toEqual(before);
+        expect(log.ops.join('\n')).toMatch(/not tracked/);
+    });
+
+    it('a dispute on the setup fee does not end the plan either', async () => {
+        const db = active();
+        const before = { ...db.state.billing };
+        const { fetchImpl } = makeFetch({ payment: { payment_id: 'pay_setup', subscription_id: null } });
+        await webhook(db, 'dispute.opened', { dispute_id: 'd_setup', payment_id: 'pay_setup' }, fetchImpl);
+        expect(db.state.billing).toEqual(before);
+    });
+});
