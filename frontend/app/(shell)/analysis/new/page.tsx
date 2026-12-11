@@ -24,7 +24,7 @@ import { readApiJson, SUITE_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api"
 import type { BlueprintItem } from "@/components/suites/types"
 import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
-import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
+import { useModelQuota, describePickerQuota, quotaKey } from "@/lib/model-quota"
 import { PlanUsageNotice } from "@/components/plan-usage-notice"
 import { StartWithoutKey } from "@/components/start-without-key"
 import { SuitePlanNotice } from "@/components/suites/suite-plan-notice"
@@ -843,7 +843,7 @@ function NewAnalysisContent() {
                                         </div>
                                     ) : modelOptions.map(m => {
                                         const q = quota[quotaKey(m.provider, m.value)]
-                                        const note = describeQuota(q)
+                                        const note = describePickerQuota(q)
                                         return (
                                             <SelectItem
                                                 key={`${m.provider}:${m.value}`}

@@ -9,22 +9,41 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuthFetch } from "@/lib/hooks"
 import { extractErrorMessage } from "@/lib/api-response"
+import type { AiProviderEnum } from "@/lib/models"
+import { revalidateProviderKeyStatus } from "@/lib/use-provider-key-status"
+import {
+    GEMINI_KEY_URL,
+    PROVIDER_KEY_PLACEHOLDER,
+    PROVIDER_KEY_URLS,
+    PROVIDER_LABELS,
+    PROVIDER_ORDER,
+} from "@/lib/provider-onboarding"
 
-/** Google's own page for creating a Gemini API key. */
-export const GEMINI_KEY_URL = "https://aistudio.google.com/app/apikey"
+export { GEMINI_KEY_URL }
 
 /**
- * What someone sees on New analysis before they have any AI key: how to get a free Gemini key in
- * about a minute, a box to paste it without leaving the page, and a finished sample document to
- * open meanwhile. Saving goes through the same endpoint as Settings, which checks the key with
- * Google before storing it.
+ * What someone sees before they have any AI key: a choice of provider, how to get a key from that
+ * company in about a minute, a box to paste it without leaving the page, and a finished sample
+ * document to open meanwhile. Saving goes through the same endpoint as Settings, which checks the
+ * key with the provider before storing it. Gemini is first and the default because it has a free
+ * tier, so trying SRA can cost nothing; any of the five providers works.
  */
 export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
     const authFetch = useAuthFetch()
     const router = useRouter()
+    const [provider, setProvider] = useState<AiProviderEnum>("GEMINI")
     const [apiKey, setApiKey] = useState("")
     const [saving, setSaving] = useState(false)
     const [opening, setOpening] = useState(false)
+    const label = PROVIDER_LABELS[provider]
+    const link = PROVIDER_KEY_URLS[provider]
+
+    const choose = (next: AiProviderEnum) => {
+        if (saving || next === provider) return
+        setProvider(next)
+        // A key from one company is never valid for another, so a half-pasted one must not carry over.
+        setApiKey("")
+    }
 
     const saveKey = async (event: React.FormEvent) => {
         event.preventDefault()
@@ -34,7 +53,7 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
         try {
             const res = await authFetch(`${process.env.NEXT_PUBLIC_BACKEND_URL}/settings/provider-keys`, {
                 method: "PUT",
-                body: JSON.stringify({ provider: "GEMINI", apiKey: key }),
+                body: JSON.stringify({ provider, apiKey: key }),
             })
             const json = await res.json().catch(() => ({}))
             if (!res.ok) {
@@ -42,7 +61,8 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
                 return
             }
             setApiKey("")
-            toast.success("Gemini key saved. You can start writing now.")
+            toast.success(`${label} key saved. You can start writing now.`)
+            revalidateProviderKeyStatus()
             onKeySaved()
         } catch {
             toast.error("Could not save the key. Check your connection and try again.")
@@ -77,27 +97,47 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
         >
             <h2 id="start-without-key-title" className="flex items-center gap-2 text-sm font-medium">
                 <KeyRound className="h-4 w-4 shrink-0 text-amber-600" />
-                Add a free Gemini key to start writing
+                Add an AI key to start writing
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-                SRA writes with your own AI account. Google&apos;s Gemini has a free tier, so trying SRA costs you nothing.
-                It takes about a minute.
+                SRA writes with your own AI account, so you pay your provider for what you use and we add nothing on top.
+                Gemini has a free tier, so trying SRA can cost nothing. Pick your provider, then it takes about a minute.
             </p>
+
+            <div role="radiogroup" aria-label="AI provider" className="mt-3 flex flex-wrap gap-1.5">
+                {PROVIDER_ORDER.map((p) => (
+                    <button
+                        key={p}
+                        type="button"
+                        role="radio"
+                        aria-checked={p === provider}
+                        onClick={() => choose(p)}
+                        className={
+                            p === provider
+                                ? "rounded-full border border-foreground bg-foreground px-3 py-1 text-xs font-medium text-background"
+                                : "rounded-full border border-foreground/20 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                        }
+                    >
+                        {PROVIDER_LABELS[p]}
+                        {p === "GEMINI" && <span className="ml-1 font-normal opacity-70">free tier</span>}
+                    </button>
+                ))}
+            </div>
 
             <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs">
                 <li>
                     Open{" "}
                     <a
-                        href={GEMINI_KEY_URL}
+                        href={link.url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 font-medium underline underline-offset-2"
                     >
-                        Google AI Studio
+                        {link.site}
                         <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         <span className="sr-only">(opens in a new tab)</span>
                     </a>{" "}
-                    and sign in with your Google account.
+                    and sign in.
                 </li>
                 <li>Choose <strong>Create API key</strong> and copy the key.</li>
                 <li>Paste it below and save.</li>
@@ -108,8 +148,8 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
                     type="password"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-label="Gemini API key"
-                    placeholder="Paste your Gemini API key"
+                    aria-label={`${label} API key`}
+                    placeholder={`Paste your ${label} API key (${PROVIDER_KEY_PLACEHOLDER[provider]})`}
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     className="bg-background"
@@ -120,9 +160,11 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
             </form>
 
             <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                On Google&apos;s free tier, Google may use what you send to improve its products, so use a paid key for
-                confidential work. You can also add an OpenAI, Claude, Grok or Groq key in{" "}
-                <Link href="/settings" className="underline underline-offset-2">Settings</Link>.
+                {provider === "GEMINI"
+                    ? "On Google's free tier, Google may use what you send to improve its products, so use a paid key for confidential work. "
+                    : `${label} bills your account for what you use. `}
+                You can add more than one provider later in{" "}
+                <Link href="/settings#ai-providers" className="underline underline-offset-2">Settings</Link>.
             </p>
 
             <div className="mt-4 flex flex-col gap-2 border-t border-foreground/10 pt-3 sm:flex-row sm:items-center sm:justify-between">

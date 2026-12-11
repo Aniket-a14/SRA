@@ -29,6 +29,7 @@ import {
     Building2,
     Shield,
     GitFork,
+    KeyRound,
 } from "lucide-react"
 import { ORG_ENDPOINTS } from "@/lib/org-api"
 import { canSwitchToOrganizations, writeAccountMode, writeLastOrgSlug } from "@/lib/account-mode"
@@ -44,6 +45,7 @@ import { createAuthFetcher, swrOptions } from "@/lib/swr-utils"
 import { useAuthFetch } from "@/lib/hooks"
 import { useAnalysesList } from "@/lib/use-analyses-list"
 import { useCompletionNotifications } from "@/lib/use-completion-notifications"
+import { useProviderKeyStatus } from "@/lib/use-provider-key-status"
 import { useMemo } from "react"
 
 type AppSidebarProps = React.HTMLAttributes<HTMLDivElement> & {
@@ -51,6 +53,8 @@ type AppSidebarProps = React.HTMLAttributes<HTMLDivElement> & {
     inSheet?: boolean
     onOpenCommandPalette?: () => void
     onOpenActivityCenter?: () => void
+    /** Called when a link is followed that may not change the page (a hash-only link). Lets the mobile drawer close. */
+    onNavigate?: () => void
 }
 
 interface AnalysisHistoryItem {
@@ -84,10 +88,12 @@ function getInitials(name: string) {
 export function AppSidebar({
     className,
     inSheet = false,
+    onNavigate,
     onOpenCommandPalette,
     onOpenActivityCenter
 }: AppSidebarProps) {
     const router = useRouter()
+    const { status: keyStatus } = useProviderKeyStatus()
     const pathname = usePathname()
     const { token, user, logout } = useAuth()
     const {
@@ -298,6 +304,34 @@ export function AppSidebar({
                     >
                         <GitFork className="h-3.5 w-3.5" />
                         Document suites
+                    </Link>
+                    <Link
+                        href="/settings#ai-providers"
+                        onClick={() => onNavigate?.()}
+                        className={cn(
+                            "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
+                            keyStatus === "none"
+                                ? "bg-amber-500/10 text-amber-700 hover:bg-amber-500/15"
+                                : "text-muted-foreground hover:text-foreground hover:bg-foreground/5"
+                        )}
+                    >
+                        <KeyRound className={cn("h-3.5 w-3.5", keyStatus === "none" && "text-amber-600")} />
+                        AI keys
+                        {keyStatus === "none" && (
+                            <span className="ml-auto text-[10px] font-bold uppercase tracking-wide text-amber-700">Add one</span>
+                        )}
+                    </Link>
+                    <Link
+                        href="/settings"
+                        className={cn(
+                            "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
+                            pathname === "/settings" || pathname?.startsWith("/settings/")
+                                ? "bg-foreground/10 text-foreground"
+                                : "text-muted-foreground hover:text-foreground hover:bg-foreground/5"
+                        )}
+                    >
+                        <Settings className="h-3.5 w-3.5" />
+                        Settings
                     </Link>
                 </div>
 

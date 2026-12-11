@@ -23,17 +23,12 @@ import { Sparkles, Trash2, Plus, CheckCircle2, Loader2, RefreshCw } from "lucide
 import { toast } from "sonner"
 import type { DiscoveredModel, AiProviderEnum } from "@/lib/models"
 import { extractErrorMessage } from "@/lib/api-response"
-import { GEMINI_KEY_URL } from "@/components/start-without-key"
+import { revalidateProviderKeyStatus } from "@/lib/use-provider-key-status"
+import { PROVIDER_KEY_PLACEHOLDER, PROVIDER_KEY_URLS, PROVIDER_LABELS as LABELS } from "@/lib/provider-onboarding"
 
 export type AiProvider = AiProviderEnum
 
-export const PROVIDER_LABELS: Record<AiProvider, string> = {
-    GEMINI: "Gemini",
-    OPENAI: "OpenAI",
-    CLAUDE: "Claude",
-    GROK: "Grok",
-    GROQ: "Groq",
-}
+export const PROVIDER_LABELS = LABELS
 
 interface ProviderKey {
     id: string
@@ -152,6 +147,7 @@ export function ProviderKeyManager() {
                 toast.success(count > 0
                     ? `${PROVIDER_LABELS[provider]} key saved — ${count} models available`
                     : `${PROVIDER_LABELS[provider]} key saved`)
+                revalidateProviderKeyStatus()
                 closeDialog()
             } else {
                 toast.error(extractErrorMessage(json, "Failed to save key"))
@@ -196,6 +192,7 @@ export function ProviderKeyManager() {
             if (res.ok) {
                 setKeys(prev => prev.filter(k => k.provider !== p))
                 toast.success(`${PROVIDER_LABELS[p]} key removed`)
+                revalidateProviderKeyStatus()
             } else {
                 const json = await res.json().catch(() => ({}))
                 toast.error(extractErrorMessage(json, "Failed to remove key"))
@@ -255,7 +252,7 @@ export function ProviderKeyManager() {
                                     <Input
                                         id="apiKey"
                                         type="password"
-                                        placeholder={provider === "GEMINI" ? "AIza..." : "sk-..."}
+                                        placeholder={PROVIDER_KEY_PLACEHOLDER[provider]}
                                         value={apiKey}
                                         onChange={(e) => { setApiKey(e.target.value); setVerifiedModels(null) }}
                                     />
@@ -265,15 +262,14 @@ export function ProviderKeyManager() {
                                         </Button>
                                     )}
                                 </div>
-                                {provider === "GEMINI" && (
-                                    <p className="text-xs text-muted-foreground">
-                                        No Gemini key yet? Create one free at{" "}
-                                        <a href={GEMINI_KEY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                                            Google AI Studio
-                                        </a>
-                                        : sign in, choose Create API key, and paste it here.
-                                    </p>
-                                )}
+                                <p className="text-xs text-muted-foreground">
+                                    No {PROVIDER_LABELS[provider]} key yet? Create one at{" "}
+                                    <a href={PROVIDER_KEY_URLS[provider].url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                                        {PROVIDER_KEY_URLS[provider].site}
+                                    </a>
+                                    : sign in, choose Create API key, and paste it here.
+                                    {provider === "GEMINI" && " Gemini has a free tier."}
+                                </p>
                                 {verifiedModels && (
                                     <div className="mt-1 rounded-md border border-green-500/20 bg-green-500/5 p-3">
                                         <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-green-600">
@@ -314,9 +310,10 @@ export function ProviderKeyManager() {
                 {keys.length === 0 && (
                     <div className="text-muted-foreground text-sm">
                         No provider keys yet. Add one above to start writing. Gemini has a free tier: get a key at{" "}
-                        <a href={GEMINI_KEY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                        <a href={PROVIDER_KEY_URLS.GEMINI.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
                             Google AI Studio
-                        </a>.
+                        </a>
+                        , or use your OpenAI, Claude, Grok or Groq key.
                     </div>
                 )}
                 {keys.map((key) => (

@@ -21,6 +21,8 @@ import { Plus, Folder, MessageSquare, Search, Clock, ArrowUpRight, X, Users } fr
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StartWithoutKey } from "@/components/start-without-key";
+import { useProviderKeyStatus } from "@/lib/use-provider-key-status";
 
 interface AnalysisHistoryItem {
     projectId?: string | null
@@ -54,6 +56,8 @@ export default function ProjectsPage() {
     const authFetch = useAuthFetch();
     const swrFetcher = useMemo(() => createAuthFetcher(authFetch), [authFetch]);
     const router = useRouter();
+    // First sign-in lands here, and this is where someone with no AI key is told what to do about it.
+    const { status: keyStatus, refresh: refreshKeyStatus } = useProviderKeyStatus();
     const [scopeMode, setScopeMode] = useState<"workspace" | "all">("workspace");
     const [isCreating, setIsCreating] = useState(false);
     const [newProjectName, setNewProjectName] = useState("");
@@ -159,6 +163,12 @@ export default function ProjectsPage() {
                         )}
                     </div>
                 </div>
+
+                {keyStatus === "none" && (
+                    <div className="mt-6" data-testid="first-run-key-card">
+                        <StartWithoutKey onKeySaved={refreshKeyStatus} />
+                    </div>
+                )}
 
                 {/* Search */}
                 <div className="relative mt-6">
