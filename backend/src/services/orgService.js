@@ -5,6 +5,7 @@ import { publishProjectRoomSignal } from './projectMemberService.js';
 import { encryptData, maskSensitiveData } from '../utils/dataEncryption.js';
 import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
 import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
+import { orderLimitCents } from './billing/orderLimit.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -440,7 +441,10 @@ export async function getOrganization(userId, orgIdOrSlug) {
             // Whether this organization paid through checkout. The same for every role, so every page
             // can tell a paid organization from one still waiting on us.
             paidViaCheckout: Boolean(dodoSubscriptionId) && ['ACTIVE', 'PAST_DUE'].includes(billingRest.status),
-            hasBillingPortal: role === 'OWNER' && Boolean(dodoSubscriptionId)
+            hasBillingPortal: role === 'OWNER' && Boolean(dodoSubscriptionId),
+            // The most one online checkout may cost, in cents; null when there is no cap. Lets the
+            // billing page offer "Request a quote" before someone builds an order we would refuse.
+            orderLimitCents: orderLimitCents()
         };
     }
     return {

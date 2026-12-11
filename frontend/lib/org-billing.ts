@@ -75,6 +75,14 @@ export function clampOrgSeats(raw: number | string | null | undefined): number {
     return Math.min(MAX_ORG_SEATS, Math.max(MIN_ORG_SEATS, Math.trunc(n)))
 }
 
+/** The error code the server gives when an order is over the online limit. */
+export const ORDER_OVER_LIMIT_CODE = "BILL_005"
+
+/** True when an order of this size is over the most one online checkout may cost. No limit means never. */
+export function orderOverLimit(totalCents: number, limitCents: number | null | undefined): boolean {
+    return typeof limitCents === "number" && limitCents > 0 && totalCents > limitCents
+}
+
 export function orgRegionLabel(region: OrgRegion | string | null | undefined): string {
     const match = ORG_SERVER_REGIONS.find((r) => r.id === region)
     return match ? match.label : "None"
@@ -231,12 +239,14 @@ function extractErrorInfo(body: ParsedResponseBody | null): { message: string | 
 
 export type OrgBillingPreviewResult =
     | { kind: "preview"; invoice: OrgInvoice; taxPreview: OrgTaxPreview | null }
+    | { kind: "over-limit"; message: string }
     | { kind: "signin" }
     | { kind: "unavailable"; message: string }
     | { kind: "error"; message: string }
 
 export type OrgCheckoutResult =
     | { kind: "redirect"; url: string }
+    | { kind: "over-limit"; message: string }
     | { kind: "signin" }
     | { kind: "already-active"; message: string }
     | { kind: "error"; message: string }
@@ -258,12 +268,14 @@ export type OrgPlanPreviewResult =
         setupFee: OrgSetupFee | null
         nextBillingDate: string | null
     }
+    | { kind: "over-limit"; message: string }
     | { kind: "signin" }
     | { kind: "error"; message: string }
 
 export type OrgPlanChangeResult =
     | { kind: "pending"; people: number; seatLimit: number; serverRegion: OrgRegion | null; setupFee: OrgSetupFee | null }
     | { kind: "redirect"; url: string }
+    | { kind: "over-limit"; message: string }
     | { kind: "signin" }
     | { kind: "error"; message: string }
 
@@ -271,6 +283,44 @@ export type OrgBillingPortalResult =
     | { kind: "redirect"; url: string }
     | { kind: "signin" }
     | { kind: "error"; message: string }
+
+const OVER_LIMIT_FALLBACK = "This order is over our online limit. Request a quote and we will set it up for you."
+
+export type OrgQuoteResult =
+    | { kind: "sent"; updated: boolean }
+    | { kind: "signin" }
+    | { kind: "error"; message: string }
+
+/** Asks our team for a quote on an order that is over the online limit. */
+export async function requestOrgQuote(
+    authFetch: AuthFetch,
+    orgSlug: string,
+    opts: { cycle: PricingBillingCycle; people: number; serverRegion: OrgRegion | null; contactEmail: string; note?: string }
+): Promise<OrgQuoteResult> {
+    let res: Response
+    try {
+        res = await authFetch(ORG_ENDPOINTS.billingQuote(orgSlug), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                cycle: opts.cycle,
+                people: clampOrgSeats(opts.people),
+                serverRegion: opts.serverRegion,
+                contactEmail: opts.contactEmail.trim(),
+                ...(opts.note?.trim() ? { note: opts.note.trim() } : {}),
+            }),
+        })
+    } catch {
+        return { kind: "error", message: "We could not reach the server. Check your connection and try again." }
+    }
+    if (res.status === 401) return { kind: "signin" }
+    const body = await readJsonBody(res)
+    const { message } = extractErrorInfo(body)
+    if (!res.ok) {
+        return { kind: "error", message: message || "We could not send your request. Please try again in a minute." }
+    }
+    return { kind: "sent", updated: body?.data?.updated === true }
+}
 
 export async function requestOrgBillingPreview(
     authFetch: AuthFetch,
@@ -295,12 +345,13 @@ export async function requestOrgBillingPreview(
 
     if (res.status === 401) return { kind: "signin" }
     const body = await readJsonBody(res)
-    const { message } = extractErrorInfo(body)
+    const { message, code } = extractErrorInfo(body)
 
     if (res.status === 503) {
         return { kind: "unavailable", message: message || "Organization checkout is not available yet." }
     }
     if (!res.ok) {
+        if (code === ORDER_OVER_LIMIT_CODE) return { kind: "over-limit", message: message || OVER_LIMIT_FALLBACK }
         return { kind: "error", message: message || "Could not calculate tax right now." }
     }
 
@@ -359,6 +410,7 @@ export async function requestOrgCheckout(
     const { message, code } = extractErrorInfo(body)
 
     if (!res.ok) {
+        if (code === ORDER_OVER_LIMIT_CODE) return { kind: "over-limit", message: message || OVER_LIMIT_FALLBACK }
         if (code === "BILL_002") {
             return { kind: "already-active", message: message || "This organization already has an active plan." }
         }
@@ -416,8 +468,9 @@ export async function requestOrgPlanPreview(
 
     if (res.status === 401) return { kind: "signin" }
     const body = await readJsonBody(res)
-    const { message } = extractErrorInfo(body)
+    const { message, code } = extractErrorInfo(body)
     if (!res.ok) {
+        if (code === ORDER_OVER_LIMIT_CODE) return { kind: "over-limit", message: message || OVER_LIMIT_FALLBACK }
         return { kind: "error", message: message || "We could not check the price of this change. Please try again." }
     }
 
@@ -463,8 +516,9 @@ export async function requestOrgPlanChange(
 
     if (res.status === 401) return { kind: "signin" }
     const body = await readJsonBody(res)
-    const { message } = extractErrorInfo(body)
+    const { message, code } = extractErrorInfo(body)
     if (!res.ok) {
+        if (code === ORDER_OVER_LIMIT_CODE) return { kind: "over-limit", message: message || OVER_LIMIT_FALLBACK }
         return { kind: "error", message: message || "We could not update your plan right now. Please try again." }
     }
 

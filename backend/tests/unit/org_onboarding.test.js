@@ -144,7 +144,8 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         expect(clean.success).toBe(true);
     });
 
-    it('submits onboarding, creates starter teams, records IN_PROGRESS with 48h SLA, and dispatches zero-secret ops summary', async () => {
+    it('for an organization we run by hand: submits onboarding, creates starter teams, records IN_PROGRESS with 48h SLA, and dispatches zero-secret ops summary', async () => {
+        mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'MANUAL', onboardingStatus: 'NEEDS_SETUP', dedicatedServerRegion: null, opsContactEmail: null });
         const result = await submitOrgOnboarding('user-owner', 'acme-bio', validOnboardingBody);
 
         expect(result.onboardingStatus).toBe('IN_PROGRESS');
@@ -241,16 +242,67 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             }));
         });
 
-        it('still sends a request (and needs the contact email) for a trial, a cancelled plan or one we run by hand', async () => {
-            for (const billing of [null, { status: 'TRIALING', dodoSubscriptionId: null }, { status: 'CANCELED', dodoSubscriptionId: 'sub_1' }, { status: 'MANUAL', dodoSubscriptionId: null }, { status: 'MANUAL', dodoSubscriptionId: 'sub_1' }, { status: 'TRIALING', dodoSubscriptionId: 'sub_1' }, { status: 'ACTIVE', dodoSubscriptionId: null }]) {
+        it('still sends a request (and needs the contact email) only for an organization we run by hand', async () => {
+            for (const billing of [{ status: 'MANUAL', dodoSubscriptionId: null }, { status: 'MANUAL', dodoSubscriptionId: 'sub_1' }]) {
                 mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
                 await expect(submitOrgOnboarding('user-owner', 'acme-bio', savedBody)).rejects.toMatchObject({ statusCode: 400, message: /contact email/ });
             }
-            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'TRIALING', dodoSubscriptionId: null, opsContactEmail: null });
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'MANUAL', dodoSubscriptionId: null, opsContactEmail: null });
             const result = await submitOrgOnboarding('user-owner', 'acme-bio', { ...savedBody, opsContactEmail: 'platform@acme-bio.com' });
             expect(result.onboardingStatus).toBe('IN_PROGRESS');
             expect(result.saved).toBe(false);
             expect(mockNotifyOps).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'ORG_ONBOARDING_SUBMITTED' }));
+        });
+
+        describe('a trial, cancelled or never-billed organization saves directly too', () => {
+            it.each([
+                ['no billing row yet', null],
+                ['a trial', { status: 'TRIALING', dodoSubscriptionId: null, onboardingStatus: 'NEEDS_SETUP' }],
+                ['a cancelled plan', { status: 'CANCELED', dodoSubscriptionId: 'sub_1', onboardingStatus: 'NEEDS_SETUP' }],
+                ['an active plan with no subscription', { status: 'ACTIVE', dodoSubscriptionId: null, onboardingStatus: 'NEEDS_SETUP' }]
+            ])('%s: applies the settings, needs no contact email, tells ops nothing and starts no clock', async (_label, billing) => {
+                mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
+                mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update, create }) => ({ ...(billing ? update : create), planTier: 'TRIAL', status: 'TRIALING', seatLimit: 10 }));
+                const result = await submitOrgOnboarding('user-owner', 'acme-bio', savedBody);
+
+                expect(result).toMatchObject({ saved: true, intakeSubmittedAt: null });
+                expect(mockPrisma.organization.update.mock.calls[0][0].data.policies).toMatchObject({ region: 'EU' });
+                expect(mockNotifyOps).not.toHaveBeenCalled();
+                const { update, create } = mockPrisma.organizationBilling.upsert.mock.calls[0][0];
+                expect(update).not.toHaveProperty('intakeSubmittedAt');
+                expect(update).not.toHaveProperty('estimatedReadyAt');
+                expect(create).not.toHaveProperty('intakeSubmittedAt');
+                expect(create).not.toHaveProperty('estimatedReadyAt');
+                expect(create.onboardingStatus).toBe('ACTIVE');
+            });
+
+            it('turns NEEDS_SETUP into ACTIVE on save, and leaves IN_PROGRESS and SUSPENDED as they are', async () => {
+                const run = async (onboardingStatus) => {
+                    mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'TRIALING', dodoSubscriptionId: null, onboardingStatus, dedicatedServerRegion: null });
+                    mockPrisma.organizationBilling.upsert.mockClear();
+                    mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, planTier: 'TRIAL', status: 'TRIALING', seatLimit: 10 }));
+                    await submitOrgOnboarding('user-owner', 'acme-bio', savedBody);
+                    return mockPrisma.organizationBilling.upsert.mock.calls[0][0].update;
+                };
+                expect(await run('NEEDS_SETUP')).toMatchObject({ onboardingStatus: 'ACTIVE' });
+                expect(await run('IN_PROGRESS')).not.toHaveProperty('onboardingStatus');
+                expect(await run('SUSPENDED')).not.toHaveProperty('onboardingStatus');
+                expect(await run('ACTIVE')).not.toHaveProperty('onboardingStatus');
+            });
+
+            it('still pages ops, with no deadline, for the old free dedicated-server request, but not when a server was bought', async () => {
+                const body = { ...savedBody, needsDedicatedTei: true, indexingMode: 'zero_third_party_tei' };
+                mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, planTier: 'TRIAL', status: 'TRIALING', seatLimit: 10 }));
+
+                mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'TRIALING', dodoSubscriptionId: null, onboardingStatus: 'NEEDS_SETUP', dedicatedServerRegion: null });
+                await submitOrgOnboarding('user-owner', 'acme-bio', body);
+                expect(mockNotifyOps).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'ORG_SETTINGS_SAVED_WITH_NOTES', summary: expect.stringMatching(/No deadline/) }));
+
+                mockNotifyOps.mockClear();
+                mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'ACTIVE', dodoSubscriptionId: 'sub_1', onboardingStatus: 'ACTIVE', dedicatedServerRegion: 'EU' });
+                await submitOrgOnboarding('user-owner', 'acme-bio', body);
+                expect(mockNotifyOps).not.toHaveBeenCalled();
+            });
         });
 
         it('the schema accepts a save without a contact email but still rejects a malformed one', () => {
@@ -325,6 +377,19 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         }
         mockPrisma.organization.findUnique.mockResolvedValue({ ...baseOrg, billing: { ...billingRow, status: 'TRIALING', dodoSubscriptionId: null }, _count: { members: 2, teams: 0, projects: 0, templates: 0, suites: 0 } });
         expect((await getOrganization('user-owner', 'acme-bio')).billing.paidViaCheckout).toBe(false);
+    });
+
+    it('tells the billing page the most one online checkout may cost, or null when there is no cap', async () => {
+        mockPrisma.organization.findUnique.mockResolvedValue({ ...baseOrg, billing: { planTier: 'TRIAL', status: 'TRIALING', seatLimit: 10, dodoSubscriptionId: null }, _count: { members: 1, teams: 0, projects: 0, templates: 0, suites: 0 } });
+        const saved = process.env.BILLING_MAX_ORDER_CENTS;
+        try {
+            process.env.BILLING_MAX_ORDER_CENTS = '250000';
+            expect((await getOrganization('user-owner', 'acme-bio')).billing.orderLimitCents).toBe(250000);
+            delete process.env.BILLING_MAX_ORDER_CENTS;
+            expect((await getOrganization('user-owner', 'acme-bio')).billing.orderLimitCents).toBeNull();
+        } finally {
+            if (saved === undefined) delete process.env.BILLING_MAX_ORDER_CENTS; else process.env.BILLING_MAX_ORDER_CENTS = saved;
+        }
     });
 
     it('tests customer TEI server connectivity with SSRF protection', async () => {

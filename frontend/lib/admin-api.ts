@@ -250,6 +250,16 @@ export interface AdminOrgRecord {
         activatedAt?: string | null;
         intake?: import("@/types/organization").OrgOnboardingIntakeSummary | null;
     };
+    /** The newest open request for a quote on an order over the online limit, if any. */
+    quoteRequest?: {
+        cycle: "monthly" | "annual";
+        people: number;
+        serverRegion: "US" | "INDIA" | "EU" | "APAC" | null;
+        totalCents: number;
+        contactEmail: string;
+        note: string | null;
+        createdAt: string;
+    } | null;
     readiness: {
         hasProviderKey: boolean;
         embeddingsMode: string;

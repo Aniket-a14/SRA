@@ -13,7 +13,7 @@ describe('online order limit', () => {
         let err;
         try { assertWithinOrderLimit(300001, env); } catch (e) { err = e; }
         expect(err.statusCode).toBe(422);
-        expect(err.message).toBe('Online checkout is limited to $3,000 per order for now, and this plan is over it. Choose monthly billing or fewer people, or contact us and we will set it up for you.');
+        expect(err.message).toBe('Online checkout is limited to $3,000 per order for now, and this plan is over it. Choose monthly billing or fewer people, or request a quote and we will set it up for you.');
     });
 
     it('never refuses anything without a cap', () => {

@@ -8,7 +8,7 @@ import type { OrganizationRecord } from "@/types/organization"
 
 const api = vi.hoisted(() => ({
     billingPreview: vi.fn(), checkout: vi.fn(), planPreview: vi.fn(), planChange: vi.fn(), portal: vi.fn(),
-    openCheckout: vi.fn(),
+    openCheckout: vi.fn(), quote: vi.fn(),
 }))
 
 vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => vi.fn() }))
@@ -24,6 +24,7 @@ vi.mock("@/lib/org-billing", async (importOriginal) => {
         requestOrgPlanPreview: api.planPreview,
         requestOrgPlanChange: api.planChange,
         requestOrgBillingPortal: api.portal,
+        requestOrgQuote: api.quote,
     }
 })
 
@@ -268,5 +269,104 @@ describe("Organization checkout return", () => {
         window.dispatchEvent(back)
         expect(await screen.findByRole("button", { name: "Continue to payment" })).toBeTruthy()
         expect((screen.getByRole("button", { name: "Continue to payment" }) as HTMLButtonElement).disabled).toBe(false)
+    })
+})
+
+
+describe("Orders over the online limit", () => {
+    const LIMIT = 250000
+    const capped = (status: "TRIALING" | "ACTIVE" = "TRIALING", billing: Partial<NonNullable<OrganizationRecord["billing"]>> = {}) =>
+        organization(status, { orderLimitCents: LIMIT, ...billing })
+
+    it("offers a quote instead of a preview for annual with a server, and the form sends the same plan", async () => {
+        api.quote.mockResolvedValueOnce({ kind: "sent", updated: false })
+        render(<OrganizationBillingPanel organization={capped()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "US" } })
+        expect(screen.queryByRole("button", { name: "Preview invoice" })).toBeNull()
+        expect(screen.queryByRole("button", { name: "Continue to payment" })).toBeNull()
+        expect(screen.getByText(/over our online limit of \$2,500\.00/)).toBeTruthy()
+
+        fireEvent.click(screen.getByRole("button", { name: "Request a quote" }))
+        expect(await screen.findByText("Enter the email address we should reply to.")).toBeTruthy()
+        expect(api.quote).not.toHaveBeenCalled()
+
+        fireEvent.change(screen.getByRole("textbox", { name: "Email to reply to" }), { target: { value: "buyer@example.com" } })
+        fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Need an invoice" } })
+        fireEvent.click(screen.getByRole("button", { name: "Request a quote" }))
+        await waitFor(() => expect(api.quote).toHaveBeenCalledWith(expect.any(Function), "acme", {
+            cycle: "annual", people: 10, serverRegion: "US", contactEmail: "buyer@example.com", note: "Need an invoice",
+        }))
+        expect(await screen.findByText(/We have your request and will reply to buyer@example\.com/)).toBeTruthy()
+        expect(screen.getByRole("link", { name: "aniketsahaworkspace@gmail.com" })).toBeTruthy()
+    })
+
+    it("goes back to the normal flow when the choices come back under the limit", () => {
+        render(<OrganizationBillingPanel organization={capped()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "US" } })
+        expect(screen.queryByRole("button", { name: "Preview invoice" })).toBeNull()
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "none" } })
+        expect(screen.getByRole("button", { name: "Preview invoice" })).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Request a quote" })).toBeNull()
+    })
+
+    it("an order exactly at the limit still goes to payment", () => {
+        // $79 + 5 x $12 = $139 monthly; set the limit to exactly that.
+        render(<OrganizationBillingPanel organization={capped("TRIALING", { orderLimitCents: 13900 })} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
+        expect(screen.getByRole("button", { name: "Preview invoice" })).toBeTruthy()
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "6" } })
+        expect(screen.queryByRole("button", { name: "Preview invoice" })).toBeNull()
+    })
+
+    it("with no limit in the summary, nothing changes", () => {
+        render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "APAC" } })
+        expect(screen.getByRole("button", { name: "Preview invoice" })).toBeTruthy()
+    })
+
+    it("shows the quote form when only the server knows the order is too big", async () => {
+        api.billingPreview.mockResolvedValueOnce({ kind: "over-limit", message: "Over the limit." })
+        render(<OrganizationBillingPanel organization={organization()} onRefresh={vi.fn()} />)
+        fireEvent.click(screen.getByRole("button", { name: "Preview invoice" }))
+        expect(await screen.findByRole("button", { name: "Request a quote" })).toBeTruthy()
+        expect(screen.queryByRole("alert")).toBeNull()
+        // Changing the choices clears it.
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "4" } })
+        expect(await screen.findByRole("button", { name: "Preview invoice" })).toBeTruthy()
+    })
+
+    it("an active plan asking for more than the limit gets a quote form; shrinking or staying under does not", () => {
+        // 10 people monthly with a US server is $79 + $120 + $299 = $498/month; limit $600.
+        const active = () => capped("ACTIVE", { orderLimitCents: 60000, billingCycle: "monthly", seatLimit: 10, dedicatedServerRegion: "US" })
+        const { unmount } = render(<OrganizationBillingPanel organization={active()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "20" } })
+        expect(screen.getByRole("button", { name: "Request a quote" })).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull()
+        unmount()
+
+        render(<OrganizationBillingPanel organization={active()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "5" } })
+        expect(screen.getByRole("button", { name: "Preview change" })).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Request a quote" })).toBeNull()
+    })
+
+    it("a plan already above the limit (set up by hand) can still shrink without a quote", () => {
+        render(<OrganizationBillingPanel organization={capped("ACTIVE", { orderLimitCents: 10000, billingCycle: "monthly", seatLimit: 50 })} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("spinbutton", { name: "People" }), { target: { value: "40" } })
+        expect(screen.getByRole("button", { name: "Preview change" })).toBeTruthy()
+    })
+
+    it("a quote request that fails shows the reason and keeps what was typed", async () => {
+        api.quote.mockResolvedValueOnce({ kind: "error", message: "Only the owner can ask." })
+        render(<OrganizationBillingPanel organization={capped()} onRefresh={vi.fn()} />)
+        fireEvent.change(screen.getByRole("combobox", { name: "Billing cycle" }), { target: { value: "annual" } })
+        fireEvent.change(screen.getByRole("combobox", { name: "Dedicated indexing server" }), { target: { value: "EU" } })
+        fireEvent.change(screen.getByRole("textbox", { name: "Email to reply to" }), { target: { value: "buyer@example.com" } })
+        fireEvent.click(screen.getByRole("button", { name: "Request a quote" }))
+        expect(await screen.findByText("Only the owner can ask.")).toBeTruthy()
+        expect((screen.getByRole("textbox", { name: "Email to reply to" }) as HTMLInputElement).value).toBe("buyer@example.com")
     })
 })

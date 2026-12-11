@@ -53,6 +53,8 @@ export const ORG_ENDPOINTS = {
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/preview`),
     billingCheckout: (idOrSlug: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/checkout`),
+    billingQuote: (idOrSlug: string) =>
+        apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/quote`),
     billingPlanPreview: (idOrSlug: string) =>
         apiUrl(`/api/v1/organizations/${encodeURIComponent(idOrSlug)}/billing/plan/preview`),
     billingPlanChange: (idOrSlug: string) =>

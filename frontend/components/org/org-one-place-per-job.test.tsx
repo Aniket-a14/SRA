@@ -92,18 +92,38 @@ describe("Setup wizard: an organization that has paid saves, it does not submit 
         expect(await screen.findByText(/dedicated indexing server in India is being set up/)).toBeTruthy();
     });
 
-    it("still needs a contact email and sends a 24-48h request while on a trial", async () => {
+    it("a trial saves directly too: no contact email, one Save button, no 24-48h request", async () => {
+        mockAuthFetch.mockResolvedValue(new Response(JSON.stringify({ success: true, data: { onboarding: { saved: true, onboardingStatus: "ACTIVE", intakeSubmittedAt: null, estimatedReadyAt: null } } }), { status: 201, headers: { "Content-Type": "application/json" } }));
         renderWizard(org());
+        expect(screen.queryByPlaceholderText("platform-team@acme-bio.com")).toBeNull();
+        toStep(6);
+        expect(screen.queryByRole("button", { name: /Submit setup request/ })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+        await waitFor(() => expect(mockAuthFetch).toHaveBeenCalledWith(expect.stringContaining("/organizations/acme-bio/onboarding"), expect.objectContaining({ method: "POST" })));
+        expect(JSON.parse(mockAuthFetch.mock.calls[0][1].body)).not.toHaveProperty("opsContactEmail");
+        expect(await screen.findByText(/Nothing is waiting on us/)).toBeTruthy();
+    });
+
+    it("the 24-48h wording about SSO is gone for an organization that saves directly", () => {
+        renderWizard(org());
+        toStep(5);
+        expect(screen.queryByText(/24-48h provisioning/)).toBeNull();
+        expect(screen.getByText(/Tell us you want SSO \/ SAML/)).toBeTruthy();
+    });
+
+    it("only an organization we run by hand still needs a contact email and sends a request", async () => {
+        renderWizard(org({ status: "MANUAL" }));
+        expect(screen.getByPlaceholderText("platform-team@acme-bio.com")).toBeTruthy();
         toStep(6);
         expect(screen.getByRole("button", { name: /Submit setup request \(24-48h\)/ })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: /Submit setup request/ }));
         expect(mockAuthFetch).not.toHaveBeenCalled();
     });
 
-    it("does not treat a cancelled plan, a hand-managed one or a trial as paid", () => {
-        for (const billing of [{ status: "CANCELED", paidViaCheckout: false }, { status: "MANUAL", paidViaCheckout: false }, { status: "TRIALING", paidViaCheckout: false }, { status: "ACTIVE", paidViaCheckout: false }] as const) {
+    it("every other state saves directly: trial, cancelled, active without a subscription, past due", () => {
+        for (const billing of [{ status: "CANCELED" }, { status: "TRIALING" }, { status: "ACTIVE", paidViaCheckout: false }, { status: "PAST_DUE" }] as const) {
             const { unmount } = renderWizard(org({ ...billing }));
-            expect(screen.getByPlaceholderText("platform-team@acme-bio.com")).toBeTruthy();
+            expect(screen.queryByPlaceholderText("platform-team@acme-bio.com")).toBeNull();
             unmount();
         }
     });

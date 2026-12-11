@@ -10,6 +10,7 @@ import {
     formatOrgUsd,
     ORG_COMING_SOON_FEATURES,
     ORG_SERVER_REGIONS,
+    orderOverLimit,
     orgRegionLabel,
     requestOrgBillingPreview,
     requestOrgBillingPortal,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/org-billing"
 import { describeCheckoutReturn, formatChargeAmount, openBillingPortal, openCheckout } from "@/lib/team-checkout"
 import { describeDedicatedServer, orgServersHref } from "@/lib/dedicated-server"
+import { OrgQuoteRequest } from "@/components/org/org-quote-request"
 import type { OrganizationRecord } from "@/types/organization"
 
 type Plan = { cycle: "monthly" | "annual"; people: number; serverRegion: OrgRegion | null }
@@ -53,6 +55,8 @@ export function OrganizationBillingPanel({
     const [loading, setLoading] = useState(false)
     const [submitting, setSubmitting] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
+    // The server refused an order as over the online limit (our own check below usually catches it first).
+    const [serverOverLimit, setServerOverLimit] = useState(false)
     const requestId = useRef(0)
     // The query string is only known in the browser; the server render sees none.
     const search = useSyncExternalStore(noSubscription, () => window.location.search, () => "")
@@ -102,6 +106,7 @@ export function OrganizationBillingPanel({
         setPreview(null)
         setPlanPreview(null)
         setMessage(null)
+        setServerOverLimit(false)
         if (change.cycle) setCycle(change.cycle)
         if (change.people !== undefined) setPeople(change.people)
         if (change.serverRegion !== undefined) setServerRegion(change.serverRegion)
@@ -121,6 +126,8 @@ export function OrganizationBillingPanel({
                 return
             }
             setPreview({ plan, invoice: result.invoice, taxPreview: result.taxPreview })
+        } else if (result.kind === "over-limit") {
+            setServerOverLimit(true)
         } else {
             setMessage(result.kind === "signin" ? "Please sign in again to continue." : result.message)
         }
@@ -137,6 +144,11 @@ export function OrganizationBillingPanel({
             return
         }
         setSubmitting(false)
+        if (result.kind === "over-limit") {
+            setPreview(null)
+            setServerOverLimit(true)
+            return
+        }
         setMessage(result.kind === "signin" ? "Please sign in again to continue." : result.message)
     }
 
@@ -148,6 +160,10 @@ export function OrganizationBillingPanel({
         const result = await requestOrgPlanPreview(authFetch, organization.slug, choice)
         if (id !== requestId.current) return
         setLoading(false)
+        if (result.kind === "over-limit") {
+            setServerOverLimit(true)
+            return
+        }
         if (result.kind !== "preview") {
             setMessage(result.kind === "signin" ? "Please sign in again to continue." : result.message)
             return
@@ -172,6 +188,10 @@ export function OrganizationBillingPanel({
         }
         setSubmitting(false)
         setPlanPreview(null)
+        if (result.kind === "over-limit") {
+            setServerOverLimit(true)
+            return
+        }
         if (result.kind === "pending") {
             const setup = result.setupFee && result.setupFee.amountCents > 0
                 ? ` The ${formatChargeAmount(result.setupFee.amountCents, result.setupFee.currency)} server setup is billed separately by our team.`
@@ -197,6 +217,17 @@ export function OrganizationBillingPanel({
 
     const choicesLocked = loading || preview !== null
     const planChoicesLocked = loading || planPreview !== null
+
+    // Orders over the online limit are quoted by our team. The same rule the server applies: a new
+    // purchase is judged on everything due today, a change on the new recurring price when it grows.
+    const limitCents = billing?.orderLimitCents ?? null
+    const newInvoice = buildOrgInvoice({ cycle, people, serverRegion })
+    const newOverLimit = orderOverLimit(newInvoice.subtotalCents, limitCents)
+    const planCycle: Plan["cycle"] = billing?.billingCycle === "annual" ? "annual" : "monthly"
+    const heldPlan = buildOrgInvoice({ cycle: planCycle, people: billing?.seatLimit ?? 1, serverRegion: billing?.dedicatedServerRegion ?? null })
+    const changedPlan = buildOrgInvoice({ cycle: planCycle, people: validPeople(people, memberCount) ? people : billing?.seatLimit ?? 1, serverRegion })
+    const changeOverLimit = changedPlan.recurringSubtotalCents > heldPlan.recurringSubtotalCents
+        && orderOverLimit(changedPlan.recurringSubtotalCents, limitCents)
 
     return (
         <Section id="billing" label="Billing" bodyClassName="space-y-5 p-5">
@@ -254,7 +285,10 @@ export function OrganizationBillingPanel({
                                     <ServerHint serversHref={serversHref} />
                                 </Field>
                             </div>
-                            {!planPreview ? <Button type="button" variant="outline" onClick={handleChangePlanPreview} disabled={loading || !validPeople(people, memberCount) || (people === billing?.seatLimit && serverRegion === (billing?.dedicatedServerRegion ?? null))}>{loading ? "Checking price..." : "Preview change"}</Button> : (
+                            {(changeOverLimit || serverOverLimit) ? (
+                                <OrgQuoteRequest orgSlug={organization.slug} plan={{ cycle: planCycle, people: changedPlan.people, serverRegion }}
+                                    totalCents={changedPlan.recurringSubtotalCents} limitCents={limitCents} />
+                            ) : !planPreview ? <Button type="button" variant="outline" onClick={handleChangePlanPreview} disabled={loading || !validPeople(people, memberCount) || (people === billing?.seatLimit && serverRegion === (billing?.dedicatedServerRegion ?? null))}>{loading ? "Checking price..." : "Preview change"}</Button> : (
                                 <div className="space-y-3 rounded-lg border border-border p-4" aria-label="Confirm organization plan change">
                                     <p className="text-sm font-medium">{describeOrgCharge(planPreview.immediateCharge)}</p>
                                     {planPreview.setupFee && planPreview.setupFee.amountCents > 0 && (
@@ -275,7 +309,10 @@ export function OrganizationBillingPanel({
                     {status === "TRIALING" && <p className="text-sm text-muted-foreground">Your 7-day trial needs no card and uses keyword search only.</p>}
                     <PlanChoices cycle={cycle} people={people} serverRegion={serverRegion}
                         memberCount={memberCount} locked={choicesLocked} showInvoice={!preview} serversHref={serversHref} onChange={updateChoices} />
-                    {!preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading || !validPeople(people, memberCount)}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
+                    {(newOverLimit || serverOverLimit) && canStartCheckout ? (
+                        <OrgQuoteRequest orgSlug={organization.slug} plan={{ cycle, people: newInvoice.people, serverRegion }}
+                            totalCents={newInvoice.subtotalCents} limitCents={limitCents} />
+                    ) : !preview ? <Button type="button" onClick={handlePreview} disabled={!canStartCheckout || loading || !validPeople(people, memberCount)}>{loading ? "Checking price..." : "Preview invoice"}</Button> : (
                         <div className="space-y-4 rounded-lg border border-border p-4" aria-label="Organization invoice preview">
                             <InvoiceView invoice={preview.invoice} taxPreview={preview.taxPreview} />
                             <div className="flex flex-wrap gap-2">

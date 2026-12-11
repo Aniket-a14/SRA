@@ -41,6 +41,9 @@ const sampleOrg: OrganizationRecord = {
         requireOrgProviderKeys: false,
         embeddings: { mode: "lexical_only", provisioningStatus: "PENDING_DEDICATED_TEI" },
     },
+    // An organization we run by hand: the one kind that still sends a 24-48h request. Every other
+    // organization saves directly (see org-one-place-per-job.test.tsx).
+    billing: { planTier: "ORGANIZATION", status: "MANUAL", seatLimit: 10, onboardingStatus: "NEEDS_SETUP" },
 };
 
 describe("OrgOnboardingWizard", () => {

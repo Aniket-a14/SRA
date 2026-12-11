@@ -6,11 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Organization Plan
 - **Changed** invites for an organization that has paid to stop at the number of people it bought, and fixed the setup page, billing page and admin setup form for organizations that are past due, suspended or set up by hand.
+- **Changed** the setup wizard so every Organization saves its settings straight away, trial or paid. Only an Organization set up by our team still sends a request.
 - **Changed** the dedicated indexing server to be added in one place, Billing. Servers & indexing and the setup wizard now show its status instead of offering it again, and an organization that has paid saves its setup settings straight away instead of sending a request to us.
 - **Added** Organization checkout: owners choose people, an optional dedicated embedding server and monthly or annual billing, see an itemized price, pay, and the organization is ready without waiting on us.
 
 ### Order Limit
-- **Added** a cap on how much one online Team or Organization order can cost for now. Larger orders get a clear message to choose monthly billing, choose fewer people, or contact us.
+- **Added** a cap on how much one online Team or Organization order can cost for now. Larger Organization orders now offer a Request a quote form instead of a refusal, and the billing page no longer lets someone build an order we would refuse.
+- **Changed** Organization billing to keep one checkout open at a time and to limit how often prices can be checked.
 
 ### Document Suites
 - **Changed** document suites (a URS, FRS and design documents written together and linked) to need Pro, Team or Organization. The free Personal plan writes one specification at a time; the New suite page explains this and links to Pro. Existing suites stay readable and exportable.

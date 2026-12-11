@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { describeDedicatedServer, orgBillingHref, orgServersHref } from "@/lib/dedicated-server"
+import { describeDedicatedServer, orgBillingHref, orgServersHref, savesSetupDirectly } from "@/lib/dedicated-server"
 import type { OrganizationRecord } from "@/types/organization"
 
 const org = (billing: Record<string, unknown> | null, embeddings: Record<string, unknown> | null = null) =>
@@ -36,6 +36,16 @@ describe("describeDedicatedServer", () => {
             expect(describeDedicatedServer(org({ status, dedicatedServerRegion: "EU" }))).toMatchObject({ owned: false, phase: "none" })
         }
         expect(describeDedicatedServer(org({ status: "MANUAL", dedicatedServerRegion: "EU" }))).toMatchObject({ owned: true })
+    })
+
+    it("saves setup directly for every organization except one we run by hand", () => {
+        for (const status of ["TRIALING", "ACTIVE", "PAST_DUE", "CANCELED"] as const) {
+            expect(savesSetupDirectly(org({ status }))).toBe(true)
+        }
+        expect(savesSetupDirectly(org({ status: "MANUAL" }))).toBe(false)
+        // No billing row yet (a new organization) is a trial.
+        expect(savesSetupDirectly(org(null))).toBe(true)
+        expect(savesSetupDirectly(null)).toBe(true)
     })
 
     it("builds the two links every page shares", () => {

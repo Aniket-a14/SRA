@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { getRedisClient } from '../config/redis.js';
 import { log } from './logger.js';
@@ -101,5 +101,36 @@ export const healthLimiter = rateLimit({
     store: createStore('rl:health:'),
     message: {
         error: "Too many health probe requests, please slow down.",
+    },
+});
+
+// Billing price previews each ask Dodo for a quote, so one person clicking around cannot run up calls.
+// Keyed by signed-in user (falls back to IP) so two people behind one office address are not pooled.
+export const billingPreviewLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: Number(process.env.BILLING_PREVIEW_RATE_LIMIT) || 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    passOnStoreError: true,
+    store: createStore('rl:billing-preview:'),
+    keyGenerator: (req) => (req.user?.userId ? `u:${req.user.userId}` : ipKeyGenerator(req.ip)),
+    message: {
+        error: "Too many price checks. Please wait a minute and try again.",
+        message: "Too many price checks. Please wait a minute and try again.",
+    },
+});
+
+// Each quote request emails our team, so one person cannot send many.
+export const quoteRequestLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: Number(process.env.QUOTE_REQUEST_RATE_LIMIT) || 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    passOnStoreError: true,
+    store: createStore('rl:quote-request:'),
+    keyGenerator: (req) => (req.user?.userId ? `u:${req.user.userId}` : ipKeyGenerator(req.ip)),
+    message: {
+        error: "You have sent several quote requests. We have them and will reply by email.",
+        message: "You have sent several quote requests. We have them and will reply by email.",
     },
 });

@@ -33,6 +33,7 @@ import {
     previewOrgCheckout,
     previewOrgPlanChange
 } from '../services/billing/orgCheckoutService.js';
+import { createOrgQuoteRequest } from '../services/billing/orgQuoteService.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
 import { assertOrgCapability } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
@@ -331,6 +332,21 @@ export const postOrgBillingCheckout = async (req, res, next) => {
             cycle: req.body?.cycle,
             people: req.body?.people,
             serverRegion: req.body?.serverRegion ?? null
+        });
+        return successResponse(res, result);
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const postOrgQuoteRequest = async (req, res, next) => {
+    try {
+        const result = await createOrgQuoteRequest(req.user.userId, req.params.id, {
+            cycle: req.body?.cycle,
+            people: req.body?.people,
+            serverRegion: req.body?.serverRegion ?? null,
+            contactEmail: req.body?.contactEmail,
+            note: req.body?.note ?? null
         });
         return successResponse(res, result);
     } catch (error) {

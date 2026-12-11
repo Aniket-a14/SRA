@@ -162,18 +162,16 @@ export async function getOrgOnboardingState(userId, orgIdOrSlug) {
 export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
     const { organization, role } = await assertOrgCapability(orgIdOrSlug, userId, 'canManagePolicies');
 
-    // An organization that has paid through checkout has nothing to wait for: its preferences are
-    // applied now and saved. Only an organization still waiting on us (a trial, or one we set up by
-    // hand) sends a request with a 24-48h clock. Decided here from billing, not from the request.
+    // Saving needs no one on our side, so every organization saves directly: its preferences are
+    // applied now. Only one we manage by hand (MANUAL) still sends a request with a 24-48h clock,
+    // because for it our team does the work. Decided here from billing, never from the request.
     const existingBilling = typeof prisma.organizationBilling?.findUnique === 'function'
         ? await prisma.organizationBilling.findUnique({
             where: { organizationId: organization.id },
-            select: { status: true, dodoSubscriptionId: true, opsContactEmail: true }
+            select: { status: true, onboardingStatus: true, dedicatedServerRegion: true, opsContactEmail: true }
         })
         : null;
-    const savesDirectly = Boolean(
-        existingBilling?.dodoSubscriptionId && ['ACTIVE', 'PAST_DUE'].includes(existingBilling.status)
-    );
+    const savesDirectly = existingBilling?.status !== 'MANUAL';
     const suppliedEmail = payload.opsContactEmail ? String(payload.opsContactEmail).trim().toLowerCase() : '';
     if (!savesDirectly && !suppliedEmail) {
         throw httpError(400, 'Valid technical contact email is required', 'VALIDATION_FAILED');
@@ -405,14 +403,20 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
                 planTier: 'TRIAL',
                 status: 'TRIALING',
                 seatLimit: 10,
-                onboardingStatus: 'IN_PROGRESS',
                 opsContactEmail,
                 intakeJson,
-                intakeSubmittedAt: submittedAt,
-                estimatedReadyAt
+                ...(savesDirectly
+                    ? { onboardingStatus: 'ACTIVE' }
+                    : { onboardingStatus: 'IN_PROGRESS', intakeSubmittedAt: submittedAt, estimatedReadyAt })
             },
             update: savesDirectly
-                ? { ...(suppliedEmail ? { opsContactEmail: suppliedEmail } : {}), intakeJson }
+                ? {
+                    ...(suppliedEmail ? { opsContactEmail: suppliedEmail } : {}),
+                    intakeJson,
+                    // Saved settings are live. IN_PROGRESS (a request we are still working) and
+                    // SUSPENDED are ours to change, not the customer's save button.
+                    ...(existingBilling?.onboardingStatus === 'NEEDS_SETUP' ? { onboardingStatus: 'ACTIVE' } : {})
+                }
                 : {
                     onboardingStatus: 'IN_PROGRESS',
                     opsContactEmail,
@@ -443,6 +447,8 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
         || payload.otherProvidersNotes || payload.customPrefixNotes || payload.customApprovalNotes
         || (Array.isArray(payload.customSecurityApprovals) && payload.customSecurityApprovals.length > 0)
         || (Array.isArray(payload.referenceFiles) && payload.referenceFiles.length > 0)
+        // A dedicated server we have not sold them: the old free request, still ours to answer.
+        || (Boolean(payload.needsDedicatedTei) && !existingBilling?.dedicatedServerRegion)
     );
     if (!savesDirectly || asksUsForSomething) void notifyPlatformOps({
         eventType: savesDirectly ? 'ORG_SETTINGS_SAVED_WITH_NOTES' : 'ORG_ONBOARDING_SUBMITTED',
