@@ -141,22 +141,28 @@ jobs:
             curl -fsS -X POST "$VERCEL_FRONTEND_DEPLOY_HOOK_URL" >/dev/null
           fi
 
-      - name: Sync QStash reconciliation schedule (optional)
+      - name: Sync QStash schedules (optional)
         env:
           QSTASH_TOKEN: ${{ secrets.QSTASH_TOKEN }}
           BACKEND_PUBLIC_URL: ${{ secrets.BACKEND_PUBLIC_URL }}
+          # Optional. Only needed when the QStash console shows an endpoint other than qstash.upstash.io.
+          QSTASH_API_URL: ${{ secrets.QSTASH_API_URL }}
         run: |
           if [ -z "$QSTASH_TOKEN" ] || [ -z "$BACKEND_PUBLIC_URL" ]; then
             echo "QSTASH_TOKEN or BACKEND_PUBLIC_URL not set; skipping schedule sync."
             exit 0
           fi
-          # A QStash hiccup must not turn an already applied migration red, so each call only warns.
-          curl -fsS -X POST "https://qstash.upstash.io/v2/schedules/${BACKEND_PUBLIC_URL%/}/api/v1/worker/reconcile" \
-            -H "Authorization: Bearer ${QSTASH_TOKEN}" \
-            -H "Upstash-Cron: */15 * * * *" >/dev/null || echo "::warning::Could not sync the reconcile schedule."
-          # Daily at 06:00 UTC: trial reminder emails and the hand-managed plans list for ops. The fixed
-          # schedule id makes each run update this schedule instead of adding another.
-          curl -fsS -X POST "https://qstash.upstash.io/v2/schedules/${BACKEND_PUBLIC_URL%/}/api/v1/worker/billing-reminders" \
-            -H "Authorization: Bearer ${QSTASH_TOKEN}" \
-            -H "Upstash-Schedule-Id: sra-billing-reminders" \
-            -H "Upstash-Cron: 0 6 * * *" >/dev/null || echo "::warning::Could not sync the billing reminders schedule."
+          # Each schedule has a fixed id, so every run updates it in place instead of adding another.
+          # The addresses and timing match what runs in production. A QStash hiccup must not turn an
+          # already applied migration red, so each call only warns.
+          sync() {
+            curl -fsS -X POST "${QSTASH_API_URL:-https://qstash.upstash.io}/v2/schedules/${BACKEND_PUBLIC_URL%/}/api/worker/$1" \
+              -H "Authorization: Bearer ${QSTASH_TOKEN}" \
+              -H "Upstash-Schedule-Id: $2" \
+              -H "Upstash-Retries: 3" \
+              -H "Upstash-Cron: $3" >/dev/null || echo "::warning::Could not sync the $1 schedule."
+          }
+          # Every 10 minutes: pick up analysis jobs that stalled.
+          sync reconcile sra-reconcile "*/10 * * * *"
+          # Daily at 06:00 UTC: trial reminder emails and the hand-managed plans list for ops.
+          sync billing-reminders sra-billing-reminders "0 6 * * *"
