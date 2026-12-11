@@ -9,6 +9,7 @@ import { toLayer3Status } from '../utils/layer3Status.js';
 import { validateRequirements, autoFixRequirements } from '../services/validationService.js';
 import { repairDiagram as aiRepairDiagram } from '../services/aiService.js';
 import * as embeddingSvc from '../services/knowledge/embeddingService.js';
+import { embeddingOwnerId } from '../services/knowledge/embeddings/owner.js';
 import { findReuseCandidate } from '../services/knowledge/reuseService.js';
 import { assertWithinQuota } from '../services/quotaService.js';
 import { expandFeatureContent } from '../services/featureService.js';
@@ -1011,6 +1012,19 @@ export const finalizeAnalysis = async (req, res, next) => {
         }
 
         const analysisOrgId = analysis.project?.organizationId || analysis.project?.team?.organizationId || null;
+        // Outside an organization the original author's indexing choice decides where their text goes,
+        // not the finalizer's. Editing or regenerating makes a new version owned by the editor, so the
+        // author is read from the first version in the chain.
+        let authorId = analysis.userId;
+        if (analysis.rootId && analysis.rootId !== analysis.id && !analysisOrgId) {
+            const root = await prisma.analysis.findUnique({ where: { id: analysis.rootId }, select: { userId: true } });
+            authorId = root?.userId || authorId;
+        }
+        const embeddingUserId = embeddingOwnerId({
+            organizationId: analysisOrgId,
+            authorId,
+            actorId: req.user.userId
+        });
 
         let embeddingVector = [];
         let signatureEmbeddingModel = null;
@@ -1020,7 +1034,7 @@ export const finalizeAnalysis = async (req, res, next) => {
                 signatureEmbeddingModel = 'bge-base-en-v1.5';
             } else if (typeof embeddingSvc.embedTextWithMeta === 'function') {
                 const res = await embeddingSvc.embedTextWithMeta(analysis.inputText.trim(), {
-                    userId: req.user.userId,
+                    userId: embeddingUserId,
                     organizationId: analysisOrgId,
                     purpose: 'chunk_index'
                 });
@@ -1221,7 +1235,7 @@ export const finalizeAnalysis = async (req, res, next) => {
                 try {
                     if (typeof embeddingSvc.embedBatchWithMeta === 'function') {
                         const res = await embeddingSvc.embedBatchWithMeta(chunkDefs.map((c) => c.chunkText), {
-                            userId: req.user.userId,
+                            userId: embeddingUserId,
                             organizationId: analysisOrgId,
                             purpose: 'chunk_index'
                         });

@@ -4,6 +4,7 @@ import { PAGE_COLUMN, PAGE_CONTAINER, PAGE_TITLE } from "@/lib/page-style"
 import { SecuritySettings } from "@/components/security-settings"
 import { ApiKeyManager } from "@/components/api-key-manager"
 import { ProviderKeyManager } from "@/components/provider-key-manager"
+import { IndexingChoiceCard } from "@/components/indexing-choice-card"
 import { PrivacySettings } from "@/components/privacy-settings"
 import { ModelQuotaPanel } from "@/components/model-quota-panel"
 import { PlanUsageNotice } from "@/components/plan-usage-notice"
@@ -62,6 +63,7 @@ export default function SettingsPage() {
                 <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">AI providers</h2>
                     <ProviderKeyManager />
+                    <IndexingChoiceCard />
                 </div>
 
                 <div className="min-w-0 space-y-4">

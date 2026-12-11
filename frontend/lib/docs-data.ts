@@ -535,7 +535,9 @@ data: {"stage":"completed","message":"Analysis complete.","terminal":true,"statu
 | Your organization's Gemini key | Yes, to Google |
 | SRA's shared indexing | Yes, only if you turn it on |
 
-This setting covers indexing only. Writing a document still uses your chosen AI provider.`
+This setting covers indexing only. Writing a document still uses your chosen AI provider.
+
+**Indexing your own work (outside an organization)**: in **Settings**, under AI providers, you can choose which of your own keys builds your search index: your Gemini key, your OpenAI key, or the shared indexing, which is the default. The shared indexing sends text to an outside indexing service; your own key sends it to Google or OpenAI under your account instead. A key is tested when you choose it, and if it later stops working, search falls back to keywords, never to the shared indexing. Documents indexed before you switch are found by keyword search only. A document is stored with its original author's choice, even when a teammate finalizes or edits it. A teammate who regenerates a document searches with their own settings while doing so.`
                     },
                     {
                         id: "gdpr-compliance",

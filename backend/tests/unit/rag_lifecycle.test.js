@@ -2,6 +2,8 @@ import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals
 
 const mockEmbedText = jest.fn();
 const mockEmbedBatch = jest.fn();
+const mockEmbedTextWithMeta = jest.fn();
+const mockEmbedBatchWithMeta = jest.fn();
 const mockBackfillMissingChunkVectors = jest.fn();
 const mockPublishRoomEvent = jest.fn().mockResolvedValue(undefined);
 const mockInvalidateProjectMembersCaches = jest.fn().mockResolvedValue(undefined);
@@ -41,6 +43,8 @@ jest.unstable_mockModule('../../src/config/logger.js', () => ({
 jest.unstable_mockModule('../../src/services/knowledge/embeddingService.js', () => ({
     embedText: mockEmbedText,
     embedBatch: mockEmbedBatch,
+    embedTextWithMeta: mockEmbedTextWithMeta,
+    embedBatchWithMeta: mockEmbedBatchWithMeta,
     backfillMissingChunkVectors: mockBackfillMissingChunkVectors
 }));
 jest.unstable_mockModule('../../src/services/collabService.js', () => ({
@@ -194,6 +198,56 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
         expect(createdChunks[1].chunkIndex).toBe(1);
         expect(createdChunks[0].chunkText).toContain('Multi-Currency Reconciliation (Part 1/');
         expect(createdChunks[0].chunkText).not.toContain('undefined');
+    });
+
+    describe('whose indexing choice governs the text when someone else finalizes', () => {
+        // 'a-v2' is a version made by `versionOwner`; the first version in its chain was written by 'author'.
+        const draft = (project, versionOwner = 'author') => ({
+            analysis: {
+                id: 'a-v2',
+                rootId: 'a-v1',
+                projectId: 'proj-1',
+                project,
+                userId: versionOwner,
+                isFinalized: false,
+                inputText: 'Billing reconciliation specification for multi-currency ledger.',
+                metadata: {},
+                resultJson: {
+                    functionalRequirements: [{ id: 'R-1', title: 'Reconcile', description: 'Match ledgers nightly.', fitCriterion: '99.9% match' }]
+                }
+            }
+        });
+        const finalizeAs = async (userId) => {
+            process.env.MOCK_AI = 'false';
+            mockPrisma.analysis.findUnique.mockResolvedValue({ userId: 'author' });
+            mockEmbedTextWithMeta.mockResolvedValue({ vector: Array(768).fill(0.1), embeddingModel: 'bge-base-en-v1.5' });
+            mockEmbedBatchWithMeta.mockImplementation(async (texts) => ({ vectors: texts.map(() => Array(768).fill(0.1)), embeddingModel: 'bge-base-en-v1.5' }));
+            const res = makeRes();
+            await finalizeAnalysis({ params: { id: 'a-v2' }, body: {}, user: { userId } }, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(200);
+        };
+
+        it('a teammate finalizing a shared workspace document embeds with the author\'s choice', async () => {
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', organizationId: null, team: { organizationId: null } }));
+            await finalizeAs('teammate');
+            expect(mockEmbedTextWithMeta).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ userId: 'author', organizationId: null }));
+            expect(mockEmbedBatchWithMeta).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ userId: 'author', organizationId: null }));
+        });
+
+        it('a version a teammate made by editing or regenerating is still indexed with the first author\'s choice', async () => {
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', organizationId: null, team: { organizationId: null } }, 'editor'));
+            await finalizeAs('editor');
+            expect(mockPrisma.analysis.findUnique).toHaveBeenCalledWith({ where: { id: 'a-v1' }, select: { userId: true } });
+            expect(mockEmbedTextWithMeta).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ userId: 'author' }));
+            expect(mockEmbedBatchWithMeta).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ userId: 'author' }));
+        });
+
+        it('organization work still embeds as the caller, because the organization policy decides there', async () => {
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', organizationId: 'org-1', team: null }));
+            await finalizeAs('member');
+            expect(mockEmbedTextWithMeta).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ userId: 'member', organizationId: 'org-1' }));
+            expect(mockEmbedBatchWithMeta).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ userId: 'member', organizationId: 'org-1' }));
+        });
     });
 
     it('routes KNOWLEDGE_BACKFILL outbox events to /api/v1/worker/backfill-knowledge and runs worker handler safely', async () => {

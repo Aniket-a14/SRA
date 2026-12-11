@@ -27,10 +27,22 @@ function normalizeEmbeddingInput(text) {
     return raw.length > MAX_EMBED_CHARS ? raw.slice(0, MAX_EMBED_CHARS) : raw;
 }
 
-function buildEmbedCacheKey(text, modelId = BGE_CANONICAL_MODEL) {
+/** Models whose vector depends on whether the text is a search query or a stored passage. */
+const TASK_AWARE_MODEL_PREFIXES = ['gemini/', 'jina/'];
+
+export function embedTaskFlavor(modelId, purpose) {
+    if (!TASK_AWARE_MODEL_PREFIXES.some((prefix) => String(modelId || '').startsWith(prefix))) return '';
+    return purpose === 'rag_query' || purpose === 'reuse_check' ? ':q' : ':d';
+}
+
+/**
+ * Redis key for one cached vector. For task-aware models the key also carries the task, so a
+ * query vector is never served back as a passage vector (they differ for the same text).
+ */
+export function buildEmbedCacheKey(text, modelId = BGE_CANONICAL_MODEL, purpose = 'rag_query') {
     const hash = createHash('sha256').update(text).digest('hex');
     const dims = getEmbeddingDimensions();
-    return `cache:embed:bin:${modelId}:${dims}:${hash}`;
+    return `cache:embed:bin:${modelId}:${dims}${embedTaskFlavor(modelId, purpose)}:${hash}`;
 }
 
 function defaultCacheModelForContext(preferredModel) {
@@ -80,7 +92,7 @@ export async function embedBatchWithMeta(texts, {
     const normalizedTexts = texts.map(normalizeEmbeddingInput);
     const redis = getRedisClient();
     const probeModel = preferredModel || plan?.drivers?.[0]?.embeddingModel || defaultCacheModelForContext(preferredModel);
-    const cacheKeys = normalizedTexts.map((t) => buildEmbedCacheKey(t, probeModel));
+    const cacheKeys = normalizedTexts.map((t) => buildEmbedCacheKey(t, probeModel, purpose));
 
     const results = new Array(normalizedTexts.length).fill(null);
     const missingIndices = [];
@@ -152,7 +164,7 @@ export async function embedBatchWithMeta(texts, {
             const vec = routeRes.vectors[j];
             results[originalIndex] = vec;
             if (redis && Array.isArray(vec) && vec.length > 0) {
-                const storeKey = buildEmbedCacheKey(normalizedTexts[originalIndex], resolvedModel);
+                const storeKey = buildEmbedCacheKey(normalizedTexts[originalIndex], resolvedModel, purpose);
                 redis.set(storeKey, floatsToBase64(vec), 'EX', CACHE_TTL_SECONDS).catch(() => {});
             }
         }
@@ -256,18 +268,34 @@ export async function backfillMissingChunkVectors({
         ? Prisma.sql`(kc.embedding IS NULL OR kc."embeddingModel" IS NULL OR kc."embeddingModel" LIKE 'gemini-%' OR kc."embeddingModel" LIKE 'text-embedding-0%')`
         : Prisma.sql`kc.embedding IS NULL`;
 
+    // Outside an organization, a person who chose to index with their own key owns where their text
+    // goes. The owner is the author of the first version in the chain; edits and regenerations are
+    // new versions owned by whoever made them. The background job never touches those rows: it runs unattended on the shared free
+    // quota, and spending someone's paid key while they are away is not what they agreed to. A
+    // chunk that failed to index with their key stays keyword-searchable until they re-finalize.
+    // Because these rows are left out here, one person with a dead key cannot fill the batch and
+    // starve everyone else's backfill either.
     const rows = await prisma.$queryRaw`
         SELECT
             kc.id,
+            COALESCE(r."userId", a."userId") AS "ownerId",
             COALESCE(p."organizationId", t."organizationId") AS "organizationId",
             COALESCE(NULLIF(BTRIM(kc."chunkText"), ''), kc.content::text) AS "textToEmbed"
         FROM "KnowledgeChunk" kc
         JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+        LEFT JOIN "Analysis" r ON r.id = a."rootId"
         LEFT JOIN "Project" p ON a."projectId" = p.id
         LEFT JOIN "teams" t ON p."teamId" = t.id
         WHERE ${eligibilityFilter}
           AND kc."isActive" = true
           AND a."isFinalized" = true
+          AND (
+            COALESCE(p."organizationId", t."organizationId") IS NOT NULL
+            OR COALESCE(r."userId", a."userId") IS NULL
+            OR NOT EXISTS (
+              SELECT 1 FROM "User" u WHERE u.id = COALESCE(r."userId", a."userId") AND u."indexingProvider" IS NOT NULL
+            )
+          )
           ${analysisFilter}
         ORDER BY (kc.embedding IS NULL) DESC, kc."createdAt" ASC
         LIMIT ${safeLimit};
@@ -277,31 +305,38 @@ export async function backfillMissingChunkVectors({
         return { scanned: 0, updated: 0 };
     }
 
-    // Group rows by organizationId so Zero-3rd-Party enterprise orgs are never routed through shared Cloudflare
-    const byOrg = new Map();
+    // Group rows by organizationId so Zero-3rd-Party enterprise orgs are never routed through shared
+    // Cloudflare. Outside an organization, rows are grouped per owner and the owner id is always
+    // passed, so the router checks their choice again at embed time. If they chose a key after the
+    // read above, the model no longer matches and the router fails closed instead of using the platform.
+    const groups = new Map();
     for (const row of rows) {
-        const key = row.organizationId || '__platform__';
-        if (!byOrg.has(key)) byOrg.set(key, []);
-        byOrg.get(key).push(row);
+        let key = '__platform__';
+        if (row.organizationId) key = `org:${row.organizationId}`;
+        else if (row.ownerId) key = `user:${row.ownerId}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(row);
     }
 
     const payload = [];
-    for (const [orgKey, orgRows] of byOrg.entries()) {
-        const orgId = orgKey === '__platform__' ? null : orgKey;
+    for (const [groupKey, groupRows] of groups.entries()) {
+        const orgId = groupKey.startsWith('org:') ? groupKey.slice(4) : null;
+        const ownerId = groupKey.startsWith('user:') ? groupKey.slice(5) : null;
         const { vectors, embeddingModel } = await embedBatchWithMeta(
-            orgRows.map((r) => r.textToEmbed || ''),
+            groupRows.map((r) => r.textToEmbed || ''),
             {
                 organizationId: orgId,
+                ...(ownerId ? { userId: ownerId } : {}),
                 purpose: 'backfill_free_only',
                 preferredModel: orgId ? null : targetModel
             }
         );
         if (!Array.isArray(vectors)) continue;
 
-        for (let i = 0; i < orgRows.length; i++) {
+        for (let i = 0; i < groupRows.length; i++) {
             const vec = vectors[i];
             if (Array.isArray(vec) && vec.length > 0 && embeddingModel) {
-                payload.push({ id: orgRows[i].id, em: `[${vec.join(',')}]`, model: embeddingModel });
+                payload.push({ id: groupRows[i].id, em: `[${vec.join(',')}]`, model: embeddingModel });
             }
         }
     }

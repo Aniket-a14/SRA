@@ -216,6 +216,19 @@ describe('Org Embedding Governance, Sanitization, Ops Provisioning & Driver HTTP
         }));
     });
 
+    it('callOpenAiCompatDriver never lets a rejected key reach the error message', async () => {
+        jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(
+            JSON.stringify({ error: { message: 'Incorrect API key provided: sk-proj-SECRET123. Find your key at platform.openai.com' } }),
+            { status: 401 }
+        ));
+        const err = await callOpenAiCompatDriver({
+            texts: ['x'], baseUrl: 'https://api.openai.com', apiKey: 'sk-proj-SECRET123', model: 'text-embedding-3-small'
+        }).catch((e) => e);
+        expect(err.statusCode).toBe(401);
+        expect(err.message).not.toContain('sk-proj-SECRET123');
+        expect(err.message).toContain('[key]');
+    });
+
     it('callOpenAiCompatDriver enforces redirect:error, sorts index items, and rejects non-768d vectors', async () => {
         const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
             data: [

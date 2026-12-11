@@ -142,7 +142,17 @@ export default function PrivacyPage() {
                         <td>Cloudflare (search indexing)</td>
                         <td>
                             Passages of your requirements, turned into search data so earlier
-                            work can be found. These calls are made with our keys, not yours.
+                            work can be found. These calls are made with our keys, not yours,
+                            unless you choose your own key for this in Settings (below).
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>Google or OpenAI, if you choose your own key for search indexing</td>
+                        <td>
+                            The same passages, sent under <em>your own</em> key instead of ours,
+                            only after you pick that in Settings. Nothing goes to them for
+                            indexing otherwise. Their terms govern it; on Google&apos;s free tier,
+                            Google may use what it receives to improve its products.
                         </td>
                     </tr>
                     <tr>

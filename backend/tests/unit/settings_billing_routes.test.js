@@ -27,7 +27,7 @@ jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
 const respond = (req, res) => res.status(200).json({ handler: true });
 jest.unstable_mockModule('../../src/controllers/settingsController.js', () => Object.fromEntries([
     'getProviderKeys', 'putProviderKey', 'removeProviderKey', 'verifyProviderKey', 'refreshProviderKeyModels',
-    'getModelQuota', 'getPlan', 'startTeamCheckout', 'startBillingPortal', 'previewUpgradeToTeam', 'upgradeToTeam', 'previewTeamSeats', 'updateTeamSeats'
+    'getModelQuota', 'getIndexing', 'putIndexing', 'getPlan', 'startTeamCheckout', 'startBillingPortal', 'previewUpgradeToTeam', 'upgradeToTeam', 'previewTeamSeats', 'updateTeamSeats'
 ].map((n) => [n, respond])));
 
 const { default: settingsRoutes } = await import('../../src/routes/settingsRoutes.js');
@@ -42,6 +42,14 @@ describe('settings billing routes', () => {
         const res = await request(app).post('/api/settings/billing/portal').set('x-scopes', scopes);
         expect(res.status).toBe(403);
         expect(res.body.handler).toBeUndefined();
+    });
+
+    it('lets a read-only key see the indexing choice but not change it (it decides where text is sent)', async () => {
+        expect((await request(app).get('/api/settings/indexing').set('x-scopes', 'read')).status).toBe(200);
+        const denied = await request(app).put('/api/settings/indexing').set('x-scopes', 'read,write').send({ provider: 'GEMINI' });
+        expect(denied.status).toBe(403);
+        expect((await request(app).put('/api/settings/indexing').set('x-scopes', 'read,write,admin').send({ provider: 'GEMINI' })).status).toBe(200);
+        expect((await request(app).put('/api/settings/indexing').set('x-scopes', 'admin').send({ provider: 'CLAUDE' })).status).toBe(400);
     });
 
     it('opens the billing portal for an admin key or a signed-in session (which holds every scope)', async () => {

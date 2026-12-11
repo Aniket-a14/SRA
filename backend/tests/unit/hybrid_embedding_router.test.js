@@ -1,6 +1,7 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 
 const mockOrgFindUnique = jest.fn();
+const mockUserFindUnique = jest.fn();
 const mockRedisGet = jest.fn();
 const mockRedisSet = jest.fn();
 const mockRedisIncrby = jest.fn();
@@ -16,6 +17,9 @@ jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
         organization: {
             findUnique: mockOrgFindUnique
+        },
+        user: {
+            findUnique: mockUserFindUnique
         }
     }
 }));
@@ -59,6 +63,7 @@ const {
     getEmbeddingRouterStatus,
     BGE_CANONICAL_MODEL,
     GEMINI_CANONICAL_MODEL,
+    OPENAI_CANONICAL_MODEL,
     VOYAGE_CANONICAL_MODEL,
     JINA_CANONICAL_MODEL
 } = await import('../../src/services/knowledge/embeddings/router.js');
@@ -87,6 +92,7 @@ describe('Hybrid Embedding Drivers & Router', () => {
             EMBEDDING_SKIP_SEMANTIC_CACHE_ON_OVERFLOW: 'true'
         };
         mockOrgFindUnique.mockReset();
+        mockUserFindUnique.mockReset().mockResolvedValue({ indexingProvider: null });
         mockRedisGet.mockReset().mockResolvedValue(null);
         mockRedisSet.mockReset().mockResolvedValue('OK');
         mockRedisIncrby.mockReset().mockResolvedValue(10);
@@ -424,6 +430,95 @@ describe('Hybrid Embedding Drivers & Router', () => {
                 mockOrgFindUnique.mockResolvedValueOnce(geminiOrg());
                 const res = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-gem' });
                 expect(res.skippedReason).toBe('ORG_BYOK_NO_USER');
+            });
+        });
+
+        describe('a person outside any organization indexing with their own key', () => {
+            const chose = (indexingProvider) => mockUserFindUnique.mockResolvedValue({ indexingProvider });
+
+            it('uses the shared Cloudflare indexing when they have not chosen', async () => {
+                mockCallCloudflareDriver.mockResolvedValueOnce([vec768(0.1)]);
+                const res = await routeEmbeddingBatch({ texts: ['x'], userId: 'user-1', purpose: 'knowledge_ingest' });
+                expect(res.driverId).toBe('cloudflare');
+                expect(mockResolveProviderKey).not.toHaveBeenCalled();
+            });
+
+            it('fails closed on a choice this build does not recognize, never to the platform', async () => {
+                chose('ANTHROPIC');
+                const res = await routeEmbeddingBatch({ texts: ['x'], userId: 'user-1', purpose: 'chunk_index' });
+                expect(res.skippedReason).toBe('USER_INDEXING_UNSUPPORTED');
+                expect(res.vectors).toBeNull();
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it('Gemini: indexes documents with their own key and never touches Cloudflare', async () => {
+                chose('GEMINI');
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-mine' });
+                mockCallGeminiEmbeddingDriver.mockResolvedValueOnce([vec768(0.3)]);
+                const res = await routeEmbeddingBatch({ texts: ['Requirement'], userId: 'user-1', purpose: 'chunk_index' });
+                expect(res.driverId).toBe('user_gemini:user-1');
+                expect(res.embeddingModel).toBe(GEMINI_CANONICAL_MODEL);
+                expect(mockResolveProviderKey).toHaveBeenCalledWith('user-1', 'GEMINI', 'gemini-embedding-001', { organizationId: null });
+                expect(mockCallGeminiEmbeddingDriver).toHaveBeenCalledWith({
+                    texts: ['Requirement'], apiKey: 'AIza-mine', model: 'gemini-embedding-001', taskType: 'RETRIEVAL_DOCUMENT'
+                });
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it('Gemini: embeds searches as queries', async () => {
+                chose('GEMINI');
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-mine' });
+                mockCallGeminiEmbeddingDriver.mockResolvedValueOnce([vec768(0.3)]);
+                await routeEmbeddingBatch({ texts: ['find login rules'], userId: 'user-1', purpose: 'rag_query' });
+                expect(mockCallGeminiEmbeddingDriver.mock.calls[0][0].taskType).toBe('RETRIEVAL_QUERY');
+            });
+
+            it('OpenAI: indexes with their own key at 768 width and never touches Cloudflare', async () => {
+                chose('OPENAI');
+                mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'sk-mine' });
+                mockCallOpenAiCompatDriver.mockResolvedValueOnce([vec768(0.2)]);
+                const res = await routeEmbeddingBatch({ texts: ['Requirement'], userId: 'user-1', purpose: 'chunk_index' });
+                expect(res.driverId).toBe('user_openai:user-1');
+                expect(res.embeddingModel).toBe(OPENAI_CANONICAL_MODEL);
+                expect(mockResolveProviderKey).toHaveBeenCalledWith('user-1', 'OPENAI', 'text-embedding-3-small', { organizationId: null });
+                expect(mockCallOpenAiCompatDriver.mock.calls[0][0]).toMatchObject({ apiKey: 'sk-mine', extraBody: { dimensions: 768 } });
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it.each([['GEMINI', 'USER_GEMINI_KEY_UNAVAILABLE'], ['OPENAI', 'USER_OPENAI_KEY_UNAVAILABLE']])(
+                '%s: with the key gone it degrades to keyword search, never to Cloudflare',
+                async (provider, reason) => {
+                    chose(provider);
+                    mockResolveProviderKey.mockRejectedValueOnce(new Error('No key configured.'));
+                    const res = await routeEmbeddingBatch({ texts: ['x'], userId: 'user-1', purpose: 'chunk_index' });
+                    expect(res.vectors).toBeNull();
+                    expect(res.skippedReason).toBe(reason);
+                    expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+                }
+            );
+
+            it('does not reuse vectors from another model: a Cloudflare-stamped request is a mismatch', async () => {
+                chose('GEMINI');
+                const res = await routeEmbeddingBatch({ texts: ['x'], userId: 'user-1', preferredModel: BGE_CANONICAL_MODEL });
+                expect(res.skippedReason).toBe('USER_MODEL_MISMATCH');
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it('fails closed to keyword search when their choice cannot be read', async () => {
+                mockUserFindUnique.mockRejectedValueOnce(new Error('db down'));
+                const res = await routeEmbeddingBatch({ texts: ['x'], userId: 'user-1' });
+                expect(res.vectors).toBeNull();
+                expect(res.skippedReason).toBe('USER_INDEXING_LOOKUP_FAILED');
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
+            it('ignores the choice inside an organization: its own policy decides', async () => {
+                chose('GEMINI');
+                mockOrgFindUnique.mockResolvedValueOnce({ id: 'org-1', policies: { embeddings: { mode: 'lexical_only' } } });
+                const res = await routeEmbeddingBatch({ texts: ['x'], organizationId: 'org-1', userId: 'user-1' });
+                expect(res.skippedReason).toBe('ORG_LEXICAL_ONLY');
+                expect(mockUserFindUnique).not.toHaveBeenCalled();
+                expect(mockCallGeminiEmbeddingDriver).not.toHaveBeenCalled();
             });
         });
     });

@@ -25,7 +25,7 @@ import { analysisAccessWhere, projectAccessWhere } from '../../utils/ownership.j
 export async function exportUserData(userId) {
     const user = await prisma.user.findUnique({
         where: { id: userId },
-        select: { id: true, email: true, name: true, image: true, createdAt: true }
+        select: { id: true, email: true, name: true, image: true, createdAt: true, indexingProvider: true }
     });
 
     if (!user) {
