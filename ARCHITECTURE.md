@@ -44,7 +44,7 @@ graph TD
         subgraph "Reliability Layer"
             PO & Arch & Dev & Critic & Eval -.->|Timeout / Retry| Adapter{{Provider Adapter Registry}}
             Adapter --> BYOK[Gemini / OpenAI / Claude / Grok<br/>always the user's own key]
-            Adapter -.-> Embed[Platform Gemini key<br/>embeddings only]
+            Adapter -.-> Embed[Platform embeddings<br/>Cloudflare, indexing only]
         end
     end
 
@@ -165,7 +165,7 @@ The system utilizes a **Prompt Factory** pattern to maintain consistent AI outpu
     - **Prompt Compaction**: Bypasses the overhead of passing full 50KB+ requirement files to the LLM during chat turns. It generates highly specialized, sub-10K token snapshots (`createChatSnapshot()` for conversational Q&A, `createReviewSnapshot()` for evaluator metrics) utilizing fast character-based token counters to ensure light, cost-effective context payloads.
 8.  **Multi-Provider Adapter Registry (`services/providers/`)**: `BaseAgent` and `ChatAgent` no longer talk to Gemini directly — every call is routed through a shared adapter interface (`generateContent`, `generateContentStream`, `countTokens`, `classifyError`) implemented per provider:
     - `GeminiAdapter`, `OpenAIAdapter`, `ClaudeAdapter`, `GrokAdapter` — all **bring-your-own-key (BYOK)**. Each requires a user-supplied key for generation, and there is no silent fallback to the platform key for any of them, Gemini included.
-    - The platform's own `GEMINI_API_KEY` funds exactly one thing: **embeddings**. `embeddingService.js` stays fixed to Gemini regardless of which provider generates the document, because the `vector(768)` pgvector column is dimensioned to that embedding model and mixing providers within one index corrupts similarity scores silently.
+    - The platform funds exactly one thing: **embeddings** (indexing for search and reuse), run on Cloudflare Workers AI (`bge-base-en-v1.5`, 768 dimensions) through the tiered router in `services/knowledge/embeddings/router.js`. The platform holds no Gemini or OpenAI key. Generation never uses a platform key. An account on Pro or Team can index with its own Gemini or OpenAI key instead, and an organization can choose its own server or key; vectors are only ever compared with vectors from the same model (`KnowledgeChunk.embeddingModel`), because mixing models inside one comparison corrupts similarity scores silently.
     - `providerKeyService.js` resolves `(userId, provider)` to a decrypted key at the top of `performAnalysis`, using the existing AES-256-GCM field-level encryption (`dataEncryption.js`) — keys are stored in the `UserProviderKey` model and never returned in plaintext by the API, only as a masked preview.
     - Users add/remove keys per provider under **Settings → AI Providers**, and pick provider + model on a per-analysis basis from the New Analysis screen; a key is required for every provider including Gemini, since generation has no platform-funded fallback.
 
@@ -200,7 +200,7 @@ SRA implements advanced engineering patterns to ensure resilience and performanc
 
 ### Load Balancing & Reverse Proxy
 - **Local Dev**: Docker Compose runs **Nginx** on port 8080, distributing traffic across 2 Backend replicas using Round-Robin.
-- **Production**: Vercel/Render Edge Networks handle global load balancing and SSL termination.
+- **Production**: Vercel handles global load balancing and SSL termination.
 
 ### CAP Theorem Optimization
 - **Classification**: **CA** (Consistency + Availability).

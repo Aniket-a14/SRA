@@ -17,6 +17,23 @@ describe("public legal pages", () => {
         expect(privacy).not.toMatch(/ip-api|Gemini embeddings/)
     })
 
+    it("states the session and audit retention the backend actually runs (30 days idle, 90 days max; 90 days, 7 for organizations)", () => {
+        const privacy = read("privacy")
+        expect(privacy).toContain("a session ends after 30 days without use, at most 90 days after you signed in")
+        expect(privacy).not.toContain("after 7 days without use")
+        expect(privacy).toContain("90 days for your own activity")
+        expect(privacy).toContain("If an organization is deleted, its records are kept 90 days")
+        expect(privacy).toContain("inside an organization (who joined, invited email addresses, roles, settings, access) is kept 7 years")
+    })
+
+    it("tells buyers the online seat ceilings and that each person gets one trial at a time", () => {
+        const terms = read("terms")
+        expect(terms).toContain("up to 50 extra seats")
+        expect(terms).toContain("up to 10,000 people")
+        expect(terms).toContain("one organization on a free trial at a time")
+        expect(terms).not.toMatch(/activate a plan for the first or delete/)
+    })
+
     it("documents Dodo Payments as payment processor and Merchant of Record", () => {
         const terms = read("terms")
         expect(terms).toContain("Dodo Payments")

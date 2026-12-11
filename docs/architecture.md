@@ -72,7 +72,7 @@ Postgres with `pgvector` + `uuid-ossp`. Key models: `User` → `Project` → `An
 
 `BaseAgent` and `ChatAgent` route all calls through a shared adapter interface per provider:
 - `GeminiAdapter`, `OpenAIAdapter`, `ClaudeAdapter`, `GrokAdapter` — all BYOK.
-- Platform `GEMINI_API_KEY` funds only **embeddings** (`embeddingService.js`), because `vector(768)` is dimensioned to that model and mixing providers corrupts similarity scores.
+- The platform funds only **embeddings** (indexing), on Cloudflare Workers AI (`bge-base-en-v1.5`, 768 dimensions) through `services/knowledge/embeddings/router.js`; it holds no Gemini or OpenAI key. Pro and Team accounts may index with their own key, and organizations choose their own server or key. Vectors are only compared with vectors from the same model, because mixing models corrupts similarity scores.
 - `providerKeyService.js` resolves `(userId, provider)` → decrypted key via AES-256-GCM field-level encryption.
 
 ## Drafting conventions per SRS format

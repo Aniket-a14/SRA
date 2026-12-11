@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { OrgOnboardingWizard } from "@/components/org/org-onboarding-wizard";
+import { OrgOnboardingWizard, SSO_REQUEST_LABEL } from "@/components/org/org-onboarding-wizard";
 import type { OrganizationRecord } from "@/types/organization";
 
 const mockAuthFetch = vi.fn();
@@ -204,5 +204,10 @@ describe("OrgOnboardingWizard", () => {
         expect(payload.customSecurityApprovals).toContain("Dual / 2-stage sign-off");
         expect(payload.customSetupNotes).toContain("weekly compliance archive");
         expect(payload.referenceFiles).toHaveLength(1);
+    });
+
+    it("does not promise to set up SSO or an IP allowlist, which are collected and not enforced yet", () => {
+        expect(SSO_REQUEST_LABEL).toMatch(/not available yet/i);
+        expect(SSO_REQUEST_LABEL).not.toMatch(/setup during|24-48h|provisioning/i);
     });
 });

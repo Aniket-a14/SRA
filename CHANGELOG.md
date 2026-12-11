@@ -4,11 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Plans and Pricing
+- **Changed** organizations so each person can have one organization on a free trial at a time. Activate a plan for it before creating another.
+- **Changed** the Organization audit log to be kept 7 years. Audit records for personal and team activity stay 90 days.
+- **Fixed** the pricing page: collaboration (inviting people, comments, live editing) is shown as open on every plan, with the managed team workspace as the paid part; Pro no longer lists what Personal already has; the annual toggle says "Save up to 20%"; the answer about using personal and organization workspaces is correct.
+- **Added** the fair-use limit (50 analyses in 24 hours, 10 at once) and the online seat ceilings (50 extra Team seats, 10,000 Organization people) to the pricing page, Terms and docs.
+- **Fixed** the Privacy Policy: sessions end after 30 days without use (90 days at most), and the audit record periods are stated.
+- **Fixed** the organization setup wording so it no longer promises SSO or an IP allowlist, which are not available yet.
+
 ### Shared Knowledge
 - **Added** a shared pool: documents finalized on Personal and Pro, outside any team or organization, become anonymous background for other people's drafts, and drafts can learn from it. Nothing is shown or named to anyone. Personal always shares, Pro can turn it off in Settings, and Team and Organization documents are never shared. The Terms, Privacy Policy, docs and pricing page say so.
 
 ### Search Indexing
-- **Changed** indexing with your own key to a Pro, Team and Organization feature. Personal stays on the shared indexing, which indexes and finds work the same way.
+- **Changed** indexing with your own key to a Pro and Team feature (an organization chooses its indexing in its own settings). Personal stays on the shared indexing, which indexes and finds work the same way.
 - **Added** a Settings choice for Pro and Team accounts to build their search index with their own Gemini or OpenAI key instead of the shared indexing. The key is tested when chosen, and a failing key falls back to keyword search, never to the shared indexing.
 - **Added** "Your Gemini key" as a search indexing choice for an organization, next to its own server, its OpenAI key and SRA shared indexing. Text goes to Google on the organization's own key, and the settings page says so.
 - **Removed** OpenAI as a search indexing provider. Indexing runs on Cloudflare, with the other free and low-cost options as fallbacks, and the Privacy Policy no longer lists OpenAI for indexing.

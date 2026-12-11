@@ -287,7 +287,7 @@ export function UpgradeWorkspace() {
                                                 : "border-foreground/15 hover:border-foreground/30"
                                         }`}
                                     >
-                                        Annual (save ~20%)
+                                        Annual (save up to 20%)
                                     </button>
                                 </div>
                             </div>

@@ -111,7 +111,7 @@ export default function TermsPage() {
                 A paid Team or Organization plan includes a number of seats: Team includes 5
                 people who write and edit, plus 20 viewers who cannot edit; Organization includes
                 10 people, plus 30 viewers (read-only Auditors) who do not use a seat. Extra people are billed per person, per month or per year on annual
-                billing, as shown at checkout.
+                billing, as shown at checkout. Team can add up to 50 extra seats and Organization up to 10,000 people when ordering online; write to us for more.
             </p>
             <p>
                 The seat limit applies to every organization, including a trial. An invite is
@@ -125,7 +125,8 @@ export default function TermsPage() {
             <p>
                 A new Organization is free for 7 days, with no card. When the trial ends, new
                 analyses pause until an owner activates a plan. Nothing is deleted. We email the
-                owner on day 5 and day 7 of the trial.
+                owner on day 5 and day 7 of the trial. Each person can have one organization on
+                a free trial at a time; to create another, activate a plan for the first.
             </p>
             <p>
                 An Organization can run its own indexing server at no extra charge, or add a

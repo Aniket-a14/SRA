@@ -24,10 +24,17 @@ Decided in `backend/src/utils/ownership.js`.
 
 ## Policies
 
-Two policies are enforced by the server. Any other key is stored and ignored.
+These policies are enforced by the server. Any other key is stored and ignored.
 
 - `defaultFormatId`: used for a new analysis in the organization when the request names no format.
 - `requireOrgProviderKeys`: organization work uses only the organization's provider keys.
+- `security.restrictInvitesToDomain`: invites are refused unless the address is on the organization's domain.
+- `baselineRulesByCategory.<category>.requiredApproverRole`: the role that may approve a baseline in that category (default `APPROVER`).
+- `embeddings`: how the organization's documents are indexed (keyword only, its own server, a server
+  run for it, or its own OpenAI or Gemini key). Nothing is sent to an outside indexing service unless
+  the organization chooses a key.
+- `allowSharedKnowledge`: whether the organization's own drafts may use the shared knowledge pool.
+  Organization documents are never added to it, whatever this says.
 
 An organization key is only ever used for a current member who may create documents.
 
@@ -58,10 +65,18 @@ request did not name (422 `REQUIREMENT_IDS_LOST`).
 
 ## Suites
 
-**Generating a suite document does not call a model.** It produces a draft scaffold
-(`resultQuality: PARTIAL`, `metadata.scaffold: true`): upstream requirements are carried over
-with trace links, coverage is `Pending`, and results, observed values and evidence are empty.
-Nothing in it is verified. Generating a slot again adds a new version.
+Whether a model runs depends on `mode`, and the two routes default differently on purpose:
+
+- `POST /suites/:id/nodes/:slotKey/generate` defaults to `scaffold`, which does not call a model.
+  It produces a draft scaffold (`resultQuality: PARTIAL`, `metadata.scaffold: true`): upstream
+  requirements are carried over with trace links, coverage is `Pending`, and results, observed
+  values and evidence are empty. Nothing in it is verified. Send `{ "mode": "ai" }` to have the
+  writer model draft the document with the account's own provider key. The studio offers both
+  buttons; `sra suites generate` sends no mode, so it creates a scaffold.
+- `POST /suites/generate-chain` and `generate-all` default to `ai` and write the whole set
+  together with the account's provider key. Send `{ "mode": "scaffold" }` for scaffolds only.
+
+Generating a slot again adds a new version.
 
 A trace link stores a hash of the upstream requirement. Reading the suite compares it with the
 latest upstream version and marks the link suspect when the requirement changed or was removed,

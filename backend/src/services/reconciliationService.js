@@ -87,16 +87,37 @@ export const pruneBillingEvents = async (now = new Date()) => {
 // addresses and user agents.
 export const AUDIT_LOG_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
-/** Drops audit records past the retention window. */
-export const pruneAuditLog = async () => {
-    const cutoff = new Date(Date.now() - AUDIT_LOG_RETENTION_MS);
+// Records written for an organization are kept 7 years, the same as billing records, because
+// regulated companies are asked for that trail by their own auditors. They still end: the
+// organization's own settings and the Privacy page both state the period.
+export const ORG_AUDIT_LOG_RETENTION_YEARS = 7;
+
+export const orgAuditLogCutoff = (now = new Date()) => {
+    const cutoff = new Date(now.getTime());
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() - ORG_AUDIT_LOG_RETENTION_YEARS);
+    return cutoff;
+};
+
+/**
+ * Drops audit records past the retention window: 90 days for personal records, 7 years for
+ * records that belong to an organization. A record whose organization was deleted loses its
+ * organization link and falls back to the 90 day rule.
+ */
+export const pruneAuditLog = async (now = new Date()) => {
+    const cutoff = new Date(now.getTime() - AUDIT_LOG_RETENTION_MS);
+    const orgCutoff = orgAuditLogCutoff(now);
 
     const { count } = await prisma.auditLog.deleteMany({
-        where: { createdAt: { lt: cutoff } }
+        where: {
+            OR: [
+                { organizationId: null, createdAt: { lt: cutoff } },
+                { organizationId: { not: null }, createdAt: { lt: orgCutoff } }
+            ]
+        }
     });
 
     if (count > 0) {
-        logger.info({ msg: '[Reconciliation] Pruned expired audit records', count, cutoff });
+        logger.info({ msg: '[Reconciliation] Pruned expired audit records', count, cutoff, orgCutoff });
     }
     return count;
 };

@@ -42,6 +42,7 @@ const {
     pruneOrphanedDrafts,
     runReconciliation,
     pruneBillingEvents,
+    pruneAuditLog,
     STALE_IN_PROGRESS_THRESHOLD_MS,
     DRAFT_TTL_MS
 } = await import('../../src/services/reconciliationService.js');
@@ -158,6 +159,30 @@ describe('reconciliationService', () => {
             mockBillingEventDeleteMany.mockRejectedValue(new Error('db down'));
             const summary = await runReconciliation();
             expect(summary.billingEventsPruned).toBe(0);
+        });
+    });
+
+    describe('pruneAuditLog', () => {
+        const now = new Date('2033-12-11T10:00:00Z');
+
+        it('keeps personal records 90 days and organization records 7 years', async () => {
+            mockAuditDeleteMany.mockResolvedValue({ count: 4 });
+            expect(await pruneAuditLog(now)).toBe(4);
+            const { OR } = mockAuditDeleteMany.mock.calls[0][0].where;
+            expect(OR).toHaveLength(2);
+            const personal = OR.find((c) => c.organizationId === null);
+            const org = OR.find((c) => c.organizationId && c.organizationId.not === null);
+            expect(personal.createdAt.lt.toISOString()).toBe('2033-09-12T10:00:00.000Z');
+            expect(org.createdAt.lt.toISOString()).toBe('2026-12-11T10:00:00.000Z');
+        });
+
+        it('never reaches an organization record younger than 7 years through the personal rule', async () => {
+            await pruneAuditLog(now);
+            const { OR } = mockAuditDeleteMany.mock.calls[0][0].where;
+            // The only clause without an organization condition on the row is the null one, so a
+            // record that has an organization can only be removed by the 7 year clause.
+            expect(OR.filter((c) => c.organizationId === null)).toHaveLength(1);
+            expect(OR.filter((c) => c.organizationId && c.organizationId.not === null)).toHaveLength(1);
         });
     });
 

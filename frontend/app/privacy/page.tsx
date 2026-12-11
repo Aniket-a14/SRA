@@ -231,11 +231,17 @@ export default function PrivacyPage() {
                     an analysis or project removes it.
                 </li>
                 <li>
-                    <strong>Sessions</strong> — a session ends after 7 days without use, and
-                    immediately when you sign out or revoke the device.
+                    <strong>Sessions</strong> — a session ends after 30 days without use, at most 90
+                    days after you signed in, and immediately when you sign out or revoke the
+                    device.
                 </li>
                 <li>
-                    <strong>Audit records</strong> — 90 days, then deleted automatically.
+                    <strong>Audit records</strong> — 90 days for your own activity, then deleted
+                    automatically. The record of what happens inside an organization (who joined,
+                    invited email addresses, roles, settings, access) is kept 7 years, because
+                    regulated companies are asked for that trail by their own auditors, and is then
+                    deleted. If an organization is deleted, its records are kept 90 days from when
+                    each was written and then deleted.
                 </li>
                 <li>
                     <strong>Saved rewrites</strong> — to avoid paying twice for the same
