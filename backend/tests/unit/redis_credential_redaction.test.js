@@ -37,6 +37,9 @@ jest.unstable_mockModule('../../src/config/redis.js', () => ({ getRedisClient: (
 
 const { redactRedisError, scrubRedisUrl } = await import('../../src/utils/redisErrors.js');
 const { RedisWithMemoryFallbackStore } = await import('../../src/middleware/rateLimitStore.js');
+// loginLimiter reads LOGIN_RATE_LIMIT once, at import. Pin it so a value exported in the shell or
+// in CI cannot change the 10 attempts the throttling test below counts on.
+process.env.LOGIN_RATE_LIMIT = '10';
 const { loginLimiter, rateLimitLogger } = await import('../../src/middleware/rateLimiters.js');
 const { REDACTED_PATHS } = await import('../../src/config/logger.js');
 
@@ -72,6 +75,31 @@ describe('redactRedisError', () => {
             expect(scrubbed).toBe('connect failed for redis://[Redacted]@eu1.upstash.io:6379');
             expect(scrubbed).not.toContain('cd');
         }
+    });
+
+    it('masks the whole password when it contains a question mark or a hash', () => {
+        for (const password of ['ab?cd', 'ab#cd', 'a?b@c#d']) {
+            const scrubbed = scrubRedisUrl(`connect failed for redis://default:${password}@eu1.upstash.io:6379`);
+            expect(scrubbed).toBe('connect failed for redis://[Redacted]@eu1.upstash.io:6379');
+            expect(scrubbed).not.toContain('cd');
+        }
+        expect(scrubRedisUrl(`redis://:ab#cd@host`)).toBe('redis://[Redacted]@host');
+    });
+
+    it('masks everything up to the last @ when the password contains one', () => {
+        expect(scrubRedisUrl('rediss://default:abc@def@host:6379')).toBe('rediss://[Redacted]@host:6379');
+    });
+
+    it('leaves an @ in a query or fragment alone when there are no credentials', () => {
+        for (const url of ['redis://cache?next=user@other', 'redis://cache#user@other', 'redis://cache/0?x=a#b@c']) {
+            expect(scrubRedisUrl(`see ${url} now`)).toBe(`see ${url} now`);
+        }
+    });
+
+    it('still masks credentials that are followed by a query or fragment with an @', () => {
+        const scrubbed = scrubRedisUrl(`redis://default:${SECRET}@host:6379/0?next=user@other`);
+        expect(scrubbed).not.toContain(SECRET);
+        expect(scrubbed.startsWith('redis://[Redacted]@')).toBe(true);
     });
 
     it('passes through values that are not errors', () => {
