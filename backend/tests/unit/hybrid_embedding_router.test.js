@@ -54,8 +54,8 @@ jest.unstable_mockModule('../../src/services/knowledge/embeddings/drivers.js', (
 const {
     routeEmbeddingBatch,
     resetRouterStateForTests,
+    getEmbeddingRouterStatus,
     BGE_CANONICAL_MODEL,
-    OPENAI_CANONICAL_MODEL,
     VOYAGE_CANONICAL_MODEL,
     JINA_CANONICAL_MODEL
 } = await import('../../src/services/knowledge/embeddings/router.js');
@@ -79,6 +79,7 @@ describe('Hybrid Embedding Drivers & Router', () => {
             ENTERPRISE_PRIVATE_TEI_URL: 'https://enterprise-tei.internal',
             VOYAGE_EMBEDDING_API_KEY: 'voy-key',
             JINA_EMBEDDING_API_KEY: 'jina-key',
+            // A leftover platform OpenAI key from an older config: the router must ignore it.
             OPENAI_EMBEDDING_API_KEY: 'oa-key',
             EMBEDDING_SKIP_SEMANTIC_CACHE_ON_OVERFLOW: 'true'
         };
@@ -140,24 +141,53 @@ describe('Hybrid Embedding Drivers & Router', () => {
             expect(mockRedisIncrby).toHaveBeenCalledTimes(1);
         });
 
-        it('skips Cloudflare when daily free token budget is exhausted and cascades to OpenAI next (then HuggingFace/Voyage/Jina)', async () => {
+        it('skips Cloudflare when daily free token budget is exhausted and cascades to HuggingFace next', async () => {
             mockRedisGet.mockImplementation(async (key) => (
                 key.startsWith('embed:quota:cf:') ? '1400000' : null
             ));
-            mockCallOpenAiCompatDriver.mockResolvedValueOnce([vec768(0.6)]);
+            mockCallHuggingFaceFeatureDriver.mockResolvedValueOnce([vec768(0.6)]);
 
             const res = await routeEmbeddingBatch({ texts: ['Overflow query'] });
 
             expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
-            expect(res.driverId).toBe('openai');
-            expect(res.embeddingModel).toBe(OPENAI_CANONICAL_MODEL);
-            expect(mockCallOpenAiCompatDriver).toHaveBeenCalledWith(expect.objectContaining({
-                model: 'text-embedding-3-small',
-                extraBody: { dimensions: 768 }
-            }));
+            expect(res.driverId).toBe('huggingface');
+            expect(res.embeddingModel).toBe(BGE_CANONICAL_MODEL);
+            expect(mockCallOpenAiCompatDriver).not.toHaveBeenCalled();
         });
 
-        it('trips a 60s circuit breaker on Cloudflare/HF failure and skips paid OpenAI/Voyage/Jina overflow for semantic_cache', async () => {
+        it('never calls OpenAI with a platform key, even when OPENAI_EMBEDDING_API_KEY is set and the tier order names openai first', async () => {
+            process.env.EMBEDDING_TIER_ORDER = 'openai,cloudflare,huggingface,voyage,jina';
+            mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
+            mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
+            mockCallOpenAiCompatDriver.mockRejectedValue(new Error('down'));
+
+            const res = await routeEmbeddingBatch({ texts: ['Any query'], purpose: 'rag_query' });
+
+            expect(res.vectors).toBeNull();
+            const baseUrls = mockCallOpenAiCompatDriver.mock.calls.map(([args]) => args.baseUrl);
+            expect(baseUrls).toEqual(['https://api.voyageai.com/v1', 'https://api.jina.ai/v1']);
+            expect(mockCallOpenAiCompatDriver.mock.calls.some(([args]) => args.apiKey === 'oa-key')).toBe(false);
+
+            const status = await getEmbeddingRouterStatus();
+            expect(status.activeChain).toEqual(['cloudflare', 'huggingface', 'voyage', 'jina']);
+            expect(status.activeChain).not.toContain('openai');
+            expect(Object.keys(status.circuitOpen)).not.toContain('openai');
+        });
+
+        it('with only Cloudflare configured, falls back to lexical search when Cloudflare fails instead of reaching for OpenAI', async () => {
+            delete process.env.HF_EMBEDDING_API_KEY;
+            delete process.env.VOYAGE_EMBEDDING_API_KEY;
+            delete process.env.JINA_EMBEDDING_API_KEY;
+            mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
+
+            const res = await routeEmbeddingBatch({ texts: ['Any query'], purpose: 'rag_query' });
+
+            expect(res.vectors).toBeNull();
+            expect(res.skippedReason).toBe('ALL_DRIVERS_EXHAUSTED');
+            expect(mockCallOpenAiCompatDriver).not.toHaveBeenCalled();
+        });
+
+        it('trips a 60s circuit breaker on Cloudflare/HF failure and skips paid Voyage/Jina overflow for semantic_cache', async () => {
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF 429 rate limited'));
             mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF 503 cold loading'));
 
@@ -168,15 +198,14 @@ describe('Hybrid Embedding Drivers & Router', () => {
 
             expect(mockRedisSet).toHaveBeenCalledWith('embed:cb:cloudflare', expect.any(String), 'EX', 60);
             expect(mockRedisSet).toHaveBeenCalledWith('embed:cb:huggingface', expect.any(String), 'EX', 60);
-            // Must NOT invoke paid OpenAI/Voyage/Jina for semantic_cache!
+            // Must NOT invoke paid Voyage/Jina for semantic_cache!
             expect(mockCallOpenAiCompatDriver).not.toHaveBeenCalled();
             expect(res.vectors).toBeNull();
             expect(res.skippedReason).toBe('ALL_DRIVERS_EXHAUSTED');
         });
 
-        it('falls through Cloudflare -> OpenAI -> HuggingFace -> Voyage -> Jina when upstream tiers fail', async () => {
+        it('falls through Cloudflare -> HuggingFace -> Voyage -> Jina when upstream tiers fail', async () => {
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
-            mockCallOpenAiCompatDriver.mockRejectedValueOnce(new Error('OpenAI down'));
             mockCallHuggingFaceFeatureDriver.mockResolvedValueOnce([vec768(0.8)]);
 
             const hfRes = await routeEmbeddingBatch({
@@ -188,9 +217,7 @@ describe('Hybrid Embedding Drivers & Router', () => {
 
             resetRouterStateForTests();
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
-            mockCallOpenAiCompatDriver
-                .mockRejectedValueOnce(new Error('OpenAI down'))
-                .mockResolvedValueOnce([vec768(0.9)]); // Voyage succeeds
+            mockCallOpenAiCompatDriver.mockResolvedValueOnce([vec768(0.9)]); // Voyage succeeds
             mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));
 
             const voyRes = await routeEmbeddingBatch({
@@ -203,7 +230,6 @@ describe('Hybrid Embedding Drivers & Router', () => {
             resetRouterStateForTests();
             mockCallCloudflareDriver.mockRejectedValueOnce(new Error('CF down'));
             mockCallOpenAiCompatDriver
-                .mockRejectedValueOnce(new Error('OpenAI down'))
                 .mockRejectedValueOnce(new Error('Voyage down'))
                 .mockResolvedValueOnce([vec768(0.4)]); // Jina succeeds
             mockCallHuggingFaceFeatureDriver.mockRejectedValueOnce(new Error('HF down'));

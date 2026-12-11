@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Search Indexing
+- **Removed** OpenAI as a search indexing provider. Indexing runs on Cloudflare, with the other free and low-cost options as fallbacks, and the Privacy Policy no longer lists OpenAI for indexing.
+
 ### Legal
 - **Changed** the Terms of Service and Privacy Policy to cover paid plans, renewals, refunds within 14 days, seats, the Organization trial, dedicated servers, billing records, and who operates the service.
 

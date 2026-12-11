@@ -40,12 +40,11 @@ function defaultCacheModelForContext(preferredModel) {
     }
     if (process.env.VOYAGE_EMBEDDING_API_KEY) return 'voyage/voyage-4-lite-768';
     if (process.env.JINA_EMBEDDING_API_KEY) return 'jina/jina-embeddings-v3-768';
-    if (process.env.OPENAI_EMBEDDING_API_KEY) return 'openai/text-embedding-3-small-768';
     return BGE_CANONICAL_MODEL;
 }
 
 /**
- * Batch embed texts through the hybrid cost-first router (`Cloudflare -> TEI -> Voyage/OpenAI -> PG Lexical`)
+ * Batch embed texts through the hybrid cost-first router (`Cloudflare -> TEI -> Voyage/Jina -> PG Lexical`)
  * and stamp the resolved `embeddingModel` so coordinate spaces remain strictly isolated.
  *
  * @returns {Promise<{ vectors: Array<number[]|null>|null, embeddingModel: string|null, driverId: string|null, skippedReason?: string }>}

@@ -161,8 +161,8 @@ describe('embeddingService batching, mget cache, input cap & org-isolated vector
         mockRouteEmbeddingBatch
             .mockResolvedValueOnce({
                 vectors: [[0.2, 0.8]],
-                embeddingModel: 'openai/text-embedding-3-small-768',
-                driverId: 'openai'
+                embeddingModel: 'voyage/voyage-4-lite-768',
+                driverId: 'voyage'
             })
             .mockResolvedValueOnce({
                 vectors: null,
@@ -173,7 +173,7 @@ describe('embeddingService batching, mget cache, input cap & org-isolated vector
         const { vectors, embeddingModel } = await (await import('../../src/services/knowledge/embeddingService.js'))
             .embedBatchWithMeta(['Cached A', 'Uncached B'], { purpose: 'rag_query' });
 
-        expect(embeddingModel).toBe('openai/text-embedding-3-small-768');
+        expect(embeddingModel).toBe('voyage/voyage-4-lite-768');
         expect(vectors[0]).toBeNull();
         expect(vectors[1]).toEqual([0.2, 0.8]);
     });

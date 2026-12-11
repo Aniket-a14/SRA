@@ -139,7 +139,7 @@ export default function PrivacyPage() {
                         </td>
                     </tr>
                     <tr>
-                        <td>Cloudflare and OpenAI (search indexing)</td>
+                        <td>Cloudflare (search indexing)</td>
                         <td>
                             Passages of your requirements, turned into search data so earlier
                             work can be found. These calls are made with our keys, not yours.

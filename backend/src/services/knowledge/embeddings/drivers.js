@@ -259,7 +259,7 @@ export async function callHuggingFaceFeatureDriver({
  * OpenAI-compatible `/v1/embeddings` driver used across:
  * - Self-Hosted / Enterprise Private Hugging Face TEI (`BAAI/bge-base-en-v1.5`, `nomic-embed-text-v1.5`)
  * - Local Docker Ollama / TEI (`BAAI/bge-base-en-v1.5`)
- * - OpenAI (`text-embedding-3-small` with `dimensions: 768`)
+ * - an organization's own OpenAI key (`text-embedding-3-small` with `dimensions: 768`)
  * - Voyage AI (`voyage-4-lite` / `voyage-4` with `output_dimension: 768`)
  */
 export async function callOpenAiCompatDriver({

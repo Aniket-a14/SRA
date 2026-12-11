@@ -28,7 +28,7 @@ const envSchema = z.object({
     DIRECT_URL: z.string().optional(),
 
     // All generation-side LLM calls run on caller-supplied BYOK keys (see providerKeyService).
-    // Embeddings use the hybrid multi-tier router (Cloudflare Workers AI / Cloud Run or VPC TEI / Voyage / OpenAI).
+    // Embeddings use the hybrid multi-tier router (Cloudflare Workers AI / Cloud Run or VPC TEI / Voyage / Jina).
     EMBEDDINGS_DISABLED: z.enum(['true', 'false']).optional().default('false'),
     EMBEDDING_TIER_ORDER: z.string().optional(),
     EMBEDDING_DIMENSIONS: z.string().optional(),
@@ -43,8 +43,6 @@ const envSchema = z.object({
     ENTERPRISE_PRIVATE_TEI_URL: z.string().min(1).optional(),
     ENTERPRISE_PRIVATE_TEI_API_KEY: z.string().min(1).optional(),
     TEI_EMBEDDING_MODEL: z.string().optional(),
-    OPENAI_EMBEDDING_API_KEY: z.string().min(1).optional(),
-    OPENAI_EMBEDDING_MODEL: z.string().optional(),
     VOYAGE_EMBEDDING_API_KEY: z.string().min(1).optional(),
     VOYAGE_EMBEDDING_MODEL: z.string().optional(),
     JINA_EMBEDDING_API_KEY: z.string().min(1).optional(),
@@ -187,7 +185,6 @@ export const validateEnv = ({ exitOnFailure = true } = {}) => {
         || env.ENTERPRISE_PRIVATE_TEI_URL
         || env.VOYAGE_EMBEDDING_API_KEY
         || env.JINA_EMBEDDING_API_KEY
-        || env.OPENAI_EMBEDDING_API_KEY
     );
     if (!hasAnyEmbeddingDriver && env.EMBEDDINGS_DISABLED !== 'true' && env.MOCK_AI !== 'true') {
         console.warn('⚠️  No hybrid embedding driver configured — running in PostgreSQL lexical + knowledge-graph fallback mode (BYOK generation remains active).');

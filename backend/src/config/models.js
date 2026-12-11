@@ -66,17 +66,13 @@ export const getEmbeddingModel = () => {
         (process.env.CLOUDFLARE_ACCOUNT_ID?.trim() && process.env.CLOUDFLARE_AI_API_TOKEN?.trim())
         || process.env.HF_EMBEDDING_API_KEY?.trim()
     );
-    const hasOpenAi = Boolean(process.env.OPENAI_EMBEDDING_API_KEY?.trim());
     const hasVoyage = Boolean(process.env.VOYAGE_EMBEDDING_API_KEY?.trim());
     const hasJina = Boolean(process.env.JINA_EMBEDDING_API_KEY?.trim());
-    if (!hasBgeFree && hasVoyage && !hasJina && !hasOpenAi) {
+    if (!hasBgeFree && hasVoyage && !hasJina) {
         return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || 'voyage-4-lite';
     }
-    if (!hasBgeFree && !hasVoyage && hasJina && !hasOpenAi) {
+    if (!hasBgeFree && !hasVoyage && hasJina) {
         return process.env.JINA_EMBEDDING_MODEL?.trim() || 'jina-embeddings-v3';
-    }
-    if (!hasBgeFree && !hasVoyage && !hasJina && hasOpenAi) {
-        return process.env.OPENAI_EMBEDDING_MODEL?.trim() || 'text-embedding-3-small';
     }
     return 'bge-base-en-v1.5';
 };
