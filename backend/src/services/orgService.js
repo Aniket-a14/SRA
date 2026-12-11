@@ -742,7 +742,7 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
     ]);
     const seatLimit = billing?.seatLimit ?? 10;
     if (membersCount + pendingInvitesCount >= seatLimit) {
-        throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Upgrade seats to invite more members.`, 'SEAT_LIMIT_REACHED');
+        throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Remove a member or an open invite, or add seats from the billing page. If your plan is set up by us, write to ${SUPPORT_EMAIL}.`, 'SEAT_LIMIT_REACHED');
     }
 
     const rawToken = crypto.randomBytes(24).toString('base64url');
