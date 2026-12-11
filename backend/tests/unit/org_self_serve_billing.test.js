@@ -183,7 +183,7 @@ function makeFetch({ subscription = null, payment = null, checkoutUrl = 'https:/
     const fetchImpl = jest.fn(async (url, init = {}) => {
         const target = String(url);
         const body = init.body ? JSON.parse(init.body) : null;
-        if (target.startsWith('https://ops.example.com')) {
+        if (new URL(target).host === 'ops.example.com') {
             log.ops.push(JSON.stringify(body));
             return { ok: true, status: 200 };
         }

@@ -61,6 +61,19 @@ describe('createOrgSetupFeeLink', () => {
         expect(f.fetchImpl).not.toHaveBeenCalled();
     });
 
+    it('answers a hostile address quickly and keeps accepting normal ones', async () => {
+        const f = makeFetch();
+        const hostile = ['x@', '!@!.'.repeat(1), `!@!${'.!'.repeat(120)}.`, `a@${'b.'.repeat(120)}`];
+        const started = Date.now();
+        for (const email of [...hostile, `${'!.'.repeat(60)}@!${'.!'.repeat(60)}@`]) {
+            await expect(run({ email, fetchImpl: f.fetchImpl })).rejects.toMatchObject({ statusCode: 400 });
+        }
+        expect(Date.now() - started).toBeLessThan(500);
+        for (const email of ['Buyer@Acme.test', 'first.last+tag@mail.sub.example.co.uk']) {
+            await expect(run({ email, ...makeFetch() })).resolves.toBeDefined();
+        }
+    });
+
     it('fails plainly when Dodo refuses or returns no link, and audits nothing', async () => {
         audit.mockClear();
         await expect(run({ ...makeFetch({}, false) })).rejects.toMatchObject({ statusCode: 502 });
