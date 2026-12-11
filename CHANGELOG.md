@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Legal
 - **Changed** the Terms of Service and Privacy Policy to cover paid plans, renewals, refunds within 14 days, seats, the Organization trial, dedicated servers, billing records, and who operates the service.
+- **Added** admin checks for the 14-day refund window and the setup fee refund rule, a record of when work on a dedicated server starts, and automatic deletion of billing records after 7 years.
 
 ### Organization Plan
 - **Changed** the seat limit to apply to every organization, including trials and plans set up by hand, so an invite is refused once the people and open invites reach the limit.

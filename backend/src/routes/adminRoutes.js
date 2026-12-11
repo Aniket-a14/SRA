@@ -25,7 +25,8 @@ import {
     postGithubRerun,
     postOrgSetupInvite,
     postRecoverStalled,
-    postVercelRedeploy
+    postVercelRedeploy,
+    postRefundCheck
 } from '../controllers/adminController.js';
 
 const router = express.Router();
@@ -90,6 +91,8 @@ const updateOrgBillingSchema = z.object({
         dedicatedServerRegion: z.enum(['US', 'INDIA', 'EU', 'APAC']).nullable().optional(),
         // Ops tick "the server is already set up": the customer's pages show it as ready.
         dedicatedServerReady: z.boolean().optional(),
+        // Ops tick "our team has started work on the server": the setup fee stops being refundable.
+        dedicatedServerWorkStarted: z.boolean().optional(),
         // Send the customer a short "your plan is set up" email, to this address and only when given.
         confirmationEmail: z.string().trim().toLowerCase().email().max(254).optional(),
         billingCycle: z.string().trim().max(24).nullable().optional(),
@@ -97,6 +100,15 @@ const updateOrgBillingSchema = z.object({
         trialEndsAt: z.string().datetime().nullable().optional(),
         opsNotes: z.string().trim().max(240).nullable().optional()
     }).refine((body) => Object.keys(body).length > 0, { message: 'Provide at least one billing field to update' })
+});
+
+const refundCheckSchema = z.object({
+    body: z.object({
+        kind: z.enum(['plan', 'setup']),
+        // The account's sign-in email (Pro or Team). Sent in the body, never the URL, so it stays out of access logs.
+        email: z.string().trim().toLowerCase().email().max(254).optional(),
+        orgId: z.string().uuid().optional()
+    })
 });
 
 const updateUserPlanSchema = z.object({
@@ -148,6 +160,9 @@ router.post('/vercel/redeploy', requireSuperAdmin('FULL_ADMIN'), validate(redepl
 router.post('/github/workflows/:runId/rerun', requireSuperAdmin('FULL_ADMIN'), postGithubRerun);
 router.post('/db/recover-stalled', requireSuperAdmin('FULL_ADMIN'), validate(recoverStalledSchema), postRecoverStalled);
 router.patch('/orgs/:orgId/billing', requireSuperAdmin('FULL_ADMIN'), validate(updateOrgBillingSchema), patchOrgBilling);
+// Answers a question and changes nothing, but it finds an account by email and reads Dodo, so it is
+// FULL_ADMIN like the other lookups by email. POST only to keep the email out of the URL.
+router.post('/billing/refund-check', requireSuperAdmin('FULL_ADMIN'), validate(refundCheckSchema), postRefundCheck);
 router.patch('/users/plan', requireSuperAdmin('FULL_ADMIN'), validate(updateUserPlanSchema), patchUserPlan);
 router.patch('/orgs/:orgId/tei', requireSuperAdmin('FULL_ADMIN'), validate(provisionOrgTeiSchema), patchOrgTei);
 router.post('/orgs/:orgId/setup-invite', requireSuperAdmin('FULL_ADMIN'), validate(createOrgSetupInviteSchema), postOrgSetupInvite);
