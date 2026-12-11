@@ -772,38 +772,40 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
     // People are what an organization pays for, so the seat limit applies to every organization:
     // trial, paid, hand-managed or cancelled. One with no billing row counts as the default 10.
     // Read-only Auditors are free viewers with a cap of their own and never use a seat.
-    const [billing, headcount] = await Promise.all([
-        typeof prisma.organizationBilling?.findUnique === 'function'
-            ? prisma.organizationBilling.findUnique({
-                where: { organizationId: organization.id },
-                select: { seatLimit: true }
-            })
-            : null,
-        orgHeadcount(prisma, organization.id)
-    ]);
-    assertRoomFor(role, headcount, billing?.seatLimit ?? 10);
-
+    // Counting and creating happen under a lock on the organization row, so two invites sent at the
+    // same moment cannot both take the last seat.
     const rawToken = crypto.randomBytes(24).toString('base64url');
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + Number(expiresInDays || 7) * 24 * 60 * 60 * 1000);
 
-    const invite = await prisma.organizationInvite.create({
-        data: {
-            organizationId: organization.id,
-            invitedById: userId,
-            email: normalizedEmail,
-            role,
-            tokenHash,
-            expiresAt
-        },
-        select: {
-            id: true,
-            organizationId: true,
-            email: true,
-            role: true,
-            expiresAt: true,
-            createdAt: true
-        }
+    const invite = await prisma.$transaction(async (tx) => {
+        await lockOrganizationOwner(tx, organization);
+        const billing = typeof tx.organizationBilling?.findUnique === 'function'
+            ? await tx.organizationBilling.findUnique({
+                where: { organizationId: organization.id },
+                select: { seatLimit: true }
+            })
+            : null;
+        assertRoomFor(role, await orgHeadcount(tx, organization.id), billing?.seatLimit ?? 10);
+
+        return tx.organizationInvite.create({
+            data: {
+                organizationId: organization.id,
+                invitedById: userId,
+                email: normalizedEmail,
+                role,
+                tokenHash,
+                expiresAt
+            },
+            select: {
+                id: true,
+                organizationId: true,
+                email: true,
+                role: true,
+                expiresAt: true,
+                createdAt: true
+            }
+        });
     });
 
     await auditOrgAction(userId, organization.id, 'ORG_INVITE_CREATED', { inviteId: invite.id, role, email: invite.email });
@@ -940,16 +942,17 @@ export async function updateOrgMemberRole(userId, orgIdOrSlug, targetUserId, nex
         throw err;
     }
 
-    // Moving between viewer and person changes which allowance the member uses, so the new one must
-    // have room. A change that keeps them in the same group never needs it.
-    if ((existing.role === ORG_VIEWER_ROLE) !== (nextRole === ORG_VIEWER_ROLE)) {
-        const billing = typeof prisma.organizationBilling?.findUnique === 'function'
-            ? await prisma.organizationBilling.findUnique({ where: { organizationId: organization.id }, select: { seatLimit: true } })
-            : null;
-        assertRoomFor(nextRole, await orgHeadcount(prisma, organization.id), billing?.seatLimit ?? 10);
-    }
-
     const updated = await prisma.$transaction(async (tx) => {
+        // Moving between viewer and person changes which allowance the member uses, so the new one
+        // must have room. Counted under the organization lock, like an invite. A change that keeps
+        // them in the same group never needs it.
+        if ((existing.role === ORG_VIEWER_ROLE) !== (nextRole === ORG_VIEWER_ROLE)) {
+            await lockOrganizationOwner(tx, organization);
+            const billing = typeof tx.organizationBilling?.findUnique === 'function'
+                ? await tx.organizationBilling.findUnique({ where: { organizationId: organization.id }, select: { seatLimit: true } })
+                : null;
+            assertRoomFor(nextRole, await orgHeadcount(tx, organization.id), billing?.seatLimit ?? 10);
+        }
         const member = await tx.organizationMember.update({
             where: { id: existing.id },
             data: { role: nextRole }
