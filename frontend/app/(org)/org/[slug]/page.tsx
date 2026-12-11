@@ -11,6 +11,7 @@ import { ORG_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import { describeOrgTrial } from "@/lib/plan-usage";
 import { savesSetupDirectly } from "@/lib/dedicated-server";
+import { countOrgHeadcount } from "@/lib/org-seats";
 import type { DocumentTemplateRecord, OrgAuditLogEntry, OrgDocumentSummary, OrgProviderKeySummary } from "@/types/organization";
 
 export default function OrganizationCockpitPage() {
@@ -60,7 +61,7 @@ export default function OrganizationCockpitPage() {
     const invitesCount = organization?.invites?.length ?? 0;
     const billing = organization?.billing;
     const onboardingStatus = billing?.onboardingStatus || "NEEDS_SETUP";
-    const activeSeats = membersCount + invitesCount;
+    const activeSeats = countOrgHeadcount(organization?.members, organization?.invites).people;
     const complianceProfile = organization?.policies?.complianceProfile;
     const domainLocked = Boolean(organization?.policies?.security?.restrictInvitesToDomain && organization?.domain);
 

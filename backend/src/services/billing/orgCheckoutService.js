@@ -231,10 +231,12 @@ function normalizeCountryCode(raw) {
  * endpoint enforces, so a plan chosen here never leaves invited people unable to join.
  */
 async function countSeatsInUse(db, organizationId) {
-    const members = await db.organizationMember.count({ where: { organizationId } });
+    // Read-only Auditors are free viewers, so only the people who hold a seat are counted.
+    const people = { organizationId, role: { not: 'AUDITOR' } };
+    const members = await db.organizationMember.count({ where: people });
     const invites = typeof db.organizationInvite?.count === 'function'
         ? await db.organizationInvite.count({
-            where: { organizationId, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }
+            where: { ...people, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }
         })
         : 0;
     return { members, invites, total: members + invites };

@@ -639,6 +639,16 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
             .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/open invitations/) });
     });
 
+    it('does not count read-only Auditors (free viewers) as seats', async () => {
+        const db = makeDb({ members: 13 });
+        db.state.invites = 2;
+        const f = makeFetch();
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 15, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW });
+        const wheres = [...db.organizationMember.count.mock.calls, ...db.organizationInvite.count.mock.calls].map(([a]) => a.where);
+        expect(wheres.length).toBeGreaterThan(0);
+        for (const where of wheres) expect(where.role).toEqual({ not: 'AUDITOR' });
+    });
+
     it('tells ops which earlier subscription was replaced when a refunded organization buys again', async () => {
         const db = makeDb({ billing: { status: 'CANCELED', dodoSubscriptionId: 'sub_old', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null, planRevokedThrough: new Date(NOW.getTime() + 86400000) } });
         const raw = await buyAndGetToken(db);

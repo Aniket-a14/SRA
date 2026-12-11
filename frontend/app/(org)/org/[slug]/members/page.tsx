@@ -1,6 +1,7 @@
 "use client";
 
 import { roleLabel } from "@/lib/utils";
+import { countOrgHeadcount, ORG_VIEWER_CAP } from "@/lib/org-seats";
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
 import { Copy, Trash2 } from "lucide-react";
@@ -41,7 +42,8 @@ export default function OrgMembersPage() {
     const invites = organization?.invites || [];
     const domainLocked = Boolean(organization?.policies?.security?.restrictInvitesToDomain && organization?.domain);
     const seatLimit = organization?.billing?.seatLimit ?? 10;
-    const usedSeats = members.length + invites.length;
+    // Read-only Auditors are free viewers: they never use one of the paid seats.
+    const { people: usedSeats, viewers: usedViewers } = countOrgHeadcount(members, invites)
     const emailRequired = inviteRole !== "MEMBER" || domainLocked;
 
     const handleInvite = async (e: React.FormEvent) => {
@@ -161,7 +163,7 @@ export default function OrgMembersPage() {
             organization={organization}
             organizations={organizations}
             title="Members"
-            subtitle={`Who belongs to the organization and what each role can do (${usedSeats} of ${seatLimit} seats used).`}
+            subtitle={`Who belongs to the organization and what each role can do (${usedSeats} of ${seatLimit} seats used, plus ${usedViewers} of ${ORG_VIEWER_CAP} free viewers).`}
         >
             {loading || !organization ? (
                 <Loading label="Loading organization roster" />

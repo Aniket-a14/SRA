@@ -26,6 +26,7 @@ import { describeCheckoutReturn, describeImmediateCharge, formatChargeAmount, op
 import { describeDedicatedServer, orgServersHref } from "@/lib/dedicated-server"
 import { OrgQuoteRequest } from "@/components/org/org-quote-request"
 import type { OrganizationRecord } from "@/types/organization"
+import { countOrgHeadcount } from "@/lib/org-seats"
 
 type Plan = { cycle: "monthly" | "annual"; people: number; serverRegion: OrgRegion | null }
 type BillingPreview = { plan: Plan; invoice: OrgInvoice; taxPreview: OrgTaxPreview | null }
@@ -47,7 +48,10 @@ export function OrganizationBillingPanel({
     const billing = organization.billing
     const roleCanBill = organization.myRole === "OWNER"
     const status = billing?.status ?? "TRIALING"
-    const memberCount = Math.max(1, organization._count?.members ?? organization.members?.length ?? 1)
+    // Paid people only: read-only Auditors are free viewers and never set the minimum.
+    const memberCount = Math.max(1, organization.members
+        ? countOrgHeadcount(organization.members, organization.invites).people
+        : (organization._count?.members ?? 1))
     const [cycle, setCycle] = useState<Plan["cycle"]>("monthly")
     const [people, setPeople] = useState(Math.max(MIN_ORG_SEATS, memberCount, billing?.seatLimit ?? 0))
     const [serverRegion, setServerRegion] = useState<OrgRegion | null>(billing?.dedicatedServerRegion ?? null)
