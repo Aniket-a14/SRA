@@ -9,6 +9,8 @@ import {
 } from '../../config/sessionPolicy.js';
 
 const SESSION_LIVE_CACHE_MAX_TTL_S = 60;
+// How long after a rotation its response is treated as still in flight (see rotateSession).
+export const ROTATION_IN_FLIGHT_MS = 30 * 1000;
 const sessionCacheKey = (sessionId) => `sess:live:${sessionId}`;
 
 const SESSION_USER_SELECT = {
@@ -139,6 +141,9 @@ export const validateSession = async (refreshToken) => {
             include: { user: { select: SESSION_USER_SELECT } }
         });
 
+        // Marks how this request got in, for rotateSession's in-flight check.
+        if (session) session.matchedPredecessor = true;
+
         if (session?.successorConfirmed) {
             // The replacement is known to have arrived, so the browser is not the one
             // presenting this. Someone copied it; end the session rather than serve both.
@@ -168,10 +173,23 @@ export const validateSession = async (refreshToken) => {
  * @param {Object} oldSession
  * @param {string} newUserAgent
  * @param {string} newIp
- * @returns {Promise<string|null>} New refresh token, or null when a concurrent request
- *   rotated the session first (the presented token then stays valid as its predecessor).
+ * @returns {Promise<string|null>} New refresh token, or null when the presented token should
+ *   be kept: a concurrent request rotated the session first, or this request presented the
+ *   predecessor while the current token's response may still be in flight. Either way the
+ *   presented token stays valid as the predecessor.
  */
 export const rotateSession = async (oldSession, newUserAgent, newIp) => {
+    // Presented the predecessor while the current token is only seconds old: the response that
+    // carries the current token is most likely still on its way to this browser (another tab's
+    // refresh). Rotating here would replace that token, and if its response is applied last the
+    // browser keeps a token the database no longer holds. Leave both as they are; the presented
+    // token stays valid until the current one is first used. Past the window, the current
+    // token's response is taken as lost and rotation goes ahead, as it always has.
+    if (oldSession.matchedPredecessor && oldSession.lastUsedAt
+        && Date.now() - new Date(oldSession.lastUsedAt).getTime() < ROTATION_IN_FLIGHT_MS) {
+        return null;
+    }
+
     // Revoke old session (or delete it? Revoke allows tracking history).
     // Strategy: Delete old session to keep table clean, OR Revoke.
     // Let's delete for now, or update the existing record with new token?

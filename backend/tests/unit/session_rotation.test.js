@@ -39,9 +39,16 @@ jest.unstable_mockModule('../../src/config/redis.js', () => ({ getRedisClient: (
 
 const { createSession, validateSession, rotateSession } = await import('../../src/services/auth/sessionService.js');
 
+/** What the browser holds after refreshing with `token`: a new token, the same one, or nothing. */
 const refresh = async (token) => {
     const session = await validateSession(token);
-    return session ? rotateSession(session, 'ua', null) : null;
+    if (!session) return null;
+    return (await rotateSession(session, 'ua', null)) ?? token;
+};
+
+/** Pretend the last rotation happened long enough ago that its response counts as lost. */
+const age = () => {
+    row.lastUsedAt = new Date(Date.now() - 5 * 60 * 1000);
 };
 
 const chain = async (length) => {
@@ -95,7 +102,34 @@ describe('refresh token rotation', () => {
         const [first] = await chain(0);
 
         await refresh(first); // response lost
+        age();
         await refresh(first); // response lost again
+        age();
         expect(await refresh(first)).toEqual(expect.any(String));
+    });
+
+    it('does not let a predecessor refresh replace a token whose response is still in flight', async () => {
+        const [first] = await chain(0);
+
+        // Tab A rotates; before its Set-Cookie lands, tab B refreshes with the old cookie.
+        const a = await rotateSession(await validateSession(first), 'ua', null);
+        const b = await validateSession(first);
+        expect(b).not.toBeNull();
+        expect(await rotateSession(b, 'ua', null)).toBeNull();
+
+        // Whichever response the browser applies last, its cookie still works.
+        expect(await validateSession(a)).not.toBeNull();
+        expect(await refresh(first)).toEqual(expect.any(String));
+    });
+
+    it('rotates from the predecessor once the current token\'s response counts as lost', async () => {
+        const [first] = await chain(0);
+        const lost = await refresh(first);
+        age();
+
+        const next = await refresh(first);
+        expect(next).not.toBe(first);
+        expect(next).not.toBe(lost);
+        expect(await validateSession(next)).not.toBeNull();
     });
 });
