@@ -247,7 +247,7 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             ...(payload.privateTeiUrl !== undefined ? { privateTeiUrl: payload.privateTeiUrl } : {}),
             ...(payload.privateTeiToken ? { privateTeiToken: payload.privateTeiToken } : {}),
             ...(payload.clearPrivateTeiToken ? { clearPrivateTeiToken: true } : {}),
-            allowThirdPartyEmbeddings: effectiveRuntimeEmbMode === 'platform_hybrid' || effectiveRuntimeEmbMode === 'org_byok_openai'
+            allowThirdPartyEmbeddings: effectiveRuntimeEmbMode === 'platform_hybrid' || effectiveRuntimeEmbMode === 'org_byok_openai' || effectiveRuntimeEmbMode === 'org_byok_gemini'
         }
     };
 

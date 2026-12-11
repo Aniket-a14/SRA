@@ -7,7 +7,7 @@ import {
 import { showInvite } from './projects.js';
 
 const orgRole = oneOf(['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER', 'AUDITOR']);
-const embeddingModes = ['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'platform_hybrid'];
+const embeddingModes = ['lexical_only', 'zero_third_party_tei', 'org_byok_openai', 'org_byok_gemini', 'platform_hybrid'];
 const YES = ['-y, --yes', 'skip the confirmation'];
 
 const onOff = (value) => {

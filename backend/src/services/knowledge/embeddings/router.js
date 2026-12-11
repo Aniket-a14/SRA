@@ -3,11 +3,13 @@ import { getRedisClient } from '../../../config/redis.js';
 import { decryptData } from '../../../utils/dataEncryption.js';
 import logger from '../../../config/logger.js';
 import { resolveProviderKey } from '../../providers/providerKeyService.js';
-import { callCloudflareDriver, callHuggingFaceFeatureDriver, callOpenAiCompatDriver } from './drivers.js';
+import { callCloudflareDriver, callGeminiEmbeddingDriver, callHuggingFaceFeatureDriver, callOpenAiCompatDriver } from './drivers.js';
 
 export const BGE_CANONICAL_MODEL = 'bge-base-en-v1.5';
 /** Only used by an organization that brings its own OpenAI key (embeddings mode org_byok_openai). */
 export const OPENAI_CANONICAL_MODEL = 'openai/text-embedding-3-small-768';
+/** Only used by an organization that brings its own Gemini key (embeddings mode org_byok_gemini). */
+export const GEMINI_CANONICAL_MODEL = 'gemini/gemini-embedding-001-768';
 export const VOYAGE_CANONICAL_MODEL = 'voyage/voyage-4-lite-768';
 export const JINA_CANONICAL_MODEL = 'jina/jina-embeddings-v3-768';
 
@@ -348,6 +350,33 @@ export async function resolveOrgDriverChain({ organizationId, userId, preferredM
         } catch (err) {
             logger.warn({ msg: '[Embedding Router] Org OpenAI key unavailable, degrading to lexical', organizationId, error: err.message });
             return { isolated: true, drivers: [], skippedReason: 'ORG_OPENAI_KEY_UNAVAILABLE' };
+        }
+    }
+
+    if (embPolicy.mode === 'org_byok_gemini') {
+        if (!userId) return { isolated: true, drivers: [], skippedReason: 'ORG_BYOK_NO_USER' };
+        const geminiModel = embPolicy.geminiModel?.trim() || 'gemini-embedding-001';
+        const canonicalGemini = geminiModel === 'gemini-embedding-001'
+            ? GEMINI_CANONICAL_MODEL
+            : `gemini/${geminiModel}-768`;
+        if (preferredModel && preferredModel !== canonicalGemini) {
+            return { isolated: true, drivers: [], skippedReason: 'ORG_MODEL_MISMATCH' };
+        }
+        try {
+            const keyCfg = await resolveProviderKey(userId, 'GEMINI', geminiModel, { organizationId });
+            const taskType = (purpose === 'rag_query' || purpose === 'reuse_check') ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT';
+            return {
+                isolated: true,
+                drivers: [{
+                    id: `org_gemini:${organizationId}`,
+                    embeddingModel: canonicalGemini,
+                    isPaid: false,
+                    invoke: (texts) => callGeminiEmbeddingDriver({ texts, apiKey: keyCfg.apiKey, model: geminiModel, taskType })
+                }]
+            };
+        } catch (err) {
+            logger.warn({ msg: '[Embedding Router] Org Gemini key unavailable, degrading to lexical', organizationId, error: err.message });
+            return { isolated: true, drivers: [], skippedReason: 'ORG_GEMINI_KEY_UNAVAILABLE' };
         }
     }
 

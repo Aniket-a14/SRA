@@ -161,6 +161,34 @@ describe('Org Embedding Governance, Sanitization, Ops Provisioning & Driver HTTP
         expect(updated.policies.embeddings.hasPrivateTeiToken).toBe(true);
     });
 
+    it('saves "Your Gemini key" as active, keeps geminiModel across partial saves, and shows it back', async () => {
+        mockAssertOrgCapability.mockResolvedValue({
+            role: 'OWNER',
+            organization: { id: 'org-1', policies: { embeddings: { mode: 'lexical_only', provisioningStatus: 'PENDING_DEDICATED_TEI' } } }
+        });
+        mockOrgUpdate.mockImplementation(async ({ data }) => ({ id: 'org-1', slug: 'acme', policies: data.policies, brandingJson: null }));
+
+        const first = await updateOrganization('u1', 'acme', {
+            policies: { embeddings: { mode: 'org_byok_gemini', geminiModel: 'gemini-embedding-2', allowThirdPartyEmbeddings: true } }
+        });
+        const saved = mockOrgUpdate.mock.calls.at(-1)[0].data.policies.embeddings;
+        expect(saved).toMatchObject({ mode: 'org_byok_gemini', provisioningStatus: 'ACTIVE', geminiModel: 'gemini-embedding-2' });
+        expect(first.policies.embeddings.geminiModel).toBe('gemini-embedding-2');
+
+        mockAssertOrgCapability.mockResolvedValue({ role: 'OWNER', organization: { id: 'org-1', policies: { embeddings: saved } } });
+        await updateOrganization('u1', 'acme', { policies: { requireOrgProviderKeys: true } });
+        expect(mockOrgUpdate.mock.calls.at(-1)[0].data.policies.embeddings.geminiModel).toBe('gemini-embedding-2');
+    });
+
+    it('accepts org_byok_gemini in the update schema and refuses a geminiModel that is not a plain model id', async () => {
+        const { updateOrgSchema } = await import('../../src/utils/validationSchemas.js');
+        const parse = (embeddings) => updateOrgSchema.safeParse({ params: { id: 'acme' }, body: { policies: { embeddings } } });
+        expect(parse({ mode: 'org_byok_gemini' }).success).toBe(true);
+        expect(parse({ mode: 'org_byok_gemini', geminiModel: 'gemini-embedding-001' }).success).toBe(true);
+        expect(parse({ mode: 'org_byok_gemini', geminiModel: '../v1/files' }).success).toBe(false);
+        expect(parse({ mode: 'org_byok_gemini', geminiModel: 'a b' }).success).toBe(false);
+    });
+
     it('provisionOrgTei activates opsManagedTeiUrl, encrypts token, and records organizationId in auditLog', async () => {
         mockOrgFindFirst.mockResolvedValueOnce({
             id: 'org-ent',

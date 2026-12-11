@@ -39,13 +39,14 @@ describe("Setup wizard: the dedicated server is bought in Billing, not requested
         expect(link.getAttribute("href")).toBe("/org/acme-bio/settings#billing");
         expect(screen.getByText(/from \$299 a month plus a one-time \$149 setup/)).toBeTruthy();
         // The other choices are still radios; the dedicated card is not one of them.
-        expect(screen.getAllByRole("radio")).toHaveLength(4);
+        expect(screen.getAllByRole("radio")).toHaveLength(5);
+        expect(screen.getByRole("radio", { name: /Organization Gemini Embeddings/ })).toBeTruthy();
     });
 
     it("shows it as included and selected when the plan has one, with its status", () => {
         renderWizard(paid({ dedicatedServerRegion: "EU", estimatedReadyAt: "2026-12-12T10:00:00Z" }));
         toStep(3);
-        expect(screen.getAllByRole("radio")).toHaveLength(5);
+        expect(screen.getAllByRole("radio")).toHaveLength(6);
         expect((screen.getByRole("radio", { name: /Dedicated indexing server/ }) as HTMLInputElement).checked).toBe(true);
         expect(screen.getByText(/Included in your plan\. Your dedicated indexing server in EU is being set up/)).toBeTruthy();
         expect(screen.queryByRole("link", { name: "Add it in Billing" })).toBeNull();
@@ -55,7 +56,7 @@ describe("Setup wizard: the dedicated server is bought in Billing, not requested
         const earlier = org({ intakeJson: { needsDedicatedTei: true, requestedIndexingMode: "zero_third_party_tei" } as never });
         renderWizard(earlier);
         toStep(3);
-        expect(screen.getAllByRole("radio")).toHaveLength(5);
+        expect(screen.getAllByRole("radio")).toHaveLength(6);
         expect(screen.queryByRole("link", { name: "Add it in Billing" })).toBeNull();
     });
 });

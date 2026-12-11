@@ -71,6 +71,7 @@ export type OrgEmbeddingMode =
     | 'lexical_only'
     | 'zero_third_party_tei'
     | 'org_byok_openai'
+    | 'org_byok_gemini'
     | 'platform_hybrid'
     | 'custom';
 
@@ -86,6 +87,7 @@ export interface OrganizationEmbeddingPolicy {
     opsManagedTeiUrl?: string | null;
     allowThirdPartyEmbeddings?: boolean;
     openaiModel?: string | null;
+    geminiModel?: string | null;
     hasPrivateTeiToken?: boolean;
     maskedTeiToken?: string | null;
     provisionedAt?: string | null;

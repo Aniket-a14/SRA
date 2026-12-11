@@ -122,6 +122,25 @@ describe("OrgServersSettingsPage search indexing", () => {
         )
     })
 
+    it("offers your Gemini key, says the text goes to Google, and saves it as a third-party choice", async () => {
+        render(<OrgServersSettingsPage />)
+        const option = screen.getByRole("radio", { name: /Your Gemini key/ })
+        expect(screen.getByText(/Document text is sent to Google/)).toBeInTheDocument()
+        expect(screen.getByText(/Document text is sent to Cloudflare/)).toBeInTheDocument()
+        fireEvent.click(option)
+        fireEvent.click(screen.getByRole("button", { name: "Save indexing choice" }))
+
+        await waitFor(() => {
+            expect(mockAuthFetch.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(true)
+        })
+        const putCall = mockAuthFetch.mock.calls.find((c) => c[1]?.method === "PUT")
+        const payload = JSON.parse(putCall![1].body as string)
+        expect(payload.policies.embeddings).toEqual(expect.objectContaining({
+            mode: "org_byok_gemini",
+            allowThirdPartyEmbeddings: true,
+        }))
+    })
+
     it("saves approval rules without touching indexing, and removes a stored token from a paused server", async () => {
         const origEmbeddings = fixtures.org.policies.embeddings
         fixtures.org.policies.embeddings = {

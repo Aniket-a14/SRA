@@ -397,7 +397,7 @@ export async function provisionOrgTeiOps({
         ? 'zero_third_party_tei'
         : (prevEmb.mode || 'lexical_only');
 
-    const nextStatus = validatedUrl || prevEmb.privateTeiUrl || nextMode === 'org_byok_openai' || nextMode === 'platform_hybrid'
+    const nextStatus = validatedUrl || prevEmb.privateTeiUrl || nextMode === 'org_byok_openai' || nextMode === 'org_byok_gemini' || nextMode === 'platform_hybrid'
         ? 'ACTIVE'
         : 'PENDING_DEDICATED_TEI';
 

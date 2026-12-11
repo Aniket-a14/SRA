@@ -532,6 +532,7 @@ data: {"stage":"completed","message":"Analysis complete.","terminal":true,"statu
 | Your own indexing server | No |
 | Indexing server run for you | No |
 | Your organization's OpenAI key | Yes, to OpenAI |
+| Your organization's Gemini key | Yes, to Google |
 | SRA's shared indexing | Yes, only if you turn it on |
 
 This setting covers indexing only. Writing a document still uses your chosen AI provider.`

@@ -32,9 +32,14 @@ const EMBEDDING_MODES: Array<{ value: OrgEmbeddingMode; label: string; descripti
         description: "Search by meaning using your shared OpenAI key. Document text is sent to OpenAI.",
     },
     {
+        value: "org_byok_gemini",
+        label: "Your Gemini key",
+        description: "Search by meaning using your shared Gemini key. Document text is sent to Google. On Google's free tier, Google may use it to improve its products.",
+    },
+    {
         value: "platform_hybrid",
         label: "SRA shared indexing",
-        description: "Search by meaning with nothing to set up. Document text is sent to outside indexing services.",
+        description: "Search by meaning with nothing to set up. Document text is sent to Cloudflare.",
     },
 ];
 
@@ -127,7 +132,7 @@ export function OrgServersForm({
                             privateTeiUrl: privateTeiUrl.trim() ? privateTeiUrl.trim() : null,
                             ...(newPrivateTeiToken.trim() ? { privateTeiToken: newPrivateTeiToken.trim() } : {}),
                             ...(clearPrivateTeiToken ? { clearPrivateTeiToken: true } : {}),
-                            allowThirdPartyEmbeddings: embeddingMode === "platform_hybrid" || embeddingMode === "org_byok_openai",
+                            allowThirdPartyEmbeddings: embeddingMode === "platform_hybrid" || embeddingMode === "org_byok_openai" || embeddingMode === "org_byok_gemini",
                         },
                     },
                 }),
