@@ -32,7 +32,7 @@ describe("public legal pages", () => {
         expect(terms).toContain("up to 10,000 people")
         expect(terms).toContain("one organization on a free trial at a time")
         expect(terms).not.toMatch(/activate a plan for the first or delete/)
-        expect(terms).toContain("the free trial is used once")
+        expect(terms).toContain("The free trial comes with the first organization you")
     })
 
     it("documents Dodo Payments as payment processor and Merchant of Record", () => {

@@ -138,6 +138,20 @@ export const retrieveContext = async (queryText, options = {}) => {
         // false), and NOT NULL is NULL. IS NOT TRUE turns every non-true case into a definite answer.
         const fromPoolSql = readPool ? Prisma.sql`((${ownVisibilitySql}) IS NOT TRUE)` : Prisma.sql`false`;
 
+        // Pool chunks are embedded by the platform, and dense search only matches vectors from the
+        // same model. A reader who indexes with their own key would match the pool by keyword only,
+        // so their query is embedded a second time by the platform, for the pool search alone.
+        // Reading the pool is their own switch (usePool), and this is the only thing it sends out.
+        // It starts now so it runs beside the reader's own embedding instead of after it.
+        const poolEmbedPromise = poolAccess.ownKey && typeof embeddingSvc.embedTextWithMeta === 'function'
+            ? Promise.resolve()
+                .then(() => embeddingSvc.embedTextWithMeta(queryText, { organizationId: null, userId: null, purpose: 'rag_query' }))
+                .catch((poolEmbedErr) => {
+                    logger.warn({ msg: '[RAG Service] Platform query embedding for the shared pool failed; pool matches by keyword only', error: poolEmbedErr.message });
+                    return null;
+                })
+            : null;
+
         const embedStart = Date.now();
         let vectorStr = null;
         let queryEmbeddingModel = safeGetEmbeddingModel();
@@ -162,22 +176,12 @@ export const retrieveContext = async (queryText, options = {}) => {
             logger.warn({ msg: '[RAG Service] Dense embedding failed, continuing with lexical/graph fallback', error: embedErr.message });
         }
 
-        // Pool chunks are embedded by the platform, and dense search only matches vectors from the
-        // same model. A reader who indexes with their own key would match the pool by keyword only,
-        // so their query is embedded a second time by the platform, for the pool search alone.
-        // Reading the pool is their own switch (usePool), and this is the only thing it sends out.
         let poolVectorStr = null;
         let poolEmbeddingModel = null;
-        if (poolAccess.ownKey && typeof embeddingSvc.embedTextWithMeta === 'function') {
-            try {
-                const res = await embeddingSvc.embedTextWithMeta(queryText, { organizationId: null, userId: null, purpose: 'rag_query' });
-                if (Array.isArray(res?.vector) && res.vector.length > 0 && res.embeddingModel) {
-                    poolVectorStr = `[${res.vector.join(',')}]`;
-                    poolEmbeddingModel = res.embeddingModel;
-                }
-            } catch (poolEmbedErr) {
-                logger.warn({ msg: '[RAG Service] Platform query embedding for the shared pool failed; pool matches by keyword only', error: poolEmbedErr.message });
-            }
+        const poolRes = poolEmbedPromise ? await poolEmbedPromise : null;
+        if (Array.isArray(poolRes?.vector) && poolRes.vector.length > 0 && poolRes.embeddingModel) {
+            poolVectorStr = `[${poolRes.vector.join(',')}]`;
+            poolEmbeddingModel = poolRes.embeddingModel;
         }
         const embedMs = Date.now() - embedStart;
 

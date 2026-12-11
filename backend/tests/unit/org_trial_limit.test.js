@@ -110,6 +110,7 @@ describe('the trial is used once, and the mark survives deleting the organizatio
     it('tells them where to write, and never suggests deleting anything', async () => {
         const tx = txWith([], USED);
         const err = await assertNoOpenTrial(tx, 'u1', NOW).catch((e) => e);
+        expect(err.message).toContain('already used your free organization trial');
         expect(err.message).toMatch(/@/);
         expect(err.message.toLowerCase()).not.toContain('delete');
     });
@@ -139,6 +140,14 @@ describe('transferring an organization in its trial', () => {
     it('allows it when the new owner holds none', async () => {
         const tx = txWith([]);
         await expect(assertTransferKeepsOneTrial(tx, 'u2', open, NOW)).resolves.toBeUndefined();
+    });
+
+    it('locks the new owner\'s row before looking, like the creating path', async () => {
+        const tx = txWith([]);
+        await assertTransferKeepsOneTrial(tx, 'u2', open, NOW);
+        expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(tx.$queryRaw.mock.calls[0].slice(1)).toContain('u2');
+        expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.organization.findMany.mock.invocationCallOrder[0]);
     });
 
     it('ignores the new owner\'s trial when the organization being handed over is paid', async () => {

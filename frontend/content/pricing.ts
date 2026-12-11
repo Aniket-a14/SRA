@@ -176,7 +176,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How does the Organization trial work?",
         answer:
-            "A new organization is free for 7 days, with no daily limit and no card. Each person gets one organization free trial. When the trial ends, new analyses in the organization pause until an owner activates a plan with us. Nothing is deleted: every document stays available to read, edit and export, and members can still work in their own Personal space.",
+            "A new organization is free for 7 days, with no daily limit and no card. The free trial comes with the first organization you create. When the trial ends, new analyses in the organization pause until an owner activates a plan with us. Nothing is deleted: every document stays available to read, edit and export, and members can still work in their own Personal space.",
     },
     {
         question: "Is my work shared with other people?",

@@ -36,8 +36,8 @@ function Eyebrow({ children }: { children: ReactNode }) {
 function Fact({ label, children }: { label: string; children: ReactNode }) {
     return (
         <div className="min-w-0 space-y-1">
-            <Eyebrow>{label}</Eyebrow>
-            <div className="text-sm font-medium">{children}</div>
+            <dt className="text-xs font-mono uppercase tracking-wide text-muted-foreground">{label}</dt>
+            <dd className="text-sm font-medium">{children}</dd>
         </div>
     )
 }
@@ -95,7 +95,9 @@ export function BillingOverview({
                         <div className="space-y-2">
                             <Eyebrow>Current plan</Eyebrow>
                             <div className="flex flex-wrap items-center gap-3">
-                                <h2 id="billing-plan" className="text-3xl font-display tracking-tight sm:text-4xl">{tier.name}</h2>
+                                <h2 id="billing-plan" className="text-3xl font-display tracking-tight sm:text-4xl">
+                                    {tier.name}
+                                </h2>
                                 <span
                                     data-testid="plan-status"
                                     className={`rounded-full border px-2.5 py-0.5 text-xs font-mono ${STATUS_STYLES[status.kind]}`}
@@ -112,14 +114,10 @@ export function BillingOverview({
                     </div>
 
                     <dl className="grid gap-5 border-t border-foreground/10 pt-5 sm:grid-cols-3">
-                        <Fact label="Analyses">
-                            {usage.unlimited ? "Unlimited" : `${usage.limit ?? 3} a day`}
-                        </Fact>
+                        <Fact label="Analyses">{usage.unlimited ? "Unlimited" : `${usage.limit ?? 3} a day`}</Fact>
                         {paidThrough && <Fact label={paidThrough.label}>{paidThrough.value}</Fact>}
-                        {fromOrganization && (
-                            <Fact label="Billed by">Your organization</Fact>
-                        )}
-                        {usage.plan === "PERSONAL" && <Fact label="Billing">No card on file</Fact>}
+                        {fromOrganization && <Fact label="Billed by">Your organization</Fact>}
+                        {usage.plan === "PERSONAL" && !usage.hasBillingPortal && <Fact label="Billing">No card on file</Fact>}
                     </dl>
 
                     {meters.length > 0 && (
@@ -163,9 +161,7 @@ export function BillingOverview({
                                 <p className="max-w-md text-sm text-muted-foreground">{next.tagline}</p>
                             </div>
                             <div className="text-left sm:text-right">
-                                <p className="text-xl font-display tracking-tight">
-                                    {next.customPriceLabel ?? `$${next.monthlyPrice}`}
-                                </p>
+                                <p className="text-xl font-display tracking-tight">{next.customPriceLabel ?? `$${next.monthlyPrice}`}</p>
                                 <p className="text-xs text-muted-foreground">{next.customPriceLabel ? next.priceNote : "a month"}</p>
                             </div>
                         </div>
@@ -233,20 +229,20 @@ export function BillingOverview({
                     )}
                 </section>
 
-                {usage.plan !== "PERSONAL" && (
-                <section aria-labelledby="billing-terms" className="rounded-2xl border border-foreground/10 p-6 space-y-3">
-                    <h2 id="billing-terms" className="flex items-center gap-2 font-medium">
-                        <FileText className="h-4 w-4" aria-hidden="true" />
-                        Refunds and terms
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                        Paid plans can be refunded within 14 days of the first payment. Cancelling keeps your plan until the
-                        end of the period you paid for.
-                    </p>
-                    <Link href="/terms" className="text-xs underline underline-offset-2">
-                        Read the terms
-                    </Link>
-                </section>
+                {usage.hasBillingPortal && (
+                    <section aria-labelledby="billing-terms" className="rounded-2xl border border-foreground/10 p-6 space-y-3">
+                        <h2 id="billing-terms" className="flex items-center gap-2 font-medium">
+                            <FileText className="h-4 w-4" aria-hidden="true" />
+                            Refunds and terms
+                        </h2>
+                        <p className="text-sm text-muted-foreground">
+                            Paid plans can be refunded within 14 days of the first payment. Cancelling keeps your plan until the end of the
+                            period you paid for.
+                        </p>
+                        <Link href="/terms" className="text-xs underline underline-offset-2">
+                            Read the terms
+                        </Link>
+                    </section>
                 )}
 
                 <section aria-labelledby="billing-help" className="rounded-2xl border border-foreground/10 p-6 space-y-3">

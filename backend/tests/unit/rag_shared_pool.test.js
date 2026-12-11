@@ -169,10 +169,10 @@ describe('readers who index with their own key', () => {
     it('also gets the query embedded by the platform, with no user or organization attached', async () => {
         ownKey();
         await retrieveContext('payment gateway', opts);
-        const calls = mockEmbedMeta.mock.calls;
-        expect(calls).toHaveLength(2);
-        expect(calls[0][1]).toMatchObject({ userId: 'reader' });
-        expect(calls[1][1]).toEqual({ organizationId: null, userId: null, purpose: 'rag_query' });
+        const contexts = mockEmbedMeta.mock.calls.map((c) => c[1]);
+        expect(contexts).toHaveLength(2);
+        expect(contexts).toContainEqual(expect.objectContaining({ userId: 'reader' }));
+        expect(contexts).toContainEqual({ organizationId: null, userId: null, purpose: 'rag_query' });
     });
 
     it('searches the pool alone with the platform vector, and own work only with their own', async () => {

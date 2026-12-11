@@ -83,6 +83,24 @@ describe("BillingOverview", () => {
         expect(mockAuthFetch).toHaveBeenCalledTimes(1)
     })
 
+    it("a lapsed paid plan keeps its portal and never claims there is no card on file", () => {
+        render(<BillingOverview usage={{ ...personal, hasBillingPortal: true }} now={NOW} />)
+        expect(screen.queryByText("No card on file")).toBeNull()
+        expect(screen.getByRole("button", { name: /Manage billing/i })).toBeTruthy()
+    })
+
+    it("an organization trial has no refund card, since nothing was paid", () => {
+        render(<BillingOverview usage={{ ...pro, plan: "ORGANIZATION", hasBillingPortal: false, periodEnd: null, trialEndsAt: "2026-12-14T10:00:00Z" }} now={NOW} />)
+        expect(screen.queryByText("Refunds and terms")).toBeNull()
+    })
+
+    it("labels each fact so a screen reader pairs the term with its value", () => {
+        const { container } = render(<BillingOverview usage={pro} now={NOW} />)
+        const terms = [...container.querySelectorAll("dl dt")].map((n) => n.textContent)
+        expect(terms).toEqual(["Analyses", "Paid through"])
+        expect(container.querySelectorAll("dl dd")).toHaveLength(2)
+    })
+
     it("points to the refund rule and the support address", () => {
         render(<BillingOverview usage={pro} now={NOW} />)
         expect(screen.getByText(/refunded within 14 days/i)).toBeTruthy()

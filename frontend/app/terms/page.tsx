@@ -126,8 +126,9 @@ export default function TermsPage() {
                 A new Organization is free for 7 days, with no card. When the trial ends, new
                 analyses pause until an owner activates a plan. Nothing is deleted. We email the
                 owner on day 5 and day 7 of the trial. Each person can have one organization on
-                a free trial at a time, and the free trial is used once: after it, a new
-                organization is possible while you hold a paid one, or by writing to us.
+                a free trial at a time. The free trial comes with the first organization you
+                create; after that, you can create another while you hold a paid one, or by
+                writing to us.
             </p>
             <p>
                 An Organization can run its own indexing server at no extra charge, or add a
