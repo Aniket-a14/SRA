@@ -82,10 +82,20 @@ describe('Cross-service resilience & provider independence', () => {
         expect(prompt).toContain('Specify ONLY what is explicitly stated or logically unavoidable');
     });
 
-    it('workerRoutes orders verifyQStash ahead of rate limiters', () => {
+    it('workerRoutes guards every route with the unverified-request limiter and the signature check', () => {
+        // Genuine QStash deliveries share a few source addresses, so a per-address limiter after
+        // verification put every background job in one bucket. The worker limiter counts only
+        // requests that fail verification; see worker_rate_limit.test.js.
         const src = fs.readFileSync(path.join(SRC, 'routes/workerRoutes.js'), 'utf8');
-        expect(src).toMatch(/router\.post\(['"]\/process['"],\s*verifyQStash,\s*aiLimiter,\s*processJob\)/);
-        expect(src).toMatch(/router\.post\(['"]\/reconcile['"],\s*verifyQStash,\s*apiLimiter,\s*reconcileJobs\)/);
-        expect(src).toMatch(/router\.post\(['"]\/dlq['"],\s*verifyQStash,\s*apiLimiter,\s*handleDeadLetterJob\)/);
+        expect(src).toMatch(/const verified = \[verifyQStash\]/);
+        expect(src).toMatch(/router\.post\(['"]\/process['"],\s*verified,\s*processJob\)/);
+        expect(src).toMatch(/router\.post\(['"]\/reconcile['"],\s*verified,\s*reconcileJobs\)/);
+        expect(src).toMatch(/router\.post\(['"]\/dlq['"],\s*verified,\s*handleDeadLetterJob\)/);
+        expect(src).not.toMatch(/aiLimiter|apiLimiter/);
+        // The worker limiter and the missing-signature check run in app.js before the body parser.
+        const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
+        const guard = app.indexOf('app.use(WORKER_MOUNTS, workerUnverifiedLimiter, rejectUnsignedWorker)');
+        expect(guard).toBeGreaterThan(-1);
+        expect(guard).toBeLessThan(app.indexOf('app.use(express.json('));
     });
 });

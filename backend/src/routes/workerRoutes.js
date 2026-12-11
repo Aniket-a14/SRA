@@ -2,7 +2,6 @@ import express from 'express';
 import { processJob, reconcileJobs, billingRemindersJob, handleDeadLetterJob, extractGraphJob, backfillKnowledgeJob } from '../controllers/workerController.js';
 import { Receiver } from "@upstash/qstash";
 import { log } from '../middleware/logger.js';
-import { aiLimiter, apiLimiter } from '../middleware/rateLimiters.js';
 
 const router = express.Router();
 
@@ -12,6 +11,14 @@ const receiver = new Receiver({
 });
 
 // Middleware to verify QStash signature
+// Runs in app.js before the body parser. Outside development every genuine delivery carries
+// an Upstash-Signature header, so a request without one is refused before its body is read.
+// (In development verifyQStash also accepts the x-worker-secret header instead.)
+export const rejectUnsignedWorker = (req, res, next) => {
+    if (process.env.NODE_ENV === 'development' || req.headers['upstash-signature']) return next();
+    return res.status(401).send("Invalid Signature");
+};
+
 const verifyQStash = async (req, res, next) => {
     // In dev without QStash signatures, verify using a shared secret
     if (process.env.NODE_ENV === 'development' && !req.headers['upstash-signature']) {
@@ -21,6 +28,7 @@ const verifyQStash = async (req, res, next) => {
         // QSTASH_TOKEN unset, sending no header at all authenticated as the worker. Requiring
         // the secret to exist is what makes the comparison mean anything.
         if ((devSecret && devToken === devSecret) || process.env.MOCK_QSTASH === 'true') {
+            req.qstashVerified = true;
             return next();
         }
         log.error("Worker endpoint called in dev without valid x-worker-secret header");
@@ -52,6 +60,7 @@ const verifyQStash = async (req, res, next) => {
             log.error("QStash signature verification failed");
             return res.status(401).send("Invalid Signature");
         }
+        req.qstashVerified = true;
         next();
     } catch (err) {
         log.error({ msg: "QStash Verification Failed", error: err.message });
@@ -59,11 +68,16 @@ const verifyQStash = async (req, res, next) => {
     }
 };
 
-router.post('/process', verifyQStash, aiLimiter, processJob);
-router.post('/extract-graph', verifyQStash, aiLimiter, extractGraphJob);
-router.post('/backfill-knowledge', verifyQStash, apiLimiter, backfillKnowledgeJob);
-router.post('/reconcile', verifyQStash, apiLimiter, reconcileJobs);
-router.post('/billing-reminders', verifyQStash, apiLimiter, billingRemindersJob);
-router.post('/dlq', verifyQStash, apiLimiter, handleDeadLetterJob);
+// workerUnverifiedLimiter and rejectUnsignedWorker run in app.js before the body parser. The
+// limiter counts only requests that end without a verified signature, so a burst of genuine
+// QStash deliveries (which all come from the same few addresses) is never refused.
+const verified = [verifyQStash];
+
+router.post('/process', verified, processJob);
+router.post('/extract-graph', verified, extractGraphJob);
+router.post('/backfill-knowledge', verified, backfillKnowledgeJob);
+router.post('/reconcile', verified, reconcileJobs);
+router.post('/billing-reminders', verified, billingRemindersJob);
+router.post('/dlq', verified, handleDeadLetterJob);
 
 export default router;
