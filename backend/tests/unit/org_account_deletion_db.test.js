@@ -6,7 +6,7 @@ import crypto from 'crypto';
  * and the bugs here were all foreign keys: a CASCADE that took a whole organization with its
  * owner, and shared work deleted because only team projects were reassigned.
  *
- * Opt-in, and local only:
+ * Opt-in locally. CI runs it on every backend change in api-collection.yml ("Run database tests"), against a throwaway Postgres service:
  *   docker run -d --name sra-purge-pg -e POSTGRES_PASSWORD=postgres -p 55433:5432 pgvector/pgvector:pg16
  *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55433/postgres DIRECT_URL=$DATABASE_URL \
  *     pnpm --filter backend exec prisma migrate deploy
@@ -148,6 +148,30 @@ suite('account purge on a real database', () => {
         // The new owner deleting that organization cannot start another trial.
         await prisma.organization.deleteMany({});
         await expect(prisma.$transaction((tx) => assertNoOpenTrial(tx, admin.id))).rejects.toMatchObject({ code: 'ORG_TRIAL_USED' });
+    });
+
+    it('gives an organization in trial to a member who holds no other trial, not to the first admin', async () => {
+        const owner = await user('owner');
+        const busy = await user('busy');
+        const free = await user('free');
+        // busy already owns an organization still in its trial; free owns nothing.
+        await org(busy);
+        const acme = await org(owner, [[busy, 'ADMIN'], [free, 'MEMBER']]);
+
+        await hardDeleteUser(owner.id);
+
+        expect((await prisma.organization.findUnique({ where: { id: acme.id } })).ownerId).toBe(free.id);
+    });
+
+    it('still hands over an organization in trial when every member already holds one', async () => {
+        const owner = await user('owner');
+        const busy = await user('busy');
+        await org(busy);
+        const acme = await org(owner, [[busy, 'ADMIN']]);
+
+        await hardDeleteUser(owner.id);
+
+        expect((await prisma.organization.findUnique({ where: { id: acme.id } })).ownerId).toBe(busy.id);
     });
 
     it('erases a sole-member organization together with its owner', async () => {

@@ -346,6 +346,21 @@ async function findOpenTrialOrgs(tx, userId, now) {
 }
 
 /**
+ * Which of these users already hold an organization that is still in its trial (or whose trial
+ * ended without a plan). Used to hand an organization in trial to someone who does not.
+ */
+export async function usersWithOpenTrial(tx, userIds, now = new Date()) {
+    if (!userIds.length) return new Set();
+    const owned = await tx.organization.findMany({
+        where: { ownerId: { in: userIds } },
+        select: { ownerId: true, createdAt: true, billing: { select: { status: true, onboardingStatus: true, trialEndsAt: true } } }
+    });
+    return new Set((owned || [])
+        .filter((org) => ['trial', 'trial_ended'].includes(evaluateOrgAccess(org, now).reason))
+        .map((org) => org.ownerId));
+}
+
+/**
  * One free organization trial per owner. Every organization starts with a 7 day trial that also
  * lifts the owner's personal limits, so without limits a person could open a new organization
  * each week and never pay. Two rules, checked together:

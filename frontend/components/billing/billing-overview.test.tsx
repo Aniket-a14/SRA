@@ -68,6 +68,13 @@ describe("BillingOverview", () => {
         expect(screen.getByText("Period ended")).toBeTruthy()
     })
 
+    it("a plan past its paid period asks for a renewal and does not pitch the next plan", () => {
+        render(<BillingOverview usage={{ ...pro, periodEnd: "2026-12-10T00:00:00Z" }} now={NOW} />)
+        expect(screen.getByRole("status").textContent).toMatch(/paid period ended on 10 Dec 2026\. Renew or update your card/)
+        expect(screen.queryByText("Next step up")).toBeNull()
+        expect(screen.getByRole("button", { name: /Manage billing/i })).toBeTruthy()
+    })
+
     it("Organization: trial chip, billed by the organization, and no further plan to sell", () => {
         render(<BillingOverview usage={{ ...pro, plan: "ORGANIZATION", hasBillingPortal: false, periodEnd: null, trialEndsAt: "2026-12-14T10:00:00Z" }} now={NOW} />)
         expect(screen.getByTestId("plan-status").textContent).toBe("3 days left")

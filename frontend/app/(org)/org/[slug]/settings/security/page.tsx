@@ -67,6 +67,7 @@ function OrgSecurityForm({
     const [restrictInvitesToDomain, setRestrictInvitesToDomain] = useState(
         Boolean(policies.security?.restrictInvitesToDomain)
     );
+    const [allowSharedKnowledge, setAllowSharedKnowledge] = useState(policies.allowSharedKnowledge !== false);
     const [watermarkExports, setWatermarkExports] = useState(
         Boolean(policies.security?.watermarkExports)
     );
@@ -114,6 +115,7 @@ function OrgSecurityForm({
                         defaultSuiteBlueprintId: defaultSuiteBlueprintId || null,
                         pinnedFormatIds,
                         baselineRulesByCategory,
+                        allowSharedKnowledge,
                         security: {
                             restrictInvitesToDomain,
                             watermarkExports,
@@ -152,6 +154,23 @@ function OrgSecurityForm({
                                 {organization.domain
                                     ? `Blocks member invites outside @${organization.domain}.`
                                     : "Add a verified domain under General settings to activate domain enforcement."}
+                            </span>
+                        </span>
+                    </label>
+
+                    <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                        <input
+                            type="checkbox"
+                            disabled={!organization.capabilities?.canManagePolicies}
+                            className="mt-1 h-4 w-4 accent-foreground"
+                            checked={allowSharedKnowledge}
+                            onChange={(e) => setAllowSharedKnowledge(e.target.checked)}
+                        />
+                        <span>
+                            <span className="block font-medium">Let drafts learn from shared knowledge</span>
+                            <span className="text-xs text-muted-foreground">
+                                Drafts here can draw on anonymous passages that other people chose to share. Your own documents are
+                                never shared, whichever way this is set.
                             </span>
                         </span>
                     </label>
