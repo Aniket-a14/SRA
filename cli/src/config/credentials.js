@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { usableEnv } from '../lib/url.js';
 
 /**
  * Where `sra auth login` keeps a key: one file per user, outside every repository, readable
@@ -21,10 +22,7 @@ const originOf = (backendUrl) => {
     }
 };
 
-/** A variable that is empty, or still the literal `${NAME}` an editor failed to expand. */
-const usable = (value) => (value && !/^\$\{.*\}$/.test(value.trim()) ? value.trim() : undefined);
-
-export const envToken = () => usable(process.env.SRA_TOKEN) || usable(process.env.SRA_API_KEY);
+export const envToken = () => usableEnv(process.env.SRA_TOKEN) || usableEnv(process.env.SRA_API_KEY);
 
 async function readAll() {
     let text;

@@ -16,7 +16,7 @@ const footerLinks = {
   ],
   Developers: [
     { name: "Documentation", href: "/docs" },
-    { name: "CLI & MCP", href: "/#developers" },
+    { name: "CLI & MCP", href: "/developers" },
     { name: "Integrations", href: "/#integrations" },
     { name: "Security", href: "/#security" },
   ],

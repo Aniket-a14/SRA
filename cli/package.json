@@ -1,6 +1,6 @@
 {
     "name": "sra-srs-cli",
-    "version": "5.0.1",
+    "version": "5.0.2",
     "description": "CLI tool to generate, synchronize, trace, and verify multi-format (IEEE 830, ISO 29148, Volere, Agile PRD) software requirements locally with SRA.",
     "main": "bin/sra.js",
     "type": "module",

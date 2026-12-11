@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { createSraMcpServer, StdioServerTransport } from '../lib/contracts/mcpServer.js';
-import { api } from '../api/api-client.js';
+import { api, describeError } from '../api/api-client.js';
 import { readSpec } from '../lib/spec.js';
 import { getFallbackFormatSpec } from '../lib/formats.js';
 import { extractCanonicalRequirements } from '../lib/contracts/requirements.js';
@@ -11,11 +11,30 @@ import { buildXlsxWorkbook } from '../lib/contracts/xlsx.js';
 import { serializeReqIf } from '../lib/contracts/reqif.js';
 import { generateContractsBundle } from '../lib/contracts/codegen.js';
 import { logger } from '../utils/logger.js';
+import { CLI_VERSION } from '../lib/version.js';
+
+/**
+ * An assistant reads a tool error literally. A raw axios failure says "Request failed with
+ * status code 400" and nothing more, so each handler re-throws with the platform's own
+ * sentence (the same one the CLI prints in a terminal).
+ */
+function withReadableErrors(handlers) {
+    return Object.fromEntries(Object.entries(handlers).map(([name, handler]) => [
+        name,
+        async (...args) => {
+            try {
+                return await handler(...args);
+            } catch (err) {
+                throw new Error(describeError(err), { cause: err });
+            }
+        }
+    ]));
+}
 
 export function buildCliMcpHandlers() {
     const unwrap = (res) => (res == null ? null : (res?.data ?? res));
 
-    return {
+    return withReadableErrors({
         async listProjects({ limit = 20 }) {
             const projects = unwrap(await api.get('/api/projects'));
             const list = Array.isArray(projects) ? projects.slice(0, limit) : [];
@@ -23,11 +42,12 @@ export function buildCliMcpHandlers() {
         },
 
         async getSpec({ analysisId }) {
+            const encodedId = encodeURIComponent(analysisId);
             try {
-                const analysis = unwrap(await api.get(`/api/analyze/${analysisId}?mode=sync`));
+                const analysis = unwrap(await api.get(`/api/analyze/${encodedId}?mode=sync`));
                 let baselineState = 'UNAVAILABLE';
                 try {
-                    const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`));
+                    const baseline = unwrap(await api.get(`/api/analyze/${encodedId}/baseline`));
                     if (baseline?.state) baselineState = baseline.state;
                 } catch {
                     baselineState = 'UNAVAILABLE';
@@ -44,7 +64,7 @@ export function buildCliMcpHandlers() {
                     resultJson: doc
                 };
             } catch (err) {
-                const local = await readSpec();
+                const local = await readSpec().catch(() => null);
                 if (!analysisId || local?.analysisId !== analysisId) {
                     throw err;
                 }
@@ -59,7 +79,7 @@ export function buildCliMcpHandlers() {
         },
 
         async searchGraph({ projectId, query = '' }) {
-            const graph = unwrap(await api.get(`/api/projects/${projectId}/graph`));
+            const graph = unwrap(await api.get(`/api/projects/${encodeURIComponent(projectId)}/graph`));
             const qLower = String(query || '').trim().toLowerCase();
             const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
             const filteredNodes = qLower
@@ -73,14 +93,14 @@ export function buildCliMcpHandlers() {
         },
 
         async getImpact({ analysisId, reqIds = [], maxDepth = 3 }) {
-            return unwrap(await api.post(`/api/analyze/${analysisId}/impact`, { reqIds, maxDepth }));
+            return unwrap(await api.post(`/api/analyze/${encodeURIComponent(analysisId)}/impact`, { reqIds, maxDepth }));
         },
 
         async generateContracts({ analysisId, type = 'all' }) {
             try {
-                return unwrap(await api.get(`/api/analyze/${analysisId}/contracts?type=${encodeURIComponent(type)}`));
+                return unwrap(await api.get(`/api/analyze/${encodeURIComponent(analysisId)}/contracts?type=${encodeURIComponent(type)}`));
             } catch (err) {
-                const local = await readSpec();
+                const local = await readSpec().catch(() => null);
                 if (!analysisId || local?.analysisId !== analysisId) {
                     throw err;
                 }
@@ -94,8 +114,9 @@ export function buildCliMcpHandlers() {
         },
 
         async checkTraceability({ analysisId, links = null }) {
+            const encodedId = encodeURIComponent(analysisId);
             if (Array.isArray(links) && links.length > 0) {
-                await api.post(`/api/analyze/${analysisId}/traceability/links`, {
+                await api.post(`/api/analyze/${encodedId}/traceability/links`, {
                     links: links.map((l) => ({
                         reqId: l.reqId,
                         filePath: l.filePath,
@@ -103,7 +124,7 @@ export function buildCliMcpHandlers() {
                     }))
                 });
             }
-            const baseline = unwrap(await api.get(`/api/analyze/${analysisId}/baseline`));
+            const baseline = unwrap(await api.get(`/api/analyze/${encodedId}/baseline`));
             return { analysisId, links: baseline?.requirementLinks || [] };
         },
 
@@ -117,7 +138,7 @@ export function buildCliMcpHandlers() {
 
         // The same builders as `sra export` and the web app, so table sections are never dropped.
         async exportTable({ analysisId, format = 'csv' }) {
-            const analysis = unwrap(await api.get(`/api/analyze/${analysisId}?mode=sync`));
+            const analysis = unwrap(await api.get(`/api/analyze/${encodeURIComponent(analysisId)}?mode=sync`));
             const doc = analysis?.resultJson || analysis || {};
             const formatId = doc.formatId || 'ieee830';
             const spec = doc.formatSpecSnapshot || getFallbackFormatSpec(formatId) || { id: formatId, name: formatId, sections: [] };
@@ -163,7 +184,7 @@ export function buildCliMcpHandlers() {
                 traces: suite?.traces || []
             };
         }
-    };
+    });
 }
 
 /**
@@ -174,7 +195,8 @@ export async function mcpServe() {
     logger.setStderrMode(true);
     const server = createSraMcpServer({
         handlers: buildCliMcpHandlers(),
-        scopes: ['read', 'write']
+        scopes: ['read', 'write'],
+        version: CLI_VERSION
     });
     const transport = new StdioServerTransport();
     await server.connect(transport);

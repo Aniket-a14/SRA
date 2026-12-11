@@ -2,7 +2,7 @@ import { resolveAuth } from '../config/credentials.js';
 import { resolveBackendUrl } from '../lib/url.js';
 import inquirer from 'inquirer';
 import chalk from 'chalk';
-import { api, describeError, DEFAULT_BACKEND_URL, normalizeBackendUrl } from '../api/api-client.js';
+import { api, describeError } from '../api/api-client.js';
 import { logger } from '../utils/logger.js';
 import { configManager } from '../config/config-manager.js';
 import { sync } from './sync.js';
@@ -18,12 +18,10 @@ export async function init(options = {}) {
     logger.info('Initializing SRA connection...');
 
     const currentConfig = await configManager.load();
-    const backendUrl = normalizeBackendUrl(
-        options.backendUrl || currentConfig.backendUrl || process.env.SRA_BACKEND_URL || DEFAULT_BACKEND_URL
-    );
+    const backendUrl = resolveBackendUrl(currentConfig, options.backendUrl);
     const reqConfig = { baseURL: backendUrl };
 
-    if (!(await resolveAuth(currentConfig, resolveBackendUrl(currentConfig, options.backendUrl))).token) {
+    if (!(await resolveAuth(currentConfig, backendUrl)).token) {
         logger.error('No API key found.');
         logger.info('Run `sra auth login`, or set SRA_API_KEY (a .env file works).');
         process.exitCode = 1;

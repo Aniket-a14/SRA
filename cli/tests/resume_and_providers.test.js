@@ -23,7 +23,8 @@ jest.unstable_mockModule('../src/config/config-manager.js', () => ({
 
 jest.unstable_mockModule('../src/lib/progress.js', () => ({
     followAnalysis: mockFollowAnalysis,
-    describeStage: (e) => e?.message || 'stage'
+    describeStage: (e) => e?.message || 'stage',
+    reportFailure: async () => null
 }));
 
 jest.unstable_mockModule('../src/commands/sync.js', () => ({

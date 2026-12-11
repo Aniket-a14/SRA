@@ -124,7 +124,7 @@ export function buildRobotsConfig(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/pricing", "/docs", "/docs/", "/changelog", "/privacy", "/terms"],
+        allow: ["/", "/pricing", "/developers", "/docs", "/docs/", "/changelog", "/privacy", "/terms"],
         disallow: [
           "/api/",
           "/auth/",
@@ -170,6 +170,12 @@ export function buildSitemapEntries(latestRelease?: ReleaseMetaSummary | null): 
       lastModified: latestReleaseDate,
       changeFrequency: "weekly",
       priority: 0.85,
+    },
+    {
+      url: canonicalUrl("/developers"),
+      lastModified: latestReleaseDate,
+      changeFrequency: "weekly",
+      priority: 0.8,
     },
     {
       url: canonicalUrl("/docs"),

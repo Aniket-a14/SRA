@@ -137,6 +137,31 @@ async function pollUntilDone(analysisId, onStage, deadline) {
     return { status: 'TIMEOUT' };
 }
 
+/**
+ * Why an analysis failed, in the platform's own words, or null when it has not said.
+ * The platform keeps the reason on the analysis; without this the CLI could only say
+ * "failed" and leave the person to dig through the web app.
+ */
+export async function fetchFailureReason(analysisId) {
+    try {
+        const response = await api.get(`/api/analyze/${analysisId}?mode=sync`);
+        const analysis = response?.data || response;
+        const meta = analysis?.metadata || {};
+        const reason = meta.userFriendlyError || meta.failureReason;
+        return typeof reason === 'string' && reason.trim() ? reason.trim() : null;
+    } catch (error) {
+        logger.debug(`Could not read the failure reason: ${describeError(error)}`);
+        return null;
+    }
+}
+
+/** Print the reason an analysis failed, when the platform has recorded one. */
+export async function reportFailure(analysisId) {
+    const reason = await fetchFailureReason(analysisId);
+    if (reason) logger.error('Why it stopped', reason);
+    return reason;
+}
+
 /** Human label for a pipeline stage id, for the progress line. */
 export function describeStage(event) {
     if (event.message) return event.message;
