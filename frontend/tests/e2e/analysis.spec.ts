@@ -104,7 +104,7 @@ test.describe("starting an analysis", () => {
         await goToNewAnalysis(page)
         await page.getByPlaceholder("Describe what the system should do…").fill("Inventory workers scan stock.")
         await expect(page.getByRole("alert").filter({ hasText: "Provider keys could not be loaded." })).toBeVisible()
-        await expect(page.getByText("Add a free Gemini key to start writing")).toHaveCount(0)
+        await expect(page.getByText("Add an AI key to start writing")).toHaveCount(0)
         keyServiceAvailable = true
         await page.getByRole("button", { name: "Retry", exact: true }).click()
         await expect(page.getByRole("button", { name: "Start analysis" })).toBeEnabled()
@@ -129,12 +129,12 @@ test.describe("starting an analysis", () => {
         await signIn(page)
         await goToNewAnalysis(page)
 
-        await expect(page.getByRole("heading", { name: "Add a free Gemini key to start writing" })).toBeVisible()
+        await expect(page.getByRole("heading", { name: "Add an AI key to start writing" })).toBeVisible()
         await expect(page.getByRole("link", { name: /Google AI Studio/ })).toHaveAttribute("href", "https://aistudio.google.com/app/apikey")
         await page.getByLabel("Gemini API key").fill("AIzaSyE2EFreeTierKey")
         await page.getByRole("button", { name: "Save key" }).click()
 
-        await expect(page.getByRole("heading", { name: "Add a free Gemini key to start writing" })).toHaveCount(0)
+        await expect(page.getByRole("heading", { name: "Add an AI key to start writing" })).toHaveCount(0)
         expect(saved).toEqual({ provider: "GEMINI", apiKey: "AIzaSyE2EFreeTierKey" })
         await page.getByPlaceholder("Describe what the system should do…").fill("Patients book clinic appointments online.")
         await expect(page.getByRole("button", { name: "Start analysis" })).toBeEnabled()
@@ -163,7 +163,7 @@ test.describe("starting an analysis", () => {
         await page.evaluate(() => {
             const w = window as unknown as { __sawKeyCard?: boolean }
             new MutationObserver(() => {
-                if (document.body.innerText.includes("Add a free Gemini key to start writing")) w.__sawKeyCard = true
+                if (document.body.innerText.includes("Add an AI key to start writing")) w.__sawKeyCard = true
             }).observe(document.body, { childList: true, subtree: true, characterData: true })
         })
         await page.getByRole("heading", { name: project.name }).click()
