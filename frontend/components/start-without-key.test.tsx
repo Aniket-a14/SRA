@@ -28,7 +28,7 @@ describe("StartWithoutKey", () => {
         toastSuccess.mockReset()
     })
 
-    it("explains the free Gemini key in three steps with a link to Google AI Studio in a new tab", () => {
+    it("points at the free Gemini key with a link to Google AI Studio in a new tab", () => {
         render(<StartWithoutKey onKeySaved={vi.fn()} />)
         expect(screen.getByRole("heading", { name: "Add an AI key to start writing" })).toBeTruthy()
         const link = screen.getByRole("link", { name: /Google AI Studio/ })
@@ -36,9 +36,8 @@ describe("StartWithoutKey", () => {
         expect(GEMINI_KEY_URL).toBe("https://aistudio.google.com/app/apikey")
         expect(link.getAttribute("target")).toBe("_blank")
         expect(link.getAttribute("rel")).toContain("noopener")
-        expect(screen.getAllByRole("listitem")).toHaveLength(3)
+        expect(screen.getByText(/then paste it here/)).toBeTruthy()
         expect(screen.getByText(/Google may use what you send to improve its products/)).toBeTruthy()
-        expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings#ai-providers")
     })
 
     it("offers every provider, with Gemini chosen first", () => {
@@ -127,7 +126,7 @@ describe("StartWithoutKey", () => {
     it("opens the sample document and goes to it", async () => {
         mockAuthFetch.mockResolvedValueOnce(json({ success: true, data: { id: "an-1", created: true } }, 201))
         render(<StartWithoutKey onKeySaved={vi.fn()} />)
-        fireEvent.click(screen.getByRole("button", { name: "Open a sample document" }))
+        fireEvent.click(screen.getByRole("button", { name: /open a sample document/i }))
 
         await waitFor(() => expect(push).toHaveBeenCalledWith("/analysis/an-1"))
         const [url, init] = mockAuthFetch.mock.calls[0]
@@ -138,7 +137,7 @@ describe("StartWithoutKey", () => {
     it("says so and lets the user try again when the sample cannot be opened", async () => {
         mockAuthFetch.mockResolvedValueOnce(json({ success: false, message: "Too many requests" }, 429))
         render(<StartWithoutKey onKeySaved={vi.fn()} />)
-        const button = screen.getByRole("button", { name: "Open a sample document" }) as HTMLButtonElement
+        const button = screen.getByRole("button", { name: /open a sample document/i }) as HTMLButtonElement
         fireEvent.click(button)
 
         await waitFor(() => expect(toastError).toHaveBeenCalled())
@@ -150,7 +149,7 @@ describe("StartWithoutKey", () => {
         let resolve: (r: Response) => void = () => {}
         mockAuthFetch.mockReturnValueOnce(new Promise<Response>((r) => { resolve = r }))
         render(<StartWithoutKey onKeySaved={vi.fn()} />)
-        const button = screen.getByRole("button", { name: "Open a sample document" })
+        const button = screen.getByRole("button", { name: /open a sample document/i })
         fireEvent.click(button)
         fireEvent.click(button)
         resolve(json({ data: { id: "an-2" } }))

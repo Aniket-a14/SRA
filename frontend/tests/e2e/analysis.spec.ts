@@ -188,7 +188,7 @@ test.describe("starting an analysis", () => {
         await signIn(page)
         await goToNewAnalysis(page)
 
-        await page.getByRole("button", { name: "Open a sample document" }).click()
+        await page.getByRole("button", { name: /open a sample document/i }).click()
         await expect(page).toHaveURL(/\/analysis\/an_sample_1$/)
         expect(sampleRequests).toBe(1)
     })

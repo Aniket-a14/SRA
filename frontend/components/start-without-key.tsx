@@ -1,7 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ExternalLink, FileText, KeyRound, Loader2 } from "lucide-react"
 import { toast } from "sonner"
@@ -100,8 +99,7 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
                 Add an AI key to start writing
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-                SRA writes with your own AI account, so you pay your provider for what you use and we add nothing on top.
-                Gemini has a free tier, so trying SRA can cost nothing. Pick your provider, then it takes about a minute.
+                SRA writes with your own AI account. Gemini has a free tier.
             </p>
 
             <div role="radiogroup" aria-label="AI provider" className="mt-3 flex flex-wrap gap-1.5">
@@ -124,24 +122,20 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
                 ))}
             </div>
 
-            <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs">
-                <li>
-                    Open{" "}
-                    <a
-                        href={link.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 font-medium underline underline-offset-2"
-                    >
-                        {link.site}
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        <span className="sr-only">(opens in a new tab)</span>
-                    </a>{" "}
-                    and sign in.
-                </li>
-                <li>Choose <strong>Create API key</strong> and copy the key.</li>
-                <li>Paste it below and save.</li>
-            </ol>
+            <p className="mt-3 text-xs">
+                Create a key at{" "}
+                <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 font-medium underline underline-offset-2"
+                >
+                    {link.site}
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    <span className="sr-only">(opens in a new tab)</span>
+                </a>
+                , then paste it here.
+            </p>
 
             <form onSubmit={saveKey} className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <Input
@@ -159,19 +153,17 @@ export function StartWithoutKey({ onKeySaved }: { onKeySaved: () => void }) {
                 </Button>
             </form>
 
-            <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                {provider === "GEMINI"
-                    ? "On Google's free tier, Google may use what you send to improve its products, so use a paid key for confidential work. "
-                    : `${label} bills your account for what you use. `}
-                You can add more than one provider later in{" "}
-                <Link href="/settings#ai-providers" className="underline underline-offset-2">Settings</Link>.
-            </p>
+            {provider === "GEMINI" && (
+                <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                    On Google&apos;s free tier, Google may use what you send to improve its products. Use a paid key for confidential work.
+                </p>
+            )}
 
-            <div className="mt-4 flex flex-col gap-2 border-t border-foreground/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-xs text-muted-foreground">Want to see what SRA writes first?</span>
-                <Button type="button" variant="outline" size="sm" onClick={openSample} disabled={opening} className="rounded-full">
-                    {opening ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <FileText className="mr-2 h-3.5 w-3.5" />}
-                    Open a sample document
+            <div className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">
+                or
+                <Button type="button" variant="link" size="sm" onClick={openSample} disabled={opening} className="h-auto gap-1.5 p-0 text-xs">
+                    {opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+                    open a sample document
                 </Button>
             </div>
         </section>
