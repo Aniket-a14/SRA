@@ -30,6 +30,9 @@ coverage/
 /gemini_key.txt
 /open_ai.txt
 
+# Internal notes: plans, costs, infrastructure. This repo is public, so they stay local.
+/private/
+
 # Backups
 /backups
 
