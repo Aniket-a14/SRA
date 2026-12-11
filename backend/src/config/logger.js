@@ -46,9 +46,13 @@ export const REDACTED_PATHS = [
     '*.client_secret',
     // ioredis puts the failed command on every reply error, and for a refused AUTH/HELLO the args
     // are the Redis username and password (see utils/redisErrors.js). Logged as `{ err }` or
-    // `{ error: err }`, that wrote the password into the logs on 2026-12-09.
+    // `{ error: err }`, that wrote the password into the logs on 2026-12-09. Paths cannot match
+    // any depth, so these cover an error nested up to three keys down (`{ ctx: { err } }`); the
+    // real guard is passing Redis errors through redactRedisError before logging them.
     'command.args',
-    '*.command.args'
+    '*.command.args',
+    '*.*.command.args',
+    '*.*.*.command.args'
 ];
 
 const logger = pino({

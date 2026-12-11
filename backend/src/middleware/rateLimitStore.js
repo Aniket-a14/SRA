@@ -21,6 +21,11 @@ const DEFAULT_WARN_INTERVAL_MS = 60_000;
  *   store kept the rejected script promise forever, so the limiter stayed broken for the life
  *   of the instance even after Redis came back. This store re-runs init (throttled) after a
  *   failure, so the Redis path recovers on its own.
+ *
+ * Every hit is also counted in memory on this instance, whether Redis works or not, and the
+ * limiter sees the larger of the two counts. Otherwise a client that used up its login attempts
+ * during an outage would get a fresh set the moment Redis recovered, and a Redis connection that
+ * kept failing and recovering would hand out a new allowance on every swing.
  */
 export class RedisWithMemoryFallbackStore {
     /**
@@ -40,6 +45,7 @@ export class RedisWithMemoryFallbackStore {
         this.lastWarnAt = -Infinity;
         this.lastReinitAt = -Infinity;
         this.suppressedSinceWarn = 0;
+        this.degraded = false;
     }
 
     async init(options) {
@@ -77,37 +83,59 @@ export class RedisWithMemoryFallbackStore {
     }
 
     #onPrimaryError(operation, err) {
+        this.degraded = true;
         this.#warn(operation, err);
         if (this.options && this.now() - this.lastReinitAt >= this.warnIntervalMs) {
             void this.#initPrimary();
         }
     }
 
+    /** After a successful Redis call: report the recovery once, with any errors not yet logged. */
+    #onPrimarySuccess() {
+        if (!this.degraded) return;
+        this.degraded = false;
+        const suppressed = this.suppressedSinceWarn;
+        this.suppressedSinceWarn = 0;
+        this.logger?.info?.({
+            msg: 'Rate limit store recovered; counting in Redis again.',
+            prefix: this.prefix,
+            ...(suppressed ? { suppressedErrors: suppressed } : {})
+        });
+    }
+
     async get(key) {
-        if (typeof this.primary.get !== 'function') return this.memory.get(key);
+        const local = await this.memory.get(key);
+        if (typeof this.primary.get !== 'function') return local;
+        let remote;
         try {
-            return await this.primary.get(key);
+            remote = await this.primary.get(key);
         } catch (err) {
             this.#onPrimaryError('get', err);
-            return this.memory.get(key);
+            return local;
         }
+        this.#onPrimarySuccess();
+        return larger(remote, local);
     }
 
     async increment(key) {
+        const local = await this.memory.increment(key);
+        let remote;
         try {
-            return await this.primary.increment(key);
+            remote = await this.primary.increment(key);
         } catch (err) {
             this.#onPrimaryError('increment', err);
-            return this.memory.increment(key);
+            return copy(local);
         }
+        this.#onPrimarySuccess();
+        return larger(remote, local);
     }
 
     async decrement(key) {
+        await this.memory.decrement(key);
         try {
             await this.primary.decrement(key);
         } catch (err) {
             this.#onPrimaryError('decrement', err);
-            await this.memory.decrement(key);
         }
     }
 
@@ -119,4 +147,21 @@ export class RedisWithMemoryFallbackStore {
             this.#onPrimaryError('resetKey', err);
         }
     }
+}
+
+/** MemoryStore hands back its own mutable record; callers get a copy. */
+function copy(info) {
+    return info ? { totalHits: info.totalHits, resetTime: info.resetTime } : info;
+}
+
+/**
+ * The shared Redis count, unless this instance has seen more hits in its own window: hits it
+ * counted while Redis was failing never reached Redis.
+ */
+function larger(remote, local) {
+    // A record whose window has passed (MemoryStore stamps it from Date.now()) counts for nothing.
+    const live = local && !(local.resetTime instanceof Date && local.resetTime.getTime() <= Date.now()) ? local : undefined;
+    if (!remote) return copy(live);
+    if (!live || !(live.totalHits > remote.totalHits)) return remote;
+    return { ...remote, totalHits: live.totalHits, resetTime: live.resetTime };
 }

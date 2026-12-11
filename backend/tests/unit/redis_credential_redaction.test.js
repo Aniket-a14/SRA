@@ -66,6 +66,14 @@ describe('redactRedisError', () => {
         expect(JSON.stringify(redactRedisError(new Error(`bad redis://:${SECRET}@host`)))).not.toContain(SECRET);
     });
 
+    it('masks the whole password when it contains a slash or an at sign', () => {
+        for (const password of ['ab/cd', 'ab@cd', 'a/b@c/d']) {
+            const scrubbed = scrubRedisUrl(`connect failed for redis://default:${password}@eu1.upstash.io:6379`);
+            expect(scrubbed).toBe('connect failed for redis://[Redacted]@eu1.upstash.io:6379');
+            expect(scrubbed).not.toContain('cd');
+        }
+    });
+
     it('passes through values that are not errors', () => {
         expect(redactRedisError(undefined)).toBeUndefined();
         expect(redactRedisError(`redis://u:${SECRET}@h`)).toBe('redis://[Redacted]@h');
@@ -84,6 +92,21 @@ describe('pino redaction backstop', () => {
 
         expect(lines).toHaveLength(3);
         for (const line of lines) expect(line).not.toContain(SECRET);
+    });
+
+    it('censors command.args when the error is nested deeper in the log object', () => {
+        const lines = [];
+        const sink = new Writable({ write(chunk, _enc, done) { lines.push(chunk.toString()); done(); } });
+        const logger = pino({ redact: { paths: REDACTED_PATHS, censor: '[Redacted]' } }, sink);
+
+        logger.error({ ctx: { err: wrongPassError() } }, 'two levels');
+        logger.error({ ctx: { request: { error: wrongPassError() } } }, 'three levels');
+
+        expect(lines).toHaveLength(2);
+        for (const line of lines) {
+            expect(line).not.toContain(SECRET);
+            expect(line).toContain('[Redacted]');
+        }
     });
 });
 
@@ -186,6 +209,40 @@ describe('RedisWithMemoryFallbackStore', () => {
         await store.increment('k');
         expect(primary.init).toHaveBeenCalledTimes(2);
         expect(primary.init).toHaveBeenLastCalledWith(options);
-        await expect(store.increment('k')).resolves.toMatchObject({ totalHits: 1 });
+        // Redis counts 1, plus the 2 hits counted in memory during the outage (still in window).
+        await expect(store.increment('k')).resolves.toMatchObject({ totalHits: 3 });
+    });
+
+    it('keeps counting hits from the outage after Redis recovers, until their window ends', async () => {
+        let redisHits = 0;
+        let healthy = false;
+        const primary = {
+            prefix: 'rl:recover:',
+            init: jest.fn(() => Promise.resolve()),
+            increment: jest.fn(() => (healthy
+                ? Promise.resolve({ totalHits: ++redisHits, resetTime: new Date(Date.now() + 60_000) })
+                : Promise.reject(wrongPassError()))),
+            decrement: jest.fn(() => Promise.resolve()),
+            resetKey: jest.fn(() => Promise.resolve())
+        };
+        const info = jest.fn();
+        const store = new RedisWithMemoryFallbackStore(primary, { logger: { warn: jest.fn(), info } });
+        await store.init({ windowMs: 60_000 });
+
+        for (let i = 0; i < 10; i += 1) await store.increment('1.2.3.4');
+        healthy = true;
+        const next = await store.increment('1.2.3.4');
+        expect(next.totalHits).toBe(11);
+
+        // The recovery is reported once, with the errors the warning throttle held back.
+        expect(info).toHaveBeenCalledTimes(1);
+        expect(info.mock.calls[0][0].suppressedErrors).toBeGreaterThan(0);
+        await store.increment('1.2.3.4');
+        expect(info).toHaveBeenCalledTimes(1);
+
+        // Once the outage window has ended, only Redis's count is used.
+        const realNow = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValue(realNow + 61_000);
+        expect((await store.increment('1.2.3.4')).totalHits).toBe(3);
     });
 });

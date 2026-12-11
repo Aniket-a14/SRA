@@ -15,7 +15,9 @@
  * the arguments, which are where credentials and user data live.
  */
 
-const URL_CREDENTIALS = /(rediss?:\/\/)[^@\s/]*@/gi;
+// Greedy up to the last `@` before whitespace: a password may itself contain `/` or `@`, and
+// stopping at either would leave the rest of it visible. Masking a little too much is harmless.
+const URL_CREDENTIALS = /(rediss?:\/\/)\S*@/gi;
 
 /** Masks `redis://user:password@host` style credentials inside free text. */
 export const scrubRedisUrl = (text) => String(text ?? '').replace(URL_CREDENTIALS, '$1[Redacted]@');
