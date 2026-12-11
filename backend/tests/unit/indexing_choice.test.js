@@ -39,7 +39,7 @@ const keys = (...providers) => mockKeyFindMany.mockResolvedValue(providers.map((
 
 beforeEach(() => {
     jest.clearAllMocks();
-    mockUserFind.mockResolvedValue({ indexingProvider: null });
+    mockUserFind.mockResolvedValue({ indexingProvider: null, plan: 'PRO', planPeriodEnd: null });
     mockUserUpdate.mockResolvedValue({});
     keys();
     mockKeyFind.mockResolvedValue({ isActive: true });
@@ -54,12 +54,13 @@ describe('reading the choice', () => {
         expect(await getIndexingChoice('u1')).toEqual({
             provider: null,
             keyMissing: false,
+            ownKeyAllowed: true,
             options: [{ provider: 'GEMINI', keyAvailable: true }, { provider: 'OPENAI', keyAvailable: false }]
         });
     });
 
     it('flags a chosen provider whose key was removed, instead of pretending it still works', async () => {
-        mockUserFind.mockResolvedValue({ indexingProvider: 'OPENAI' });
+        mockUserFind.mockResolvedValue({ indexingProvider: 'OPENAI', plan: 'PRO', planPeriodEnd: null });
         keys('GEMINI');
         expect(await getIndexingChoice('u1')).toMatchObject({ provider: 'OPENAI', keyMissing: true });
     });
@@ -67,6 +68,59 @@ describe('reading the choice', () => {
     it('treats an inactive key as missing', async () => {
         mockKeyFindMany.mockResolvedValue([{ provider: 'GEMINI', isActive: false }]);
         expect((await getIndexingChoice('u1')).options[0]).toEqual({ provider: 'GEMINI', keyAvailable: false });
+    });
+});
+
+describe('own-key indexing is a paid-plan feature', () => {
+    const asPlan = (plan, extra = {}) => mockUserFind.mockResolvedValue({ indexingProvider: null, plan, planPeriodEnd: null, ...extra });
+
+    it('refuses Personal before touching keys or the provider, and writes nothing', async () => {
+        asPlan('PERSONAL');
+        keys('GEMINI');
+        await expect(setIndexingChoice('u1', 'GEMINI')).rejects.toMatchObject({ statusCode: 403, code: 'PLAN_REQUIRED' });
+        expect(mockKeyFind).not.toHaveBeenCalled();
+        expect(mockGemini).not.toHaveBeenCalled();
+        expect(mockUserUpdate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a Pro whose period ended beyond the grace window', async () => {
+        asPlan('PRO', { planPeriodEnd: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) });
+        await expect(setIndexingChoice('u1', 'OPENAI')).rejects.toMatchObject({ code: 'PLAN_REQUIRED' });
+    });
+
+    it.each(['PRO', 'TEAM'])('allows %s', async (plan) => {
+        asPlan(plan);
+        await expect(setIndexingChoice('u1', 'GEMINI')).resolves.toBeDefined();
+        expect(mockUserUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { indexingProvider: 'GEMINI' } });
+    });
+
+    it('allows a Pro one day past the period end (inside the 2 day grace)', async () => {
+        asPlan('PRO', { planPeriodEnd: new Date(Date.now() - 24 * 60 * 60 * 1000) });
+        await expect(setIndexingChoice('u1', 'GEMINI')).resolves.toBeDefined();
+    });
+
+    it('refuses a lapsed account switching from one own key to the other', async () => {
+        asPlan('PERSONAL', { indexingProvider: 'GEMINI' });
+        await expect(setIndexingChoice('u1', 'OPENAI')).rejects.toMatchObject({ code: 'PLAN_REQUIRED' });
+        expect(mockUserUpdate).not.toHaveBeenCalled();
+    });
+
+    it('treats a lapsed account re-selecting its current provider as a no-op, not an error', async () => {
+        asPlan('PERSONAL', { indexingProvider: 'GEMINI' });
+        await expect(setIndexingChoice('u1', 'GEMINI')).resolves.toBeDefined();
+        expect(mockUserUpdate).not.toHaveBeenCalled();
+    });
+
+    it('lets anyone go back to the shared indexing, including Personal', async () => {
+        asPlan('PERSONAL', { indexingProvider: 'GEMINI' });
+        await setIndexingChoice('u1', null);
+        expect(mockUserUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { indexingProvider: null } });
+    });
+
+    it('reports ownKeyAllowed false on Personal and keeps a lapsed account\'s earlier choice readable', async () => {
+        asPlan('PERSONAL', { indexingProvider: 'GEMINI' });
+        keys('GEMINI');
+        expect(await getIndexingChoice('u1')).toMatchObject({ provider: 'GEMINI', ownKeyAllowed: false, keyMissing: false });
     });
 });
 
@@ -104,7 +158,7 @@ describe('choosing a provider', () => {
     });
 
     it('going back to the shared indexing needs no key and no test call', async () => {
-        mockUserFind.mockResolvedValue({ indexingProvider: 'GEMINI' });
+        mockUserFind.mockResolvedValue({ indexingProvider: 'GEMINI', plan: 'PRO', planPeriodEnd: null });
         await setIndexingChoice('u1', null);
         expect(mockUserUpdate).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { indexingProvider: null } });
         expect(mockAudit).toHaveBeenCalledWith('u1', 'INDEXING_PROVIDER_CHANGED', { from: 'GEMINI', to: null });

@@ -11,6 +11,7 @@ type IndexingProvider = "GEMINI" | "OPENAI"
 interface IndexingState {
     provider: IndexingProvider | null
     keyMissing: boolean
+    ownKeyAllowed: boolean
     options: { provider: IndexingProvider; keyAvailable: boolean }[]
 }
 
@@ -86,8 +87,11 @@ export function IndexingChoiceCard() {
         ...state.options.map((o) => ({
             id: o.provider,
             title: `My ${LABEL[o.provider]} key`,
-            available: o.keyAvailable,
-            hint: o.keyAvailable ? undefined : `Add your ${LABEL[o.provider]} key above first.`,
+            // Your own key for indexing comes with a paid plan. A choice already made keeps working.
+            available: o.keyAvailable && (state.ownKeyAllowed || state.provider === o.provider),
+            hint: !state.ownKeyAllowed && state.provider !== o.provider
+                ? "Pro and Team can index with their own key."
+                : o.keyAvailable ? undefined : `Add your ${LABEL[o.provider]} key above first.`,
         })),
     ]
     const current: "SHARED" | IndexingProvider = state.provider ?? "SHARED"

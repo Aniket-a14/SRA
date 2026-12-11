@@ -10,6 +10,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 const state = (over: Record<string, unknown> = {}) => ({
     provider: null,
     keyMissing: false,
+    ownKeyAllowed: true,
     options: [
         { provider: "GEMINI", keyAvailable: true },
         { provider: "OPENAI", keyAvailable: false },
@@ -24,6 +25,22 @@ beforeEach(() => {
 })
 
 describe("search indexing choice", () => {
+    it("on the free plan, keeps own-key choices closed and says which plans have them, shared stays open", async () => {
+        authFetch.mockResolvedValue(reply(state({ ownKeyAllowed: false })))
+        render(<IndexingChoiceCard />)
+        expect(await screen.findByRole("radio", { name: /Shared indexing/ })).not.toBeDisabled()
+        expect(screen.getByRole("radio", { name: /My Gemini key/ })).toBeDisabled()
+        expect(screen.getByRole("radio", { name: /My OpenAI key/ })).toBeDisabled()
+        expect(screen.getAllByText(/Pro and Team can index with their own key/)).toHaveLength(2)
+    })
+
+    it("a lapsed plan keeps the choice it already made selectable so it can be left", async () => {
+        authFetch.mockResolvedValue(reply(state({ ownKeyAllowed: false, provider: "GEMINI" })))
+        render(<IndexingChoiceCard />)
+        expect(await screen.findByRole("radio", { name: /My Gemini key/ })).toBeChecked()
+        expect(screen.getByRole("radio", { name: /Shared indexing/ })).not.toBeDisabled()
+    })
+
     it("defaults to the shared indexing, says where text goes, and disables a provider with no key", async () => {
         authFetch.mockResolvedValue(reply(state()))
         render(<IndexingChoiceCard />)

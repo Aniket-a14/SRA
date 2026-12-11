@@ -148,6 +148,7 @@ export const PRICING_COMPARISON: ComparisonRow[] = [
     { category: "Data & Audit", feature: "Learns from your finalised documents", personal: true, pro: true, team: true, organization: "You decide" },
     { category: "Data & Audit", feature: "Drafts learn from other people's shared work, never shown or named", personal: true, pro: true, team: true, organization: "You decide" },
     { category: "Data & Audit", feature: "Your finalised documents help other people's drafts", personal: "Always on", pro: "On, you can turn it off", team: "Never, stays in your team", organization: "Never, stays in your organization" },
+    { category: "Data & Audit", feature: "Index your documents with your own Gemini or OpenAI key", personal: false, pro: true, team: true, organization: "The organization decides" },
     { category: "Data & Audit", feature: "Run your own indexing server", personal: false, pro: false, team: false, organization: true },
     { category: "Data & Audit", feature: "Dedicated indexing server we run for you", personal: false, pro: false, team: false, organization: "Add-on, from $299/month" },
     { category: "Data & Audit", feature: "Audit log", personal: "Your activity", pro: "Your activity", team: "Team activity", organization: "Whole organization" },
