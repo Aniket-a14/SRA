@@ -443,6 +443,14 @@ describe('Hybrid Embedding Drivers & Router', () => {
                 expect(mockResolveProviderKey).not.toHaveBeenCalled();
             });
 
+            it('fails closed on a choice this build does not recognize, never to the platform', async () => {
+                chose('ANTHROPIC');
+                const res = await routeEmbeddingBatch({ texts: ['x'], userId: 'user-1', purpose: 'chunk_index' });
+                expect(res.skippedReason).toBe('USER_INDEXING_UNSUPPORTED');
+                expect(res.vectors).toBeNull();
+                expect(mockCallCloudflareDriver).not.toHaveBeenCalled();
+            });
+
             it('Gemini: indexes documents with their own key and never touches Cloudflare', async () => {
                 chose('GEMINI');
                 mockResolveProviderKey.mockResolvedValueOnce({ apiKey: 'AIza-mine' });

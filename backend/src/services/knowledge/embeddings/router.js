@@ -318,6 +318,12 @@ export async function resolveOrgDriverChain({ organizationId, userId, preferredM
                     userId, preferredModel
                 });
             }
+            // A value this build does not know (a newer deploy wrote it) is still a promise about where
+            // the text goes. Never read it as "no choice".
+            if (choice) {
+                logger.warn({ msg: '[Embedding Router] Unrecognized indexing choice; failing closed to lexical', userId, choice });
+                return { isolated: true, drivers: [], skippedReason: 'USER_INDEXING_UNSUPPORTED' };
+            }
         }
         return { isolated: false, drivers: buildPlatformDrivers({ preferredModel, purpose }) };
     }

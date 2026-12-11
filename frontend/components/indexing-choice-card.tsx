@@ -129,8 +129,8 @@ export function IndexingChoiceCard() {
                 ))}
             </div>
             <p className="text-xs text-muted-foreground">
-                Documents indexed before you switch are found by keyword search only. In a shared team workspace, people who have not made the same
-                choice also find your documents by keyword search.
+                Documents indexed before you switch are found by keyword search only. A document is indexed with its author&apos;s choice, even
+                when a teammate finalizes it, and teammates who have not made the same choice find it by keyword search.
             </p>
         </fieldset>
     )

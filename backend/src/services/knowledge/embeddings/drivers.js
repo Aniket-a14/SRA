@@ -292,7 +292,8 @@ export async function callOpenAiCompatDriver({
 
     if (!res.ok) {
         const errBody = await res.text().catch(() => '');
-        throw makeProviderHttpError(driverLabel, res.status, errBody);
+        // OpenAI echoes a rejected key ('Incorrect API key provided: sk-...'). Never let it reach logs or the audit trail.
+        throw makeProviderHttpError(driverLabel, res.status, apiKey ? errBody.split(apiKey).join('[key]') : errBody);
     }
 
     const payload = await res.json();
