@@ -10,11 +10,27 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # One leg per image, so a registry hiccup on one image does not stop the others.
+  # GitHub Actions has no built-in step retry, so each build runs up to three times:
+  # attempt 2 runs only if attempt 1 failed, attempt 3 only if both failed. The last
+  # attempt is not allowed to fail quietly, so a real build error still fails the job.
   build-and-push:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            dockerfile: ./backend/Dockerfile
+          - image: frontend
+            dockerfile: ./frontend/Dockerfile
+          - image: cli
+            dockerfile: ./cli/Dockerfile
+          - image: pdf-renderer
+            dockerfile: ./services/pdf-renderer/Dockerfile
 
     steps:
       - name: Checkout repository
@@ -31,62 +47,41 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels) for Backend
-        id: meta-backend
+      - name: Extract metadata (tags, labels)
+        id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-backend
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-${{ matrix.image }}
 
-      - name: Build and push Backend image
+      - name: Build and push ${{ matrix.image }} (attempt 1)
+        id: attempt1
+        continue-on-error: true
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./backend/Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: true
-          tags: ${{ steps.meta-backend.outputs.tags }}
-          labels: ${{ steps.meta-backend.outputs.labels }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
 
-      - name: Extract metadata (tags, labels) for Frontend
-        id: meta-frontend
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-frontend
-
-      - name: Build and push Frontend image
+      - name: Build and push ${{ matrix.image }} (attempt 2)
+        id: attempt2
+        if: steps.attempt1.outcome == 'failure'
+        continue-on-error: true
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./frontend/Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: true
-          tags: ${{ steps.meta-frontend.outputs.tags }}
-          labels: ${{ steps.meta-frontend.outputs.labels }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
 
-      - name: Extract metadata (tags, labels) for CLI
-        id: meta-cli
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-cli
-
-      - name: Build and push CLI image
+      - name: Build and push ${{ matrix.image }} (attempt 3, final)
+        if: steps.attempt1.outcome == 'failure' && steps.attempt2.outcome == 'failure'
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./cli/Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: true
-          tags: ${{ steps.meta-cli.outputs.tags }}
-          labels: ${{ steps.meta-cli.outputs.labels }}
-
-      - name: Extract metadata (tags, labels) for PDF Renderer
-        id: meta-pdf-renderer
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-pdf-renderer
-
-      - name: Build and push PDF Renderer image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./services/pdf-renderer/Dockerfile
-          push: true
-          tags: ${{ steps.meta-pdf-renderer.outputs.tags }}
-          labels: ${{ steps.meta-pdf-renderer.outputs.labels }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
