@@ -356,9 +356,11 @@ export async function callGeminiEmbeddingDriver({
                 requests: batch.map((text) => ({
                     model: `models/${cleanModel}`,
                     content: { parts: [{ text: prepare(text) }] },
-                    embedContentConfig: usesPrefixes
-                        ? { outputDimensionality: CANONICAL_EMBEDDING_DIMENSIONS }
-                        : { taskType, outputDimensionality: CANONICAL_EMBEDDING_DIMENSIONS }
+                    // Top level, not inside embedContentConfig: gemini-embedding-001 ignores that wrapper on
+                    // this endpoint and answers 3072 wide (checked against the live API, 11 Dec 2026).
+                    // gemini-embedding-2 takes no taskType; its prefixes above do that job.
+                    ...(usesPrefixes ? {} : { taskType }),
+                    outputDimensionality: CANONICAL_EMBEDDING_DIMENSIONS
                 }))
             })
         });
