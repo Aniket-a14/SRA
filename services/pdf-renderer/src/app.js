@@ -76,6 +76,12 @@ function buildTectonicEnv(workDir) {
 
 export function createApp({ compiler = compileWithTectonic } = {}) {
     const app = express();
+    // Vercel puts one proxy in front of the function and sends the caller's address in
+    // X-Forwarded-For. Without this, req.ip is the proxy's address, so the compile limiter put
+    // every caller in one bucket, and express-rate-limit logged a validation error on each request
+    // (Linear ANI-6). Trust exactly one hop, the same as backend/src/app.js; trusting more would let
+    // a caller pick its own key by sending a forged X-Forwarded-For.
+    app.set('trust proxy', 1);
     let activeJobs = 0;
     const waitQueue = [];
 

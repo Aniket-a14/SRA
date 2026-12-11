@@ -170,4 +170,38 @@ describe('@sra/pdf-renderer service', () => {
             await fs.rm(workDir, { recursive: true, force: true });
         }
     });
+
+    describe('behind the Vercel proxy (ANI-6)', () => {
+        const tex = '\\documentclass{article}\\begin{document}Hi\\end{document}';
+
+        test('trusts exactly one proxy hop', () => {
+            const app = createApp({ compiler: jest.fn() });
+            expect(app.get('trust proxy')).toBe(1);
+        });
+
+        test('counts each forwarded client address separately for the compile limit', async () => {
+            process.env.NODE_ENV = 'test';
+            delete process.env.PDF_WORKER_SECRETS;
+            delete process.env.PDF_WORKER_SECRET;
+            process.env.PDF_RATE_LIMIT = '1';
+            const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+            try {
+                const mockCompiler = jest.fn().mockResolvedValue({ success: true, pdfBuffer: Buffer.from('%PDF-1.7 ok') });
+                const app = createApp({ compiler: mockCompiler });
+                const compile = (ip) => request(app).post('/compile').set('X-Forwarded-For', ip).send({ tex });
+
+                expect((await compile('203.0.113.10')).status).toBe(200);
+                expect((await compile('203.0.113.10')).status).toBe(429);
+                // A different caller behind the same proxy still has its own budget.
+                expect((await compile('198.51.100.7')).status).toBe(200);
+
+                // express-rate-limit reports a misconfigured trust proxy through console.error.
+                const validationErrors = errors.mock.calls.filter((args) => args.some((a) => `${a?.code ?? ''} ${a?.message ?? a}`.includes('ERR_ERL')));
+                expect(validationErrors).toEqual([]);
+            } finally {
+                // Restored even when an assertion above fails, so later tests keep console.error.
+                errors.mockRestore();
+            }
+        });
+    });
 });
