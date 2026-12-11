@@ -17,6 +17,7 @@ import {
     provisionOrgTeiOps,
     updateOrgBillingOps
 } from '../services/superAdmin/orgOpsService.js';
+import { createOrgSetupFeeLink } from '../services/billing/orgSetupFeeService.js';
 
 export const getAttention = async (req, res, next) => {
     try {
@@ -262,6 +263,21 @@ export const patchOrgBilling = async (req, res, next) => {
             userAgent: req.headers['user-agent']
         });
         return successResponse(res, data, 'Organization billing updated');
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const postOrgSetupFeeLink = async (req, res, next) => {
+    try {
+        const data = await createOrgSetupFeeLink({
+            orgId: req.params.orgId,
+            email: req.body?.email,
+            actorUserId: req.user.userId,
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+        return successResponse(res, data, 'Setup fee payment link created', 201);
     } catch (error) {
         return next(error);
     }

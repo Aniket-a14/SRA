@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Building2, Check, Copy, KeyRound, Link2, Server } from "lucide-react";
+import { Building2, Check, Copy, CreditCard, KeyRound, Link2, Server } from "lucide-react";
 import { toast } from "sonner";
 import { Loading, NativeSelect, Notice, Section, StatusBadge } from "@/components/org/ui";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,7 @@ export function OrgsPanel({
     onUpdateBilling,
     onProvisionTei,
     onCreateSetupInvite,
+    onCreateSetupFeeLink,
 }: {
     data: AdminOrgsOverview | null;
     loading: boolean;
@@ -48,6 +49,8 @@ export function OrgsPanel({
     onUpdateBilling: (orgId: string, patch: OrgBillingUpdateInput) => Promise<void>;
     onProvisionTei: (orgId: string, opsManagedTeiUrl: string | null) => Promise<void>;
     onCreateSetupInvite: (orgId: string, email: string) => Promise<string>;
+    /** Creates the one-off $149 setup fee link (a payment, no subscription) and returns its URL. */
+    onCreateSetupFeeLink?: (orgId: string, email: string) => Promise<string>;
 }) {
     const canMutate = callerRole === "FULL_ADMIN";
     const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
@@ -60,6 +63,8 @@ export function OrgsPanel({
     const [teiUrl, setTeiUrl] = useState("");
     const [inviteEmail, setInviteEmail] = useState("");
     const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
+    const [feeEmail, setFeeEmail] = useState("");
+    const [feeLinkUrl, setFeeLinkUrl] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
     if (loading && !data) {
@@ -82,6 +87,8 @@ export function OrgsPanel({
         setTeiUrl("");
         setInviteEmail("");
         setGeneratedInviteUrl(null);
+        setFeeEmail("");
+        setFeeLinkUrl(null);
     };
 
     const handleSaveBilling = async (e: React.FormEvent) => {
@@ -160,6 +167,27 @@ export function OrgsPanel({
         } finally {
             setBusy(false);
         }
+    };
+
+    const handleCreateFeeLink = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selectedOrg || !canMutate || !onCreateSetupFeeLink || !feeEmail.trim()) return;
+        setBusy(true);
+        try {
+            const url = await onCreateSetupFeeLink(selectedOrg.id, feeEmail.trim());
+            setFeeLinkUrl(url);
+            setFeeEmail("");
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Could not create the payment link");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const copyFeeLink = async () => {
+        if (!feeLinkUrl) return;
+        await navigator.clipboard.writeText(feeLinkUrl).catch(() => {});
+        toast.success("Payment link copied");
     };
 
     const copyInviteUrl = async () => {
@@ -434,6 +462,40 @@ export function OrgsPanel({
                                 </div>
                             )}
                         </form>
+
+                        {onCreateSetupFeeLink && ["ACTIVE", "PAST_DUE", "MANUAL"].includes(selectedOrg.billing.status) && (
+                            <form onSubmit={handleCreateFeeLink} className="space-y-2">
+                                <div className="flex items-center gap-2 text-xs font-medium">
+                                    <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
+                                    Send a $149 setup fee payment link
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                    For a dedicated server added after the plan was bought. One payment, no subscription. The link works once and lasts 24 hours.
+                                </p>
+                                <div className="flex gap-2">
+                                    <Input
+                                        type="email"
+                                        required
+                                        aria-label="Payer email"
+                                        value={feeEmail}
+                                        onChange={(e) => setFeeEmail(e.target.value)}
+                                        placeholder="who will pay, e.g. billing@company.com"
+                                        className="flex-1"
+                                    />
+                                    <Button type="submit" size="sm" variant="outline" disabled={busy || !feeEmail.trim()}>
+                                        Create payment link
+                                    </Button>
+                                </div>
+                                {feeLinkUrl && (
+                                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 p-2 text-xs">
+                                        <span className="truncate font-mono">{feeLinkUrl}</span>
+                                        <Button type="button" size="sm" variant="ghost" aria-label="Copy payment link" onClick={() => void copyFeeLink()}>
+                                            <Copy className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </div>
+                                )}
+                            </form>
+                        )}
                     </div>
                 </Section>
             )}

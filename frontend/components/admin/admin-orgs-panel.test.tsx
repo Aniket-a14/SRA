@@ -91,4 +91,31 @@ describe("Super Admin OrgsPanel (Zero-Content)", () => {
         await waitFor(() => expect(onCreateSetupInvite).toHaveBeenCalledWith("org-uuid-1", "lead@acme.com"));
         expect(await screen.findByText("https://sra.test/org/invite#tok_123")).toBeInTheDocument();
     });
+
+    it("offers the $149 setup fee link only for a plan that exists, and shows the link to copy", async () => {
+        const onCreateSetupFeeLink = vi.fn(async () => "https://checkout.dodo/cks_9");
+        const base = {
+            loading: false,
+            callerRole: "FULL_ADMIN" as const,
+            onUpdateBilling: vi.fn(async () => {}),
+            onProvisionTei: vi.fn(async () => {}),
+            onCreateSetupInvite: vi.fn(async () => "x"),
+            onCreateSetupFeeLink,
+        };
+        const trialing: AdminOrgsOverview = {
+            ...sampleOverview,
+            organizations: [{ ...sampleOverview.organizations[0], billing: { ...sampleOverview.organizations[0].billing, status: "TRIALING" } }],
+        };
+        const { rerender } = render(<OrgsPanel data={trialing} {...base} />);
+        fireEvent.click(screen.getByRole("button", { name: "Configure" }));
+        expect(screen.queryByLabelText("Payer email")).toBeNull();
+
+        rerender(<OrgsPanel data={sampleOverview} {...base} />);
+        fireEvent.click(screen.getByRole("button", { name: "Configure" }));
+        expect(screen.getByText(/One payment, no subscription/)).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText("Payer email"), { target: { value: "billing@acme.com" } });
+        fireEvent.click(screen.getByRole("button", { name: /Create payment link/i }));
+        await waitFor(() => expect(onCreateSetupFeeLink).toHaveBeenCalledWith("org-uuid-1", "billing@acme.com"));
+        expect(await screen.findByText("https://checkout.dodo/cks_9")).toBeInTheDocument();
+    });
 });

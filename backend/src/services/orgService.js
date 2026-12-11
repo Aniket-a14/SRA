@@ -1,3 +1,4 @@
+import { SUPPORT_EMAIL } from '../utils/contact.js';
 import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
 import { auditOrgAction } from '../middleware/auditLogger.js';
@@ -63,7 +64,8 @@ export function sanitizeOrgPolicies(policies) {
             openaiModel: safeEmbeddings.openaiModel || null,
             hasPrivateTeiToken: Boolean(encryptedTeiToken || safeEmbeddings.hasPrivateTeiToken),
             maskedTeiToken: safeEmbeddings.maskedTeiToken || null,
-            ...(safeEmbeddings.provisionedAt ? { provisionedAt: safeEmbeddings.provisionedAt } : {})
+            ...(safeEmbeddings.provisionedAt ? { provisionedAt: safeEmbeddings.provisionedAt } : {}),
+            ...(safeEmbeddings.serverReadyAt ? { serverReadyAt: safeEmbeddings.serverReadyAt } : {})
         }
     };
 }
@@ -149,7 +151,9 @@ export async function resolveUpdatedOrgPolicies(existingPolicies = {}, incomingP
         ...(prevEmb.embeddingModel ? { embeddingModel: prevEmb.embeddingModel } : {}),
         ...(prevEmb.teiModelName ? { teiModelName: prevEmb.teiModelName } : {}),
         ...(encryptedTeiToken ? { encryptedTeiToken } : {}),
-        ...(prevEmb.provisionedAt ? { provisionedAt: prevEmb.provisionedAt } : {})
+        ...(prevEmb.provisionedAt ? { provisionedAt: prevEmb.provisionedAt } : {}),
+        // Set by ops, never by the owner: an incoming policy cannot add or remove it.
+        ...(prevEmb.serverReadyAt ? { serverReadyAt: prevEmb.serverReadyAt } : {})
     };
 
     const { embeddings: _discarded, ...restIncoming } = nextRaw;
@@ -553,6 +557,20 @@ export async function transferOrgOwnership(userId, orgIdOrSlug, { userId: target
     await prisma.$transaction(async (tx) => {
         if (await lockOrganizationOwner(tx, organization) !== userId) {
             throw httpError(409, 'Organization ownership changed concurrently');
+        }
+        // The Dodo customer, its invoices and the billing portal belong to the owner who paid, and
+        // only the owner may manage billing. Moving ownership under a live subscription would leave
+        // the new owner unable to change or cancel it, and the old one unable to either.
+        const billing = await tx.organizationBilling.findUnique({
+            where: { organizationId: organization.id },
+            select: { status: true, dodoSubscriptionId: true }
+        });
+        if (billing?.dodoSubscriptionId && ['ACTIVE', 'PAST_DUE'].includes(billing.status)) {
+            throw httpError(
+                409,
+                `This organization has an active paid plan, and its billing stays with the current owner. Write to ${SUPPORT_EMAIL} to move billing to the new owner first.`,
+                'ORG_TRANSFER_BLOCKED_BY_BILLING'
+            );
         }
         await tx.organization.update({ where: { id: organization.id }, data: { ownerId: targetUserId } });
         const promoted = await tx.organizationMember.updateMany({ where: { id: target.id }, data: { role: 'OWNER' } });

@@ -31,6 +31,16 @@ describe("describeDedicatedServer", () => {
         expect(idle.text).toMatch(/Choose "Private indexing server"/)
     })
 
+    it("says it is ready when our team marked it set up, even before its address is saved, and that it is not in use yet", () => {
+        const marked = describeDedicatedServer(org({ status: "MANUAL", dedicatedServerRegion: "EU" }, { mode: "lexical_only", serverReadyAt: "2026-12-11T00:00:00Z" }))
+        expect(marked).toMatchObject({ owned: true, phase: "ready", regionLabel: "EU", inUse: false })
+        expect(marked.text).toMatch(/is set up\. Search switches to it as soon as our team connects it/)
+        // Without a server on the plan the mark means nothing.
+        expect(describeDedicatedServer(org({ status: "MANUAL", dedicatedServerRegion: null }, { serverReadyAt: "2026-12-11T00:00:00Z" }))).toMatchObject({ owned: false })
+        // With its address saved, the ordinary "ready" wording wins.
+        expect(describeDedicatedServer(org({ dedicatedServerRegion: "EU" }, { mode: "zero_third_party_tei", opsManagedTeiUrl: "https://x.example.com", serverReadyAt: "2026-12-11T00:00:00Z" })).text).toMatch(/set up and in use/)
+    })
+
     it("does not count a cancelled plan or a trial as having a server, even if a region is still on file", () => {
         for (const status of ["CANCELED", "TRIALING"]) {
             expect(describeDedicatedServer(org({ status, dedicatedServerRegion: "EU" }))).toMatchObject({ owned: false, phase: "none" })

@@ -54,7 +54,7 @@ describe("Set up for this customer: Organization", () => {
         await waitFor(() => expect(onSetupOrg).toHaveBeenCalledTimes(1));
         expect(onSetupOrg).toHaveBeenCalledWith("org-uuid-1", {
             planTier: "ORGANIZATION", status: "MANUAL", seatLimit: 400, billingCycle: "annual",
-            dedicatedServerRegion: "EU", onboardingStatus: "IN_PROGRESS", opsNotes: "Invoice 114, $9,120 a year",
+            dedicatedServerRegion: "EU", onboardingStatus: "IN_PROGRESS", dedicatedServerReady: false, opsNotes: "Invoice 114, $9,120 a year",
         });
         expect(await screen.findByText("Organization set up. It now shows as a manual plan.")).toBeTruthy();
     });
@@ -73,7 +73,25 @@ describe("Set up for this customer: Organization", () => {
         fireEvent.click(screen.getByRole("button", { name: "Review" }));
         fireEvent.click(screen.getByRole("button", { name: "Confirm set up" }));
         await waitFor(() => expect(onSetupOrg).toHaveBeenCalledTimes(2));
-        expect(onSetupOrg.mock.calls[1][1]).toMatchObject({ dedicatedServerRegion: "INDIA", onboardingStatus: "ACTIVE" });
+        // Ticked: the customer's pages show the server as set up, and an earlier mark is only removed by sending false.
+        expect(onSetupOrg.mock.calls[1][1]).toMatchObject({ dedicatedServerRegion: "INDIA", onboardingStatus: "ACTIVE", dedicatedServerReady: true });
+        expect(onSetupOrg.mock.calls[0][1]).not.toHaveProperty("dedicatedServerReady");
+    });
+
+    it("sends a confirmation email only when ticked, to the address typed, and needs a valid address", async () => {
+        const { onSetupOrg } = renderPanel();
+        fillOrg("50");
+        expect(screen.queryByLabelText("Confirmation email")).toBeNull();
+        fireEvent.click(screen.getByLabelText("Email the customer a confirmation"));
+        const review = screen.getByRole("button", { name: "Review" }) as HTMLButtonElement;
+        expect(review.disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText("Confirmation email"), { target: { value: " Owner@Acme.test " } });
+        expect(review.disabled).toBe(false);
+        fireEvent.click(review);
+        expect(screen.getByLabelText("Review organization setup").textContent).toMatch(/Confirmation email to owner@acme\.test/);
+        fireEvent.click(screen.getByRole("button", { name: "Confirm set up" }));
+        await waitFor(() => expect(onSetupOrg).toHaveBeenCalledTimes(1));
+        expect(onSetupOrg.mock.calls[0][1]).toMatchObject({ confirmationEmail: "owner@acme.test" });
     });
 
     it("does not let you review without an organization, a valid people count and a note, or below the current members", () => {
@@ -185,6 +203,21 @@ describe("Set up for this customer: Team", () => {
         fireEvent.click(screen.getByRole("button", { name: "Review" }));
         fireEvent.click(screen.getByRole("button", { name: "Confirm set up" }));
         expect((await screen.findAllByRole("alert")).some((el) => /sub_2/.test(el.textContent || ""))).toBe(true);
+    });
+});
+
+describe("Set up for this customer: Team confirmation", () => {
+    it("asks the server to email the account only when ticked", async () => {
+        const { onSetupTeam } = renderPanel();
+        fireEvent.click(screen.getByRole("tab", { name: "Team (one person)" }));
+        fireEvent.change(screen.getByLabelText("Account email"), { target: { value: "a@b.co" } });
+        fireEvent.change(screen.getByLabelText("Paid through"), { target: { value: "2027-12-14" } });
+        fireEvent.change(screen.getByLabelText("What was agreed"), { target: { value: "Invoice 9" } });
+        fireEvent.click(screen.getByLabelText("Email the customer a confirmation (to the account email)"));
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        expect(screen.getByLabelText("Review team setup").textContent).toMatch(/Confirmation email to a@b\.co/);
+        fireEvent.click(screen.getByRole("button", { name: "Confirm set up" }));
+        await waitFor(() => expect(onSetupTeam).toHaveBeenCalledWith(expect.objectContaining({ email: "a@b.co", notifyCustomer: true })));
     });
 });
 

@@ -250,6 +250,26 @@ describe('ownership transfer', () => {
         expect(db.get('organization', 'org').ownerId).toBe('owner');
     });
 
+    it.each(['ACTIVE', 'PAST_DUE'])('is blocked while a Dodo subscription is %s, and says who to write to', async (status) => {
+        db.seed('organizationBilling', { organizationId: 'org', status, dodoSubscriptionId: 'sub_1' });
+        await expect(transferOrgOwnership('owner', 'org', { userId: 'member' })).rejects.toMatchObject({
+            statusCode: 409,
+            code: 'ORG_TRANSFER_BLOCKED_BY_BILLING',
+            message: expect.stringContaining('aniketsahaworkspace@gmail.com')
+        });
+        expect(db.get('organization', 'org').ownerId).toBe('owner');
+    });
+
+    it.each([
+        ['a trial', { status: 'TRIALING', dodoSubscriptionId: null }],
+        ['a plan set up by hand', { status: 'MANUAL', dodoSubscriptionId: null }],
+        ['a cancelled subscription', { status: 'CANCELED', dodoSubscriptionId: 'sub_1' }]
+    ])('is allowed for %s, which no live subscription ties to the owner', async (_label, billing) => {
+        db.seed('organizationBilling', { organizationId: 'org', ...billing });
+        await transferOrgOwnership('owner', 'org', { userId: 'member' });
+        expect(db.get('organization', 'org').ownerId).toBe('member');
+    });
+
     it('refuses an account that is scheduled for deletion', async () => {
         db.get('user', 'member').deletedAt = new Date();
         await expect(transferOrgOwnership('owner', 'org', { userId: 'member' })).rejects.toMatchObject({ statusCode: 409 });

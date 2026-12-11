@@ -45,3 +45,33 @@ describe('listOpenQuoteRequests', () => {
         expect(await listOpenQuoteRequests({})).toEqual([]);
     });
 });
+
+describe('hand-managed plan signals', () => {
+    const team = { kind: 'TEAM_ENDING', ref: 'abcd1234', endsAt: new Date('2026-12-13T00:00:00Z'), daysLeft: 2, note: 'Invoice 77' };
+    const review = { kind: 'ORG_REVIEW', ref: 'acme', endsAt: new Date('2026-12-20T00:00:00Z'), daysLeft: 9, note: null };
+
+    it('warns inside 3 days and informs before that, linking Team plans to Set up and orgs to Organizations', () => {
+        const signals = buildSignals({ ...base, manualPlans: [team, { ...team, ref: 'zzzz9999', daysLeft: 13 }, review] });
+        const byRef = Object.fromEntries(signals.filter((s) => s.fingerprint.startsWith('billing:manual:')).map((s) => [s.fingerprint.split(':')[3], s]));
+        expect(byRef.abcd1234).toMatchObject({ severity: 'WARNING', actionTab: 'setup', title: 'Hand-managed Team plan ends soon: account abcd1234' });
+        expect(byRef.abcd1234.summary).toBe('Team plan ends in 2 days. Note when set up: Invoice 77');
+        expect(byRef.zzzz9999.severity).toBe('INFO');
+        expect(byRef.acme).toMatchObject({ severity: 'INFO', actionTab: 'orgs', summary: 'Plan review due in 9 days.' });
+    });
+
+    it('names the period in the fingerprint with a plain date, so a renewal is a new alert', () => {
+        const [sig] = buildSignals({ ...base, manualPlans: [team] });
+        expect(sig.fingerprint).toBe('billing:manual:TEAM_ENDING:abcd1234:2026-12-13');
+    });
+
+    it('says so when the plan has ended and is in grace', () => {
+        const [sig] = buildSignals({ ...base, manualPlans: [{ ...team, daysLeft: -1 }] });
+        expect(sig.summary).toContain('has ended and is in its 2 day grace period');
+        expect(sig.severity).toBe('WARNING');
+    });
+
+    it('carries no customer address', () => {
+        const sigs = buildSignals({ ...base, manualPlans: [{ ...team, email: 'owner@acme.test' }] });
+        expect(JSON.stringify(sigs)).not.toContain('@');
+    });
+});

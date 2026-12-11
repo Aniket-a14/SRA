@@ -26,7 +26,9 @@ import {
     buildOrgInvoice,
     normalizeOrgRegion,
     ORG_SERVER_SETUP_CENTS,
-    parseOrgSeats
+    parseOrgSeats,
+    extraOrgPeople,
+    ORG_INCLUDED_PEOPLE
 } from './orgPricing.js';
 import { assertWithinOrderLimit } from './orderLimit.js';
 
@@ -119,26 +121,28 @@ export function resolveOrgServerRegionFromAddons(addons, env = process.env) {
     return null;
 }
 
-/** Reads the Organization seat count from the Dodo seat add-on array, or null when no seat add-on is present. */
+/**
+ * Reads how many people the plan covers from Dodo's add-on array: the people the base plan
+ * includes plus the extra-people add-on. An array with no extra-people add-on is a plan with just the
+ * included people. Null only when the add-ons were not listed at all (not an array) or seat add-ons
+ * are not configured, so a caller keeps what it had instead of guessing.
+ */
 export function resolveOrgSeatsFromAddons(addons, env = process.env) {
     const seatIds = [env.DODO_ADDON_ORG_SEAT_ID, env.DODO_ADDON_ORG_SEAT_ANNUAL_ID]
         .map((id) => String(id || '').trim())
         .filter(Boolean);
     if (seatIds.length === 0 || !Array.isArray(addons)) return null;
 
-    let total = 0;
-    let matched = false;
+    let extra = 0;
     for (const item of addons) {
         const addonId = String(item?.addon_id || item?.addonId || '').trim();
         if (!addonId || !seatIds.includes(addonId)) continue;
-        matched = true;
         const qty = Number(item?.quantity);
         if (Number.isFinite(qty) && qty > 0) {
-            total += Math.floor(qty);
+            extra += Math.floor(qty);
         }
     }
-    if (!matched) return null;
-    return Math.min(Math.max(total, 1), 10000);
+    return Math.min(ORG_INCLUDED_PEOPLE + extra, 10000);
 }
 
 export function isOrgCheckoutConfigured({ cycle = 'monthly', serverRegion = null } = {}, env = process.env) {
@@ -162,7 +166,9 @@ function buildOrgProductCart({ cycle, people, serverRegion }, env = process.env)
         throw billingError('Organization checkout is not available yet.', 503, ErrorCodes.BILLING_NOT_CONFIGURED);
     }
 
-    const addons = [{ addon_id: seatAddonId, quantity: people }];
+    // Only people beyond the ones the base plan includes are an add-on, and an add-on of 0 is not allowed.
+    const extraPeople = extraOrgPeople(people);
+    const addons = extraPeople > 0 ? [{ addon_id: seatAddonId, quantity: extraPeople }] : [];
     const cart = [];
 
     if (serverRegion) {
@@ -179,7 +185,7 @@ function buildOrgProductCart({ cycle, people, serverRegion }, env = process.env)
         // Only carts of two or more subscription products refuse one-time products (422).
         cart.push({ product_id: setupProductId, quantity: 1 });
     } else {
-        cart.push({ product_id: baseProductId, quantity: 1, addons });
+        cart.push({ product_id: baseProductId, quantity: 1, ...(addons.length ? { addons } : {}) });
     }
 
     return cart;
@@ -577,7 +583,7 @@ async function prepareOrgPlanChange(
     // Past the online limit only when the plan is getting bigger: shrinking a plan that is already
     // over it (set up by hand) must stay possible.
     const nextRecurring = buildOrgInvoice({ cycle, people: resolvedPeople, serverRegion: resolvedServerRegion }).recurringSubtotalCents;
-    const currentRecurring = buildOrgInvoice({ cycle, people: currentPeople || 1, serverRegion: currentServerRegion }).recurringSubtotalCents;
+    const currentRecurring = buildOrgInvoice({ cycle, people: currentPeople || ORG_INCLUDED_PEOPLE, serverRegion: currentServerRegion }).recurringSubtotalCents;
     if (nextRecurring > currentRecurring) assertWithinOrderLimit(nextRecurring, env);
 
     // A server added or moved to another region needs the one-time setup. Dodo's change-plan only
@@ -587,7 +593,10 @@ async function prepareOrgPlanChange(
         ? { amountCents: ORG_SERVER_SETUP_CENTS, currency: 'USD', billedSeparately: true }
         : null;
 
-    const addons = [{ addon_id: seatAddonId, quantity: resolvedPeople }];
+    // The full add-on list replaces the old one in Dodo and an empty list removes them all, so
+    // people back within the included ones send no extra-people add-on at all.
+    const extraPeople = extraOrgPeople(resolvedPeople);
+    const addons = extraPeople > 0 ? [{ addon_id: seatAddonId, quantity: extraPeople }] : [];
     if (resolvedServerRegion) {
         const serverAddonId = orgServerAddonFor(resolvedServerRegion, cycle, env);
         if (!serverAddonId) {

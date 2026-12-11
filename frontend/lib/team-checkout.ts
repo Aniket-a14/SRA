@@ -42,6 +42,21 @@ export interface ImmediateCharge {
     customerCredits: number
 }
 
+/**
+ * What a change of plan costs right now, from Dodo's own preview, and the credit it brings. A
+ * downgrade can leave the customer owed money: that is shown as a credit, never as "Nothing is due".
+ */
+export function describeImmediateCharge(charge: ImmediateCharge): string {
+    const credit = charge.customerCredits > 0 ? formatChargeAmount(charge.customerCredits, charge.currency) : null
+    if (charge.amount <= 0) {
+        return credit
+            ? `You will be credited ${credit}. Nothing is due today, and the credit is taken off your next bills.`
+            : "Nothing is due today."
+    }
+    const due = `Due today: ${formatChargeAmount(charge.amount, charge.currency)}`
+    return credit ? `${due}, after a credit of ${credit}.` : due
+}
+
 export type ProToTeamPreviewResult =
     | {
         kind: "preview"

@@ -15,7 +15,8 @@ const {
     previewOrgCheckout,
     previewOrgPlanChange,
     changeOrgPlan,
-    hashCheckoutToken
+    hashCheckoutToken,
+    resolveOrgSeatsFromAddons
 } = await import('../../src/services/billing/orgCheckoutService.js');
 const { processDodoWebhookEvent } = await import('../../src/services/billing/dodoWebhookService.js');
 
@@ -217,7 +218,7 @@ const liveSub = (extra = {}) => ({
 /** Runs createOrgCheckout and returns the raw token Dodo would echo back in metadata. */
 async function buyAndGetToken(db, opts = {}) {
     const { fetchImpl, log } = makeFetch();
-    await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl, now: NOW, ...opts });
+    await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl, now: NOW, ...opts });
     return log.dodo.find((c) => c.url.endsWith('/checkouts')).body.metadata.checkoutToken;
 }
 
@@ -237,13 +238,13 @@ afterEach(() => {
 
 describe('buildOrgInvoice', () => {
     it('prices monthly as $79 base plus $12 a person, with no setup line without a server', () => {
-        const inv = buildOrgInvoice({ cycle: 'monthly', people: 7 });
+        const inv = buildOrgInvoice({ cycle: 'monthly', people: 17 });
         expect(inv.items.map((i) => [i.id, i.amountCents])).toEqual([['base', 7900], ['seats', 8400]]);
         expect(inv).toMatchObject({ recurringSubtotalCents: 16300, oneTimeSubtotalCents: 0, subtotalCents: 16300, annualSavingsCents: 0 });
     });
 
     it('prices annual at 10 months and reports 2 free months as the saving', () => {
-        const inv = buildOrgInvoice({ cycle: 'annual', people: 7, serverRegion: 'EU' });
+        const inv = buildOrgInvoice({ cycle: 'annual', people: 17, serverRegion: 'EU' });
         expect(inv.items.map((i) => [i.id, i.amountCents])).toEqual([['base', 79000], ['seats', 84000], ['server', 329000], ['setup', 14900]]);
         expect(inv.annualSavingsCents).toBe(2 * (7900 + 8400 + 32900));
         expect(inv.oneTimeSubtotalCents).toBe(14900);
@@ -251,23 +252,24 @@ describe('buildOrgInvoice', () => {
 
     it('charges each server region its own price and the $149 setup once', () => {
         for (const [region, cents] of [['US', 29900], ['INDIA', 30900], ['EU', 32900], ['APAC', 33900]]) {
-            const inv = buildOrgInvoice({ cycle: 'monthly', people: 1, serverRegion: region });
+            const inv = buildOrgInvoice({ cycle: 'monthly', people: 11, serverRegion: region });
             expect(inv.items.find((i) => i.id === 'server').amountCents).toBe(cents);
             expect(inv.items.filter((i) => i.id === 'setup')).toHaveLength(1);
         }
     });
 
     it('has no data region: the invoice does not carry one, and one sent by an older page changes nothing', () => {
-        const plain = buildOrgInvoice({ cycle: 'monthly', people: 3 });
-        const stale = buildOrgInvoice({ cycle: 'monthly', people: 3, dataRegion: 'EU' });
+        const plain = buildOrgInvoice({ cycle: 'monthly', people: 13 });
+        const stale = buildOrgInvoice({ cycle: 'monthly', people: 13, dataRegion: 'EU' });
         expect(plain).not.toHaveProperty('dataRegion');
         expect(stale).toEqual(plain);
         expect(plain.comingSoon.length).toBeGreaterThanOrEqual(3);
     });
 
     it('refuses an unknown region, cycle or people count instead of quietly dropping it', () => {
-        expect(() => buildOrgInvoice({ cycle: 'monthly', people: 3, serverRegion: 'MARS' })).toThrow(/US, India, EU, or Asia-Pacific/);
-        expect(() => buildOrgInvoice({ cycle: 'weekly', people: 3 })).toThrow();
+        expect(() => buildOrgInvoice({ cycle: 'monthly', people: 13, serverRegion: 'MARS' })).toThrow(/US, India, EU, or Asia-Pacific/);
+        expect(() => buildOrgInvoice({ cycle: 'weekly', people: 13 })).toThrow();
+        expect(() => buildOrgInvoice({ cycle: 'monthly', people: 9 })).toThrow(/from 10 to 10000/);
         expect(() => buildOrgInvoice({ cycle: 'monthly', people: 0 })).toThrow();
     });
 });
@@ -276,7 +278,7 @@ describe('createOrgCheckout', () => {
     it('stores only a hash of the token, before calling Dodo, and sends the raw token in metadata', async () => {
         const db = makeDb();
         const { fetchImpl, log } = makeFetch();
-        const out = await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl, now: NOW });
+        const out = await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl, now: NOW });
         const sent = log.dodo.find((c) => c.url.endsWith('/checkouts')).body;
         const raw = sent.metadata.checkoutToken;
         expect(raw).toMatch(/^[A-Za-z0-9_-]{20,}$/);
@@ -294,14 +296,14 @@ describe('createOrgCheckout', () => {
     it('builds the cart from the server-side price list: seats add-on, and setup only with a server', async () => {
         const db = makeDb();
         const plain = makeFetch();
-        await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: plain.fetchImpl, now: NOW });
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl: plain.fetchImpl, now: NOW });
         expect(plain.log.dodo[0].body.product_cart).toEqual([
             { product_id: 'pdt_org', quantity: 1, addons: [{ addon_id: 'adn_seat', quantity: 7 }] }
         ]);
 
         const withServer = makeFetch();
         // A later checkout: one link stays open for 30 minutes, so the first has gone stale by then.
-        await createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 4, serverRegion: 'INDIA', env: process.env, db, fetchImpl: withServer.fetchImpl, now: new Date(NOW.getTime() + 31 * 60 * 1000) });
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 14, serverRegion: 'INDIA', env: process.env, db, fetchImpl: withServer.fetchImpl, now: new Date(NOW.getTime() + 31 * 60 * 1000) });
         expect(withServer.log.dodo[0].body.product_cart).toEqual([
             { product_id: 'pdt_org_y', quantity: 1, addons: [{ addon_id: 'adn_seat_y', quantity: 4 }, { addon_id: 'adn_in_y', quantity: 1 }] },
             { product_id: 'pdt_setup', quantity: 1 }
@@ -311,7 +313,7 @@ describe('createOrgCheckout', () => {
     it('lets only the owner buy', async () => {
         const db = makeDb({ ownerId: 'someone-else' });
         const { fetchImpl } = makeFetch();
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl, now: NOW }))
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl, now: NOW }))
             .rejects.toMatchObject({ statusCode: expect.any(Number) });
         expect(fetchImpl).not.toHaveBeenCalled();
         expect(db.state.tokens).toHaveLength(0);
@@ -320,7 +322,7 @@ describe('createOrgCheckout', () => {
     it('removes the unused token when Dodo fails, so nothing is left to replay', async () => {
         const db = makeDb();
         const { fetchImpl } = makeFetch({ fail: '/checkouts' });
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl, now: NOW })).rejects.toBeTruthy();
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl, now: NOW })).rejects.toBeTruthy();
         expect(db.state.tokens).toHaveLength(0);
     });
 
@@ -332,7 +334,7 @@ describe('createOrgCheckout', () => {
         for (const fn of [createOrgCheckout, previewOrgCheckout]) {
             const db = makeDb({ billing: { status, dodoSubscriptionId } });
             const { fetchImpl } = makeFetch();
-            await expect(fn('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl, now: NOW }))
+            await expect(fn('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl, now: NOW }))
                 .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(message) });
             expect(fetchImpl).not.toHaveBeenCalled();
         }
@@ -340,9 +342,9 @@ describe('createOrgCheckout', () => {
 
     it('refuses fewer seats than members and says how many to remove, in preview and checkout', async () => {
         for (const fn of [createOrgCheckout, previewOrgCheckout]) {
-            const db = makeDb({ members: 9 });
+            const db = makeDb({ members: 19 });
             const { fetchImpl } = makeFetch();
-            await expect(fn('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl, now: NOW }))
+            await expect(fn('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl, now: NOW }))
                 .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Remove 2 people') });
             expect(fetchImpl).not.toHaveBeenCalled();
         }
@@ -352,7 +354,7 @@ describe('createOrgCheckout', () => {
         for (const status of ['TRIALING', 'CANCELED']) {
             const db = makeDb({ billing: { status, dodoSubscriptionId: null } });
             const { fetchImpl } = makeFetch();
-            await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 1, env: process.env, db, fetchImpl, now: NOW }))
+            await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 11, env: process.env, db, fetchImpl, now: NOW }))
                 .resolves.toMatchObject({ checkoutUrl: expect.any(String) });
         }
     });
@@ -361,10 +363,10 @@ describe('createOrgCheckout', () => {
         const db = makeDb();
         const { fetchImpl } = makeFetch();
         delete process.env.DODO_PRODUCT_ORG_SETUP_ID;
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, serverRegion: 'US', env: process.env, db, fetchImpl, now: NOW }))
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 12, serverRegion: 'US', env: process.env, db, fetchImpl, now: NOW }))
             .rejects.toMatchObject({ statusCode: 503 });
         delete process.env.DODO_PAYMENTS_API_KEY;
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, env: process.env, db, fetchImpl, now: NOW }))
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 12, env: process.env, db, fetchImpl, now: NOW }))
             .rejects.toMatchObject({ statusCode: 503 });
         expect(fetchImpl).not.toHaveBeenCalled();
     });
@@ -372,10 +374,10 @@ describe('createOrgCheckout', () => {
     it('previews tax and total from Dodo for the same cart', async () => {
         const db = makeDb();
         const { fetchImpl, log } = makeFetch();
-        const out = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, billingCountry: 'de', env: process.env, db, fetchImpl });
+        const out = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 12, billingCountry: 'de', env: process.env, db, fetchImpl });
         expect(log.dodo[0].body).toMatchObject({ billing_address: { country: 'DE' }, product_cart: [{ product_id: 'pdt_org' }] });
         expect(out.taxPreview).toMatchObject({ taxCents: 927, totalCents: 11227 });
-        expect(out.invoice.people).toBe(2);
+        expect(out.invoice.people).toBe(12);
     });
 });
 
@@ -391,7 +393,7 @@ describe('organization activation webhook', () => {
         }, fetchImpl);
         expect(out).toMatchObject({ processed: true, organizationId: 'org-1', billingStatus: 'ACTIVE', planTier: 'ORGANIZATION' });
         expect(db.state.billing).toMatchObject({
-            status: 'ACTIVE', seatLimit: 7, billingCycle: 'monthly', dodoSubscriptionId: 'sub_org_1',
+            status: 'ACTIVE', seatLimit: 17, billingCycle: 'monthly', dodoSubscriptionId: 'sub_org_1',
             dodoProductId: 'pdt_org', dedicatedServerRegion: null, onboardingStatus: 'ACTIVE'
         });
         expect(db.state.tokens[0]).toMatchObject({ usedAt: NOW, usedBySubscriptionId: 'sub_org_1' });
@@ -489,7 +491,7 @@ describe('organization activation webhook', () => {
         await webhook(db, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: first } }, a.fetchImpl);
         const b = makeFetch({ subscription: liveSub({ subscription_id: 'sub_org_2', addons: [{ addon_id: 'adn_seat', quantity: 50 }] }) });
         await webhook(db, 'subscription.active', { subscription_id: 'sub_org_2', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: second } }, b.fetchImpl);
-        expect(db.state.billing).toMatchObject({ dodoSubscriptionId: 'sub_org_1', seatLimit: 7 });
+        expect(db.state.billing).toMatchObject({ dodoSubscriptionId: 'sub_org_1', seatLimit: 17 });
         expect(b.log.ops.join('\n')).toMatch(/second subscription/);
     });
 
@@ -527,7 +529,7 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
     });
 
     it('takes the organization lock for events on an already tracked subscription too (renewals, plan changes)', async () => {
-        const db = makeDb({ billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null, currentPeriodEnd: new Date(NOW.getTime() + 86400000) } });
+        const db = makeDb({ billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null, currentPeriodEnd: new Date(NOW.getTime() + 86400000) } });
         const f = makeFetch({ subscription: liveSub({ next_billing_date: LATER }) });
         await webhook(db, 'subscription.renewed', { subscription_id: 'sub_org_1', product_id: 'pdt_org' }, f.fetchImpl);
         expect(db.state.locks).toContain('org-plan-org:org-1');
@@ -546,18 +548,18 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
             }
             return res;
         });
-        const none = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, env: process.env, db, fetchImpl: guessing.fetchImpl });
+        const none = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 12, env: process.env, db, fetchImpl: guessing.fetchImpl });
         expect(none.taxPreview.billingCountry).toBeNull();
-        const given = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, billingCountry: 'DE', env: process.env, db, fetchImpl: guessing.fetchImpl });
+        const given = await previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 12, billingCountry: 'DE', env: process.env, db, fetchImpl: guessing.fetchImpl });
         expect(given.taxPreview.billingCountry).toBe('DE');
     });
 
     it('explains and refuses orders over the online limit before any Dodo call, and allows ones at it', async () => {
         process.env.BILLING_MAX_ORDER_CENTS = '300000';
-        const db = makeDb({ members: 1 });
+        const db = makeDb({ members: 11 });
         const f = makeFetch();
         // annual, 19 people = $3,070 > $3,000; annual + a server is over it too.
-        for (const opts of [{ cycle: 'annual', people: 19 }, { cycle: 'annual', people: 2, serverRegion: 'US' }]) {
+        for (const opts of [{ cycle: 'annual', people: 29 }, { cycle: 'annual', people: 12, serverRegion: 'US' }]) {
             for (const fn of [previewOrgCheckout, createOrgCheckout]) {
                 await expect(fn('owner-1', 'acme', { ...opts, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
                     .rejects.toMatchObject({ statusCode: 422, code: 'BILL_005', message: expect.stringMatching(/limited to \$3,000 per order.*monthly billing/) });
@@ -566,30 +568,30 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
         expect(f.log.dodo).toHaveLength(0);
         expect(db.state.tokens).toHaveLength(0);
         // $2,950 (annual, 18 people) is within it.
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 18, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW })).resolves.toBeTruthy();
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 28, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW })).resolves.toBeTruthy();
         // No cap configured: no refusal from us.
         process.env.BILLING_MAX_ORDER_CENTS = '';
-        await expect(previewOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 19, env: process.env, db, fetchImpl: f.fetchImpl })).resolves.toBeTruthy();
+        await expect(previewOrgCheckout('owner-1', 'acme', { cycle: 'annual', people: 29, env: process.env, db, fetchImpl: f.fetchImpl })).resolves.toBeTruthy();
     });
 
     it('applies the online limit to a plan change that grows past it, but never to shrinking', async () => {
         process.env.BILLING_MAX_ORDER_CENTS = '100000';
-        const billing = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null };
-        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 80, env: process.env, db: makeDb({ billing }), fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
+        const billing = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null };
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 90, env: process.env, db: makeDb({ billing }), fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
             .rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/limited to \$1,000/) });
-        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 20, env: process.env, db: makeDb({ billing }), fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl })).resolves.toBeTruthy();
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 30, env: process.env, db: makeDb({ billing }), fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl })).resolves.toBeTruthy();
         // An organization set up by hand above the cap can still shrink.
-        const big = makeDb({ billing: { ...billing, seatLimit: 200 }, members: 1 });
+        const big = makeDb({ billing: { ...billing, seatLimit: 200 }, members: 11 });
         const bigSub = liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 200 }] });
-        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 150, env: process.env, db: big, fetchImpl: makeFetch({ subscription: bigSub }).fetchImpl })).resolves.toBeTruthy();
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 160, env: process.env, db: big, fetchImpl: makeFetch({ subscription: bigSub }).fetchImpl })).resolves.toBeTruthy();
     });
 
     it('refuses preview and checkout when Dodo prices the cart differently from the invoice, and creates no token', async () => {
         const db = makeDb();
         const off = makeFetch({ previewSubtotal: 9999 });
-        await expect(previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 2, env: process.env, db, fetchImpl: off.fetchImpl }))
+        await expect(previewOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 12, env: process.env, db, fetchImpl: off.fetchImpl }))
             .rejects.toMatchObject({ statusCode: 502, message: expect.stringMatching(/could not confirm this price/) });
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: off.fetchImpl, now: NOW }))
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl: off.fetchImpl, now: NOW }))
             .rejects.toMatchObject({ statusCode: 502 });
         expect(db.state.tokens).toHaveLength(0);
         expect(off.log.dodo.some((c) => c.url.endsWith('/checkouts'))).toBe(false);
@@ -598,12 +600,12 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
     it('still lets a buyer pay when only the price check is unavailable', async () => {
         const db = makeDb();
         const down = makeFetch({ fail: '/checkouts/preview' });
-        const out = await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: down.fetchImpl, now: NOW });
+        const out = await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl: down.fetchImpl, now: NOW });
         expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_1');
     });
 
     it('prices every cart it builds the way the invoice does (annual with a server, monthly plain)', async () => {
-        for (const opts of [{ cycle: 'annual', people: 5, serverRegion: 'INDIA' }, { cycle: 'monthly', people: 1 }]) {
+        for (const opts of [{ cycle: 'annual', people: 15, serverRegion: 'INDIA' }, { cycle: 'monthly', people: 11 }]) {
             const db = makeDb();
             const f = makeFetch();
             await expect(createOrgCheckout('owner-1', 'acme', { ...opts, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW })).resolves.toBeTruthy();
@@ -617,28 +619,28 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
             db.state.tokens.push({ id: `t${i}`, organizationId: 'org-1', usedAt: null, createdAt: new Date(NOW.getTime() - 10 * 60 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000) });
         }
         const f = makeFetch();
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
             .rejects.toMatchObject({ statusCode: 429 });
         expect(db.state.tokens.find((t) => t.id === 'old')).toBeUndefined();
         expect(f.log.dodo.filter((c) => c.url.endsWith('/checkouts'))).toHaveLength(0);
     });
 
     it('counts open invitations as seats, in checkout and in plan changes', async () => {
-        const db = makeDb({ members: 3 });
+        const db = makeDb({ members: 13 });
         db.state.invites = 2;
         const f = makeFetch();
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 4, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
-            .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/3 members and 2 open invitations.*free 1 seat before choosing 4 seats/) });
-        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 5, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW })).resolves.toBeTruthy();
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 14, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW }))
+            .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/13 members and 2 open invitations.*free 1 seat before choosing 14 seats/) });
+        await expect(createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 15, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW })).resolves.toBeTruthy();
 
-        const active = makeDb({ members: 3, billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null } });
+        const active = makeDb({ members: 13, billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null } });
         active.state.invites = 2;
-        await expect(changeOrgPlan('owner-1', 'acme', { people: 4, env: process.env, db: active, fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
+        await expect(changeOrgPlan('owner-1', 'acme', { people: 14, env: process.env, db: active, fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
             .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/open invitations/) });
     });
 
     it('tells ops which earlier subscription was replaced when a refunded organization buys again', async () => {
-        const db = makeDb({ billing: { status: 'CANCELED', dodoSubscriptionId: 'sub_old', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null, planRevokedThrough: new Date(NOW.getTime() + 86400000) } });
+        const db = makeDb({ billing: { status: 'CANCELED', dodoSubscriptionId: 'sub_old', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null, planRevokedThrough: new Date(NOW.getTime() + 86400000) } });
         const raw = await buyAndGetToken(db);
         const { log } = await activate(db, raw, liveSub({ subscription_id: 'sub_new', next_billing_date: LATER }));
         expect(db.state.billing).toMatchObject({ status: 'ACTIVE', dodoSubscriptionId: 'sub_new' });
@@ -654,7 +656,7 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
     });
 
     it('does not turn a cancelled organization back on from a late payment event', async () => {
-        const db = makeDb({ billing: { status: 'CANCELED', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null } });
+        const db = makeDb({ billing: { status: 'CANCELED', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null } });
         const f = makeFetch({ subscription: liveSub({ status: 'cancelled' }) });
         await webhook(db, 'payment.succeeded', { subscription_id: 'sub_org_1', product_cart: [{ product_id: 'pdt_org' }] }, f.fetchImpl);
         expect(db.state.billing.status).toBe('CANCELED');
@@ -673,17 +675,17 @@ describe('review fixes: locks, price integrity, seats, notices', () => {
 });
 
 describe('review round 2', () => {
-    const ACTIVE = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null };
+    const ACTIVE = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null };
 
     it.each(['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER', 'AUDITOR'])('refuses a %s at every billing call, before any token or Dodo call', async (role) => {
         const db = makeDb({ billing: ACTIVE, roster: [{ userId: 'u-role', role }] });
         const f = makeFetch({ subscription: liveSub() });
         const base = { env: process.env, db, fetchImpl: f.fetchImpl, now: NOW };
         const calls = [
-            () => previewOrgCheckout('u-role', 'acme', { cycle: 'monthly', people: 5, ...base }),
-            () => createOrgCheckout('u-role', 'acme', { cycle: 'monthly', people: 5, ...base }),
-            () => previewOrgPlanChange('u-role', 'acme', { people: 9, ...base }),
-            () => changeOrgPlan('u-role', 'acme', { people: 9, ...base }),
+            () => previewOrgCheckout('u-role', 'acme', { cycle: 'monthly', people: 15, ...base }),
+            () => createOrgCheckout('u-role', 'acme', { cycle: 'monthly', people: 15, ...base }),
+            () => previewOrgPlanChange('u-role', 'acme', { people: 19, ...base }),
+            () => changeOrgPlan('u-role', 'acme', { people: 19, ...base }),
             () => createOrgBillingPortal('u-role', 'acme', base),
         ];
         for (const call of calls) await expect(call()).rejects.toMatchObject({ statusCode: 403 });
@@ -695,14 +697,14 @@ describe('review round 2', () => {
         const withServer = liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 7 }, { addon_id: 'adn_eu', quantity: 1 }] });
         const billing = { ...ACTIVE, dedicatedServerRegion: 'EU' };
         const keep = makeFetch({ subscription: withServer });
-        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 9, env: process.env, db: makeDb({ billing }), fetchImpl: keep.fetchImpl });
+        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 19, env: process.env, db: makeDb({ billing }), fetchImpl: keep.fetchImpl });
         expect(out.serverRegion).toBe('EU');
         expect(out.setupFee).toBeNull();
         const sent = keep.log.dodo.find((c) => c.url.includes('/change-plan/preview')).body.addons;
         expect(sent).toEqual([{ addon_id: 'adn_seat', quantity: 9 }, { addon_id: 'adn_eu', quantity: 1 }]);
 
         const drop = makeFetch({ subscription: withServer });
-        const removed = await changeOrgPlan('owner-1', 'acme', { people: 9, serverRegion: null, env: process.env, db: makeDb({ billing }), fetchImpl: drop.fetchImpl });
+        const removed = await changeOrgPlan('owner-1', 'acme', { people: 19, serverRegion: null, env: process.env, db: makeDb({ billing }), fetchImpl: drop.fetchImpl });
         expect(removed.serverRegion).toBeNull();
         expect(drop.log.dodo.find((c) => c.url.endsWith('/change-plan')).body.addons).toEqual([{ addon_id: 'adn_seat', quantity: 9 }]);
     });
@@ -743,25 +745,25 @@ describe('review round 2', () => {
 });
 
 describe('organization plan changes', () => {
-    const activeBilling = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, dedicatedServerRegion: null };
+    const activeBilling = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null };
 
     it('previews from Dodo with every add-on and says what is due today', async () => {
         const db = makeDb({ billing: activeBilling });
         const { fetchImpl, log } = makeFetch({ subscription: liveSub() });
-        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 9, serverRegion: null, env: process.env, db, fetchImpl });
+        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 19, serverRegion: null, env: process.env, db, fetchImpl });
         const call = log.dodo.find((c) => c.url.includes('/change-plan/preview'));
         expect(call.body).toMatchObject({ product_id: 'pdt_org', addons: [{ addon_id: 'adn_seat', quantity: 9 }], proration_billing_mode: 'prorated_immediately_keep_cycle' });
-        expect(out).toMatchObject({ people: 9, serverRegion: null, immediateCharge: { amount: 1234 }, setupFee: null });
+        expect(out).toMatchObject({ people: 19, serverRegion: null, immediateCharge: { amount: 1234 }, setupFee: null });
         expect(log.dodo.some((c) => c.url.endsWith('/change-plan'))).toBe(false);
     });
 
     it('a server added later carries the $149 setup billed separately, and ops are told to bill it', async () => {
         const db = makeDb({ billing: activeBilling });
         const { fetchImpl } = makeFetch({ subscription: liveSub() });
-        const preview = await previewOrgPlanChange('owner-1', 'acme', { people: 7, serverRegion: 'EU', env: process.env, db, fetchImpl });
+        const preview = await previewOrgPlanChange('owner-1', 'acme', { people: 17, serverRegion: 'EU', env: process.env, db, fetchImpl });
         expect(preview.setupFee).toEqual({ amountCents: 14900, currency: 'USD', billedSeparately: true });
 
-        const changed = await changeOrgPlan('owner-1', 'acme', { people: 7, serverRegion: 'EU', env: process.env, db, fetchImpl });
+        const changed = await changeOrgPlan('owner-1', 'acme', { people: 17, serverRegion: 'EU', env: process.env, db, fetchImpl });
         expect(changed.setupFee).toMatchObject({ amountCents: 14900 });
         expect(db.state.billing.dedicatedServerRegion).toBeNull();
 
@@ -774,30 +776,30 @@ describe('organization plan changes', () => {
     it('no setup fee when the server stays in its region', async () => {
         const db = makeDb({ billing: { ...activeBilling, dedicatedServerRegion: 'US' } });
         const { fetchImpl } = makeFetch({ subscription: liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 7 }, { addon_id: 'adn_us', quantity: 1 }] }) });
-        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 12, serverRegion: 'US', env: process.env, db, fetchImpl });
+        const out = await previewOrgPlanChange('owner-1', 'acme', { people: 22, serverRegion: 'US', env: process.env, db, fetchImpl });
         expect(out.setupFee).toBeNull();
     });
 
     it('refuses a change to exactly what Dodo already bills', async () => {
-        const db = makeDb({ billing: { ...activeBilling, seatLimit: 3 } });
+        const db = makeDb({ billing: { ...activeBilling, seatLimit: 13 } });
         const { fetchImpl, log } = makeFetch({ subscription: liveSub() });
-        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 7, serverRegion: null, env: process.env, db, fetchImpl }))
+        await expect(previewOrgPlanChange('owner-1', 'acme', { people: 17, serverRegion: null, env: process.env, db, fetchImpl }))
             .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/already has these people/) });
         expect(log.dodo.some((c) => c.url.includes('/change-plan'))).toBe(false);
     });
 
     it('refuses fewer seats than members, ops-managed plans, and subscriptions Dodo says are not active', async () => {
-        const few = makeDb({ billing: activeBilling, members: 8 });
-        await expect(changeOrgPlan('owner-1', 'acme', { people: 6, env: process.env, db: few, fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
+        const few = makeDb({ billing: activeBilling, members: 18 });
+        await expect(changeOrgPlan('owner-1', 'acme', { people: 16, env: process.env, db: few, fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
             .rejects.toMatchObject({ message: expect.stringContaining('Remove 2 people') });
 
         const manual = makeDb({ billing: { ...activeBilling, status: 'MANUAL' } });
-        await expect(changeOrgPlan('owner-1', 'acme', { people: 9, env: process.env, db: manual, fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
+        await expect(changeOrgPlan('owner-1', 'acme', { people: 19, env: process.env, db: manual, fetchImpl: makeFetch({ subscription: liveSub() }).fetchImpl }))
             .rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/set up by our team/) });
 
         const onHold = makeDb({ billing: activeBilling });
         const held = makeFetch({ subscription: liveSub({ status: 'on_hold' }) });
-        await expect(changeOrgPlan('owner-1', 'acme', { people: 9, env: process.env, db: onHold, fetchImpl: held.fetchImpl }))
+        await expect(changeOrgPlan('owner-1', 'acme', { people: 19, env: process.env, db: onHold, fetchImpl: held.fetchImpl }))
             .rejects.toMatchObject({ statusCode: 409 });
         expect(held.log.dodo.some((c) => c.url.includes('/change-plan'))).toBe(false);
     });
@@ -806,12 +808,12 @@ describe('organization plan changes', () => {
         const db = makeDb({ billing: { ...activeBilling, dodoSubscriptionId: 'sub_other', dodoProductId: 'pdt_org' } });
         const { fetchImpl } = makeFetch({ subscription: liveSub({ addons: [{ addon_id: 'adn_seat', quantity: 99 }] }) });
         await webhook(db, 'subscription.plan_changed', { subscription_id: 'sub_org_1', product_id: 'pdt_org' }, fetchImpl);
-        expect(db.state.billing.seatLimit).toBe(7);
+        expect(db.state.billing.seatLimit).toBe(17);
     });
 });
 
 describe('organization refunds and disputes', () => {
-    const tracked = () => makeDb({ billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 7, currentPeriodEnd: new Date(FUTURE), dedicatedServerRegion: null, planTier: 'ORGANIZATION' } });
+    const tracked = () => makeDb({ billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, currentPeriodEnd: new Date(FUTURE), dedicatedServerRegion: null, planTier: 'ORGANIZATION' } });
     const payment = { payment_id: 'pay_1', subscription_id: 'sub_org_1' };
 
     it('a full refund ends access at once, marks the period taken back, and a late renewal for it does not restore', async () => {
@@ -849,7 +851,7 @@ describe('organization refunds and disputes', () => {
         expect(db.state.billing.status).toBe('CANCELED');
 
         await webhook(db, 'dispute.won', { dispute_id: 'd1', payment_id: 'pay_1' }, makeFetch({ payment, subscription: liveSub({ next_billing_date: LATER }) }).fetchImpl);
-        expect(db.state.billing).toMatchObject({ status: 'ACTIVE', seatLimit: 7, planRevokedThrough: null });
+        expect(db.state.billing).toMatchObject({ status: 'ACTIVE', seatLimit: 17, planRevokedThrough: null });
     });
 
     it('never changes an ops-managed (MANUAL) organization on a refund or dispute', async () => {
@@ -873,13 +875,13 @@ describe('organization refunds and disputes', () => {
 
 
 describe('one open checkout per organization', () => {
-    const buy = (db, f, opts = {}) => createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW, ...opts });
+    const buy = (db, f, opts = {}) => createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW, ...opts });
     const minutes = (n) => new Date(NOW.getTime() + n * 60 * 1000);
 
     it('remembers the address and the plan on the stored link', async () => {
         const db = makeDb();
         await buy(db, makeFetch());
-        expect(db.state.tokens[0]).toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_1', configKey: 'monthly:7:none' });
+        expect(db.state.tokens[0]).toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_1', configKey: 'monthly:17:none' });
     });
 
     it('starting the same plan again hands back the same link and calls Dodo and the database for nothing new', async () => {
@@ -897,7 +899,7 @@ describe('one open checkout per organization', () => {
         const db = makeDb();
         await buy(db, makeFetch());
         const f = makeFetch();
-        await expect(buy(db, f, { people: 9, now: minutes(10) })).rejects.toMatchObject({
+        await expect(buy(db, f, { people: 19, now: minutes(10) })).rejects.toMatchObject({
             statusCode: 409, code: 'BILL_006', message: expect.stringMatching(/already open.*about 20 minutes/)
         });
         await expect(buy(db, f, { serverRegion: 'EU', now: minutes(29) })).rejects.toMatchObject({ message: expect.stringMatching(/about 1 minute\./) });
@@ -909,7 +911,7 @@ describe('one open checkout per organization', () => {
         const db = makeDb();
         await buy(db, makeFetch());
         const f = makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_NEW' });
-        const out = await buy(db, f, { people: 9, now: minutes(31) });
+        const out = await buy(db, f, { people: 19, now: minutes(31) });
         expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_NEW');
         expect(out.reused).toBeUndefined();
         expect(db.state.tokens).toHaveLength(2);
@@ -920,7 +922,7 @@ describe('one open checkout per organization', () => {
         await buy(db, makeFetch());
         db.state.tokens[0].usedAt = minutes(5);
         const f = makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_NEW' });
-        const out = await buy(db, f, { people: 9, now: minutes(6) });
+        const out = await buy(db, f, { people: 19, now: minutes(6) });
         expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_NEW');
     });
 
@@ -928,7 +930,7 @@ describe('one open checkout per organization', () => {
         const db = makeDb();
         await expect(buy(db, makeFetch({ fail: '/checkouts' }))).rejects.toBeTruthy();
         expect(db.state.tokens).toHaveLength(0);
-        const out = await buy(db, makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_OK' }), { people: 9 });
+        const out = await buy(db, makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_OK' }), { people: 19 });
         expect(out.checkoutUrl).toBe('https://checkout.dodo/cks_OK');
     });
 
@@ -942,7 +944,7 @@ describe('one open checkout per organization', () => {
 
 
 describe('one open checkout survives two requests at once', () => {
-    const buy = (db, f, opts = {}) => createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 7, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW, ...opts });
+    const buy = (db, f, opts = {}) => createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 17, env: process.env, db, fetchImpl: f.fetchImpl, now: NOW, ...opts });
 
     it('two simultaneous requests: one opens the checkout, the other is told one is being opened, and Dodo makes one session', async () => {
         const db = makeDb();
@@ -960,7 +962,7 @@ describe('one open checkout survives two requests at once', () => {
 
     it('two simultaneous requests for different plans also open only one checkout', async () => {
         const db = makeDb();
-        const results = await Promise.allSettled([buy(db, makeFetch()), buy(db, makeFetch(), { people: 9 })]);
+        const results = await Promise.allSettled([buy(db, makeFetch()), buy(db, makeFetch(), { people: 19 })]);
         expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
         expect(db.state.tokens).toHaveLength(1);
     });
@@ -974,9 +976,9 @@ describe('one open checkout survives two requests at once', () => {
 
     it('a reservation Dodo never finished stops blocking after two minutes', async () => {
         const db = makeDb();
-        db.state.tokens.push({ id: 'stale', organizationId: 'org-1', createdByUserId: 'owner-1', usedAt: null, createdAt: new Date(NOW.getTime() - 5 * 60 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000), checkoutUrl: null, configKey: 'monthly:7:none' });
+        db.state.tokens.push({ id: 'stale', organizationId: 'org-1', createdByUserId: 'owner-1', usedAt: null, createdAt: new Date(NOW.getTime() - 5 * 60 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000), checkoutUrl: null, configKey: 'monthly:17:none' });
         await expect(buy(db, makeFetch({ checkoutUrl: 'https://checkout.dodo/cks_OK' }))).resolves.toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_OK' });
-        db.state.tokens.push({ id: 'fresh', organizationId: 'org-1', createdByUserId: 'owner-1', usedAt: null, createdAt: new Date(NOW.getTime() - 30 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000), checkoutUrl: null, configKey: 'monthly:7:none' });
+        db.state.tokens.push({ id: 'fresh', organizationId: 'org-1', createdByUserId: 'owner-1', usedAt: null, createdAt: new Date(NOW.getTime() - 30 * 1000), expiresAt: new Date(NOW.getTime() + 3600 * 1000), checkoutUrl: null, configKey: 'monthly:17:none' });
         db.state.tokens = db.state.tokens.filter((t) => t.id === 'fresh');
         await expect(buy(db, makeFetch())).rejects.toMatchObject({ code: 'BILL_006' });
     });
@@ -995,5 +997,103 @@ describe('one open checkout survives two requests at once', () => {
         await expect(buy(db, makeFetch({ fail: '/checkouts' }))).rejects.toBeTruthy();
         expect(db.state.tokens).toHaveLength(0);
         await expect(buy(db, makeFetch())).resolves.toMatchObject({ checkoutUrl: 'https://checkout.dodo/cks_1' });
+    });
+});
+
+
+describe('the base plan includes 10 people, and only people beyond that are charged', () => {
+    it('10 people cost the base alone; each person past 10 adds one seat charge, monthly and annual', () => {
+        const ten = buildOrgInvoice({ cycle: 'monthly', people: 10 });
+        expect(ten.items.map((i) => [i.id, i.quantity, i.amountCents])).toEqual([['base', 1, 7900], ['seats', 0, 0]]);
+        expect(ten.subtotalCents).toBe(7900);
+        expect(ten.items[1].label).toBe('People (10 of 10 included)');
+
+        const eleven = buildOrgInvoice({ cycle: 'monthly', people: 11 });
+        expect(eleven.items.map((i) => [i.id, i.quantity, i.amountCents])).toEqual([['base', 1, 7900], ['seats', 1, 1200]]);
+        expect(eleven.items[1].label).toBe('Extra people (1 beyond the 10 included)');
+        expect(eleven.subtotalCents).toBe(9100);
+
+        const annual = buildOrgInvoice({ cycle: 'annual', people: 25 });
+        expect(annual.subtotalCents).toBe(79000 + 15 * 12000);
+        // The annual saving counts the extra people only, as a plan of 25 would cost 79 + 15 x 12 a month.
+        expect(annual.annualSavingsCents).toBe(2 * (7900 + 15 * 1200));
+    });
+
+    it('refuses fewer than 10 people, because the base plan already covers 10', () => {
+        expect(() => buildOrgInvoice({ cycle: 'monthly', people: 9 })).toThrow(/from 10 to 10000/);
+    });
+
+    it('the Dodo cart carries the extra-people add-on only when there are extra people', async () => {
+        const at10 = makeFetch();
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 10, env: process.env, db: makeDb(), fetchImpl: at10.fetchImpl, now: NOW });
+        const cart10 = at10.log.dodo.find((c) => c.url.endsWith('/checkouts')).body.product_cart;
+        expect(cart10).toEqual([{ product_id: 'pdt_org', quantity: 1 }]);
+
+        const at25 = makeFetch();
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 25, env: process.env, db: makeDb(), fetchImpl: at25.fetchImpl, now: NOW });
+        expect(at25.log.dodo.find((c) => c.url.endsWith('/checkouts')).body.product_cart)
+            .toEqual([{ product_id: 'pdt_org', quantity: 1, addons: [{ addon_id: 'adn_seat', quantity: 15 }] }]);
+    });
+
+    it('seats are the 10 included plus whatever the extra-people add-on holds, and 10 when Dodo lists no such add-on', () => {
+        expect(resolveOrgSeatsFromAddons([{ addon_id: 'adn_seat', quantity: 7 }], process.env)).toBe(17);
+        expect(resolveOrgSeatsFromAddons([{ addon_id: 'adn_eu', quantity: 1 }], process.env)).toBe(10);
+        expect(resolveOrgSeatsFromAddons([], process.env)).toBe(10);
+        // Not listed at all is "unknown", never "10".
+        expect(resolveOrgSeatsFromAddons(undefined, process.env)).toBeNull();
+        expect(resolveOrgSeatsFromAddons(null, process.env)).toBeNull();
+    });
+
+    it('a webhook for a plan with no extra-people add-on sets 10 seats', async () => {
+        const db = makeDb();
+        const raw = await buyAndGetToken(db, { people: 10 });
+        const { fetchImpl } = makeFetch({ subscription: liveSub({ addons: [] }) });
+        await webhook(db, 'subscription.active', { subscription_id: 'sub_org_1', product_id: 'pdt_org', metadata: { organizationId: 'org-1', checkoutToken: raw } }, fetchImpl);
+        expect(db.state.billing).toMatchObject({ status: 'ACTIVE', seatLimit: 10 });
+    });
+
+    it('a plan change back to 10 people sends an empty add-on list, which is how Dodo removes the extra people', async () => {
+        const billing = { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, dedicatedServerRegion: null };
+        const f = makeFetch({ subscription: liveSub() });
+        await previewOrgPlanChange('owner-1', 'acme', { people: 10, serverRegion: null, env: process.env, db: makeDb({ billing }), fetchImpl: f.fetchImpl });
+        expect(f.log.dodo.find((c) => c.url.endsWith('/change-plan/preview')).body.addons).toEqual([]);
+    });
+
+    it('with a server, 10 people send only the server add-on', async () => {
+        const f = makeFetch();
+        await createOrgCheckout('owner-1', 'acme', { cycle: 'monthly', people: 10, serverRegion: 'EU', env: process.env, db: makeDb(), fetchImpl: f.fetchImpl, now: NOW });
+        expect(f.log.dodo.find((c) => c.url.endsWith('/checkouts')).body.product_cart[0]).toEqual({ product_id: 'pdt_org', quantity: 1, addons: [{ addon_id: 'adn_eu', quantity: 1 }] });
+    });
+});
+
+describe('a one-off setup fee payment cannot change a plan', () => {
+    const active = () => makeDb({ billing: { status: 'ACTIVE', dodoSubscriptionId: 'sub_org_1', dodoProductId: 'pdt_org', seatLimit: 17, currentPeriodEnd: new Date(FUTURE), dedicatedServerRegion: null, planTier: 'ORGANIZATION', onboardingStatus: 'ACTIVE' } });
+    const setupPayment = { payment_id: 'pay_setup', product_cart: [{ product_id: 'pdt_setup', quantity: 1 }], metadata: { kind: 'org_setup_fee', setupFeeOrganizationId: 'org-1' } };
+
+    it('a paid setup fee is ignored: no activation, no token spent, plan untouched', async () => {
+        const db = active();
+        const before = { ...db.state.billing };
+        const { fetchImpl, log } = makeFetch();
+        const result = await webhook(db, 'payment.succeeded', setupPayment, fetchImpl);
+        expect(result).toMatchObject({ processed: true, ignored: true });
+        expect(db.state.billing).toEqual(before);
+        expect(log.dodo).toHaveLength(0);
+    });
+
+    it('refunding the setup fee does not end the plan, and ops hear about it', async () => {
+        const db = active();
+        const before = { ...db.state.billing };
+        const { fetchImpl, log } = makeFetch({ payment: { payment_id: 'pay_setup', subscription_id: null } });
+        await webhook(db, 'refund.succeeded', { refund_id: 'r_setup', payment_id: 'pay_setup', is_partial: false }, fetchImpl);
+        expect(db.state.billing).toEqual(before);
+        expect(log.ops.join('\n')).toMatch(/not tracked/);
+    });
+
+    it('a dispute on the setup fee does not end the plan either', async () => {
+        const db = active();
+        const before = { ...db.state.billing };
+        const { fetchImpl } = makeFetch({ payment: { payment_id: 'pay_setup', subscription_id: null } });
+        await webhook(db, 'dispute.opened', { dispute_id: 'd_setup', payment_id: 'pay_setup' }, fetchImpl);
+        expect(db.state.billing).toEqual(before);
     });
 });

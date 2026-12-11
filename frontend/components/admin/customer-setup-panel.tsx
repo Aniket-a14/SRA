@@ -18,6 +18,10 @@ export interface OrgSetupInput {
     billingCycle: "monthly" | "annual";
     dedicatedServerRegion: ServerRegion | null;
     onboardingStatus: "ACTIVE" | "IN_PROGRESS";
+    /** Only with a server: the customer's pages show it as set up. */
+    dedicatedServerReady?: boolean;
+    /** Send the customer a short confirmation, to this address and only when given. */
+    confirmationEmail?: string;
     opsNotes: string;
 }
 
@@ -25,6 +29,8 @@ export interface TeamSetupInput {
     email: string;
     plan: "TEAM";
     teamExtraSeats: number;
+    /** Send the customer a short confirmation to the account email. */
+    notifyCustomer?: boolean;
     /** ISO time the plan ends; null means it never expires. */
     planPeriodEnd: string | null;
     note: string;
@@ -128,6 +134,8 @@ function OrgSetupForm({
     const [tier, setTier] = useState<OrgSetupInput["planTier"]>("ORGANIZATION");
     const [region, setRegion] = useState<ServerRegion | "">("");
     const [serverReady, setServerReady] = useState(false);
+    const [confirm, setConfirm] = useState(false);
+    const [confirmTo, setConfirmTo] = useState("");
     const [note, setNote] = useState("");
     const [reviewing, setReviewing] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -136,7 +144,7 @@ function OrgSetupForm({
     const seats = Number.parseInt(people, 10);
     const seatsOk = Number.isInteger(seats) && seats >= 1 && seats <= 10000;
     const belowMembers = org && seatsOk && seats < org.readiness.membersCount;
-    const valid = Boolean(org) && seatsOk && !belowMembers && note.trim().length > 0;
+    const valid = Boolean(org) && seatsOk && !belowMembers && note.trim().length > 0 && (!confirm || isEmail(confirmTo));
 
     const build = (): OrgSetupInput => ({
         planTier: tier,
@@ -145,6 +153,9 @@ function OrgSetupForm({
         billingCycle: cycle,
         dedicatedServerRegion: region || null,
         onboardingStatus: region && !serverReady ? "IN_PROGRESS" : "ACTIVE",
+        // Always sent with a server, so unticking really removes an earlier mark.
+        ...(region ? { dedicatedServerReady: serverReady } : {}),
+        ...(confirm ? { confirmationEmail: confirmTo.trim().toLowerCase() } : {}),
         opsNotes: note.trim().slice(0, NOTE_MAX),
     });
 
@@ -159,6 +170,8 @@ function OrgSetupForm({
             setNote("");
             setRegion("");
             setServerReady(false);
+            setConfirm(false);
+            setConfirmTo("");
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not set up this organization");
         } finally {
@@ -204,6 +217,15 @@ function OrgSetupForm({
                         The server is already set up
                     </label>
                 )}
+                <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                    <input type="checkbox" checked={confirm} disabled={reviewing} onChange={(e) => setConfirm(e.target.checked)} />
+                    Email the customer a confirmation
+                </label>
+                {confirm && (
+                    <Field label="Send it to">
+                        <Input aria-label="Confirmation email" type="email" value={confirmTo} disabled={reviewing} onChange={(e) => setConfirmTo(e.target.value)} placeholder="owner@company.com" />
+                    </Field>
+                )}
             </div>
             <Field label={`What was agreed (price, invoice number). ${note.length}/${NOTE_MAX}`}>
                 <Textarea aria-label="What was agreed" rows={3} maxLength={NOTE_MAX} value={note} disabled={reviewing} onChange={(e) => setNote(e.target.value)} />
@@ -221,6 +243,7 @@ function OrgSetupForm({
                         <li>{tier === "ENTERPRISE" ? "Enterprise" : "Organization"} plan, managed by hand (never renews or expires on its own)</li>
                         <li>{seats} people, billed {cycle}</li>
                         <li>{region ? `Dedicated server in ${REGION_LABELS[region]}, ${serverReady ? "already set up" : "setup still to do"}` : "No dedicated server"}</li>
+                        {confirm && <li>Confirmation email to {confirmTo.trim().toLowerCase()}</li>}
                         <li>Note: {note.trim()}</li>
                     </ul>
                     <p className="text-xs text-muted-foreground">If this organization still has a Dodo subscription, you will be told to cancel it so the customer is not billed twice.</p>
@@ -239,6 +262,7 @@ function TeamSetupForm({ canMutate, onSubmit }: { canMutate: boolean; onSubmit: 
     const [extra, setExtra] = useState("0");
     const [paidThrough, setPaidThrough] = useState("");
     const [openEnded, setOpenEnded] = useState(false);
+    const [notify, setNotify] = useState(false);
     const [note, setNote] = useState("");
     const [reviewing, setReviewing] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -256,6 +280,7 @@ function TeamSetupForm({ canMutate, onSubmit }: { canMutate: boolean; onSubmit: 
                 email: email.trim().toLowerCase(),
                 plan: "TEAM",
                 teamExtraSeats: extraSeats,
+                ...(notify ? { notifyCustomer: true } : {}),
                 planPeriodEnd: openEnded ? null : endOfDayIso(paidThrough),
                 note: note.trim().slice(0, NOTE_MAX),
             });
@@ -263,6 +288,7 @@ function TeamSetupForm({ canMutate, onSubmit }: { canMutate: boolean; onSubmit: 
             setEmail("");
             setExtra("0");
             setPaidThrough("");
+            setNotify(false);
             setNote("");
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Could not set up this account");
@@ -287,6 +313,10 @@ function TeamSetupForm({ canMutate, onSubmit }: { canMutate: boolean; onSubmit: 
                     <input type="checkbox" checked={openEnded} disabled={reviewing} onChange={(e) => setOpenEnded(e.target.checked)} />
                     No end date (never expires)
                 </label>
+                <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                    <input type="checkbox" checked={notify} disabled={reviewing} onChange={(e) => setNotify(e.target.checked)} />
+                    Email the customer a confirmation (to the account email)
+                </label>
             </div>
             <Field label={`What was agreed (price, invoice number). ${note.length}/${NOTE_MAX}`}>
                 <Textarea aria-label="What was agreed" rows={3} maxLength={NOTE_MAX} value={note} disabled={reviewing} onChange={(e) => setNote(e.target.value)} />
@@ -301,6 +331,7 @@ function TeamSetupForm({ canMutate, onSubmit }: { canMutate: boolean; onSubmit: 
                     <ul className="list-disc space-y-1 pl-5 text-sm">
                         <li>Team plan for {TEAM_BASE_PEOPLE + extraSeats} people ({TEAM_BASE_PEOPLE} included{extraSeats ? `, plus ${extraSeats}` : ""}), 20 free viewers</li>
                         <li>{openEnded ? "No end date: it stays on until you change it" : `Active until ${formatDate(paidThrough)}, with 2 days of grace. Renew it before then.`}</li>
+                        {notify && <li>Confirmation email to {email.trim().toLowerCase()}</li>}
                         <li>Note: {note.trim()}</li>
                     </ul>
                     <p className="text-xs text-muted-foreground">With no end date, if the account still has a Dodo subscription you will be told to cancel it so the customer is not billed twice.</p>

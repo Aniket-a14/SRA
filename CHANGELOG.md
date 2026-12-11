@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Organization Plan
+- **Added** reminder emails to an organization owner on day 5 and day 7 of the trial, so the end of it is never a surprise.
+- **Added** a list in the admin Attention tab of plans set up by hand that are ending soon, with reminder emails to our team 14 and 3 days before a Team plan ends and once a year for an Organization.
+- **Added** a button in the admin Organizations tab to send a one-off payment link for the $149 setup of a dedicated server added after the plan was bought.
+- **Added** a tick-box on the set-up-by-hand forms to email the customer a short confirmation, and a tick-box to show their dedicated indexing server as already set up.
+- **Changed** ownership transfer to wait while an organization has an active paid plan, and plan-change previews to show a credit when you are owed money.
+- **Changed** the Organization base plan to include 10 people. You pay $12 a month only for each person beyond 10, so a workspace of 10 costs just the $79 base.
 - **Changed** invites for an organization that has paid to stop at the number of people it bought, and fixed the setup page, billing page and admin setup form for organizations that are past due, suspended or set up by hand.
 - **Changed** the setup wizard so every Organization saves its settings straight away, trial or paid. Only an Organization set up by our team still sends a request.
 - **Changed** the dedicated indexing server to be added in one place, Billing. Servers & indexing and the setup wizard now show its status instead of offering it again, and an organization that has paid saves its setup settings straight away instead of sending a request to us.

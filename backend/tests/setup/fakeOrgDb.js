@@ -45,7 +45,7 @@ const RELATIONS = {
 
 const TABLES = [
     'user', 'organization', 'organizationMember', 'organizationInvite', 'team', 'teamMember', 'teamInvite',
-    'project', 'projectMember', 'projectInvite', 'analysis', 'knowledgeChunk', 'analysisSuite', 'documentTemplate', 'auditLog'
+    'project', 'projectMember', 'projectInvite', 'analysis', 'knowledgeChunk', 'analysisSuite', 'documentTemplate', 'auditLog', 'organizationBilling'
 ];
 
 const OPERATORS = {

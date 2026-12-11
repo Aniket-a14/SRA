@@ -4,8 +4,14 @@ import { billingError } from './dodoApi.js';
 export const ORG_BILLING_CYCLES = Object.freeze(['monthly', 'annual']);
 export const ORG_SERVER_REGIONS = Object.freeze(['US', 'INDIA', 'EU', 'APAC']);
 export const ORG_DATA_REGIONS = Object.freeze(['US', 'INDIA', 'EU', 'APAC']);
-export const MIN_ORG_SEATS = 1;
+/** People the base plan already covers. Only people beyond this are charged for. */
+export const ORG_INCLUDED_PEOPLE = 10;
+/** The base plan always covers 10, so fewer would pay the same and still get 10 seats. */
+export const MIN_ORG_SEATS = ORG_INCLUDED_PEOPLE;
 export const MAX_ORG_SEATS = 10000;
+
+/** People who are charged for on top of the base plan. */
+export const extraOrgPeople = (people) => Math.max(0, Number(people) - ORG_INCLUDED_PEOPLE);
 
 export const ORG_BASE_PRICE_CENTS = Object.freeze({
     monthly: 7900,
@@ -78,12 +84,13 @@ export function buildOrgInvoice({ cycle, people, serverRegion = null } = {}) {
 
     const baseUnitCents = ORG_BASE_PRICE_CENTS[resolvedCycle];
     const seatUnitCents = ORG_SEAT_PRICE_CENTS[resolvedCycle];
-    const seatsTotalCents = resolvedPeople * seatUnitCents;
+    const extraPeople = extraOrgPeople(resolvedPeople);
+    const seatsTotalCents = extraPeople * seatUnitCents;
 
     const items = [
         {
             id: 'base',
-            label: 'Organization base plan',
+            label: `Organization base plan (includes ${ORG_INCLUDED_PEOPLE} people)`,
             quantity: 1,
             unitAmountCents: baseUnitCents,
             amountCents: baseUnitCents,
@@ -91,8 +98,10 @@ export function buildOrgInvoice({ cycle, people, serverRegion = null } = {}) {
         },
         {
             id: 'seats',
-            label: `People (${resolvedPeople} ${resolvedPeople === 1 ? 'person' : 'people'})`,
-            quantity: resolvedPeople,
+            label: extraPeople > 0
+                ? `Extra people (${extraPeople} beyond the ${ORG_INCLUDED_PEOPLE} included)`
+                : `People (${resolvedPeople} of ${ORG_INCLUDED_PEOPLE} included)`,
+            quantity: extraPeople,
             unitAmountCents: seatUnitCents,
             amountCents: seatsTotalCents,
             cadence: resolvedCycle
@@ -128,7 +137,7 @@ export function buildOrgInvoice({ cycle, people, serverRegion = null } = {}) {
     const subtotalCents = recurringSubtotalCents + oneTimeSubtotalCents;
 
     const monthlyRecurringEquiv = ORG_BASE_PRICE_CENTS.monthly
-        + resolvedPeople * ORG_SEAT_PRICE_CENTS.monthly
+        + extraOrgPeople(resolvedPeople) * ORG_SEAT_PRICE_CENTS.monthly
         + (resolvedServerRegion ? ORG_SERVER_REGION_META[resolvedServerRegion].monthlyCents : 0);
     const annualSavingsCents = resolvedCycle === 'annual' ? 2 * monthlyRecurringEquiv : 0;
 

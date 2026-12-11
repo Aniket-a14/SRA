@@ -8,7 +8,7 @@ export interface AttentionAlert {
     severity: "CRITICAL" | "WARNING" | "INFO";
     title: string;
     summary: string;
-    actionTab: "attention" | "orgs" | "vercel" | "github" | "database" | "admins";
+    actionTab: "attention" | "orgs" | "setup" | "vercel" | "github" | "database" | "admins";
     externalUrl?: string | null;
     acknowledged: boolean;
     acknowledgedUntil: string | null;
@@ -266,6 +266,7 @@ export interface AdminOrgRecord {
         provisioningStatus: string;
         hasOpsManagedTei: boolean;
         hasPrivateTei: boolean;
+        serverMarkedReady?: boolean;
         membersCount: number;
         invitesCount: number;
         teamsCount: number;
@@ -315,9 +316,34 @@ export const ADMIN_ENDPOINTS = {
     userPlan: () => apiUrl("/api/v1/admin/users/plan"),
     orgTei: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/tei`),
     orgSetupInvite: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-invite`),
+    orgSetupFeeLink: (orgId: string) => apiUrl(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}/setup-fee-link`),
     admins: () => apiUrl("/api/v1/admin/admins"),
     invites: () => apiUrl("/api/v1/admin/admins/invites"),
     acceptInvite: () => apiUrl("/api/v1/admin/invites/accept"),
     revokeInvite: (inviteId: string) => apiUrl(`/api/v1/admin/admins/invites/${encodeURIComponent(inviteId)}`),
     adminRecord: (adminId: string) => apiUrl(`/api/v1/admin/admins/${encodeURIComponent(adminId)}`),
 };
+
+/** What happened to the confirmation email ops asked for when setting a plan up by hand. */
+export interface SetupConfirmation {
+    sent: boolean;
+    reason?: "not_configured" | "provider_error" | "no_recipient" | "test";
+}
+
+const CONFIRMATION_REASONS: Record<string, string> = {
+    not_configured: "email sending is not set up on the server",
+    provider_error: "the email service did not accept it",
+    no_recipient: "the address was not valid",
+};
+
+/** A sentence for ops when the confirmation was asked for and did not go out; null when it did or was not asked for. */
+export function confirmationNote(confirmation: SetupConfirmation | undefined): string | null {
+    if (!confirmation || confirmation.sent) return null;
+    const why = (confirmation.reason && CONFIRMATION_REASONS[confirmation.reason]) || "it could not be sent";
+    return `The plan is set up, but the confirmation email was not sent: ${why}. Tell the customer yourself.`;
+}
+
+export function joinNotes(...notes: Array<string | null | undefined>): string | null {
+    const kept = notes.filter((n): n is string => Boolean(n));
+    return kept.length ? kept.join(" ") : null;
+}

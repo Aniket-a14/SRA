@@ -3,6 +3,7 @@ import { getVercelOverview } from './vercelService.js';
 import { getGithubOverview } from './githubService.js';
 import { getDbOpsOverview } from './dbOpsService.js';
 import { listOrgOnboardingOps } from './orgOpsService.js';
+import { listManualPlansEndingSoon } from '../billing/billingReminderService.js';
 import { logAuditEvent } from '../../middleware/auditLogger.js';
 
 const SEVERITY_RANK = {
@@ -11,7 +12,7 @@ const SEVERITY_RANK = {
     INFO: 2
 };
 
-export function buildSignals({ vercel, github, dbOps, orgOps = null, quoteRequests = [] }) {
+export function buildSignals({ vercel, github, dbOps, orgOps = null, quoteRequests = [], manualPlans = [] }) {
     const signals = [];
 
     // 1. Infrastructure & Database Probes
@@ -265,6 +266,25 @@ export function buildSignals({ vercel, github, dbOps, orgOps = null, quoteReques
         });
     }
 
+    // 9. Plans set by hand that end soon (Team, with an end date) or come up for their yearly review
+    // (Organization). Named by account ref or slug only: the list carries no customer address.
+    for (const plan of manualPlans) {
+        const isOrg = plan.kind === 'ORG_REVIEW';
+        const soon = plan.daysLeft <= 3;
+        const when = plan.daysLeft > 0
+            ? `${isOrg ? 'review due' : 'ends'} in ${plan.daysLeft} day${plan.daysLeft === 1 ? '' : 's'}`
+            : (isOrg ? 'review is due today' : 'has ended and is in its 2 day grace period');
+        signals.push({
+            // One entry per plan and period, so acknowledging it holds until the next period.
+            fingerprint: `billing:manual:${plan.kind}:${plan.ref}:${new Date(plan.endsAt).toISOString().slice(0, 10)}`,
+            category: 'BILLING',
+            severity: soon ? 'WARNING' : 'INFO',
+            title: isOrg ? `Hand-managed organization review: ${plan.ref}` : `Hand-managed Team plan ends soon: account ${plan.ref}`,
+            summary: `${isOrg ? 'Plan' : 'Team plan'} ${when}.${plan.note ? ` Note when set up: ${plan.note}` : ''}`,
+            actionTab: isOrg ? 'orgs' : 'setup'
+        });
+    }
+
     return signals.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9));
 }
 
@@ -294,7 +314,7 @@ export async function getAttentionOverview({
     bypassCache = false,
     db = prisma
 } = {}) {
-    const [vercel, dbOps, orgOps, activeAcks, quoteRequests] = await Promise.all([
+    const [vercel, dbOps, orgOps, activeAcks, quoteRequests, manualPlans] = await Promise.all([
         getVercelOverview({ bypassCache }),
         getDbOpsOverview({ db }),
         typeof db.organization?.findMany === 'function'
@@ -304,13 +324,16 @@ export async function getAttentionOverview({
             where: { expiresAt: { gt: new Date() } },
             select: { fingerprint: true, expiresAt: true, note: true }
         }),
-        listOpenQuoteRequests(db).catch(() => [])
+        listOpenQuoteRequests(db).catch(() => []),
+        typeof db.user?.findMany === 'function' && typeof db.organization?.findMany === 'function'
+            ? listManualPlansEndingSoon({ db }).catch(() => [])
+            : Promise.resolve([])
     ]);
 
     const github = await getGithubOverview({ vercelOverview: vercel, bypassCache });
     const ackMap = new Map(activeAcks.map((a) => [a.fingerprint, a]));
 
-    const allSignals = buildSignals({ vercel, github, dbOps, orgOps, quoteRequests }).map((sig) => {
+    const allSignals = buildSignals({ vercel, github, dbOps, orgOps, quoteRequests, manualPlans }).map((sig) => {
         const ack = ackMap.get(sig.fingerprint);
         return {
             ...sig,

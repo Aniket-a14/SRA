@@ -9,6 +9,7 @@ import {
     buildOrgInvoice,
     formatOrgUsd,
     ORG_COMING_SOON_FEATURES,
+    MIN_ORG_SEATS,
     ORG_SERVER_REGIONS,
     orderOverLimit,
     orgRegionLabel,
@@ -21,7 +22,7 @@ import {
     type OrgRegion,
     type OrgTaxPreview,
 } from "@/lib/org-billing"
-import { describeCheckoutReturn, formatChargeAmount, openBillingPortal, openCheckout } from "@/lib/team-checkout"
+import { describeCheckoutReturn, describeImmediateCharge, formatChargeAmount, openBillingPortal, openCheckout } from "@/lib/team-checkout"
 import { describeDedicatedServer, orgServersHref } from "@/lib/dedicated-server"
 import { OrgQuoteRequest } from "@/components/org/org-quote-request"
 import type { OrganizationRecord } from "@/types/organization"
@@ -48,7 +49,7 @@ export function OrganizationBillingPanel({
     const status = billing?.status ?? "TRIALING"
     const memberCount = Math.max(1, organization._count?.members ?? organization.members?.length ?? 1)
     const [cycle, setCycle] = useState<Plan["cycle"]>("monthly")
-    const [people, setPeople] = useState(Math.max(memberCount, billing?.seatLimit ?? memberCount))
+    const [people, setPeople] = useState(Math.max(MIN_ORG_SEATS, memberCount, billing?.seatLimit ?? 0))
     const [serverRegion, setServerRegion] = useState<OrgRegion | null>(billing?.dedicatedServerRegion ?? null)
     const [preview, setPreview] = useState<BillingPreview | null>(null)
     const [planPreview, setPlanPreview] = useState<PlanPreview | null>(null)
@@ -224,8 +225,8 @@ export function OrganizationBillingPanel({
     const newInvoice = buildOrgInvoice({ cycle, people, serverRegion })
     const newOverLimit = orderOverLimit(newInvoice.subtotalCents, limitCents)
     const planCycle: Plan["cycle"] = billing?.billingCycle === "annual" ? "annual" : "monthly"
-    const heldPlan = buildOrgInvoice({ cycle: planCycle, people: billing?.seatLimit ?? 1, serverRegion: billing?.dedicatedServerRegion ?? null })
-    const changedPlan = buildOrgInvoice({ cycle: planCycle, people: validPeople(people, memberCount) ? people : billing?.seatLimit ?? 1, serverRegion })
+    const heldPlan = buildOrgInvoice({ cycle: planCycle, people: billing?.seatLimit ?? MIN_ORG_SEATS, serverRegion: billing?.dedicatedServerRegion ?? null })
+    const changedPlan = buildOrgInvoice({ cycle: planCycle, people: validPeople(people, memberCount) ? people : billing?.seatLimit ?? MIN_ORG_SEATS, serverRegion })
     const changeOverLimit = changedPlan.recurringSubtotalCents > heldPlan.recurringSubtotalCents
         && orderOverLimit(changedPlan.recurringSubtotalCents, limitCents)
 
@@ -270,7 +271,7 @@ export function OrganizationBillingPanel({
                         <div className="space-y-3 border-t border-border pt-4">
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <Field label="People (cannot be below current member count)">
-                                    <input aria-label="People" type="number" min={memberCount} max={10000} value={people || ""}
+                                    <input aria-label="People" type="number" min={Math.max(memberCount, MIN_ORG_SEATS)} max={10000} value={people || ""}
                                         onChange={(event) => updateChoices({ people: parsePeople(event.target.value) })}
                                         disabled={planChoicesLocked} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" />
                                     {peopleError(people, memberCount) && <span role="alert" className="mt-1 block text-xs text-destructive">{peopleError(people, memberCount)}</span>}
@@ -342,8 +343,8 @@ function PlanChoices({ cycle, people, serverRegion, memberCount, locked, showInv
                         <option value="monthly">Monthly</option><option value="annual">Annual (2 months free)</option>
                     </NativeSelect>
                 </Field>
-                <Field label={`People (at least ${memberCount} current members)`}>
-                    <input aria-label="People" type="number" min={memberCount} max={10000} value={people || ""}
+                <Field label={`People (the base plan includes ${MIN_ORG_SEATS})`}>
+                    <input aria-label="People" type="number" min={Math.max(memberCount, MIN_ORG_SEATS)} max={10000} value={people || ""}
                         onChange={(event) => onChange({ people: parsePeople(event.target.value) })}
                         disabled={locked} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" />
                     {peopleError(people, memberCount) && <span role="alert" className="mt-1 block text-xs text-destructive">{peopleError(people, memberCount)}</span>}
@@ -416,13 +417,14 @@ function parsePeople(raw: string): number {
 
 function peopleError(people: number, memberCount: number): string | null {
     if (people <= 0) return null
+    if (people < MIN_ORG_SEATS) return `At least ${MIN_ORG_SEATS}: the base plan includes ${MIN_ORG_SEATS} people.`
     if (people < memberCount) return `At least ${memberCount} (your current members).`
     if (people > 10000) return "At most 10,000."
     return null
 }
 
 function validPeople(people: number, memberCount: number): boolean {
-    return people >= memberCount && people <= 10000
+    return people >= Math.max(memberCount, MIN_ORG_SEATS) && people <= 10000
 }
 
 function samePlan(a: Plan, b: Plan) {
@@ -431,8 +433,7 @@ function samePlan(a: Plan, b: Plan) {
 
 function describeOrgCharge(charge: PlanPreview["immediateCharge"]): string {
     if (!charge) return "Nothing is due today."
-    if (charge.amount <= 0) return "Nothing is due today."
-    return `Due today: ${new Intl.NumberFormat(undefined, { style: "currency", currency: charge.currency }).format(charge.amount / 100)}`
+    return describeImmediateCharge(charge)
 }
 
 function formatDate(value?: string | null) {

@@ -9,7 +9,7 @@ import { PLAN_LABELS, usePlanUsage, type PlanUsage } from "@/lib/plan-usage"
 import {
     MAX_EXTRA_SEATS,
     clampExtraSeats,
-    formatChargeAmount,
+    describeImmediateCharge,
     openBillingPortal,
     requestBillingPortal,
     requestTeamSeatsChange,
@@ -24,8 +24,7 @@ type SeatPreview = Extract<TeamSeatsPreviewResult, { kind: "preview" }>
 export function describeSeatCharge(preview: SeatPreview): string {
     const charge = preview.immediateCharge
     if (!charge) return "Any difference for the rest of this billing period is settled when you confirm."
-    if (charge.amount <= 0) return "Nothing is due today."
-    return `Due today: ${formatChargeAmount(charge.amount, charge.currency)}`
+    return describeImmediateCharge(charge)
 }
 
 /**
