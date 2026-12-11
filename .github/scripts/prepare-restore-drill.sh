@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the throwaway restore-drill database the way production is, from what the backup itself
 # says it needs: `node scripts/backup-cli.js inspect <backup>` output, passed as the first argument
-# (lines "EXTENSION<TAB>name<TAB>schema" and "TABLES<TAB>count").
+# (lines "EXTENSION<TAB>name<TAB>schema", "ROLE<TAB>name" and "TABLES<TAB>count").
 #
 # The drill used to hardcode where each extension lives. Migration 20261211180000 moved pg_trgm
 # to `extensions`, the dump started writing `extensions.gin_trgm_ops`, the hardcoded drill still
@@ -42,11 +42,21 @@ done < "$INSPECT_FILE"
 
 [ "$created" -ge 1 ] || { echo "::error::No extension could be created in the drill database"; exit 1; }
 
-# Roles the dump's grants refer to, and the search_path production's roles use.
-psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
-SELECT format('ALTER DATABASE %I SET search_path TO public, extensions', current_database()) \gexec
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_api_role') THEN CREATE ROLE sra_api_role NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_worker_role') THEN CREATE ROLE sra_worker_role NOLOGIN; END IF;
-END $$;
+# Roles the dump's row-level-security policies are written TO. They are not privileges, so
+# --no-privileges does not skip them, and a missing role fails the restore. Read from the dump,
+# like the extensions, so a migration that adds a policy role cannot break the drill.
+while IFS=$'\t' read -r tag role; do
+  [ "$tag" = "ROLE" ] || continue
+  psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -v role="$role" -q <<'SQL'
+SELECT format('CREATE ROLE %I NOLOGIN', :'role') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
 SQL
+  echo "Ensured role '$role'"
+done < "$INSPECT_FILE"
+
+# search_path: public first, then every schema an extension was put in, which is how production's
+# roles resolve unqualified vector, similarity() and the % operator.
+SEARCH_PATH=$(awk -F'\t' 'BEGIN {p = "public"} $1 == "EXTENSION" && !seen[$3]++ && $3 != "public" {p = p ", " $3} END {print p}' "$INSPECT_FILE")
+psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -v sp="$SEARCH_PATH" -q <<'SQL'
+SELECT format('ALTER DATABASE %I SET search_path TO %s', current_database(), :'sp') \gexec
+SQL
+echo "search_path for the drill database: $SEARCH_PATH"

@@ -57,44 +57,7 @@ jobs:
         working-directory: .
 
       - name: Install PostgreSQL client
-        # This step was titled "Install PostgreSQL 17 client" and installed 16.14, because
-        # `apt-key add` is a no-op on Ubuntu 24.04 — the pgdg repo stayed untrusted, apt
-        # silently fell back to Ubuntu's own postgresql-client-16, and the `pg_dump
-        # --version` line printed the wrong version without failing. Once the database moved
-        # to PostgreSQL 17, every backup aborted on "server version mismatch".
-        #
-        # Fixed by trusting the repo with a signed-by keyring, and by asserting the result
-        # instead of printing it.
-        env:
-          PG_MAJOR: '17'
-        run: |
-          set -euo pipefail
-          sudo install -d /usr/share/postgresql-common/pgdg
-          # gpg runs unprivileged and the write is done by tee. Under `sudo gpg -o …` it
-          # tries to open /dev/tty, which a runner does not have, and dies with
-          # "cannot open '/dev/tty'".
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-            | gpg --dearmor --batch --yes \
-            | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg > /dev/null
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] \
-            https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y "postgresql-client-${PG_MAJOR}"
-
-          # Installing the package is not enough. The runner image ships PostgreSQL 16 and
-          # puts its bin directory ahead on PATH, so a bare `pg_dump` still resolved to 16
-          # even with 17 installed — which is the whole failure, one layer down. Put the
-          # versioned bin directory first, for this step and every later one.
-          echo "/usr/lib/postgresql/${PG_MAJOR}/bin" >> "$GITHUB_PATH"
-          export PATH="/usr/lib/postgresql/${PG_MAJOR}/bin:$PATH"
-
-          INSTALLED=$(pg_dump --version | grep -oP '\d+' | head -1)
-          echo "pg_dump resolved to: $(command -v pg_dump) (major $INSTALLED)"
-          if [ "$INSTALLED" -lt "$PG_MAJOR" ]; then
-            echo "::error::Expected pg_dump >= $PG_MAJOR but got $INSTALLED. pg_dump cannot dump a newer server, so the backup would abort."
-            exit 1
-          fi
+        uses: ./.github/actions/install-pg17-client
 
       - name: Create backup
         working-directory: ./backend
@@ -118,6 +81,12 @@ jobs:
           LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found to verify"; exit 1; }
           node scripts/backup-cli.js verify "$(basename "$LATEST_BACKUP")"
+          # `verify` only checksums the file. `inspect` decrypts it (GCM fails on a wrong key or a
+          # damaged file) and has pg_restore read its table of contents, so a backup that gets
+          # past here is one that can be opened. The uploads that follow rely on that.
+          INSPECT_OUT=$(node scripts/backup-cli.js inspect "$(basename "$LATEST_BACKUP")" | grep -E $'^TABLES\t')
+          echo "$INSPECT_OUT"
+          [ "$(echo "$INSPECT_OUT" | cut -f2)" -ge 15 ] || { echo "Backup holds fewer than 15 public tables"; exit 1; }
 
       - name: Upload verified backup to artifact storage
         uses: actions/upload-artifact@v7
@@ -167,23 +136,9 @@ jobs:
           set -euo pipefail
           LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
-          BACKUP_NAME=$(basename "$LATEST_BACKUP")
-
-          # Build the drill database from the backup itself: the extensions it creates and the
-          # schema each lives in. No hardcoded copy of production to fall out of step with.
-          # The logger shares stdout, so keep only the tagged lines.
-          node scripts/backup-cli.js inspect "$BACKUP_NAME" | grep -E $'^(EXTENSION|TABLES)\t' > "$RUNNER_TEMP/backup-inspect.txt"
-          cat "$RUNNER_TEMP/backup-inspect.txt"
-          bash ../.github/scripts/prepare-restore-drill.sh "$RUNNER_TEMP/backup-inspect.txt"
-
-          node scripts/backup-cli.js restore "$BACKUP_NAME" --yes --schema public --no-owner
-
-          # Exact, not a floor: every table the dump holds in public must be restored.
-          EXPECTED=$(awk -F'\t' '$1=="TABLES" {print $2}' "$RUNNER_TEMP/backup-inspect.txt")
-          TABLE_COUNT=$(psql "$DIRECT_URL" -Atc "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';")
-          echo "Restored public tables: $TABLE_COUNT (backup holds $EXPECTED)"
-          [ "${EXPECTED:-0}" -ge 15 ] || { echo "Backup lists only ${EXPECTED:-0} public tables, expected at least 15"; exit 1; }
-          [ "$TABLE_COUNT" -eq "$EXPECTED" ] || { echo "Restored $TABLE_COUNT public tables but the backup holds $EXPECTED"; exit 1; }
+          # The drill itself lives in a script so the CI job backup-drill.yml runs the same code
+          # against a fixture database on every change that could break it.
+          bash ../.github/scripts/run-restore-drill.sh "$(basename "$LATEST_BACKUP")"
           rm -f backups/*.sql
 
       - name: Cleanup old backups

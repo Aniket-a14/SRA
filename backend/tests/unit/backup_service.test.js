@@ -36,7 +36,7 @@ jest.unstable_mockModule('fs/promises', () => {
 
 // 2. Dynamically import the mocked modules and backupService
 const { execFile } = await import('child_process');
-const { default: backupService, parseExtensions, countTocTables } = await import('../../src/services/backupService.js');
+const { default: backupService, parseExtensions, parsePolicyRoles, findUnparsedExtensionStatements, countTocTables } = await import('../../src/services/backupService.js');
 
 const POOLER = 'postgresql://postgres.testref:pwd@aws-1.supabase.com:6543/postgres?pgbouncer=true';
 const DIRECT = 'postgresql://postgres.testref:pwd@aws-1.supabase.com:5432/postgres';
@@ -326,6 +326,35 @@ describe('BackupService: reading what a backup needs (restore drill)', () => {
         expect(countTocTables('')).toBe(0);
     });
 
+    it('reads the roles policies are written TO, whatever the statement layout', () => {
+        const sql = [
+            'CREATE POLICY "tenant" ON public."User" FOR SELECT TO sra_api_role, "sra-worker" USING ((id = 1));',
+            'CREATE POLICY admin_all ON public.a',
+            '    TO sra_admin_role',
+            '    USING (true) WITH CHECK (true);',
+            'CREATE POLICY everyone ON public.b FOR ALL TO PUBLIC USING (true);',
+            'CREATE POLICY implicit ON public.c USING (true);',
+            'ALTER TABLE public.a OWNER TO postgres;',
+            'GRANT SELECT ON public.a TO reader;'
+        ].join('\n');
+        // Ownership and grants are skipped by the drill's restore flags, so only policies count.
+        expect(parsePolicyRoles(sql)).toEqual(['sra-worker', 'sra_admin_role', 'sra_api_role']);
+        expect(parsePolicyRoles('')).toEqual([]);
+    });
+
+    it('reports extension statements it had to ignore instead of dropping them silently', () => {
+        const sql = [
+            'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS "odd name" WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA "my schema";'
+        ].join('\n');
+        expect(findUnparsedExtensionStatements(sql)).toEqual([
+            'CREATE EXTENSION IF NOT EXISTS "odd name" WITH SCHEMA extensions;',
+            'CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA "my schema";'
+        ]);
+        expect(findUnparsedExtensionStatements('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;')).toEqual([]);
+    });
+
     it('inspectBackup reads a plain dump with pg_restore, touches no database, and returns both facts', async () => {
         execFile.mockImplementation((cmd, args, options, cb) => {
             if (typeof options === 'function') cb = options;
@@ -339,8 +368,10 @@ describe('BackupService: reading what a backup needs (restore drill)', () => {
 
         expect(result.tables).toBe(2);
         expect(result.extensions.map((e) => e.name)).toEqual(['vector', 'uuid-ossp', 'pg_trgm']);
+        expect(result.roles).toEqual([]);
+        expect(result.skipped).toEqual([]);
         const calls = execFile.mock.calls.map((c) => [c[0], ...c[1]]);
-        expect(calls).toContainEqual(['pg_restore', '--section=pre-data', '-f', '-', 'backups/sample.sql']);
+        expect(calls).toContainEqual(['pg_restore', '--section=pre-data', '--section=post-data', '-f', '-', 'backups/sample.sql']);
         expect(calls).toContainEqual(['pg_restore', '-l', 'backups/sample.sql']);
         // Reading a dump never opens a connection: no -h/-d flags anywhere.
         for (const [, ...args] of calls) {

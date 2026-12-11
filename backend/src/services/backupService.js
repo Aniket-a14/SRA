@@ -23,7 +23,7 @@ const unquote = (name) => name.replace(/^"|"$/g, '');
 
 /**
  * Extensions a dump creates, with the schema each one lives in, read from the SQL that
- * `pg_restore --section=pre-data -f -` prints. The restore drill uses this to build its
+ * `pg_restore --section=pre-data --section=post-data -f -` prints (policies are post-data). The restore drill uses this to build its
  * database the way production is, instead of a hardcoded copy that goes stale when a
  * migration moves an extension (pg_trgm did, and the drill failed on `extensions.gin_trgm_ops`).
  *
@@ -35,6 +35,44 @@ export function parseExtensions(sql) {
         name: unquote(m[1]),
         schema: unquote(m[2])
     }));
+}
+
+/**
+ * `CREATE EXTENSION` statements that parseExtensions did not understand (a name that needs
+ * quoting beyond letters, digits, "_" and "-", an unexpected clause). They are dropped on purpose,
+ * since the names reach a shell loop, but the drill reports them so the cause is not hidden
+ * behind a later, misleading restore error.
+ *
+ * @param {string} sql
+ * @returns {string[]}
+ */
+export function findUnparsedExtensionStatements(sql) {
+    const parsed = new Set([...sql.matchAll(CREATE_EXTENSION_RE)].map((m) => m[0]));
+    return (sql.match(/^CREATE EXTENSION .*$/gm) || []).filter((line) => !parsed.has(line));
+}
+
+// Names a policy may be granted to that are not roles.
+const NOT_A_ROLE = new Set(['public', 'current_user', 'current_role', 'session_user']);
+
+/**
+ * Roles the dump's row-level-security policies are written TO. A restore fails with
+ * `role "x" does not exist` when one is missing, even with --no-owner and --no-privileges, because
+ * policies are not privileges. The drill creates each as NOLOGIN instead of keeping a list by hand.
+ *
+ * @param {string} sql
+ * @returns {string[]} sorted, unique, plain identifiers only
+ */
+export function parsePolicyRoles(sql) {
+    const roles = new Set();
+    for (const [statement] of sql.matchAll(/^CREATE POLICY [^;]*?;$/gms)) {
+        const clause = statement.match(/\sTO\s+((?:"[A-Za-z0-9_-]+"|[A-Za-z0-9_]+)(?:\s*,\s*(?:"[A-Za-z0-9_-]+"|[A-Za-z0-9_]+))*)\s*(?:USING|WITH CHECK|;|$)/ms);
+        if (!clause) continue;
+        for (const raw of clause[1].split(',')) {
+            const role = unquote(raw.trim());
+            if (!NOT_A_ROLE.has(role.toLowerCase())) roles.add(role);
+        }
+    }
+    return [...roles].sort();
 }
 
 /**
@@ -466,11 +504,12 @@ class BackupService {
 
     /**
      * Read what a backup will need from the database it is restored into, without restoring:
-     * the extensions (with their schemas) and how many tables it holds in `public`.
+     * the extensions (with their schemas), the roles its policies name, and how many tables it
+     * holds in `public`. It also proves the file decrypts and that pg_restore can read it.
      * Decrypts to a temporary file next to the backup and always removes it.
      *
      * @param {string} backupFileName
-     * @returns {Promise<{ extensions: { name: string, schema: string }[], tables: number }>}
+     * @returns {Promise<{ extensions: { name: string, schema: string }[], roles: string[], skipped: string[], tables: number }>}
      */
     async inspectBackup(backupFileName) {
         const backupPath = path.join(this.backupDir, backupFileName);
@@ -484,11 +523,14 @@ class BackupService {
             }
             const options = { maxBuffer: 256 * 1024 * 1024 };
             const [preData, toc] = await Promise.all([
-                execFileAsync('pg_restore', ['--section=pre-data', '-f', '-', readPath], options),
+                execFileAsync('pg_restore', ['--section=pre-data', '--section=post-data', '-f', '-', readPath], options),
                 execFileAsync('pg_restore', ['-l', readPath], options)
             ]);
+            const sql = String(preData.stdout);
             return {
-                extensions: parseExtensions(String(preData.stdout)),
+                extensions: parseExtensions(sql),
+                roles: parsePolicyRoles(sql),
+                skipped: findUnparsedExtensionStatements(sql),
                 tables: countTocTables(String(toc.stdout))
             };
         } finally {

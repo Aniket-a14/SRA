@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,32 +98,39 @@ test('CLI CI triggers on workspace dependencies, contracts, and workflow changes
   assert.match(cliWorkflow, /pnpm run test:cli/);
 });
 
+const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const stepNames = (workflow) => [...workflow.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1].trim());
 
-test('the backup drill builds its database from the backup, with no hardcoded extension layout', () => {
-  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
-  const prepare = fs.readFileSync(path.join(ROOT, '.github/scripts/prepare-restore-drill.sh'), 'utf8');
+test('the backup drill builds its database from the backup, with no hardcoded layout', () => {
+  const backupWorkflow = read('.github/workflows/automated-backup.yml');
+  const run = read('.github/scripts/run-restore-drill.sh');
+  const prepare = read('.github/scripts/prepare-restore-drill.sh');
 
   // The 2026-12-11 failure: a hardcoded `pg_trgm SCHEMA public` while production had moved it.
-  // Neither file may name an extension in a CREATE EXTENSION line; both read it from the dump.
+  // Nothing may name an extension or a role in SQL; all of it comes from `backup-cli inspect`.
   assert.doesNotMatch(backupWorkflow, /CREATE EXTENSION/);
-  assert.match(backupWorkflow, /backup-cli\.js inspect "\$BACKUP_NAME"/);
-  assert.match(backupWorkflow, /prepare-restore-drill\.sh/);
+  assert.doesNotMatch(run, /CREATE EXTENSION|CREATE ROLE/);
   assert.doesNotMatch(prepare, /CREATE EXTENSION IF NOT EXISTS (?!%I)/);
+  assert.doesNotMatch(prepare, /sra_(api|worker)_role/);
+  assert.match(backupWorkflow, /run-restore-drill\.sh/);
+  assert.match(run, /backup-cli\.js inspect "\$BACKUP_NAME"/);
+  assert.match(run, /prepare-restore-drill\.sh/);
   assert.match(prepare, /format\('CREATE EXTENSION IF NOT EXISTS %I SCHEMA %I', :'ext', :'sch'\)/);
-
+  assert.match(prepare, /format\('CREATE ROLE %I NOLOGIN', :'role'\)/);
   // The app schema cannot exist without the vector type; a dump that lists none is an error.
   assert.match(prepare, /\$2=="vector"/);
 });
 
 test('the backup drill checks every table, not a floor', () => {
-  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
-  assert.match(backupWorkflow, /\[ "\$TABLE_COUNT" -eq "\$EXPECTED" \]/);
-  assert.doesNotMatch(backupWorkflow, /Expected >= 15 restored tables/);
+  const run = read('.github/scripts/run-restore-drill.sh');
+  assert.match(run, /\[ "\$TABLE_COUNT" -eq "\$EXPECTED" \]/);
+  // Tables an extension creates itself are not in the dump's table of contents.
+  assert.match(run, /deptype = 'e'/);
+  assert.doesNotMatch(read('.github/workflows/automated-backup.yml'), /Expected >= 15 restored tables/);
 });
 
-test('the backup is uploaded before the drill, so a drill problem cannot discard it', () => {
-  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
+test('the backup is opened and uploaded before the drill, so a drill problem cannot discard it', () => {
+  const backupWorkflow = read('.github/workflows/automated-backup.yml');
   const names = stepNames(backupWorkflow);
   const at = (prefix) => {
     const index = names.findIndex((name) => name.startsWith(prefix));
@@ -135,23 +143,52 @@ test('the backup is uploaded before the drill, so a drill problem cannot discard
   // The drill still gates the run: failure notice and success notice come after it.
   assert.ok(at('Restore drill') < at('Notify on failure'));
   assert.ok(at('Restore drill') < at('Send success notification'));
+  // `verify` only checksums; the gate before upload must also decrypt and read the dump.
+  const verifyStep = backupWorkflow.slice(
+    backupWorkflow.indexOf('- name: Verify backup integrity'),
+    backupWorkflow.indexOf('- name: Upload verified backup to artifact storage')
+  );
+  assert.match(verifyStep, /backup-cli\.js inspect/);
 });
 
-test('every migration that moves or creates an extension is covered by the drill reading the dump', () => {
-  // Any such migration changes where the dump says an extension lives. That is safe only while
-  // the drill derives its layout from the dump, which the first test pins. This test makes the
-  // coupling visible: it lists the migrations in question so a reviewer sees what the drill
-  // is following, and fails if the drill ever stops reading the dump.
+test('the drill scripts are valid bash', () => {
+  for (const script of ['run-restore-drill.sh', 'prepare-restore-drill.sh']) {
+    const result = spawnSync('bash', ['-n', path.join(ROOT, '.github/scripts', script)], { encoding: 'utf8' });
+    assert.equal(result.status, 0, `${script}: ${result.stderr}`);
+  }
+});
+
+test('a CI job runs the real drill whenever something that can break it changes', () => {
+  const drillWorkflow = read('.github/workflows/backup-drill.yml');
+  // Everything the drill depends on must trigger it: the nightly workflow, the scripts, the
+  // composite action, any migration (a new extension or a moved one changes the dump), and the
+  // backup code. `workflows-config.test.mjs` otherwise only ran on CLI changes.
+  const required = [
+    '.github/workflows/automated-backup.yml',
+    '.github/scripts/**',
+    '.github/actions/install-pg17-client/**',
+    'backend/prisma/migrations/**',
+    'backend/src/services/backupService.js',
+    'backend/scripts/backup-cli.js',
+  ];
+  for (const trigger of required) {
+    assert.ok(drillWorkflow.includes(`'${trigger}'`), `backup-drill.yml must trigger on ${trigger}`);
+  }
+  assert.match(drillWorkflow, /node --test \.github\/scripts\/workflows-config\.test\.mjs/);
+  // The same script as the nightly run, not a copy.
+  assert.match(drillWorkflow, /bash \.\.\/\.github\/scripts\/run-restore-drill\.sh/);
+  // Source and drill are separate servers, because roles are cluster-wide.
+  assert.match(drillWorkflow, /5433:5432/);
+  assert.match(drillWorkflow, /5434:5432/);
+  // Both layouts production can be in.
+  assert.match(drillWorkflow, /skip_migration: ''/);
+  assert.match(drillWorkflow, /skip_migration: '20261211180000'/);
+});
+
+test('the pg_trgm move migration the drill is exercised with still exists', () => {
   const migrationsDir = path.join(ROOT, 'backend/prisma/migrations');
-  const touching = fs.readdirSync(migrationsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .filter((entry) => {
-      const file = path.join(migrationsDir, entry.name, 'migration.sql');
-      return fs.existsSync(file)
-        && /(ALTER|CREATE) EXTENSION/i.test(fs.readFileSync(file, 'utf8'));
-    })
-    .map((entry) => entry.name);
-  assert.ok(touching.length > 0, 'expected at least the migrations that create vector and pg_trgm');
-  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
-  assert.match(backupWorkflow, /backup-cli\.js inspect/, `drill must read the dump; extension migrations: ${touching.join(', ')}`);
+  assert.ok(
+    fs.readdirSync(migrationsDir).some((name) => name.startsWith('20261211180000_')),
+    'backup-drill.yml skips migration 20261211180000 to test the layout where the move was refused'
+  );
 });
