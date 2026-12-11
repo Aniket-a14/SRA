@@ -462,11 +462,13 @@ They need at least one document in your account to be useful.`,
                         title: "On your machine",
                         content: `Install the command line tool, sign in, and run \`sra mcp-setup\` in your project folder. It adds the configuration for Claude Code (\`.mcp.json\`), Cursor (\`.cursor/mcp.json\`) and Codex (\`.codex/config.toml\`). The assistant starts \`sra mcp\` itself and uses your sign-in, so no key is written into the project. All three files are written whichever assistant you use, and your other servers in them are kept.
 
-**Then approve the server and check it.** A new project server has to be approved before it runs. In Claude Code, run \`claude\` in the folder, approve **sra**, then run \`claude mcp list\`: \`sra\` should show as connected, and you can ask *"List my SRA projects"*. In Cursor and Codex, enable or trust the new server in their MCP settings and restart.
+**Then approve the server and check it.** A new project server has to be approved before it runs. In Claude Code, run \`claude\` in the folder, approve **sra**, then run \`claude mcp list\`: \`sra\` should show as connected, and you can ask *"List my SRA projects"*. In Cursor, enable the new server in its MCP settings and restart.
 
-If the assistant cannot see your sign-in, set \`SRA_API_KEY\` in the environment it starts from.
+**Codex** only reads \`.codex/config.toml\` in a folder you have told it to trust, so the project file may do nothing. To add SRA once for every folder, run \`codex mcp add sra -- sra mcp\`, then \`codex mcp list\` to see it. Remove that global entry with \`codex mcp remove sra\`; the project file is removed by deleting its \`sra\` entry.
 
-**To remove it**, delete the \`sra\` entry from the config file.`,
+If the assistant cannot see your sign-in, set \`SRA_API_KEY\` in the environment it starts from. The Codex project file passes that variable through; for the global entry, add \`--env SRA_API_KEY=your_key\` to the \`codex mcp add\` command, which stores the key in Codex's own config.
+
+**To remove it**, delete the \`sra\` entry from the config file, or in Codex run \`codex mcp remove sra\`.`,
                         codeSnippet: {
                             language: "bash",
                             code: `npm install -g sra-srs-cli
@@ -477,7 +479,7 @@ sra mcp-setup`
                     {
                         id: "mcp-hosted",
                         title: "Over the web",
-                        content: `For an assistant that cannot run \`sra\`, connect to \`https://sra-backend-six.vercel.app/api/v1/mcp\` and send an API key as a bearer token. Create a read-only key under **Settings**, **API keys**, or with \`sra keys create assistant --scopes read\` (this needs \`sra auth login --admin\`), and put it in \`SRA_API_KEY\` first. Claude Code stores the key in its own configuration. Every request is independent, so there is no session to keep open. A request without a key, or with a revoked one, is answered with 401. If your client does not expand \`\${SRA_API_KEY}\` inside JSON headers, paste the key directly. To disconnect, run \`claude mcp remove sra\` and revoke the key under **Settings**.`,
+                        content: `For an assistant that cannot run \`sra\`, connect to \`https://sra-backend-six.vercel.app/api/v1/mcp\` and send an API key as a bearer token. Create a read-only key under **Settings**, **API keys**, or with \`sra keys create assistant --scopes read\` (this needs \`sra auth login --admin\`), and put it in \`SRA_API_KEY\` first. Claude Code stores the key in its own configuration. Every request is independent, so there is no session to keep open. A request without a key, or with a revoked one, is answered with 401. If your client does not expand \`\${SRA_API_KEY}\` inside JSON headers, paste the key directly. Codex does not store the key. It reads \`SRA_API_KEY\` from the environment each time it starts, so set it in the shell you launch Codex from. To disconnect, run \`claude mcp remove sra\` (or \`codex mcp remove sra-hosted\`) and revoke the key under **Settings**.`,
                         codeSnippet: {
                             language: "bash",
                             tabs: [
@@ -485,6 +487,11 @@ sra mcp-setup`
                                     label: "Claude Code",
                                     language: "bash",
                                     code: `export SRA_API_KEY=your_read_only_key\nclaude mcp add --transport http sra \\\n  https://sra-backend-six.vercel.app/api/v1/mcp \\\n  --header "Authorization: Bearer $SRA_API_KEY"`
+                                },
+                                {
+                                    label: "Codex",
+                                    language: "bash",
+                                    code: `export SRA_API_KEY=your_read_only_key\ncodex mcp add sra-hosted \\\n  --url https://sra-backend-six.vercel.app/api/v1/mcp \\\n  --bearer-token-env-var SRA_API_KEY`
                                 },
                                 {
                                     label: "Any client (JSON)",
@@ -519,7 +526,7 @@ A key made by \`sra auth login\` has read and write access and expires after 90 
                 summary: "The usual causes, and how to tell them apart.",
                 content: `| What you see | Likely cause and fix |
 | :--- | :--- |
-| The assistant lists no SRA tools | A new project server has to be approved first. In Claude Code, run \`claude\` in the folder, approve **sra**, then check \`claude mcp list\`. In Cursor and Codex, enable or trust the server in their MCP settings. Also check the config file is in the folder you opened, then restart |
+| The assistant lists no SRA tools | A new project server has to be approved first. In Claude Code, run \`claude\` in the folder, approve **sra**, then check \`claude mcp list\`. In Cursor, enable the server in its MCP settings. In Codex, project config only loads in a trusted folder: run \`codex mcp list\`, and if \`sra\` is missing, run \`codex mcp add sra -- sra mcp\`. Also check the config file is in the folder you opened, then restart |
 | *Unauthorized* on the local route | Your sign-in has expired or been revoked. Run \`sra auth login\` again, or set a new \`SRA_API_KEY\` |
 | *Unauthorized* on the web route | The key in the header has expired or been revoked, or the client sent a literal \`\${SRA_API_KEY}\` without expanding it. Create a new key under **Settings**, **API keys**, and paste it into the header |
 | *Missing required API key scope: "write"* or *lacks the "write" scope* | The key is read-only and the assistant tried to record a link. Use a key with write access |

@@ -8,8 +8,10 @@ import {
     INSTALL_COMMAND,
     KEY_SCOPES,
     MCP_HOSTED_CLAUDE_CODE,
+    MCP_CODEX_LOCAL,
     MCP_CONFIRM,
     MCP_HOSTED_JSON,
+    MCP_HOSTED_CODEX,
     MCP_LOCAL_SETUP,
     MCP_PROMPTS,
     MCP_TOOLS,
@@ -144,7 +146,15 @@ export function DevelopersView() {
                             <span className="font-mono">sra mcp</span> and uses your sign-in.
                         </p>
                         <DocsCodeBlock title="In your project folder" language="bash" code={MCP_LOCAL_SETUP} className="my-0" />
-                        <ol className="list-decimal pl-5 mt-3 space-y-1.5 text-sm text-muted-foreground leading-relaxed">
+                        <p className="text-sm text-muted-foreground leading-relaxed mt-4 mb-3">
+                            <span className="font-medium text-foreground">Codex</span> only reads the project file in a folder you have told it
+                            to trust. To add SRA for every folder instead, run this once. Remove that entry with{" "}
+                            <span className="font-mono">codex mcp remove sra</span>; the project file is removed by deleting its{" "}
+                            <span className="font-mono">sra</span> entry. If sign-in is not picked up, add{" "}
+                            <span className="font-mono">--env SRA_API_KEY=your_key</span> to the command.
+                        </p>
+                        <DocsCodeBlock title="Codex, once" language="bash" code={MCP_CODEX_LOCAL} className="my-0" />
+                        <ol className="list-decimal pl-5 mt-4 space-y-1.5 text-sm text-muted-foreground leading-relaxed">
                             <li>
                                 Open the assistant in that folder and approve the new <span className="font-mono">sra</span> server when
                                 it asks. In Claude Code, run <span className="font-mono">claude</span> there first.
@@ -153,7 +163,7 @@ export function DevelopersView() {
                                 Check it is connected: in Claude Code, <span className="font-mono">{MCP_CONFIRM}</span> shows{" "}
                                 <span className="font-mono">sra</span> as connected.
                             </li>
-                            <li>To remove it, delete the <span className="font-mono">sra</span> entry from the config file.</li>
+                            <li>To remove it, delete the <span className="font-mono">sra</span> entry from the config file (Codex: see above).</li>
                         </ol>
                     </div>
                     <div className="min-w-0">
@@ -167,14 +177,15 @@ export function DevelopersView() {
                         <DocsCodeBlock
                             tabs={[
                                 { label: "Claude Code", language: "bash", code: MCP_HOSTED_CLAUDE_CODE },
+                                { label: "Codex", language: "bash", code: MCP_HOSTED_CODEX },
                                 { label: "Any client (JSON)", language: "json", code: MCP_HOSTED_JSON },
                             ]}
                             className="my-0"
                         />
                         <p className="text-xs text-muted-foreground mt-2">
-                            Claude Code stores the key in its own config. If a client does not expand{" "}
+                            Claude Code stores the key in its own config. Codex does not store it: it reads <span className="font-mono">SRA_API_KEY</span> from the shell you start it in. If a client does not expand{" "}
                             <span className="font-mono">{"${SRA_API_KEY}"}</span> inside JSON headers, paste the key directly. To disconnect,
-                            run <span className="font-mono">claude mcp remove sra</span> and revoke the key in Settings.
+                            run <span className="font-mono">claude mcp remove sra</span> or <span className="font-mono">codex mcp remove sra-hosted</span>, and revoke the key in Settings.
                         </p>
                     </div>
                 </div>

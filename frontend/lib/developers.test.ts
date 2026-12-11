@@ -7,6 +7,8 @@ import {
     HOSTED_MCP_URL,
     INSTALL_COMMAND,
     KEY_SCOPES,
+    MCP_CODEX_LOCAL,
+    MCP_HOSTED_CODEX,
     MCP_HOSTED_CLAUDE_CODE,
     MCP_HOSTED_JSON,
     MCP_TOOLS,
@@ -103,6 +105,32 @@ describe("setup instructions stay safe to follow", () => {
         expect(chapter).toContain("claude mcp list")
         expect(chapter).toContain("claude mcp remove sra")
         expect(TROUBLESHOOTING.some((item) => /approved first/i.test(item.fix))).toBe(true)
+    })
+
+    it("tells Codex users the real commands, and no longer says to trust the server in its MCP settings", () => {
+        const chapter = JSON.stringify(getDocCategory("mcp"))
+        expect(chapter).toContain("codex mcp add sra -- sra mcp")
+        expect(chapter).toContain("codex mcp list")
+        expect(chapter).toMatch(/codex mcp remove sra(?!-)/)
+        expect(chapter).toMatch(/Codex[\s\S]{0,40}only reads[\s\S]{0,40}\.codex\/config\.toml[\s\S]{0,80}trust/)
+        expect(chapter).toContain("--env SRA_API_KEY=your_key")
+        expect(chapter).not.toMatch(/enable or trust/i)
+        expect(TROUBLESHOOTING.map((item) => item.fix).join(" ")).not.toMatch(/enable or trust/i)
+        expect(MCP_CODEX_LOCAL).toBe("codex mcp add sra -- sra mcp\ncodex mcp list")
+    })
+
+    it("keeps the hosted Codex command identical on the page and in the docs chapter", () => {
+        expect(MCP_HOSTED_CODEX).toContain(HOSTED_MCP_URL)
+        const lines = MCP_HOSTED_CODEX.split("\n")
+        expect(lines[0]).toBe("export SRA_API_KEY=your_read_only_key")
+        expect(MCP_HOSTED_CODEX).toContain("codex mcp add sra-hosted")
+        expect(MCP_HOSTED_CODEX).toContain("--bearer-token-env-var SRA_API_KEY")
+        // The docs chapter keeps the same command as a tab; compare it line by line (JSON.stringify escapes newlines).
+        const chapter = JSON.stringify(getDocCategory("mcp"))
+        for (const line of lines) expect(chapter).toContain(JSON.stringify(line).slice(1, -1))
+        const view = read("frontend/components/developers/developers-view.tsx")
+        expect(view).toContain("MCP_HOSTED_CODEX")
+        expect(view).toContain("MCP_CODEX_LOCAL")
     })
 
     it("uses one wording for what admin can do", () => {
