@@ -636,8 +636,12 @@ export async function assertAnalysisCapability(analysisId, userId, capabilityKey
     return resolved;
 }
 
+const ORG_CACHE_AUDIENCE_SELECT = {
+    select: { ownerId: true, members: { select: { userId: true } } }
+};
+
 /**
- * Invalidate cached analysis lists for every collaborator in a project (direct + team)
+ * Invalidate cached analysis lists for every collaborator in a project (direct + team + org)
  * plus any explicitly specified removed/former user IDs.
  */
 export async function invalidateProjectMembersCaches(projectId, extraUserIds = null, db = prisma) {
@@ -654,10 +658,15 @@ export async function invalidateProjectMembersCaches(projectId, extraUserIds = n
                     userId: true,
                     teamId: true,
                     members: { select: { userId: true } },
+                    // Organization owners and members can see a project too (projectAccessWhere),
+                    // directly or through its team. Leaving them out left their cached project
+                    // and analysis lists stale after a change, until the cache expired.
+                    organization: ORG_CACHE_AUDIENCE_SELECT,
                     team: {
                         select: {
                             ownerId: true,
-                            members: { select: { userId: true } }
+                            members: { select: { userId: true } },
+                            organization: ORG_CACHE_AUDIENCE_SELECT
                         }
                     }
                 }
@@ -669,6 +678,12 @@ export async function invalidateProjectMembersCaches(projectId, extraUserIds = n
             if (proj?.team?.ownerId) ids.add(proj.team.ownerId);
             for (const tm of proj?.team?.members || []) {
                 if (tm.userId) ids.add(tm.userId);
+            }
+            for (const org of [proj?.organization, proj?.team?.organization]) {
+                if (org?.ownerId) ids.add(org.ownerId);
+                for (const om of org?.members || []) {
+                    if (om.userId) ids.add(om.userId);
+                }
             }
         } catch {
             // Fall back to explicit extraUserIds invalidation when mocked/unavailable.
