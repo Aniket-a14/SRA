@@ -1,6 +1,7 @@
 
 import Redis from 'ioredis';
 import { log } from '../middleware/logger.js';
+import { redactRedisError } from '../utils/redisErrors.js';
 
 let redisClient;
 
@@ -37,7 +38,8 @@ const getRedisClient = () => {
         });
 
         redisClient.on('error', (err) => {
-            log.error({ msg: 'Redis Connection Error', error: err.message });
+            // Redacted, never the raw error: a refused AUTH carries the password in err.command.args.
+            log.error({ msg: 'Redis Connection Error', error: redactRedisError(err) });
         });
     }
     return redisClient;

@@ -1,6 +1,8 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { getRedisClient } from '../config/redis.js';
+import { redactRedisError } from '../utils/redisErrors.js';
+import { RedisWithMemoryFallbackStore } from './rateLimitStore.js';
 import { log } from './logger.js';
 
 // Setup Redis Store Factory
@@ -11,10 +13,23 @@ const createStore = (prefix) => {
         log.warn(`Redis client not initialized, falling back to memory rate limiting for ${prefix}.`);
         return undefined;
     }
-    return new RedisStore({
+    // While Redis errors, the fallback store keeps counting in memory, so a Redis outage no longer
+    // switches rate limiting off. See rateLimitStore.js.
+    return new RedisWithMemoryFallbackStore(new RedisStore({
         sendCommand: (...args) => redisClient.call(...args),
         prefix: prefix,
-    });
+    }), { logger: log });
+};
+
+/**
+ * express-rate-limit's default logger is console.error with the whole error object, which printed
+ * ioredis's `command.args` (the AUTH password) into the logs on 2026-12-09. Every limiter logs
+ * through pino instead, with Redis errors redacted first. express-rate-limit calls it pino-style:
+ * `(error, message)`, or `(validationError)` alone for its configuration checks.
+ */
+export const rateLimitLogger = {
+    warn: (err, message) => log.warn({ error: redactRedisError(err) }, message ?? err?.message),
+    error: (err, message) => log.error({ error: redactRedisError(err) }, message ?? err?.message),
 };
 
 // Moderate limiter for the auth router as a whole (OAuth, /me, /refresh, /sessions, /keys).
@@ -27,6 +42,7 @@ export const authLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:auth:'),
     message: {
         error: "Too many authentication requests, please try again after 15 minutes",
@@ -42,6 +58,7 @@ export const loginLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     // Only failed attempts count toward the limit — a user who logs in successfully
     // isn't penalized, but repeated wrong-password attempts are throttled quickly.
     skipSuccessfulRequests: true,
@@ -58,6 +75,7 @@ export const aiLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:ai:'), // Unique store with prefix
     message: {
         error: "AI generation limit reached. Please wait a few minutes before generating more requirements.",
@@ -71,6 +89,7 @@ export const pdfLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:pdf:'),
     message: {
         error: "Too many PDF export requests, please try again shortly.",
@@ -84,6 +103,7 @@ export const apiLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:api:'), // Unique store with prefix
     message: {
         error: "Too many requests, please try again later.",
@@ -98,6 +118,7 @@ export const healthLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:health:'),
     message: {
         error: "Too many health probe requests, please slow down.",
@@ -112,6 +133,7 @@ export const billingPreviewLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:billing-preview:'),
     keyGenerator: (req) => (req.user?.userId ? `u:${req.user.userId}` : ipKeyGenerator(req.ip)),
     message: {
@@ -127,6 +149,7 @@ export const quoteRequestLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     passOnStoreError: true,
+    logger: rateLimitLogger,
     store: createStore('rl:quote-request:'),
     keyGenerator: (req) => (req.user?.userId ? `u:${req.user.userId}` : ipKeyGenerator(req.ip)),
     message: {

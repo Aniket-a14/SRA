@@ -1,0 +1,191 @@
+/**
+ * The Redis password must never reach a log line, and a Redis outage must not switch rate
+ * limiting off (Linear ANI-5).
+ *
+ * On 2026-12-09 the Redis password was refused for about two minutes. ioredis attaches the failed
+ * command to the error (`command: { name: 'auth', args: ['default', '<password>'] }`), and
+ * express-rate-limit's default logger printed each error in full, so the password was written to
+ * the runtime logs 39 times. Because the limiters used `passOnStoreError: true`, every request in
+ * that window also went through unthrottled, including the login brute-force guard.
+ */
+import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { Writable } from 'node:stream';
+import express from 'express';
+import request from 'supertest';
+import pino from 'pino';
+
+const SECRET = 'not-a-real-redis-password-123';
+
+/** What ioredis rejects with when the AUTH handshake is refused. */
+function wrongPassError() {
+    const err = new Error('WRONGPASS invalid username-password pair or user is disabled');
+    err.name = 'ReplyError';
+    err.command = { name: 'auth', args: ['default', SECRET] };
+    return err;
+}
+
+// Plain functions rather than jest.fn, so the suite's clearMocks/restoreMocks settings cannot
+// reset them between tests.
+const logged = [];
+const capture = (level) => (...args) => { logged.push({ level, args }); };
+const mockLog = { warn: capture('warn'), error: capture('error'), info: capture('info'), debug: capture('debug') };
+let redisCalls = 0;
+const mockCall = () => { redisCalls += 1; return Promise.reject(wrongPassError()); };
+
+jest.unstable_mockModule('../../src/middleware/logger.js', () => ({ log: mockLog, logger: (_q, _s, n) => n() }));
+jest.unstable_mockModule('../../src/config/redis.js', () => ({ getRedisClient: () => ({ call: mockCall }) }));
+
+const { redactRedisError, scrubRedisUrl } = await import('../../src/utils/redisErrors.js');
+const { RedisWithMemoryFallbackStore } = await import('../../src/middleware/rateLimitStore.js');
+const { loginLimiter, rateLimitLogger } = await import('../../src/middleware/rateLimiters.js');
+const { REDACTED_PATHS } = await import('../../src/config/logger.js');
+
+const everythingLogged = () => JSON.stringify(logged.map((entry) => entry.args), (_k, v) => (v instanceof Error ? { ...v, message: v.message } : v));
+
+beforeEach(() => {
+    logged.length = 0;
+});
+
+describe('redactRedisError', () => {
+    it('keeps the name, message, code and command name, and drops the command arguments', () => {
+        const err = wrongPassError();
+        err.code = 'WRONGPASS';
+        const safe = redactRedisError(err);
+        expect(safe).toEqual({
+            name: 'ReplyError',
+            message: 'WRONGPASS invalid username-password pair or user is disabled',
+            code: 'WRONGPASS',
+            command: 'auth'
+        });
+        expect(JSON.stringify(safe)).not.toContain(SECRET);
+    });
+
+    it('masks credentials in a Redis URL inside the message', () => {
+        expect(scrubRedisUrl(`connect failed for rediss://default:${SECRET}@eu1.upstash.io:6379`))
+            .toBe('connect failed for rediss://[Redacted]@eu1.upstash.io:6379');
+        expect(JSON.stringify(redactRedisError(new Error(`bad redis://:${SECRET}@host`)))).not.toContain(SECRET);
+    });
+
+    it('passes through values that are not errors', () => {
+        expect(redactRedisError(undefined)).toBeUndefined();
+        expect(redactRedisError(`redis://u:${SECRET}@h`)).toBe('redis://[Redacted]@h');
+    });
+});
+
+describe('pino redaction backstop', () => {
+    it('censors command.args whether the error is logged as err or as error', () => {
+        const lines = [];
+        const sink = new Writable({ write(chunk, _enc, done) { lines.push(chunk.toString()); done(); } });
+        const logger = pino({ redact: { paths: REDACTED_PATHS, censor: '[Redacted]' } }, sink);
+
+        logger.error({ err: wrongPassError() }, 'as err');
+        logger.error({ error: wrongPassError() }, 'as error');
+        logger.error({ error: { command: { name: 'auth', args: ['default', SECRET] } } }, 'as plain object');
+
+        expect(lines).toHaveLength(3);
+        for (const line of lines) expect(line).not.toContain(SECRET);
+    });
+});
+
+describe('rate limiting while Redis refuses the password', () => {
+    function loginApp() {
+        const app = express();
+        // Every attempt fails, so every attempt counts against the brute-force guard.
+        app.post('/login', loginLimiter, (_req, res) => res.status(401).json({ error: 'bad credentials' }));
+        return app;
+    }
+
+    it('keeps throttling failed logins in memory instead of letting every request through', async () => {
+        const app = loginApp();
+        for (let i = 0; i < 10; i += 1) {
+            expect((await request(app).post('/login')).status).toBe(401);
+        }
+        const blocked = await request(app).post('/login');
+        expect(blocked.status).toBe(429);
+        expect(blocked.body.error).toMatch(/Too many login attempts/);
+        expect(redisCalls).toBeGreaterThan(0);
+    });
+
+    it('never writes the Redis password to the log', async () => {
+        const app = loginApp();
+        await request(app).post('/login');
+        rateLimitLogger.error(wrongPassError(), 'express-rate-limit: error from store, allowing request without rate-limiting.');
+        rateLimitLogger.warn(wrongPassError());
+
+        expect(logged.length).toBeGreaterThan(0);
+        expect(everythingLogged()).not.toContain(SECRET);
+        expect(everythingLogged()).toContain('WRONGPASS');
+    });
+});
+
+describe('RedisWithMemoryFallbackStore', () => {
+    const options = { windowMs: 60_000 };
+
+    function failingPrimary() {
+        return {
+            prefix: 'rl:test:',
+            init: jest.fn(() => Promise.reject(wrongPassError())),
+            get: jest.fn(() => Promise.reject(wrongPassError())),
+            increment: jest.fn(() => Promise.reject(wrongPassError())),
+            decrement: jest.fn(() => Promise.reject(wrongPassError())),
+            resetKey: jest.fn(() => Promise.reject(wrongPassError()))
+        };
+    }
+
+    it('uses Redis while it works', async () => {
+        const primary = {
+            prefix: 'rl:ok:',
+            init: jest.fn(),
+            increment: jest.fn().mockResolvedValue({ totalHits: 7, resetTime: new Date() }),
+            decrement: jest.fn().mockResolvedValue(undefined),
+            resetKey: jest.fn().mockResolvedValue(undefined)
+        };
+        const warn = jest.fn();
+        const store = new RedisWithMemoryFallbackStore(primary, { logger: { warn } });
+        await store.init(options);
+        await expect(store.increment('1.2.3.4')).resolves.toMatchObject({ totalHits: 7 });
+        expect(store.prefix).toBe('rl:ok:');
+        expect(store.localKeys).toBe(false);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('counts in memory when Redis fails, and logs once per interval, redacted', async () => {
+        let now = 0;
+        const warn = jest.fn();
+        const store = new RedisWithMemoryFallbackStore(failingPrimary(), { logger: { warn }, warnIntervalMs: 1000, now: () => now });
+        await store.init(options);
+
+        expect((await store.increment('k')).totalHits).toBe(1);
+        expect((await store.increment('k')).totalHits).toBe(2);
+        await store.decrement('k');
+        expect((await store.get('k')).totalHits).toBe(1);
+
+        // init + first increment fall in the same interval: one warning so far.
+        expect(warn).toHaveBeenCalledTimes(1);
+        now = 1500;
+        await store.increment('k');
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(warn.mock.calls[1][0].suppressedErrors).toBeGreaterThan(0);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET);
+    });
+
+    it('retries Redis init after a failure so the Redis path recovers on its own', async () => {
+        let now = 0;
+        const primary = failingPrimary();
+        const store = new RedisWithMemoryFallbackStore(primary, { logger: { warn: jest.fn() }, warnIntervalMs: 1000, now: () => now });
+        await store.init(options);
+        expect(primary.init).toHaveBeenCalledTimes(1);
+
+        await store.increment('k');
+        expect(primary.init).toHaveBeenCalledTimes(1); // throttled
+
+        now = 2000;
+        primary.init.mockResolvedValue(undefined);
+        primary.increment.mockResolvedValue({ totalHits: 1, resetTime: new Date() });
+        primary.increment.mockRejectedValueOnce(wrongPassError());
+        await store.increment('k');
+        expect(primary.init).toHaveBeenCalledTimes(2);
+        expect(primary.init).toHaveBeenLastCalledWith(options);
+        await expect(store.increment('k')).resolves.toMatchObject({ totalHits: 1 });
+    });
+});
