@@ -32,7 +32,15 @@ const mockPrisma = {
     analysis: {
         findFirst: jest.fn(),
         findUnique: jest.fn()
-    }
+    },
+    // Read by the shared-pool decision at finalize. Left unmocked a lookup throws, which the
+    // decision treats as "do not share".
+    user: { findUnique: jest.fn() },
+    project: { findUnique: jest.fn() },
+    organization: { findFirst: jest.fn() },
+    organizationMember: { findFirst: jest.fn() },
+    team: { findFirst: jest.fn() },
+    teamMember: { findFirst: jest.fn() }
 };
 
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({ default: mockPrisma }));
@@ -198,6 +206,64 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
         expect(createdChunks[1].chunkIndex).toBe(1);
         expect(createdChunks[0].chunkText).toContain('Multi-Currency Reconciliation (Part 1/');
         expect(createdChunks[0].chunkText).not.toContain('undefined');
+    });
+
+    describe('which finalized chunks join the shared pool', () => {
+        const draft = (project, versionOwner = 'author') => ({
+            analysis: {
+                id: 'a-v2', rootId: 'a-v2', projectId: project ? 'proj-1' : null, project, userId: versionOwner, isFinalized: false,
+                inputText: 'Billing reconciliation specification for multi-currency ledger.',
+                metadata: {},
+                resultJson: { functionalRequirements: [{ id: 'R-1', title: 'Reconcile', description: 'Match ledgers nightly.', fitCriterion: '99.9% match' }] }
+            }
+        });
+        const flags = () => mockTx.knowledgeChunk.createMany.mock.calls[0][0].data.map((c) => c.sharedPool);
+        const finalizeAs = async (userId) => {
+            const res = makeRes();
+            await finalizeAnalysis({ params: { id: 'a-v2' }, body: {}, user: { userId } }, res, jest.fn());
+            expect(res.status).toHaveBeenCalledWith(200);
+        };
+        beforeEach(() => {
+            mockPrisma.user.findUnique.mockResolvedValue({ plan: 'PERSONAL', indexingProvider: null, contributeToPool: true, deletedAt: null });
+            mockPrisma.project.findUnique.mockResolvedValue({ teamId: null, organizationId: null });
+            for (const m of [mockPrisma.organization, mockPrisma.organizationMember, mockPrisma.team, mockPrisma.teamMember]) {
+                m.findFirst.mockResolvedValue(null);
+            }
+        });
+
+        it('a Personal author\'s personal document is shared', async () => {
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', teamId: null, organizationId: null, team: null }));
+            await finalizeAs('author');
+            expect(flags().length).toBeGreaterThan(0);
+            expect(flags().every((f) => f === true)).toBe(true);
+        });
+
+        it('a Pro author who switched sharing off is not shared', async () => {
+            mockPrisma.user.findUnique.mockResolvedValue({ plan: 'PRO', indexingProvider: null, contributeToPool: false, deletedAt: null });
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', teamId: null, organizationId: null, team: null }));
+            await finalizeAs('author');
+            expect(flags().every((f) => f === false)).toBe(true);
+        });
+
+        it('organization and team documents are never shared', async () => {
+            mockPrisma.project.findUnique.mockResolvedValue({ teamId: null, organizationId: 'org-1' });
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', teamId: null, organizationId: 'org-1', team: null }));
+            await finalizeAs('author');
+            expect(flags().every((f) => f === false)).toBe(true);
+        });
+
+        it('a document someone else finalizes is not shared on the author\'s behalf', async () => {
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', teamId: null, organizationId: null, team: null }));
+            await finalizeAs('collaborator');
+            expect(flags().every((f) => f === false)).toBe(true);
+        });
+
+        it('a failed lookup shares nothing and still finalizes', async () => {
+            mockPrisma.user.findUnique.mockRejectedValue(new Error('db down'));
+            mockAssertAnalysisCapability.mockResolvedValue(draft({ id: 'proj-1', teamId: null, organizationId: null, team: null }));
+            await finalizeAs('author');
+            expect(flags().every((f) => f === false)).toBe(true);
+        });
     });
 
     describe('whose indexing choice governs the text when someone else finalizes', () => {

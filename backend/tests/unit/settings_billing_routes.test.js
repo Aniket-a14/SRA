@@ -27,7 +27,7 @@ jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
 const respond = (req, res) => res.status(200).json({ handler: true });
 jest.unstable_mockModule('../../src/controllers/settingsController.js', () => Object.fromEntries([
     'getProviderKeys', 'putProviderKey', 'removeProviderKey', 'verifyProviderKey', 'refreshProviderKeyModels',
-    'getModelQuota', 'getIndexing', 'putIndexing', 'getPlan', 'startTeamCheckout', 'startBillingPortal', 'previewUpgradeToTeam', 'upgradeToTeam', 'previewTeamSeats', 'updateTeamSeats'
+    'getModelQuota', 'getIndexing', 'putIndexing', 'getSharedKnowledgeSettings', 'putSharedKnowledgeSettings', 'getPlan', 'startTeamCheckout', 'startBillingPortal', 'previewUpgradeToTeam', 'upgradeToTeam', 'previewTeamSeats', 'updateTeamSeats'
 ].map((n) => [n, respond])));
 
 const { default: settingsRoutes } = await import('../../src/routes/settingsRoutes.js');
@@ -42,6 +42,14 @@ describe('settings billing routes', () => {
         const res = await request(app).post('/api/settings/billing/portal').set('x-scopes', scopes);
         expect(res.status).toBe(403);
         expect(res.body.handler).toBeUndefined();
+    });
+
+    it('lets a read-only key see the shared knowledge switches but not change them (they decide who can draw on your text)', async () => {
+        expect((await request(app).get('/api/settings/shared-knowledge').set('x-scopes', 'read')).status).toBe(200);
+        expect((await request(app).put('/api/settings/shared-knowledge').set('x-scopes', 'read,write').send({ use: false })).status).toBe(403);
+        expect((await request(app).put('/api/settings/shared-knowledge').set('x-scopes', 'admin').send({})).status).toBe(400);
+        expect((await request(app).put('/api/settings/shared-knowledge').set('x-scopes', 'admin').send({ contribute: 'yes' })).status).toBe(400);
+        expect((await request(app).put('/api/settings/shared-knowledge').set('x-scopes', 'admin').send({ use: false })).status).toBe(200);
     });
 
     it('lets a read-only key see the indexing choice but not change it (it decides where text is sent)', async () => {

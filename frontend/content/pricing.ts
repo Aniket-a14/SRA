@@ -146,6 +146,8 @@ export const PRICING_COMPARISON: ComparisonRow[] = [
     { category: "Workspaces & Governance", feature: "Validation suites that flag out-of-date links", personal: false, pro: false, team: false, organization: true },
     { category: "Workspaces & Governance", feature: "Approval rules per document type", personal: false, pro: false, team: false, organization: true },
     { category: "Data & Audit", feature: "Learns from your finalised documents", personal: true, pro: true, team: true, organization: "You decide" },
+    { category: "Data & Audit", feature: "Drafts learn from other people's shared work, never shown or named", personal: true, pro: true, team: true, organization: "You decide" },
+    { category: "Data & Audit", feature: "Your finalised documents help other people's drafts", personal: "Always on", pro: "On, you can turn it off", team: "Never, stays in your team", organization: "Never, stays in your organization" },
     { category: "Data & Audit", feature: "Run your own indexing server", personal: false, pro: false, team: false, organization: true },
     { category: "Data & Audit", feature: "Dedicated indexing server we run for you", personal: false, pro: false, team: false, organization: "Add-on, from $299/month" },
     { category: "Data & Audit", feature: "Audit log", personal: "Your activity", pro: "Your activity", team: "Team activity", organization: "Whole organization" },
@@ -173,6 +175,11 @@ export const PRICING_FAQS: PricingFaq[] = [
         question: "How does the Organization trial work?",
         answer:
             "A new organization is free for 7 days, with no daily limit and no card. When the trial ends, new analyses in the organization pause until an owner activates a plan with us. Nothing is deleted: every document stays available to read, edit and export, and members can still work in their own Personal space.",
+    },
+    {
+        question: "Is my work shared with other people?",
+        answer:
+            "On Personal, documents you finalise outside a team or organization become anonymous background that other people's drafts can learn from, and yours learn from theirs. Nobody sees your document, its title or your name. Pro can turn sharing off at any time. Documents in a Team or an Organization are never shared and stay inside it.",
     },
     {
         question: "What counts as an analysis?",

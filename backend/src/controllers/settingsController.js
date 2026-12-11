@@ -5,6 +5,7 @@ import { assertProjectAccess } from '../utils/ownership.js';
 import { successResponse } from '../utils/response.js';
 import { getPlanUsage } from '../services/planService.js';
 import { getIndexingChoice, setIndexingChoice } from '../services/indexingChoiceService.js';
+import { getSharedKnowledge, setSharedKnowledge } from '../services/sharedKnowledgeService.js';
 import {
     changeTeamExtraSeats,
     createBillingPortal,
@@ -233,6 +234,23 @@ export const putIndexing = async (req, res, next) => {
     try {
         const data = await setIndexingChoice(req.user.userId, req.body.provider);
         return successResponse(res, data, 'Search indexing updated');
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getSharedKnowledgeSettings = async (req, res, next) => {
+    try {
+        return successResponse(res, await getSharedKnowledge(req.user.userId));
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const putSharedKnowledgeSettings = async (req, res, next) => {
+    try {
+        const data = await setSharedKnowledge(req.user.userId, req.body);
+        return successResponse(res, data, 'Shared knowledge updated');
     } catch (error) {
         next(error);
     }

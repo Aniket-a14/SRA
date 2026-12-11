@@ -53,6 +53,20 @@ describe("public legal pages", () => {
         expect(privacy).toContain("7 years")
     })
 
+    it("discloses the shared knowledge pool and its limits", () => {
+        const terms = read("terms")
+        const privacy = read("privacy")
+        expect(terms).toContain("Shared knowledge (Personal and Pro)")
+        expect(terms).toContain("Team and Organization documents are never shared")
+        expect(terms).toContain("On the free plan this is always on; on Pro you can turn it off")
+        expect(terms).toContain("never listed, searched, shown or attributed")
+        expect(privacy).toContain("Shared knowledge.")
+        expect(privacy).toContain("sent to that other person")
+        expect(privacy).toContain("Documents in a team or organization are never")
+        // The old blanket promise would now be untrue.
+        expect(terms).not.toContain("indexed for reuse only among the people who have access to them")
+    })
+
     it("lists Resend as the email processor, now that production email is configured", () => {
         expect(read("privacy")).toContain("Resend (email)")
     })

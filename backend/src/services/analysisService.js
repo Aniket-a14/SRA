@@ -33,6 +33,7 @@ import { STAGE_COST_MS, PipelinePausedError } from './pipelineBudget.js';
 import { triggerReconcileInBackground } from './opportunisticReconcile.js';
 import { EvalService } from './knowledge/evalService.js';
 import { retrieveContext, formatRagContext } from './knowledge/ragService.js';
+import { canReadSharedPool, countStillPooled } from './sharedKnowledgeService.js';
 import {
     loadUpstreamSuiteContext,
     syncCompletedAnalysisWithSuite,
@@ -434,12 +435,22 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             return visibleCount === sourceIds.length;
         };
 
+        // Shared-pool passages carry no analysis id, so visibility cannot vouch for them. Keep their
+        // chunk ids in the checkpoint and ask again on resume: an opt-out, a plan change or a move
+        // into a team since then must not let withdrawn text back into the prompt.
+        const poolStillValid = async (chunkIds) => {
+            if (!Array.isArray(chunkIds) || chunkIds.length === 0) return true;
+            if (!(await canReadSharedPool(userId, settings?.organizationId || null))) return false;
+            return (await countStillPooled(chunkIds, userId)) === chunkIds.length;
+        };
+
         let ragContext = checkpoint.ragContext;
-        if (ragContext != null && !(await hasVisibleSources(checkpoint.ragSourceAnalysisIds))) {
+        if (ragContext != null && !((await hasVisibleSources(checkpoint.ragSourceAnalysisIds)) && (await poolStillValid(checkpoint.ragPoolChunkIds)))) {
             logger.warn("[Resume] Invalidating checkpointed RAG context due to source access change");
             ragContext = null;
         }
         let ragSourceAnalysisIds = checkpoint.ragSourceAnalysisIds || [];
+        let ragPoolChunkIds = checkpoint.ragPoolChunkIds || [];
         if (ragContext == null) {
             logger.info("--> Pillar 2: Active Requirement Recycling (Multi-Query RAG)");
             emitProgress('rag_retrieval', 'Looking at your earlier documents for anything to reuse...');
@@ -489,8 +500,9 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             }
 
             ragSourceAnalysisIds = [...new Set(uniqueChunks.map(c => c.sourceAnalysisId).filter(Boolean))];
+            ragPoolChunkIds = [...new Set(uniqueChunks.filter(c => c.fromPool).map(c => c.id))];
             ragContext = await formatRagContext(uniqueChunks);
-            await checkpointAndYield({ ragContext, ragSourceAnalysisIds }, 'rag_retrieval');
+            await checkpointAndYield({ ragContext, ragSourceAnalysisIds, ragPoolChunkIds }, 'rag_retrieval');
         } else {
             logger.info("[Resume] Reusing checkpointed RAG context");
         }
@@ -503,11 +515,12 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
         // skip it to stay lightweight, leaving archOutput null. Reused on resume once checkpointed.
         let archOutput = checkpoint.archOutput ?? null;
         let archRagContexts = checkpoint.archRagContexts;
-        if (archRagContexts && !(await hasVisibleSources(checkpoint.archRagSourceAnalysisIds))) {
+        if (archRagContexts && !((await hasVisibleSources(checkpoint.archRagSourceAnalysisIds)) && (await poolStillValid(checkpoint.archRagPoolChunkIds)))) {
             logger.warn("[Resume] Invalidating checkpointed Architect RAG context due to source access change");
             archRagContexts = null;
         }
         let archRagSourceAnalysisIds = checkpoint.archRagSourceAnalysisIds || [];
+        let archRagPoolChunkIds = checkpoint.archRagPoolChunkIds || [];
         if (spec.tier === 'detailed' && !checkpoint.archDone) {
             emitProgress('architect', 'Designing how the system fits together...');
             let ragContexts = archRagContexts;
@@ -522,6 +535,7 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                         .map(query => retrieveContext(query, { userId, projectId, organizationId: settings?.organizationId || null, limit: 5 })));
                     const archChunks = fetched.flat();
                     archRagSourceAnalysisIds = [...new Set(archChunks.map(c => c.sourceAnalysisId).filter(Boolean))];
+                    archRagPoolChunkIds = [...new Set(archChunks.filter(c => c.fromPool).map(c => c.id))];
                     ragContexts = {
                         components: await formatRagContext(fetched[0] || []),
                         entities: await formatRagContext(fetched[1] || []),
@@ -532,9 +546,10 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
                     logger.warn({ msg: 'Architecture retrieval fell back to general context', error: error.message });
                     ragContexts = { components: ragContext, entities: ragContext, principles: ragContext };
                     archRagSourceAnalysisIds = ragSourceAnalysisIds;
+                    archRagPoolChunkIds = ragPoolChunkIds;
                 }
                 archRagContexts = ragContexts;
-                await checkpointAndYield({ archRagContexts: ragContexts, archRagSourceAnalysisIds }, 'architect_retrieval');
+                await checkpointAndYield({ archRagContexts: ragContexts, archRagSourceAnalysisIds, archRagPoolChunkIds }, 'architect_retrieval');
             }
             archOutput = await archAgent.designSystem(poOutput, {
                 projectName, projectId, version: promptVersion, ragContexts,

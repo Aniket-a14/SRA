@@ -144,10 +144,30 @@ export default function TermsPage() {
                 it so earlier work can be reused by people who can already open it.
             </p>
             <p>
-                <strong>We do not train models on your content, and we do not share it with
-                people who could not already open it.</strong> Requirements you finalise are
-                indexed for reuse only among the people who have access to them, such as you
-                and the members of a project, team or organization it is shared with.
+                <strong>We do not train models on your content, and we never show it, or
+                name its author, to people who could not already open it.</strong> Requirements
+                you finalise are indexed so earlier work can be reused by the people who have
+                access to them, such as you and the members of a project, team or organization
+                it is shared with.
+            </p>
+            <p>
+                <strong>Shared knowledge (Personal and Pro).</strong> Requirements you finalise
+                outside any team or organization may also be used as anonymous background
+                when other people&apos;s drafts are written, and yours can draw on theirs.
+                A passage is only ever part of the context given to the writing model: it is
+                never listed, searched, shown or attributed to anyone, and it carries no
+                document title. It is sent to the AI provider of the person whose draft uses
+                it. On the free plan this is always on; on Pro you can turn it off in Settings, and
+                turning it off withdraws what you shared at once. Documents finalised before
+                this feature launched are never shared. Deleting your account removes what
+                you shared.
+            </p>
+            <p>
+                <strong>Team and Organization documents are never shared.</strong> Their
+                content stays inside the team or organization it was written in, and is not
+                added to the shared knowledge. Team and Organization drafts may use shared
+                knowledge, and an organization can turn that off for its members. Someone who
+                belongs to a team or organization does not share, even from their own projects.
             </p>
             <p>
                 You are responsible for having the right to submit what you submit. Do not

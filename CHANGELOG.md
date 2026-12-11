@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Shared Knowledge
+- **Added** a shared pool: documents finalized on Personal and Pro, outside any team or organization, become anonymous background for other people's drafts, and drafts can learn from it. Nothing is shown or named to anyone. Personal always shares, Pro can turn it off in Settings, and Team and Organization documents are never shared. The Terms, Privacy Policy, docs and pricing page say so.
+
 ### Search Indexing
 - **Added** a Settings choice for Personal, Pro and Team accounts to build their search index with their own Gemini or OpenAI key instead of the shared indexing. The key is tested when chosen, and a failing key falls back to keyword search, never to the shared indexing.
 - **Added** "Your Gemini key" as a search indexing choice for an organization, next to its own server, its OpenAI key and SRA shared indexing. Text goes to Google on the organization's own key, and the settings page says so.

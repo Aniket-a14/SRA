@@ -6,6 +6,7 @@ import { getEmbeddingModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
 import { traverseGraph } from './graphService.js';
 import { analysisVisibilitySql, resolveProjectAccess } from '../../utils/ownership.js';
+import { canReadSharedPool, sharedPoolSql } from '../sharedKnowledgeService.js';
 
 // Global token limit for context injection (Layer 5 policy)
 // Increased to 32k tokens to leverage Gemini 2.5 Pro/Flash capacity while staying within Free Tier TPM limits.
@@ -124,7 +125,17 @@ export const retrieveContext = async (queryText, options = {}) => {
         const cleanedQuery = sanitizeLexicalQuery(queryText);
         const sparseQueryInput = buildSparseOrQuery(cleanedQuery);
         const trgmQuery = cleanedQuery.slice(0, 120);
-        const visibilitySql = analysisVisibilitySql(userId, projectId);
+        const ownVisibilitySql = analysisVisibilitySql(userId, projectId);
+        // The shared pool is a second source next to the reader's own work, not a replacement:
+        // it ignores the project filter (it is other people's work) and its rows are anonymous.
+        // Off, the query is exactly what it was before the pool existed.
+        const readPool = await canReadSharedPool(userId, resolvedOrgId);
+        const visibilitySql = readPool
+            ? Prisma.sql`(${ownVisibilitySql} OR ${sharedPoolSql(userId)})`
+            : ownVisibilitySql;
+        // Own visibility is three-valued (a project-less row owned by someone else makes it NULL, not
+        // false), and NOT NULL is NULL. IS NOT TRUE turns every non-true case into a definite answer.
+        const fromPoolSql = readPool ? Prisma.sql`((${ownVisibilitySql}) IS NOT TRUE)` : Prisma.sql`false`;
 
         const embedStart = Date.now();
         let vectorStr = null;
@@ -182,7 +193,8 @@ export const retrieveContext = async (queryText, options = {}) => {
                     kc."qualityScore",
                     kc."sourceAnalysisId",
                     1 - (kc.embedding <=> ${vectorStr}::vector) as similarity,
-                    COALESCE(p.name, a.title, 'Historical Project') as source_title
+                    COALESCE(p.name, a.title, 'Historical Project') as source_title,
+                    ${fromPoolSql} as from_pool
                 FROM "KnowledgeChunk" kc
                 JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                 LEFT JOIN "Project" p ON a."projectId" = p.id
@@ -227,7 +239,8 @@ export const retrieveContext = async (queryText, options = {}) => {
                                 ELSE 0
                               END
                         ) as "lexicalRank",
-                        COALESCE(p.name, a.title, 'Historical Project') as source_title
+                        COALESCE(p.name, a.title, 'Historical Project') as source_title,
+                        ${fromPoolSql} as from_pool
                     FROM "KnowledgeChunk" kc
                     JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                     LEFT JOIN "Project" p ON a."projectId" = p.id
@@ -287,12 +300,19 @@ export const retrieveContext = async (queryText, options = {}) => {
                 providerConfig: options.providerConfig || null
             });
 
+        // Fail closed: with the pool on, anything not positively marked as the reader's own is
+        // treated as pooled, so a NULL or missing flag can never carry a title or id out.
+        const isPooled = (m) => readPool && m.from_pool !== false;
+
         const vectorResults = finalRanked
             .slice(0, safeLimit)
             .map(m => ({
                 id: m.id,
                 hash: m.hash,
-                sourceAnalysisId: m.sourceAnalysisId,
+                // A pooled chunk belongs to someone else: no title, no analysis id, so neither
+                // reaches a prompt, a log or a checkpoint under this reader's name.
+                sourceAnalysisId: isPooled(m) ? null : m.sourceAnalysisId,
+                ...(isPooled(m) ? { fromPool: true } : {}),
                 type: m.type,
                 content: m.content,
                 ...(m.chunkText ? { chunkText: m.chunkText } : {}),
@@ -302,7 +322,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                 normalizedQualityScore: m.normalizedQualityScore,
                 finalScore: m.finalScore,
                 tags: m.tags,
-                sourceTitle: m.source_title
+                sourceTitle: isPooled(m) ? null : m.source_title
             }));
 
         // 4. Graph Retrieval (If Project Context exists and caller requests graph context)

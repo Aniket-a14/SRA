@@ -95,7 +95,7 @@ ${text}
       if (!settings.userId) {
         logger.debug('[AI Service] No userId in settings — skipping RAG injection');
       } else {
-        const ragResults = await retrieveContext(text, { userId: settings.userId, projectId });
+        const ragResults = await retrieveContext(text, { userId: settings.userId, projectId, organizationId: settings.organizationId || null });
         ragContextString = await formatRagContext(ragResults);
 
         if (ragContextString) {

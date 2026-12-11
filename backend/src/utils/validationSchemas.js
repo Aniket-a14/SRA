@@ -412,6 +412,13 @@ export const indexingChoiceSchema = z.object({
     })
 });
 
+export const sharedKnowledgeSchema = z.object({
+    body: z.object({
+        contribute: z.boolean().optional(),
+        use: z.boolean().optional()
+    }).refine((b) => b.contribute !== undefined || b.use !== undefined, { message: 'Provide contribute or use' })
+});
+
 export const providerParamSchema = z.object({
     params: z.object({
         provider: z.enum(CANONICAL_PROVIDERS)
@@ -783,6 +790,9 @@ const orgPoliciesSchema = z.object({
         )
     ).max(30).optional(),
     requireOrgProviderKeys: z.boolean().optional(),
+    // false: drafts inside this organization never draw on the shared pool. The organization's own
+    // documents are never part of it either way.
+    allowSharedKnowledge: z.boolean().optional(),
     security: orgSecurityPolicySchema.optional(),
     embeddings: orgEmbeddingPolicySchema.optional()
 }).passthrough();

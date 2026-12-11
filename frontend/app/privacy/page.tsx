@@ -204,11 +204,24 @@ export default function PrivacyPage() {
             <h2>Your content stays yours</h2>
             <p>
                 Requirements you finalise are indexed so the system can reuse earlier work
-                when drafting something new. <strong>Reuse only draws on documents you can
-                already open:</strong> your private work, and projects shared with you
-                through a team or an organization. Your requirements are never suggested to
-                or used to generate a document for someone who could not open them, and they
-                are not used to train any model.
+                when drafting something new. <strong>Reuse that you can see only draws on
+                documents you can already open:</strong> your private work, and projects shared
+                with you through a team or an organization. Your requirements are never
+                suggested, listed or shown to someone who could not open them, and they are
+                not used to train any model.
+            </p>
+            <p>
+                <strong>Shared knowledge.</strong> On the Personal and Pro plans, requirements
+                you finalise outside any team or organization may also be used as anonymous
+                background for other people&apos;s drafts. They are added to what the writing
+                model reads, never displayed, never named, and carry no title or author, but
+                they are sent to that other person&apos;s AI provider as part of their prompt.
+                Personal always shares; Pro can turn it off in Settings, which withdraws
+                everything straight away. Documents in a team or organization are never
+                shared, and people who belong to one do not share even from their own
+                projects. Documents finalised before this feature launched are never shared.
+                Do not submit anything you would not want
+                reused as unnamed background.
             </p>
 
             <h2>How long we keep it</h2>
