@@ -163,9 +163,11 @@ export const quoteRequestLimiter = rateLimit({
     },
 });
 
-// Worker routes: only requests that fail the QStash signature check (401) count, per address.
-// A genuine delivery is signed, so it never uses up the budget, however many jobs QStash sends
-// at once; someone probing the worker without a valid signature is cut off after a few tries.
+// Worker routes: only requests that end with an error and no verified QStash signature count,
+// per address (verifyQStash sets req.qstashVerified). A genuine delivery is signed, so it never
+// uses up the budget, however many jobs QStash sends at once, even when the job itself fails;
+// someone probing the worker without a valid signature, or with a body the parser rejects, is
+// cut off after a few tries. Mounted in app.js before express.json().
 export const workerUnverifiedLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: Number(process.env.WORKER_UNVERIFIED_RATE_LIMIT) || 100,
@@ -174,7 +176,7 @@ export const workerUnverifiedLimiter = rateLimit({
     passOnStoreError: true,
     logger: rateLimitLogger,
     skipSuccessfulRequests: true,
-    requestWasSuccessful: (_req, res) => res.statusCode !== 401,
+    requestWasSuccessful: (req, res) => req.qstashVerified === true || res.statusCode < 400,
     store: createStore('rl:worker-unverified:'),
     message: {
         error: "Too many unsigned worker requests.",

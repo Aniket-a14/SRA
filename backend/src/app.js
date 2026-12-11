@@ -9,7 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 
-import { authLimiter, apiLimiter } from './middleware/rateLimiters.js';
+import { authLimiter, apiLimiter, workerUnverifiedLimiter } from './middleware/rateLimiters.js';
 import { requestIdMiddleware } from './middleware/requestIdMiddleware.js';
 import { errorHandler } from './middleware/errorMiddleware.js';
 import { logger } from './middleware/logger.js';
@@ -19,8 +19,10 @@ import analysisRoutes from './routes/analysisRoutes.js';
 import projectRoutes from './routes/projectRoutes.js';
 import validationRoutes from './routes/validationRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
-import workerRoutes from './routes/workerRoutes.js';
+import workerRoutes, { rejectUnsignedWorker } from './routes/workerRoutes.js';
 import { isWorkerPath } from './utils/workerPath.js';
+
+const WORKER_MOUNTS = ['/worker', '/api/worker', '/api/v1/worker'];
 import reuseRoutes from './routes/reuseRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import formatRoutes from './routes/formatRoutes.js';
@@ -106,6 +108,13 @@ app.use(['/api/health', '/api/v1/health'], healthRoutes);
 // Rate Limiter
 app.use(apiLimiter);
 
+// Worker paths skip apiLimiter (see rateLimiters.js). Their own guard runs here, before the
+// 15mb JSON parser, so a request without a QStash signature is refused before its body is
+// read, and an address that keeps sending them is cut off with 429.
+if (mountWorker) {
+    app.use(WORKER_MOUNTS, workerUnverifiedLimiter, rejectUnsignedWorker);
+}
+
 // Global Audit Logger
 app.use(auditLogger);
 
@@ -187,7 +196,7 @@ const pkg = require('../package.json');
         app.use(['/admin', '/api/admin', '/api/v1/admin'], adminRoutes);
     }
     if (mountWorker) {
-        app.use(['/worker', '/api/worker', '/api/v1/worker'], workerRoutes);
+        app.use(WORKER_MOUNTS, workerRoutes);
     }
 
     // Error Handler

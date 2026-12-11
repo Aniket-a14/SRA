@@ -71,4 +71,24 @@ describe('eval: a QStash burst from one address is never refused', () => {
         // The QStash address is unaffected by someone else's probing.
         expect((await deliver(ROUTES[0], 'after', {})).status).toBe(200);
     }, 30_000);
+
+    it('refuses a request with no signature before reading its body', async () => {
+        // 16 MB is over the 15 MB JSON limit, so a parsed request would get 413, not 401.
+        const huge = JSON.stringify({ pad: 'x'.repeat(16 * 1024 * 1024) });
+        const res = await request(app).post(ROUTES[0]).set('Content-Type', 'application/json')
+            .set('X-Forwarded-For', '192.0.2.44').send(huge);
+        expect(res.status).toBe(401);
+    }, 30_000);
+
+    it('counts unsigned requests with bodies the parser rejects, and stops them at the limit', async () => {
+        const ip = '192.0.2.55';
+        const seen = [];
+        for (let i = 0; i < 101; i += 1) {
+            seen.push((await request(app).post(ROUTES[1]).set('Content-Type', 'application/json')
+                .set('X-Forwarded-For', ip).set('Upstash-Signature', 'not-a-signature').send('{"broken":')).status);
+        }
+        expect(seen.slice(0, 100).every((s) => s === 400)).toBe(true);
+        expect(seen[100]).toBe(429);
+        expect((await deliver(ROUTES[1], 'after-broken', {})).status).toBe(200);
+    }, 30_000);
 });

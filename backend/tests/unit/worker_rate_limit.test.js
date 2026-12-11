@@ -14,12 +14,20 @@ const { workerUnverifiedLimiter } = await import('../../src/middleware/rateLimit
 const { isWorkerPath } = await import('../../src/utils/workerPath.js');
 
 // Stand-in for verifyQStash: a request carrying `x-signed: yes` is genuine, anything else is 401.
-const fakeVerify = (req, res, next) => (req.headers['x-signed'] === 'yes' ? next() : res.status(401).send('Invalid Signature'));
+// Like the real one, it marks a verified request with req.qstashVerified.
+const fakeVerify = (req, res, next) => {
+    if (req.headers['x-signed'] !== 'yes') return res.status(401).send('Invalid Signature');
+    req.qstashVerified = true;
+    return next();
+};
 
+// Same order as app.js: the limiter runs before the JSON parser, verification after it.
 function workerApp({ jobStatus = 200 } = {}) {
     const app = express();
     app.set('trust proxy', 1);
-    app.post('/api/worker/process', workerUnverifiedLimiter, fakeVerify, (_req, res) => res.status(jobStatus).json({ ok: true }));
+    app.use('/api/worker', workerUnverifiedLimiter);
+    app.use(express.json());
+    app.post('/api/worker/process', fakeVerify, (_req, res) => res.status(jobStatus).json({ ok: true }));
     return app;
 }
 const deliver = (app, ip, signed) => {
@@ -44,6 +52,19 @@ describe('workerUnverifiedLimiter', () => {
         const res = await deliver(app, '10.0.0.3', false);
         expect(res.status).toBe(429);
         expect(res.body.message).toMatch(/Too many unsigned worker requests/);
+    });
+
+    it('does not count a signed job that rejects its payload with 400', async () => {
+        const app = workerApp({ jobStatus: 400 });
+        for (let i = 0; i < 10; i += 1) expect((await deliver(app, '10.0.0.6', true)).status).toBe(400);
+    });
+
+    it('counts unsigned requests whose JSON the parser rejects', async () => {
+        const app = workerApp();
+        const broken = () => request(app).post('/api/worker/process').set('X-Forwarded-For', '10.0.0.7')
+            .set('Content-Type', 'application/json').send('{"broken":');
+        for (let i = 0; i < 5; i += 1) expect((await broken()).status).toBe(400);
+        expect((await broken()).status).toBe(429);
     });
 
     it("one address's unsigned probing does not block QStash at another address", async () => {

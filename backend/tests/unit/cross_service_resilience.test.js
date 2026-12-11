@@ -87,10 +87,15 @@ describe('Cross-service resilience & provider independence', () => {
         // verification put every background job in one bucket. The worker limiter counts only
         // requests that fail verification; see worker_rate_limit.test.js.
         const src = fs.readFileSync(path.join(SRC, 'routes/workerRoutes.js'), 'utf8');
-        expect(src).toMatch(/const verified = \[workerUnverifiedLimiter, verifyQStash\]/);
+        expect(src).toMatch(/const verified = \[verifyQStash\]/);
         expect(src).toMatch(/router\.post\(['"]\/process['"],\s*verified,\s*processJob\)/);
         expect(src).toMatch(/router\.post\(['"]\/reconcile['"],\s*verified,\s*reconcileJobs\)/);
         expect(src).toMatch(/router\.post\(['"]\/dlq['"],\s*verified,\s*handleDeadLetterJob\)/);
         expect(src).not.toMatch(/aiLimiter|apiLimiter/);
+        // The worker limiter and the missing-signature check run in app.js before the body parser.
+        const app = fs.readFileSync(path.join(SRC, 'app.js'), 'utf8');
+        const guard = app.indexOf('app.use(WORKER_MOUNTS, workerUnverifiedLimiter, rejectUnsignedWorker)');
+        expect(guard).toBeGreaterThan(-1);
+        expect(guard).toBeLessThan(app.indexOf('app.use(express.json('));
     });
 });
