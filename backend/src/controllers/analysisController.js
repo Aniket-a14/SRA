@@ -37,6 +37,7 @@ import {
 import { analyzeChangeImpact } from '../services/impactService.js';
 import { ingestBriefArtifact } from '../services/ingestService.js';
 import { importExistingSrs, importMergeAnalysis, evolveAnalysis } from '../services/srsImportService.js';
+import { openSampleDocument } from '../services/sampleDocumentService.js';
 import {
     analysisAccessWhere,
     assertAnalysisAccess,
@@ -1723,6 +1724,16 @@ export const ingestAnalysisBrief = async (req, res, next) => {
             providerConfig
         });
         return successResponse(res, artifact, 'Brief artifact ingested', 201);
+    } catch (error) {
+        next(error);
+    }
+};
+
+/** Opens the finished sample specification in the caller's workspace; no model, no allowance. */
+export const postOpenSample = async (req, res, next) => {
+    try {
+        const result = await openSampleDocument(req.user.userId);
+        return successResponse(res, result, result.created ? 'Sample document created' : 'Sample document found', result.created ? 201 : 200);
     } catch (error) {
         next(error);
     }

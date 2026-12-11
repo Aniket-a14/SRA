@@ -81,7 +81,12 @@ Developers can do the same from a terminal. See [Command Line](/docs/cli).
                 id: "byok-setup",
                 title: "Your AI provider key",
                 summary: "SRA writes documents using your own account with an AI provider.",
-                content: `Get a key from the provider's website, then add it under **Settings**. You pay the provider for what you use.
+                content: `Get a key from the provider's website, then add it under **Settings**, or paste it straight into **New analysis**. You pay the provider for what you use.
+
+The quickest start is a free Gemini key: open [Google AI Studio](https://aistudio.google.com/app/apikey), sign in with your Google account, choose **Create API key**, and paste the key into SRA. On Google's free tier, Google may use what you send to improve its products, so use a paid key for confidential work.
+
+> [!TIP]
+> Want to see what SRA writes before you add a key? Until you add one, **New analysis** in your personal workspace offers **Open a sample document**, which opens a finished specification for a clinic booking system in your workspace. It does not count toward your daily limit, and you can edit or delete it.
 
 | Provider | Where it fits |
 | :--- | :--- |

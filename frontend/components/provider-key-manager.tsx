@@ -23,6 +23,7 @@ import { Sparkles, Trash2, Plus, CheckCircle2, Loader2, RefreshCw } from "lucide
 import { toast } from "sonner"
 import type { DiscoveredModel, AiProviderEnum } from "@/lib/models"
 import { extractErrorMessage } from "@/lib/api-response"
+import { GEMINI_KEY_URL } from "@/components/start-without-key"
 
 export type AiProvider = AiProviderEnum
 
@@ -53,7 +54,7 @@ export function ProviderKeyManager() {
     const [keys, setKeys] = useState<ProviderKey[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [isAddOpen, setIsAddOpen] = useState(false)
-    const [provider, setProvider] = useState<AiProvider>("OPENAI")
+    const [provider, setProvider] = useState<AiProvider>("GEMINI")
     const [apiKey, setApiKey] = useState("")
     const [label, setLabel] = useState("")
     const [isSaving, setIsSaving] = useState(false)
@@ -91,6 +92,12 @@ export function ProviderKeyManager() {
 
     const configuredProviders = new Set(keys.map(k => k.provider))
     const availableProviders = ALL_PROVIDERS.filter(p => !configuredProviders.has(p))
+
+    const openDialog = () => {
+        // Start on Gemini, which has a free tier, unless a Gemini key is already saved.
+        setProvider(availableProviders.includes("GEMINI") ? "GEMINI" : (availableProviders[0] ?? "OPENAI"))
+        setIsAddOpen(true)
+    }
 
     const closeDialog = () => {
         setIsAddOpen(false)
@@ -213,7 +220,7 @@ export function ProviderKeyManager() {
                         one key here before you run an analysis.
                     </p>
                 </div>
-                <Dialog open={isAddOpen} onOpenChange={(open) => open ? setIsAddOpen(true) : closeDialog()}>
+                <Dialog open={isAddOpen} onOpenChange={(open) => open ? openDialog() : closeDialog()}>
                     <DialogTrigger asChild>
                         <Button size="sm" className="gap-2 rounded-full bg-foreground hover:bg-foreground/90 text-background shrink-0" disabled={availableProviders.length === 0}>
                             <Plus className="h-4 w-4" />
@@ -248,7 +255,7 @@ export function ProviderKeyManager() {
                                     <Input
                                         id="apiKey"
                                         type="password"
-                                        placeholder="sk-..."
+                                        placeholder={provider === "GEMINI" ? "AIza..." : "sk-..."}
                                         value={apiKey}
                                         onChange={(e) => { setApiKey(e.target.value); setVerifiedModels(null) }}
                                     />
@@ -258,6 +265,15 @@ export function ProviderKeyManager() {
                                         </Button>
                                     )}
                                 </div>
+                                {provider === "GEMINI" && (
+                                    <p className="text-xs text-muted-foreground">
+                                        No Gemini key yet? Create one free at{" "}
+                                        <a href={GEMINI_KEY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                                            Google AI Studio
+                                        </a>
+                                        : sign in, choose Create API key, and paste it here.
+                                    </p>
+                                )}
                                 {verifiedModels && (
                                     <div className="mt-1 rounded-md border border-green-500/20 bg-green-500/5 p-3">
                                         <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-green-600">
@@ -297,7 +313,10 @@ export function ProviderKeyManager() {
             <div className="space-y-3">
                 {keys.length === 0 && (
                     <div className="text-muted-foreground text-sm">
-                        No provider keys configured. Add a key above — generation can&apos;t run until you do.
+                        No provider keys yet. Add one above to start writing. Gemini has a free tier: get a key at{" "}
+                        <a href={GEMINI_KEY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                            Google AI Studio
+                        </a>.
                     </div>
                 )}
                 {keys.map((key) => (

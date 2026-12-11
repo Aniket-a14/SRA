@@ -216,6 +216,17 @@ paths:
       responses:
         '202':
           description: Analysis resume queued
+  /api/v1/analyze/sample:
+    post:
+      operationId: openSampleDocument
+      summary: Open the sample specification
+      description: Puts a finished example IEEE 830 specification in the caller's own workspace, or returns the one already there. Calls no AI model and does not use the plan's daily analysis allowance.
+      tags: [Analysis]
+      responses:
+        '200':
+          description: The caller's existing sample document
+        '201':
+          description: Sample document created
   /api/v1/analyze/export-pdf:
     post:
       operationId: exportAnalysisPdf

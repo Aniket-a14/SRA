@@ -26,6 +26,7 @@ import { requestNotificationPermission } from "@/lib/notifications"
 import { useAuthFetch } from "@/lib/hooks"
 import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
 import { PlanUsageNotice } from "@/components/plan-usage-notice"
+import { StartWithoutKey } from "@/components/start-without-key"
 import { SuitePlanNotice } from "@/components/suites/suite-plan-notice"
 import { suiteNeedsUpgrade, usePlanUsage } from "@/lib/plan-usage"
 import { extractErrorMessage } from "@/lib/api-response"
@@ -195,6 +196,9 @@ function NewAnalysisContent() {
     const [providerKeys, setProviderKeys] = useState<ProviderKeyLite[]>([])
     const [availableTemplates, setAvailableTemplates] = useState<DocumentTemplateRecord[]>([])
     const [keysLoaded, setKeysLoaded] = useState(false)
+    // The workspace ("" for personal, else the organization id) the loaded keys belong to. The
+    // project, and with it the organization, can load after the personal keys do.
+    const [keysScope, setKeysScope] = useState<string | null>(null)
     const [keysError, setKeysError] = useState(false)
     const [keyLoadAttempt, setKeyLoadAttempt] = useState(0)
     const [contextProject, setContextProject] = useState<{
@@ -348,7 +352,10 @@ function NewAnalysisContent() {
                 if (!request.signal.aborted) setKeysError(true)
             })
             .finally(() => {
-                if (!request.signal.aborted) setKeysLoaded(true)
+                if (!request.signal.aborted) {
+                    setKeysLoaded(true)
+                    setKeysScope(effectiveOrgId || "")
+                }
             })
         return () => request.abort()
     }, [token, authFetch, keyLoadAttempt, effectiveOrgId])
@@ -387,13 +394,16 @@ function NewAnalysisContent() {
 
     // Models the user can actually generate with — driven entirely by their own keys.
     const modelOptions = useMemo(() => buildModelOptions(providerKeys), [providerKeys])
-    const hasNoKeys = keysLoaded && !keysError && providerKeys.length === 0
     const selectedModel = modelOptions.find(model => (
         model.value === settings.modelName
         && canonicalProvider(model.provider) === canonicalProvider(settings.modelProvider)
     )) ?? modelOptions.find(model => !quota[quotaKey(model.provider, model.value)]?.isExhausted)
     const fallbackOptions = useMemo(() => modelOptions.filter(model => model !== selectedModel), [modelOptions, selectedModel])
     const projectLoading = Boolean(projectId && token && contextProject?.id !== projectId)
+    // Only claim "no keys" for the workspace the keys were actually loaded for, and not while the
+    // project (which decides the workspace) is still loading.
+    const hasNoKeys = keysLoaded && !keysError && !projectLoading
+        && keysScope === (effectiveOrgId || "") && providerKeys.length === 0
     const modelUsable = keysLoaded && !keysError && selectedModel
         && !quota[quotaKey(selectedModel.provider, selectedModel.value)]?.isExhausted
     const availableFallbackOptions = useMemo(() => fallbackOptions.filter((model) => (
@@ -1133,16 +1143,22 @@ function NewAnalysisContent() {
                         }}>Retry</Button>
                     </div>
                 )}
-                {hasNoKeys && (
+                {hasNoKeys && effectiveOrgId && (
                     <Link
                         href="/settings"
                         className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs text-amber-700 hover:bg-amber-500/10 transition-colors"
                     >
                         <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                        {effectiveOrgId
-                            ? "No usable API key for this organization yet. Ask an org admin to save a shared key in Policies & audit, or add your own key in Settings."
-                            : "You need your own API key to generate. Add a Gemini, OpenAI, Claude, Grok or Groq key in Settings."}
+                        No usable API key for this organization yet. Ask an org admin to save a shared key in Policies &amp; audit, or add your own key in Settings.
                     </Link>
+                )}
+                {hasNoKeys && !effectiveOrgId && (
+                    <StartWithoutKey
+                        onKeySaved={() => {
+                            setKeysLoaded(false)
+                            setKeyLoadAttempt(attempt => attempt + 1)
+                        }}
+                    />
                 )}
 
                 {/* Starter prompts */}
