@@ -15,6 +15,12 @@ const TRANSIENT_ERROR_CODES = new Set([
 
 const TRANSIENT_MESSAGE_SNIPPETS = [
     'failed to parse stream',
+    // @google/genai: a stream body that ends mid-frame, an unparseable frame, or an empty body,
+    // and the Gemini adapter's own refusal of a JSON stream that never reported a finish reason.
+    'incomplete json segment',
+    'exception parsing stream chunk',
+    'response body is empty',
+    'stream ended without a finish reason',
     'error parsing json response',
     'error reading from the stream',
     'fetch failed',
@@ -25,8 +31,8 @@ const TRANSIENT_MESSAGE_SNIPPETS = [
 
 /**
  * Identifies transient SSE stream interruptions and socket/transport drops thrown
- * without an HTTP status code by provider SDKs (for example `@google/generative-ai`
- * throwing `Failed to parse stream` when an SSE body truncates mid-frame).
+ * without an HTTP status code by provider SDKs (for example `@google/genai`
+ * throwing `Incomplete JSON segment` when an SSE body truncates mid-frame).
  *
  * Excludes intentional `AbortError` signals so caller timeouts and lease cancellations
  * follow their own deadline/lease path.

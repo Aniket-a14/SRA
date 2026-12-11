@@ -73,6 +73,23 @@ describe('GeminiAdapter on the real SDK', () => {
         expect(last().body.generationConfig.responseSchema).toBeUndefined();
     });
 
+    it('does not treat the unspecified block reason as a block', async () => {
+        const { GeminiAdapter } = await import('../../src/services/providers/GeminiAdapter.js');
+        respond = () => jsonResponse(200, { ...candidate('{"ok":true}'), promptFeedback: { blockReason: 'BLOCK_REASON_UNSPECIFIED' } });
+        expect(await new GeminiAdapter('k').generateContent({ prompt: 'p', maxOutputTokens: 9, modelName: 'm' })).toBe('{"ok":true}');
+        respond = () => jsonResponse(200, { promptFeedback: { blockReason: 'SAFETY' } });
+        await expect(new GeminiAdapter('k').generateContent({ prompt: 'p', maxOutputTokens: 9, modelName: 'm' })).rejects.toThrow(/blocked the prompt \(SAFETY\)/);
+    });
+
+    it('a stream cut off mid-frame fails with an error the retry logic treats as transient', async () => {
+        const { GeminiAdapter } = await import('../../src/services/providers/GeminiAdapter.js');
+        const { isTransientProviderError } = await import('../../src/services/providers/errorClassifier.js');
+        respond = () => new Response(`data: ${JSON.stringify(candidate('{"a":'))}\r\n\r\ndata: {"candidates":[{"content"`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        const error = await drain(new GeminiAdapter('k')).then(() => null, (e) => e);
+        expect(error).toBeTruthy();
+        expect(isTransientProviderError(error)).toBe(true);
+    });
+
     it('sends attachments as inline data next to the prompt text', async () => {
         const { GeminiAdapter } = await import('../../src/services/providers/GeminiAdapter.js');
         await new GeminiAdapter('user-key').generateContent({
@@ -241,6 +258,16 @@ describe('the Gemini client', () => {
             expect(() => new GeminiAdapter('')).toThrow(/BYOK API key is required/);
             expect(() => new GeminiAdapter(undefined)).toThrow(/BYOK API key is required/);
             expect(() => new GeminiAdapter('real-key')).not.toThrow();
+        }
+    ));
+
+    it('createGeminiClient never falls back to ambient keys when none is passed', withEnv(
+        { GOOGLE_API_KEY: 'ambient', GEMINI_API_KEY: 'ambient' },
+        async () => {
+            const { createGeminiClient } = await import('../../src/services/providers/GeminiAdapter.js');
+            expect(() => createGeminiClient(undefined)).toThrow(/BYOK API key is required/);
+            expect(() => createGeminiClient('')).toThrow(/BYOK API key is required/);
+            expect(() => createGeminiClient('user-key')).not.toThrow();
         }
     ));
 });

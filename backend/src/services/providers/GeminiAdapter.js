@@ -17,7 +17,8 @@ const BLOCKED_FINISH_REASONS = new Set(['SAFETY', 'RECITATION', 'LANGUAGE', 'BLO
 
 function assertNotBlocked(response) {
     const blockReason = response?.promptFeedback?.blockReason;
-    if (blockReason) throw new Error(`Gemini blocked the prompt (${blockReason}).`);
+    // BLOCK_REASON_UNSPECIFIED is the proto default, not a block.
+    if (blockReason && blockReason !== 'BLOCK_REASON_UNSPECIFIED') throw new Error(`Gemini blocked the prompt (${blockReason}).`);
     const finishReason = response?.candidates?.[0]?.finishReason;
     if (BLOCKED_FINISH_REASONS.has(finishReason)) throw new Error(`Gemini stopped without a usable response (${finishReason}).`);
 }
@@ -48,11 +49,14 @@ function usageFrom(meta) {
  * key is an error rather than a silent fallback to GOOGLE_API_KEY or Google application-default
  * credentials, which on a GCP host would bill the runtime's service account.
  */
-export const createGeminiClient = (apiKey) => new GoogleGenAI({
-    apiKey,
-    vertexai: false,
-    httpOptions: { baseUrl: GEMINI_API_BASE_URL },
-});
+export const createGeminiClient = (apiKey) => {
+    if (!apiKey) throw new Error('Gemini BYOK API key is required — platform Gemini keys are disabled.');
+    return new GoogleGenAI({
+        apiKey,
+        vertexai: false,
+        httpOptions: { baseUrl: GEMINI_API_BASE_URL },
+    });
+};
 
 export class GeminiAdapter {
     // Every Gemini call the platform makes runs on the caller's own BYOK key (there is no

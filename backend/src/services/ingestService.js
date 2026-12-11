@@ -8,6 +8,7 @@ import { getAdapter, DEFAULT_MODELS, normalizeProvider } from './providers/index
 import { parseDelimitedTable } from '../contracts/spreadsheet.js';
 import { parseXlsxWorkbook } from '../contracts/xlsx.js';
 import { parseReqIf } from '../contracts/reqif.js';
+import { geminiErrorBody } from '../utils/geminiErrorBody.js';
 
 export const MAX_INGEST_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_DOCX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024; // 30 MB zip-bomb cap
@@ -454,7 +455,7 @@ export async function ingestBriefArtifact({
                 segments = [{ kind: 'vision_extract', provenance: `${provider}:${modelName}`, text: extractedText }];
             } catch (visionErr) {
                 extractionStatus = 'PARTIAL';
-                warnings.push(`Vision extraction unavailable (${visionErr.message}); image validated cleanly.`);
+                warnings.push(`Vision extraction unavailable (${geminiErrorBody(visionErr)?.message || visionErr.message}); image validated cleanly.`);
             }
         } else {
             extractionStatus = 'PARTIAL';
