@@ -77,7 +77,9 @@ export const verifyApiKey = async (rawKey) => {
     const hashed = hashKey(rawKey);
     const apiKey = await prisma.apiKey.findUnique({
         where: { key: hashed },
-        include: { user: true }
+        // Only what authentication reads. `include: { user: true }` pulled the whole row,
+        // password hash included, into memory on every API-key request.
+        include: { user: { select: { id: true, email: true, deletedAt: true } } }
     });
 
     if (!apiKey) return null;

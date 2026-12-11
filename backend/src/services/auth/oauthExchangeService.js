@@ -100,9 +100,10 @@ export const consumeExchangeCode = async (code) => {
     const redis = getRedisClient();
 
     if (redis) {
-        const value = await redis.get(key);
+        // One atomic read-and-delete. GET then DEL let two requests carrying the same code
+        // both read it before either deleted it, so one code could sign in twice.
+        const value = await redis.getdel(key);
         if (!value) return null;
-        await redis.del(key);
         return JSON.parse(value);
     }
 
