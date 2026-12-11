@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Legal
+- **Changed** the Terms of Service and Privacy Policy to cover paid plans, renewals, refunds within 14 days, seats, the Organization trial, dedicated servers, billing records, and who operates the service.
+
 ### Organization Plan
 - **Changed** the seat limit to apply to every organization, including trials and plans set up by hand, so an invite is refused once the people and open invites reach the limit.
 - **Changed** the setup wizard and Organization settings to stop asking for a region, since nothing used it. Regions already saved are kept.

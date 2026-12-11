@@ -26,4 +26,34 @@ describe("public legal pages", () => {
         const privacy = read("privacy")
         expect(privacy).toContain("Dodo Payments processes payment details; SRA never sees or stores card numbers.")
     })
+
+    it("states the refund, seat, trial and setup-fee terms the product enforces", () => {
+        const terms = read("terms")
+        expect(terms).toContain("within 14 days of your first payment")
+        expect(terms).toContain("The seat limit applies to every organization, including a trial")
+        expect(terms).toContain("free for 7 days")
+        expect(terms).toContain("refundable until our team starts work on the server")
+        expect(terms).toContain("governed by the laws of India")
+        expect(terms).toContain("A full refund ends the paid plan it covered; a partial refund does not.")
+        expect(terms).not.toMatch(/pause paid features/)
+    })
+
+    it("numbers the terms sections in order with no gaps", () => {
+        const raw = readFileSync(join(process.cwd(), "app", "terms", "page.tsx"), "utf8")
+        const numbers = [...raw.matchAll(/<h2>(\d+)\. /g)].map((m) => Number(m[1]))
+        expect(numbers.length).toBeGreaterThan(10)
+        expect(numbers).toEqual(numbers.map((_, i) => i + 1))
+    })
+
+    it("names the operator and covers billing data and billing record retention", () => {
+        const privacy = read("privacy")
+        expect(privacy).toContain("operated by Aniket Saha, India")
+        expect(privacy).toContain("Billing details")
+        expect(privacy).toContain("Billing records")
+        expect(privacy).toContain("7 years")
+    })
+
+    it("does not list Resend until email is configured in production", () => {
+        expect(read("privacy")).not.toMatch(/Resend/)
+    })
 })
