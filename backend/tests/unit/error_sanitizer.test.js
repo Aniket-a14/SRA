@@ -23,6 +23,16 @@ const CLAUDE_AUTH = Object.assign(
     new Error('{"type":"authentication_error","message":"invalid x-api-key sk-ant-api03-xxxx"}'),
     { status: 401 }
 );
+// @google/genai (the current Gemini SDK) throws ApiError with `.status` and the raw response
+// body as the message, where the retired SDK prefixed "[GoogleGenerativeAI Error]: [429 ...]".
+const GENAI_BAD_KEY = Object.assign(
+    new Error('{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid. Please pass a valid API key."}}'),
+    { name: 'ApiError', status: 400 }
+);
+const GENAI_DAILY_429 = Object.assign(
+    new Error('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}'),
+    { name: 'ApiError', status: 429 }
+);
 const PLAIN_ERROR = new Error('boom');
 const APP_400 = Object.assign(new Error('No GEMINI API key configured. Add your own key in Settings.'), { statusCode: 400 });
 const QUOTA_EXHAUSTED = buildExhaustedQuotaError(new Error('limit: 20, PerDay'), 'gemini-3.5-flash');
@@ -35,6 +45,8 @@ describe('sanitizeError', () => {
         ['Gemini quota JSON blob', GEMINI_QUOTA_JSON, { providerHint: 'Gemini' }, 429],
         ['OpenAI insufficient_quota', OPENAI_INSUFFICIENT_QUOTA, { providerHint: 'OpenAI' }, 429],
         ['Claude auth error', CLAUDE_AUTH, { providerHint: 'Claude' }, 401],
+        ['Gemini rejected key (@google/genai ApiError)', GENAI_BAD_KEY, { providerHint: 'Gemini' }, 401],
+        ['Gemini daily 429 (@google/genai ApiError)', GENAI_DAILY_429, { providerHint: 'Gemini' }, 429],
         ['plain unclassified error', PLAIN_ERROR, {}, 500]
     ])('never leaks raw SDK/internal text for: %s', (_label, error, context, expectedStatus) => {
         const result = sanitizeError(error, context);

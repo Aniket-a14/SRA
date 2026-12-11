@@ -21,6 +21,11 @@ jest.unstable_mockModule('../../src/config/redis.js', () => ({
     getRedisClient: mockGetRedisClient,
 }));
 
+const mockLoggerWarn = jest.fn();
+jest.unstable_mockModule('../../src/config/logger.js', () => ({
+    default: { warn: mockLoggerWarn, info: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
+
 const { default: healthRoutes, markShuttingDown } = await import('../../src/routes/healthRoutes.js');
 
 const app = express();
@@ -98,6 +103,50 @@ describe('GET /api/health/ready', () => {
         const payload = response.body.data || response.body;
         expect(payload.services.redis).toBe('DISABLED');
         expect(payload.ready).toBe(true);
+    });
+});
+
+// The root route is the one the hourly "Scheduled Health Check" workflow calls and greps for
+// `"success":true`. It went red for over a week on a paused database with no reason anywhere
+// in the logs, because the failure was swallowed.
+describe('GET /api/health', () => {
+    beforeEach(() => {
+        mockQueryRaw.mockReset();
+        mockLoggerWarn.mockReset();
+    });
+
+    test('answers success:true with the database UP', async () => {
+        mockQueryRaw.mockResolvedValue([{ '?column?': 1 }]);
+
+        const response = await request(app).get('/api/health');
+
+        expect(response.status).toBe(200);
+        expect(response.text).toContain('"success":true');
+        expect(response.body.data.services.database).toBe('UP');
+    });
+
+    test('answers 503 with the DOWN payload, and logs why, when the database query fails', async () => {
+        mockQueryRaw.mockRejectedValue(Object.assign(new Error("Can't reach database server at `db.example.supabase.co:5432`\nsecond line"), { code: 'P1001' }));
+
+        const response = await request(app).get('/api/health');
+
+        expect(response.status).toBe(503);
+        expect(response.text).not.toContain('"success":true');
+        expect(response.body.data.services.database).toBe('DOWN');
+        expect(mockLoggerWarn).toHaveBeenCalledWith(expect.objectContaining({
+            msg: '[health] Database probe failed',
+            code: 'P1001',
+            error: "Can't reach database server at `db.example.supabase.co:5432`"
+        }));
+    });
+
+    test('logs the failure reason on /ready too', async () => {
+        mockQueryRaw.mockRejectedValue(new Error('password authentication failed'));
+        mockGetRedisClient.mockReturnValue(null);
+
+        await request(app).get('/api/health/ready');
+
+        expect(mockLoggerWarn).toHaveBeenCalledWith(expect.objectContaining({ error: 'password authentication failed' }));
     });
 });
 

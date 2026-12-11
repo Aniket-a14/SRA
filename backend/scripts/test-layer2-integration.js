@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { createGeminiClient } from "../src/services/providers/GeminiAdapter.js";
 import { CHAT_PROMPT } from "../src/utils/prompts.js";
 
 // Mock Data representing Layer 1 output (Initial Analysis)
@@ -16,7 +16,7 @@ async function testLayer2() {
         console.error("Set USER_GEMINI_API_KEY to run this manual script.");
         process.exit(1);
     }
-    const genAI = new GoogleGenerativeAI(apiKey);
+    const genAI = createGeminiClient(apiKey);
     console.log("--- TESTING LAYER 2 INTEGRATION (Chat Refinement) ---");
     const userMessage = "Please add a feature for Dark Mode.";
 
@@ -30,10 +30,12 @@ User: ${userMessage}
 `;
 
     try {
-        const model = genAI.getGenerativeModel({ model: process.env.GEMINI_MODEL_NAME || "gemini-3-flash-preview" }); // Use latest stable flash preview
         console.log("Sending refinement request to AI...");
-        const result = await model.generateContent(fullPrompt);
-        let outputText = result.response.text();
+        const result = await genAI.models.generateContent({
+            model: process.env.GEMINI_MODEL_NAME || "gemini-3-flash-preview", // Use latest stable flash preview
+            contents: fullPrompt
+        });
+        let outputText = result.text;
 
         // Clean markdown
         outputText = outputText.replace(/```json/g, "").replace(/```/g, "").trim();

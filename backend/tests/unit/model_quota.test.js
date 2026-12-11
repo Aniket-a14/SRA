@@ -1,4 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { dailyQuota429 } from '../helpers/genaiApiError.js';
 
 const mockPrisma = {
     $executeRaw: jest.fn().mockResolvedValue(1),
@@ -189,6 +190,25 @@ describe('condenseProviderError', () => {
         expect(clean).toContain('exceeded your current quota');
         expect(clean).toContain('limit: 20');
         expect(clean.length).toBeLessThanOrEqual(300);
+    });
+
+    it('reads the human sentence out of a @google/genai ApiError, whose message is the raw JSON body', () => {
+        // Without this the stored lastErrorText was `{"error":{"code":429,"message":"You exceeded...`
+        // cut at 300 characters, which is what the quota panel and notifications then showed.
+        const { message } = dailyQuota429();
+        expect(message.startsWith('{')).toBe(true);
+
+        const clean = condenseProviderError(message);
+        expect(clean.startsWith('{')).toBe(false);
+        expect(clean).not.toContain('@type');
+        expect(clean).not.toContain('"code"');
+        expect(clean).toContain('exceeded your current quota');
+        expect(clean).toContain('limit: 20');
+        expect(clean.length).toBeLessThanOrEqual(300);
+    });
+
+    it('keeps a JSON-looking message whole when it is not a Google error body', () => {
+        expect(condenseProviderError('{"detail":"nope"}')).toBe('{"detail":"nope"}');
     });
 
     it('leaves an already-short message alone, and handles nothing', () => {

@@ -85,7 +85,8 @@ export function sanitizeError(error, context = {}) {
     if (causes.some(cause => cause.truncated)) {
         return issue(`${providerHint} reached its output limit. Pick a different model and ${nextAction}.`, ErrorCodes.AI_VALIDATION_ERROR, 502);
     }
-    if (/SAFETY|blocked due to|no candidates/i.test(haystack) && /GoogleGenerativeAI|response.text/i.test(haystack)) {
+    if (/SAFETY|blocked due to|no candidates/i.test(haystack) && /GoogleGenerativeAI|response.text/i.test(haystack)
+        || /Gemini (?:blocked the prompt|stopped without a usable response|returned no text)/i.test(haystack)) {
         return issue(`${providerHint} did not return a document section. Pick a different model and ${nextAction}.`, ErrorCodes.AI_VALIDATION_ERROR, 502);
     }
     if (/AI_STRUCTURED_OUTPUT_INVALID|failed to parse JSON output/i.test(haystack)) {
@@ -94,7 +95,7 @@ export function sanitizeError(error, context = {}) {
     if (is([408, 504], /AI Request Timeout|ETIMEDOUT|DEADLINE_EXCEEDED/i.test(haystack))) {
         return issue(`${providerHint} took too long to respond. Choose a faster model or ${nextAction}.`, ErrorCodes.GATEWAY_TIMEOUT, 504, true);
     }
-    if (is([401, 403], /\b401\b|\b403\b|invalid[_ ]api[_ ]key|API_KEY_INVALID|authentication_error|unauthorized/i.test(haystack))) {
+    if (is([401, 403], /\b401\b|\b403\b|invalid[_ ]api[_ ]key|api[_ ]key[_ ](?:not[_ ]valid|invalid)|API_KEY_INVALID|authentication_error|unauthorized/i.test(haystack))) {
         return issue(`The ${providerHint} API key on this account was rejected. Update it in Settings, then ${nextAction}.`, ErrorCodes.UNAUTHORIZED, 401);
     }
     if (is([404], /model_not_found/i.test(haystack) ||

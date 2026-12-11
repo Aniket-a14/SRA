@@ -1,4 +1,4 @@
-import { SchemaType } from "@google/generative-ai";
+import { SchemaType } from "./schemaType.js";
 
 export const RefinedIntentSchema = {
     type: SchemaType.OBJECT,
