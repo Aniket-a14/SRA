@@ -73,6 +73,16 @@ export function describeQuota(q: ModelQuota | undefined): string | null {
     return null
 }
 
+/**
+ * The line shown under a model in a picker. Only a model that is out of quota gets one: it is
+ * disabled, and the reset time says when it is back. A remaining count ("20 of 20 requests left")
+ * is reported for some models and not others, so showing it made the list look inconsistent. The
+ * full numbers stay on the Settings quota panel.
+ */
+export function describePickerQuota(q: ModelQuota | undefined): string | null {
+    return q?.isExhausted ? describeQuota(q) : null
+}
+
 /** Fetch quota for the signed-in user. `refresh` re-reads after a run finishes or fails. */
 export function useModelQuota() {
     const { token } = useAuth()

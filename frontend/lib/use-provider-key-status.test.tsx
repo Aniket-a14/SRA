@@ -1,10 +1,11 @@
 import React from "react"
 import { act, render, screen } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { useProviderKeyStatus } from "@/lib/use-provider-key-status"
+import { revalidateProviderKeyStatus, useProviderKeyStatus } from "@/lib/use-provider-key-status"
 
 let swrState: { data?: unknown; error?: unknown } = {}
 const mutate = vi.fn()
+const globalMutate = vi.fn()
 let lastKey: unknown = null
 
 vi.mock("swr", () => ({
@@ -12,6 +13,7 @@ vi.mock("swr", () => ({
         lastKey = key
         return { ...swrState, mutate }
     },
+    mutate: (...args: unknown[]) => globalMutate(...args),
 }))
 let token: string | null = "t"
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ token }) }))
@@ -28,6 +30,7 @@ describe("useProviderKeyStatus", () => {
         token = "t"
         lastKey = null
         mutate.mockClear()
+        globalMutate.mockClear()
     })
 
     it("is loading until the list arrives", () => {
@@ -61,5 +64,17 @@ describe("useProviderKeyStatus", () => {
         expect(String((lastKey as string[])[0])).toMatch(/\/settings\/provider-keys$/)
         act(() => screen.getByRole("button").click())
         expect(mutate).toHaveBeenCalledTimes(1)
+    })
+
+    it("revalidateProviderKeyStatus refreshes only the provider-key entries, whatever the token", () => {
+        revalidateProviderKeyStatus()
+        expect(globalMutate).toHaveBeenCalledTimes(1)
+        const matches = globalMutate.mock.calls[0][0] as (key: unknown) => boolean
+        expect(matches(["https://api.example/settings/provider-keys", "token-a"])).toBe(true)
+        expect(matches(["https://api.example/settings/provider-keys", "token-b"])).toBe(true)
+        expect(matches(["https://api.example/settings/model-quota", "token-a"])).toBe(false)
+        expect(matches(["https://api.example/projects", "token-a"])).toBe(false)
+        expect(matches("https://api.example/settings/provider-keys")).toBe(false)
+        expect(matches(null)).toBe(false)
     })
 })

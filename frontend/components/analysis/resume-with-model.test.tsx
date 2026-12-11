@@ -4,16 +4,18 @@ import { ResumeWithModel } from "./resume-with-model"
 
 const fixture = vi.hoisted(() => ({
     keys: [] as { provider: string, isActive: boolean, availableModels?: { id: string, label: string }[] | null }[],
-    quota: {} as Record<string, { provider: string, modelName: string, isExhausted: boolean }>,
+    quota: {} as Record<string, Partial<import("@/lib/model-quota").ModelQuota>>,
     fetch: vi.fn(),
 }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ token: "test" }) }))
 vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => fixture.fetch }))
-vi.mock("@/lib/model-quota", () => ({
-    useModelQuota: () => ({ quota: fixture.quota }),
-    describeQuota: () => null,
-    quotaKey: (provider: string, model: string) => `${provider}:${model}`,
-}))
+vi.mock("@/lib/model-quota", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/model-quota")>("@/lib/model-quota")
+    return {
+        ...actual,
+        useModelQuota: () => ({ quota: fixture.quota }),
+    }
+})
 vi.mock("@/components/ui/select", () => ({
     Select: ({ value, onValueChange, children }: {value: string, onValueChange: (value: string) => void, children: React.ReactNode}) =>
         <select aria-label="Resume with a different model" value={value} onChange={e => onValueChange(e.target.value)}>{children}</select>,
@@ -31,6 +33,23 @@ beforeEach(() => {
 })
 
 describe("ResumeWithModel", () => {
+    it("shows no remaining-count note for a model with quota, but keeps the exhausted line", async () => {
+        fixture.keys = [{ provider: "GEMINI", isActive: true, availableModels: [
+            { id: "fresh", label: "Fresh model" },
+            { id: "spent", label: "Spent model" },
+        ] }]
+        fixture.quota = {
+            "GEMINI:fresh": { provider: "GEMINI", modelName: "fresh", source: "PROVIDER", requestLimit: 20, requestsRemaining: 20, requestsUsed: 0, isExhausted: false },
+            "GEMINI:spent": { provider: "GEMINI", modelName: "spent", source: "PROVIDER", requestLimit: 20, requestsRemaining: 0, requestsUsed: 20, isExhausted: true, resetsAt: null },
+        }
+        render(<ResumeWithModel currentProvider="GEMINI" currentModel="old" onResume={vi.fn()} />)
+        await screen.findByRole("option", { name: /Fresh model/ })
+        expect(screen.queryByText(/requests left/)).not.toBeInTheDocument()
+        expect(screen.queryByText(/of 20/)).not.toBeInTheDocument()
+        expect(screen.getByRole("option", { name: /Spent model/ })).toBeDisabled()
+        expect(screen.getByText("No quota left")).toBeInTheDocument()
+    })
+
     it("allows the only replacement model when the previous model is exhausted", async () => {
         fixture.keys = [{ provider: "GEMINI", isActive: true, availableModels: [{ id: "new", label: "Replacement" }] }]
         fixture.quota = { "GEMINI:old": { provider: "GEMINI", modelName: "old", isExhausted: true } }

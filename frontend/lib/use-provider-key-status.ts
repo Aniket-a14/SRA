@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo } from "react"
-import useSWR from "swr"
+import useSWR, { mutate as globalMutate } from "swr"
 import { useAuth } from "@/lib/auth-context"
 import { useAuthFetch } from "@/lib/hooks"
 import { createAuthFetcher } from "@/lib/swr-utils"
@@ -35,4 +35,13 @@ export function useProviderKeyStatus(): { status: ProviderKeyStatus; refresh: ()
     if (error) status = "error"
     else if (Array.isArray(data)) status = data.length > 0 ? "has" : "none"
     return { status, refresh }
+}
+
+/**
+ * Tell every place that shows the key status (sidebar flag, landing card) that keys were just
+ * saved or removed. Screens that write keys use their own requests, so without this the sidebar,
+ * which stays mounted, would keep saying "Add one" until the next tab focus.
+ */
+export function revalidateProviderKeyStatus() {
+    void globalMutate((key) => Array.isArray(key) && String(key[0]).endsWith("/settings/provider-keys"))
 }

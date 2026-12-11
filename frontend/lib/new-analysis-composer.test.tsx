@@ -19,11 +19,10 @@ vi.mock("@/lib/workspace-context", () => ({
     useWorkspace: () => ({ teams: [], refreshWorkspaceData: async () => {} }),
 }))
 vi.mock("@/lib/hooks", () => ({ useAuthFetch: () => mocks.fetch }))
-vi.mock("@/lib/model-quota", () => ({
-    useModelQuota: () => ({ quota: {} }),
-    describeQuota: vi.fn(),
-    quotaKey: vi.fn(),
-}))
+vi.mock("@/lib/model-quota", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/model-quota")>("@/lib/model-quota")
+    return { ...actual, useModelQuota: () => ({ quota: {} }) }
+})
 vi.mock("@/lib/notifications", () => ({ requestNotificationPermission: vi.fn() }))
 vi.mock("@/lib/analysis-api", () => ({
     ingestBriefFile: mocks.ingest,

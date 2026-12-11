@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Loader2, RotateCcw, Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { buildModelOptions, formatModelLabel, type AiProviderEnum, type ModelOption } from "@/lib/models"
-import { useModelQuota, describeQuota, quotaKey } from "@/lib/model-quota"
+import { useModelQuota, describePickerQuota, quotaKey } from "@/lib/model-quota"
 
 interface ProviderKeyLite {
     provider: AiProviderEnum
@@ -106,7 +106,7 @@ export function ResumeWithModel({ currentModel, currentProvider, isResuming, onR
                     <SelectContent>
                         {options.map((m) => {
                             const q = quota[quotaKey(m.provider, m.value)]
-                            const note = describeQuota(q)
+                            const note = describePickerQuota(q)
                             return (
                                 <SelectItem
                                     key={`${m.provider}:${m.value}`}

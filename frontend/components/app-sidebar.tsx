@@ -53,6 +53,8 @@ type AppSidebarProps = React.HTMLAttributes<HTMLDivElement> & {
     inSheet?: boolean
     onOpenCommandPalette?: () => void
     onOpenActivityCenter?: () => void
+    /** Called when a link is followed that may not change the page (a hash-only link). Lets the mobile drawer close. */
+    onNavigate?: () => void
 }
 
 interface AnalysisHistoryItem {
@@ -86,6 +88,7 @@ function getInitials(name: string) {
 export function AppSidebar({
     className,
     inSheet = false,
+    onNavigate,
     onOpenCommandPalette,
     onOpenActivityCenter
 }: AppSidebarProps) {
@@ -304,6 +307,7 @@ export function AppSidebar({
                     </Link>
                     <Link
                         href="/settings#ai-providers"
+                        onClick={() => onNavigate?.()}
                         className={cn(
                             "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
                             keyStatus === "none"

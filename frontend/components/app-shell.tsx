@@ -21,6 +21,8 @@ function ShellContent({ children }: { children: React.ReactNode }) {
     const pathname = usePathname()
     const [commandPaletteOpen, setCommandPaletteOpen] = React.useState(false)
     const [activityCenterOpen, setActivityCenterOpen] = React.useState(false)
+    // Controlled, so a link that only changes the URL hash (AI keys while on Settings) can close it.
+    const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
     const { activeTeam } = useWorkspace()
 
     return (
@@ -47,7 +49,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
                 {/* Mobile top bar — navigation and quick tools on small screens */}
                 <header className="md:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b border-foreground/10 bg-background/80 px-4 backdrop-blur">
                     <div className="flex items-center gap-3">
-                        <Sheet key={pathname}>
+                        <Sheet key={pathname} open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
                             <SheetTrigger asChild>
                                 <button
                                     type="button"
@@ -61,6 +63,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
                                 <SheetTitle className="sr-only">Navigation</SheetTitle>
                                 <AppSidebar
                                     inSheet
+                                    onNavigate={() => setMobileNavOpen(false)}
                                     onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                                     onOpenActivityCenter={() => setActivityCenterOpen(true)}
                                 />

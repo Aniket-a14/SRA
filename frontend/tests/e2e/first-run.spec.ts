@@ -30,7 +30,7 @@ test.describe("first sign-in with no AI key", () => {
 
         // The landing page itself says what to do, with the paste box in place.
         const card = page.getByTestId("first-run-key-card")
-        await expect(card.getByText("Add a free Gemini key to start writing")).toBeVisible()
+        await expect(card.getByText("Add an AI key to start writing")).toBeVisible()
         await expect(card.getByLabel("Gemini API key")).toBeVisible()
 
         // Settings and the keys page are in the sidebar, flagged while there is no key.

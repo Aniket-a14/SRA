@@ -5,7 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Getting Started
-- **Added** a key box to the Projects page for new accounts, with Settings and AI keys in the sidebar and AI providers first on the Settings page, so a first sign-in no longer has to hunt for where to paste an API key.
+- **Added** a key box to the Projects page for new accounts, with Settings and AI keys in the sidebar and AI providers first on the Settings page, so a first sign-in no longer has to hunt for where to paste an API key. The box offers Gemini, OpenAI, Claude, Grok and Groq, each with a link to where that key is created, and the Settings page shows it too until a key is saved.
+- **Changed** the model lists on New analysis and Resume to stop showing "N of N requests left", which only some providers report. A model is only marked when it has no quota left.
 
 ### Plans and Pricing
 - **Added** a renewal notice on the Billing page when a paid plan has passed its paid-through date, and the page no longer flashes blank while you sign in.

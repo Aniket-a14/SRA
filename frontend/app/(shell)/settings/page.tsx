@@ -14,25 +14,35 @@ import { TokenUsageObservatory } from "@/components/token-usage-observatory"
 import { AuditLogViewer } from "@/components/audit-log-viewer"
 import { useAuth } from "@/lib/auth-context"
 import { redirect } from "next/navigation"
-import { useEffect, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { describeCheckoutReturn } from "@/lib/team-checkout"
 import { usePlanUsage } from "@/lib/plan-usage"
+import { StartWithoutKey } from "@/components/start-without-key"
+import { useProviderKeyStatus } from "@/lib/use-provider-key-status"
 
 const noSubscription = () => () => {}
 
 export default function SettingsPage() {
     const { user, isLoading } = useAuth()
     const { usage, refresh } = usePlanUsage(Boolean(user) && !isLoading)
+    const { status: keyStatus, refresh: refreshKeyStatus } = useProviderKeyStatus()
+    // Saving from the guide card below must show up in the key list under it, which loads its own copy.
+    const [keysVersion, setKeysVersion] = useState(0)
     // The query string is only known in the browser; the server render sees none.
     const search = useSyncExternalStore(noSubscription, () => window.location.search, () => "")
     const checkoutNote = describeCheckoutReturn(new URLSearchParams(search))
 
     // The page renders nothing while auth loads, so the browser's own jump to #ai-providers finds
     // no element. Do it once the page is there.
+    // Once only: `user` is replaced on every profile load and silent token refresh, and each of those
+    // must not drag someone who has since scrolled down to Billing back to the top.
+    const scrolledToHash = useRef(false)
+    const signedIn = Boolean(user)
     useEffect(() => {
-        if (isLoading || !user || window.location.hash !== "#ai-providers") return
+        if (scrolledToHash.current || isLoading || !signedIn || window.location.hash !== "#ai-providers") return
+        scrolledToHash.current = true
         document.getElementById("ai-providers")?.scrollIntoView({ block: "start" })
-    }, [isLoading, user])
+    }, [isLoading, signedIn])
 
     if (!isLoading && !user) {
         redirect("/auth/login")
@@ -61,7 +71,10 @@ export default function SettingsPage() {
                 {/* First on the page: the one setting a new account must change before it can write. */}
                 <div id="ai-providers" className="min-w-0 scroll-mt-6 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">AI providers</h2>
-                    <ProviderKeyManager />
+                    {keyStatus === "none" && (
+                        <StartWithoutKey onKeySaved={() => { refreshKeyStatus(); setKeysVersion((v) => v + 1) }} />
+                    )}
+                    <ProviderKeyManager key={keysVersion} />
                     <IndexingChoiceCard />
                     <SharedKnowledgeCard />
                 </div>

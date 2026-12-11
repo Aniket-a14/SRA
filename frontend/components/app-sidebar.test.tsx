@@ -97,6 +97,13 @@ describe("AppSidebar", () => {
         expect(screen.queryByText("Add one")).toBeNull();
     });
 
+    it("closes the mobile menu when AI keys is chosen, since a same-page hash link would leave it open", () => {
+        const onNavigate = vi.fn();
+        render(<AppSidebar onNavigate={onNavigate} />);
+        fireEvent.click(screen.getByRole("link", { name: /AI keys/ }));
+        expect(onNavigate).toHaveBeenCalledTimes(1);
+    });
+
     it("lists only personal work in the personal workspace", () => {
         render(<AppSidebar />);
         expect(screen.getByText("My notes app")).toBeInTheDocument();

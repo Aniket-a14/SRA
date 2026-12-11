@@ -4,12 +4,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import SettingsPage from "@/app/(shell)/settings/page"
 
 let isLoading = false
+let keyStatus: "loading" | "none" | "has" | "error" = "has"
+const refreshKeyStatus = vi.fn()
 let user: { id: string } | null = { id: "u1" }
 const scrollIntoView = vi.fn()
 
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user, isLoading }) }))
 vi.mock("@/lib/plan-usage", () => ({ usePlanUsage: () => ({ usage: null, refresh: vi.fn() }) }))
+vi.mock("@/lib/use-provider-key-status", () => ({
+    useProviderKeyStatus: () => ({ status: keyStatus, refresh: refreshKeyStatus }),
+}))
+vi.mock("@/components/start-without-key", () => ({
+    StartWithoutKey: ({ onKeySaved }: { onKeySaved: () => void }) => (
+        <button type="button" data-testid="guide-card" onClick={onKeySaved}>Add an AI key to start writing</button>
+    ),
+}))
 vi.mock("@/lib/team-checkout", () => ({ describeCheckoutReturn: () => null }))
 vi.mock("@/components/security-settings", () => ({ SecuritySettings: () => <div data-testid="security-settings" /> }))
 vi.mock("@/components/api-key-manager", () => ({ ApiKeyManager: () => <div data-testid="api-key-manager" /> }))
@@ -26,6 +36,8 @@ vi.mock("@/components/audit-log-viewer", () => ({ AuditLogViewer: () => <div dat
 describe("Settings page", () => {
     beforeEach(() => {
         isLoading = false
+        keyStatus = "has"
+        refreshKeyStatus.mockClear()
         user = { id: "u1" }
         scrollIntoView.mockClear()
         Element.prototype.scrollIntoView = scrollIntoView
@@ -47,6 +59,17 @@ describe("Settings page", () => {
         expect(scrollIntoView).toHaveBeenCalledTimes(1)
     })
 
+    it("scrolls once, not again when the signed-in user object is replaced by a refresh", () => {
+        window.history.replaceState(null, "", "/settings#ai-providers")
+        const view = render(<SettingsPage />)
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        user = { id: "u1" } // same person, new object, as a token refresh produces
+        view.rerender(<SettingsPage />)
+        user = { id: "u1" }
+        view.rerender(<SettingsPage />)
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    })
+
     it("does not scroll for a plain visit, and waits until the page has rendered", () => {
         render(<SettingsPage />)
         expect(scrollIntoView).not.toHaveBeenCalled()
@@ -56,5 +79,28 @@ describe("Settings page", () => {
         const view = render(<SettingsPage />)
         expect(scrollIntoView).not.toHaveBeenCalled()
         view.unmount()
+    })
+
+    it("shows the guided key card above the key list while no key is saved, and not otherwise", () => {
+        keyStatus = "none"
+        const view = render(<SettingsPage />)
+        const card = screen.getByTestId("guide-card")
+        expect(document.getElementById("ai-providers")).toContainElement(card)
+        expect(card.compareDocumentPosition(screen.getByTestId("provider-key-manager")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        view.unmount()
+
+        for (const status of ["has", "loading", "error"] as const) {
+            keyStatus = status
+            const v = render(<SettingsPage />)
+            expect(screen.queryByTestId("guide-card")).toBeNull()
+            v.unmount()
+        }
+    })
+
+    it("refreshes the key status when a key is saved from the card", () => {
+        keyStatus = "none"
+        render(<SettingsPage />)
+        screen.getByTestId("guide-card").click()
+        expect(refreshKeyStatus).toHaveBeenCalledTimes(1)
     })
 })

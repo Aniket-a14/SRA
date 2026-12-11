@@ -22,7 +22,7 @@ vi.mock("@/lib/use-provider-key-status", () => ({
 }))
 vi.mock("@/components/start-without-key", () => ({
     StartWithoutKey: ({ onKeySaved }: { onKeySaved: () => void }) => (
-        <button type="button" onClick={onKeySaved}>Add a free Gemini key to start writing</button>
+        <button type="button" onClick={onKeySaved}>Add an AI key to start writing</button>
     ),
 }))
 
@@ -35,7 +35,7 @@ describe("Projects page, the landing page after sign-in", () => {
     it("tells an account with no AI key how to add one, on the page it lands on", () => {
         render(<ProjectsPage />)
         expect(screen.getByTestId("first-run-key-card")).toBeInTheDocument()
-        screen.getByRole("button", { name: /Add a free Gemini key/ }).click()
+        screen.getByRole("button", { name: /Add an AI key/ }).click()
         expect(refreshKeyStatus).toHaveBeenCalledTimes(1)
     })
 
