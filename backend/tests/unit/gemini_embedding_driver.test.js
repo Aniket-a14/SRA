@@ -31,7 +31,8 @@ describe('callGeminiEmbeddingDriver', () => {
             requests: ['a', 'b'].map((text) => ({
                 model: 'models/gemini-embedding-001',
                 content: { parts: [{ text }] },
-                embedContentConfig: { taskType: 'RETRIEVAL_QUERY', outputDimensionality: 768 }
+                taskType: 'RETRIEVAL_QUERY',
+                outputDimensionality: 768
             }))
         });
     });
@@ -86,12 +87,16 @@ describe('callGeminiEmbeddingDriver', () => {
         fetchMock.mockResolvedValue(ok([{ values: vec(768, 0.1) }]));
         await callGeminiEmbeddingDriver({ texts: ['login rules'], apiKey: 'k', model: 'gemini-embedding-2', taskType: 'RETRIEVAL_QUERY' });
         let req = JSON.parse(fetchMock.mock.calls[0][1].body).requests[0];
-        expect(req.embedContentConfig).toEqual({ outputDimensionality: 768 });
+        expect(req.outputDimensionality).toBe(768);
+        expect(req).not.toHaveProperty('taskType');
+        expect(req).not.toHaveProperty('embedContentConfig');
         expect(req.content.parts[0].text).toBe('task: search result | query: login rules');
 
         await callGeminiEmbeddingDriver({ texts: ['The system shall log in.'], apiKey: 'k', model: 'gemini-embedding-2', taskType: 'RETRIEVAL_DOCUMENT' });
         req = JSON.parse(fetchMock.mock.calls[1][1].body).requests[0];
-        expect(req.embedContentConfig).toEqual({ outputDimensionality: 768 });
+        expect(req.outputDimensionality).toBe(768);
+        expect(req).not.toHaveProperty('taskType');
+        expect(req).not.toHaveProperty('embedContentConfig');
         expect(req.content.parts[0].text).toBe('title: none | text: The system shall log in.');
     });
 
@@ -99,7 +104,10 @@ describe('callGeminiEmbeddingDriver', () => {
         fetchMock.mockResolvedValueOnce(ok([{ values: vec(768, 0.1) }]));
         await callGeminiEmbeddingDriver({ texts: ['plain'], apiKey: 'k' });
         const req = JSON.parse(fetchMock.mock.calls[0][1].body).requests[0];
-        expect(req.embedContentConfig.taskType).toBe('RETRIEVAL_DOCUMENT');
+        expect(req.taskType).toBe('RETRIEVAL_DOCUMENT');
+        expect(req.outputDimensionality).toBe(768);
+        // The live API ignores embedContentConfig for this model and answers 3072 wide.
+        expect(req).not.toHaveProperty('embedContentConfig');
         expect(req.content.parts[0].text).toBe('plain');
     });
 
