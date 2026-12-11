@@ -314,7 +314,7 @@ export function OrgsPanel({
                                     <div>Domain: {selectedOrg.billing.intake?.domain || "None"}</div>
                                     <div>Ops Contact: {selectedOrg.billing.opsContactEmail || "Not provided"}</div>
                                     <div>
-                                        Region / Compliance: {selectedOrg.billing.intake?.region || "-"} / {selectedOrg.billing.intake?.complianceProfile || "-"}
+                                        Compliance: {selectedOrg.billing.intake?.complianceProfile || "-"}
                                         {selectedOrg.billing.intake?.customComplianceProfile ? ` (${selectedOrg.billing.intake.customComplianceProfile})` : ""}
                                     </div>
                                     {(selectedOrg.billing.intake?.idPrefix || selectedOrg.billing.intake?.idPrefixesByCategory || selectedOrg.billing.intake?.customPrefixNotes) && (

@@ -16,7 +16,6 @@ import type { OrganizationRecord } from "@/types/organization";
 import { OrganizationBillingPanel } from "@/components/org/organization-billing-panel";
 import { describeDedicatedServer, savesSetupDirectly } from "@/lib/dedicated-server";
 
-const REGIONS = ["US", "EU", "INDIA", "APAC"] as const;
 const COMPLIANCE_PROFILES = [
     "GxP / 21 CFR Part 11",
     "ISO/IEC/IEEE 29148 Enterprise",
@@ -46,7 +45,7 @@ export default function OrgGeneralSettingsPage() {
     );
 }
 
-function OrgGeneralSettingsForm({
+export function OrgGeneralSettingsForm({
     organization,
     refresh,
 }: {
@@ -56,7 +55,6 @@ function OrgGeneralSettingsForm({
     const authFetch = useAuthFetch();
     const [name, setName] = useState(organization.name);
     const [domain, setDomain] = useState(organization.domain || "");
-    const [region, setRegion] = useState(organization.policies?.region || "US");
     const [complianceProfile, setComplianceProfile] = useState(
         organization.policies?.complianceProfile || "GxP / 21 CFR Part 11"
     );
@@ -87,7 +85,6 @@ function OrgGeneralSettingsForm({
                     policies: {
                         complianceProfile,
                         customComplianceProfile: complianceProfile === "Custom" ? (customComplianceProfile.trim() || null) : null,
-                        region,
                         idPrefix: idPrefix.trim().toUpperCase() || "REQ",
                         customPrefixNotes: customPrefixNotes.trim() || null,
                     },
@@ -170,19 +167,7 @@ function OrgGeneralSettingsForm({
                                 ))}
                             </NativeSelect>
                         </Field>
-                        <div className="grid grid-cols-2 gap-3">
-                            <Field label="Region">
-                                <NativeSelect
-                                    aria-label="Region"
-                                    disabled={!organization.capabilities?.canManagePolicies}
-                                    value={region}
-                                    onChange={(e) => setRegion(e.target.value as typeof REGIONS[number])}
-                                >
-                                    {REGIONS.map((r) => (
-                                        <option key={r} value={r}>{r}</option>
-                                    ))}
-                                </NativeSelect>
-                            </Field>
+                        <div className="grid grid-cols-1 gap-3">
                             <Field label="Default requirement ID prefix">
                                 <Input
                                     disabled={!organization.capabilities?.canManagePolicies}

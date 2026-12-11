@@ -761,7 +761,8 @@ const orgPoliciesSchema = z.object({
     defaultSuiteBlueprintId: z.string().trim().min(1).max(120).nullable().optional(),
     complianceProfile: z.string().trim().max(120).nullable().optional(),
     customComplianceProfile: z.string().trim().max(500).nullable().optional(),
-    region: z.enum(['US', 'EU', 'INDIA', 'APAC']).nullable().optional(),
+    // Not asked any more. A saved value stays; a null here would wipe it, so it is refused.
+    region: z.enum(['US', 'EU', 'INDIA', 'APAC']).optional(),
     idPrefix: z.string().trim().max(24).nullable().optional(),
     idPrefixesByCategory: z.record(z.string().trim().min(1).max(32), z.string().trim().min(1).max(24)).optional(),
     customPrefixNotes: z.string().trim().max(1000).nullable().optional(),
@@ -813,7 +814,8 @@ export const orgOnboardingSchema = z.object({
         opsContactEmail: z.string().trim().email('Valid technical contact email is required').optional(),
         complianceProfile: z.string().trim().min(1).max(120),
         customComplianceProfile: z.string().trim().max(500).nullable().optional(),
-        region: z.enum(['US', 'EU', 'INDIA', 'APAC']),
+        // No longer asked: nothing uses it. An older open page may still send one, and a saved value stays.
+        region: z.enum(['US', 'EU', 'INDIA', 'APAC']).optional(),
         idPrefix: z.string().trim().max(24).optional(),
         idPrefixesByCategory: z.record(z.string().trim().min(1).max(32), z.string().trim().min(1).max(24)).optional(),
         customPrefixNotes: z.string().trim().max(1000).nullable().optional(),

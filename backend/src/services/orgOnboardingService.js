@@ -212,7 +212,8 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
     const incomingPolicies = {
         complianceProfile: payload.complianceProfile,
         ...(payload.customComplianceProfile ? { customComplianceProfile: String(payload.customComplianceProfile).trim() } : { customComplianceProfile: null }),
-        region: payload.region,
+        // Left out when not sent, so a region saved earlier is kept rather than overwritten with nothing.
+        ...(payload.region ? { region: payload.region } : {}),
         idPrefix: payload.idPrefix ? String(payload.idPrefix).trim().toUpperCase().slice(0, 24) : undefined,
         ...(incomingIdPrefixes ? { idPrefixesByCategory: incomingIdPrefixes } : {}),
         ...(payload.customPrefixNotes ? { customPrefixNotes: String(payload.customPrefixNotes).trim() } : { customPrefixNotes: null }),
@@ -349,7 +350,7 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
             : (organization.domain || null),
         complianceProfile: payload.complianceProfile,
         customComplianceProfile: payload.customComplianceProfile ? String(payload.customComplianceProfile).trim() : null,
-        region: payload.region,
+        region: payload.region || mergedPolicies.region || undefined,
         idPrefix: mergedPolicies.idPrefix || null,
         idPrefixesByCategory: mergedPolicies.idPrefixesByCategory || null,
         customPrefixNotes: payload.customPrefixNotes ? String(payload.customPrefixNotes).trim() : null,

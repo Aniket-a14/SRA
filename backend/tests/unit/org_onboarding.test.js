@@ -170,6 +170,40 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         }));
     });
 
+    describe('the region is no longer asked for, and a saved one is kept', () => {
+        const noRegion = { organizationName: 'Acme BioSystems', complianceProfile: 'GxP / 21 CFR Part 11', idPrefix: 'URS', preferredProviders: ['GEMINI'], indexingMode: 'lexical_only', pinnedFormatIds: ['urs'], defaultFormatId: 'urs', starterTeams: [] };
+        const paidRow = () => mockPrisma.organizationBilling.findUnique.mockResolvedValue({ status: 'ACTIVE', dodoSubscriptionId: 'sub_1', opsContactEmail: null });
+
+        it('accepts a save with no region, and still accepts one from an older open page', () => {
+            expect(orgOnboardingSchema.safeParse({ params: { id: 'acme-bio' }, body: noRegion }).success).toBe(true);
+            expect(orgOnboardingSchema.safeParse({ params: { id: 'acme-bio' }, body: { ...noRegion, region: 'EU' } }).success).toBe(true);
+            expect(orgOnboardingSchema.safeParse({ params: { id: 'acme-bio' }, body: { ...noRegion, region: 'MARS' } }).success).toBe(false);
+        });
+
+        it('keeps the region saved earlier when the save sends none, in the policies and the intake record', async () => {
+            paidRow();
+            mockPrisma.organization.findFirst.mockResolvedValue({ ...baseOrg, policies: { ...baseOrg.policies, region: 'INDIA' } });
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25, estimatedReadyAt: null }));
+            await submitOrgOnboarding('user-owner', 'acme-bio', noRegion);
+            expect(mockPrisma.organization.update.mock.calls[0][0].data.policies.region).toBe('INDIA');
+            expect(mockPrisma.organizationBilling.upsert.mock.calls[0][0].update.intakeJson.region).toBe('INDIA');
+        });
+
+        it('still saves a region an older page sends', async () => {
+            paidRow();
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25, estimatedReadyAt: null }));
+            await submitOrgOnboarding('user-owner', 'acme-bio', { ...noRegion, region: 'EU' });
+            expect(mockPrisma.organization.update.mock.calls[0][0].data.policies.region).toBe('EU');
+        });
+
+        it('an organization that never had one simply has none', async () => {
+            paidRow();
+            mockPrisma.organizationBilling.upsert.mockImplementation(async ({ update }) => ({ ...update, onboardingStatus: 'ACTIVE', planTier: 'ORGANIZATION', status: 'ACTIVE', seatLimit: 25, estimatedReadyAt: null }));
+            await submitOrgOnboarding('user-owner', 'acme-bio', noRegion);
+            expect(mockPrisma.organization.update.mock.calls[0][0].data.policies).not.toHaveProperty('region');
+        });
+    });
+
     describe('an organization that has paid only saves, it does not send a request', () => {
         const savedBody = {
             organizationName: 'Acme BioSystems',
@@ -537,5 +571,15 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         const orgUpdateData = mockPrisma.organization.update.mock.calls[0][0].data;
         expect(orgUpdateData.policies.embeddings.mode).toBe('lexical_only');
         expect(orgUpdateData.policies.idPrefixesByCategory).toEqual({ URS: 'AV-URS', FRS: 'AV-FRS', DS: 'AV-DSW' });
+    });
+});
+
+describe('the policy update refuses to clear a saved region', () => {
+    it('rejects a null region, accepts none, and accepts a real one', async () => {
+        const { updateOrgSchema } = await import('../../src/utils/validationSchemas.js');
+        const parse = (policies) => updateOrgSchema.safeParse({ params: { id: 'acme-bio' }, body: { name: 'Acme', policies } }).success;
+        expect(parse({ complianceProfile: 'GxP' })).toBe(true);
+        expect(parse({ region: 'EU' })).toBe(true);
+        expect(parse({ region: null })).toBe(false);
     });
 });

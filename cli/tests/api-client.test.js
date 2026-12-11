@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from '@jest/globals';
-import { isTrustedHost } from '../src/api/api-client.js';
+import { describeError, isTrustedHost } from '../src/api/api-client.js';
 
 describe('isTrustedHost TLS and host guard', () => {
     const originalEnv = { ...process.env };
@@ -22,5 +22,24 @@ describe('isTrustedHost TLS and host guard', () => {
         expect(isTrustedHost('http://nginx:80')).toBe(true);
         expect(isTrustedHost('http://api.staging.internal')).toBe(false);
         expect(isTrustedHost('https://api.staging.internal')).toBe(true);
+    });
+});
+
+describe('describeError for plan refusals', () => {
+    const failure = (status, data) => ({ response: { status, data } });
+    const suiteMessage = 'Document suites (URS, FRS and design documents written together and linked) are on Pro, Team and Organization. The Personal plan writes one specification at a time. Upgrade to Pro to generate a suite.';
+
+    test('says a paid-plan refusal as the server wrote it, not as a forbidden key', () => {
+        expect(describeError(failure(403, { success: false, message: suiteMessage, errorCode: 'PLAN_003' }))).toBe(suiteMessage);
+        expect(describeError(failure(402, { success: false, message: 'Your trial has ended.', errorCode: 'PLAN_002' }))).toBe('Your trial has ended.');
+    });
+
+    test('still reads a missing scope and an expired key as before', () => {
+        expect(describeError(failure(403, { message: 'API key lacks the write scope.', errorCode: 'AUTH_002' }))).toBe('Forbidden — API key lacks the write scope.');
+        expect(describeError(failure(401, { message: 'Unauthorized access' }))).toMatch(/sra auth login/);
+    });
+
+    test('a plan code with no message falls back to the generic text instead of printing nothing', () => {
+        expect(describeError(failure(403, { errorCode: 'PLAN_003' }))).toMatch(/Forbidden/);
     });
 });
