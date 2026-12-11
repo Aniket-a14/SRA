@@ -114,7 +114,7 @@ The pipeline runs entirely server-side and survives the browser being closed: wo
 
 ### 🔑 Bring Your Own Key (BYOK) & Model Choice
 *   **Multi-Provider Support**: Gemini, OpenAI, Claude, and Grok.
-*   **BYOK on Every Provider, Including Gemini**: Generation has no platform-funded fallback. The platform's own Gemini key funds embeddings only — the pgvector columns are one shared embedding space that cannot be per-user. Enqueue, chat and the UI all gate on a configured key.
+*   **BYOK on Every Provider, Including Gemini**: Generation has no platform-funded fallback. The platform pays only for indexing (embeddings), on Cloudflare Workers AI; it holds no Gemini or OpenAI key. Enqueue, chat and the UI all gate on a configured key.
 *   **Encrypted Key Storage**: User-supplied keys are AES-256-GCM encrypted at rest and never returned in plaintext by the API — only a masked preview is shown back.
 *   **Model Discovery Tied to the Key**: The model list offered is the one that specific key can actually call, discovered on save, with per-model token ceilings used to size generation budgets.
 *   **Per-Analysis Model Selection**: Choose provider and specific model (e.g. Gemini 2.5 Flash/Pro, GPT-5.6, Claude Opus 4.8/Sonnet 5, Grok 4.5) when starting a new analysis.
@@ -139,7 +139,7 @@ The pipeline runs entirely server-side and survives the browser being closed: wo
 ### 🧠 Deterministic Baselines, Impact, Multimodal & MCP (v5.0.0)
 *   **Baselines & Impact Analysis**: Lock approved specification baselines, review/update safely, and trace downstream blast radius across requirements, architecture, and source files (`sra impact`, `BaselineImpactBar`).
 *   **Deterministic Codegen & GitHub Sync**: Generate OpenAPI specs plus Jest/Vitest/Gherkin scaffolds offline (`sra generate`), ingest multimodal brief attachments, and synchronize traceability with GitHub Issues & webhooks (`sra issues`).
-*   **Dual-Mode MCP & Self-Hosted Worker**: Connect IDE agents via `@sra-srs/mcp-server` / `sra mcp` / `/api/mcp`, monitor per-stage spend in `TokenUsageObservatory`, and run background jobs with QStash or the built-in PostgreSQL worker queue.
+*   **Dual-Mode MCP & Self-Hosted Worker**: Connect IDE agents with `sra mcp` (from the published `sra-srs-cli` package) or the hosted `/api/mcp` endpoint; `packages/mcp-server` is a private workspace package and is not on npm. Monitor per-stage spend in `TokenUsageObservatory`, and run background jobs with QStash or the built-in PostgreSQL worker queue.
 
 ### 🛠️ SRA CLI Toolkit (v5.0.0)
 *   **Spec-to-Code Traceability**: Requirement groups link to the source files that implement them, surfaced back on the web workspace for every format.
@@ -305,7 +305,7 @@ Ensure the following variables are defined in your infrastructure (see `.env.exa
 | **Database** | `DATABASE_URL` | Yes | Postgres connection string with transaction pooling (typically port `6543`). |
 | **Database** | `DIRECT_URL` | Yes | Direct connection string bypassing transaction pooler (typically port `5432`) for Prisma migrations and heavy-duty database backup/restore operations. |
 | **Database** | `REDIS_URL` | Optional | Redis connection string for rate limiting/caching. |
-| **AI (Gemini)** | `GEMINI_API_KEY` | Yes | The only provider credential the platform holds, and it funds **embeddings only**. Embeddings are fixed to Gemini regardless of which generation provider a user picks, because the pgvector columns are one shared embedding space. |
+| **Embeddings** | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_API_TOKEN` | Yes (for platform indexing) | The only AI credential the platform holds. Funds indexing only, on Cloudflare Workers AI (`bge-base-en-v1.5`, 768 dimensions). Without it, indexing falls back to the next tier or to keyword search. Pro and Team accounts may index with their own key, and organizations choose their own server or key. |
 | **AI (Gemini)** | `RAG_SIMILARITY_THRESHOLD` | Optional | Cosine similarity threshold for RAG retrieval matching, defaults to `0.25`. |
 | **AI (models)** | `GEMINI_MODEL_NAME`, `GEMINI_UTILITY_MODEL_NAME`, `GEMINI_EMBEDDING_MODEL`, `GEMINI_EMBEDDING_DIMENSIONS` | Yes (embeddings pair), otherwise default fallbacks | No model id is hardcoded in `src/` — read from the environment via `backend/src/config/models.js`, so a retired model is an env edit plus a restart. `GEMINI_EMBEDDING_DIMENSIONS` must equal the `vector(N)` width in `schema.prisma`. Gemini is the only provider with a server-side default: the platform runs it for embeddings and internal utility calls. There is no `OPENAI_MODEL_NAME`/`CLAUDE_MODEL_NAME`/`GROK_MODEL_NAME` here — those are BYOK-only and must come from the user's own request. |
 | **AI (BYOK)** | *(none)* | — | There are deliberately **no** platform OpenAI/Anthropic/xAI keys. Every generation-side call — generation, validation gate, auto-fix, alignment, refinement, feature expansion, diagram repair, graph extraction, RAG scoring — runs on the requesting user's own key, added via **Settings → AI Providers** and stored encrypted (AES-256-GCM) per user. |

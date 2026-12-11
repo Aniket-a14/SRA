@@ -1,6 +1,7 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 
 const mockOrgCreate = jest.fn();
+const mockOwnedOrgs = jest.fn().mockResolvedValue([]);
 const mockOrgUpdate = jest.fn();
 const mockOrgFindFirst = jest.fn();
 const mockAuditCreate = jest.fn();
@@ -11,7 +12,7 @@ const mockDnsLookup = jest.fn();
 jest.unstable_mockModule('../../src/config/prisma.js', () => ({
     default: {
         $transaction: async (fn) => fn({
-            organization: { create: mockOrgCreate }
+            organization: { create: mockOrgCreate, findMany: (...a) => mockOwnedOrgs(...a) }
         }),
         organization: {
             create: mockOrgCreate,
@@ -75,6 +76,12 @@ describe('Org Embedding Governance, Sanitization, Ops Provisioning & Driver HTTP
     afterEach(() => {
         process.env = savedEnv;
         jest.restoreAllMocks();
+    });
+
+    it('refuses to create a second organization while the first is on a free trial, and creates nothing', async () => {
+        mockOwnedOrgs.mockResolvedValueOnce([{ id: 'o0', name: 'First', createdAt: new Date(), billing: null }]);
+        await expect(createOrganization('u1', { name: 'Second' })).rejects.toMatchObject({ statusCode: 409, code: 'ORG_TRIAL_IN_USE' });
+        expect(mockOrgCreate).not.toHaveBeenCalled();
     });
 
     it('defaults new organizations to PENDING_DEDICATED_TEI + lexical_only and strips secret tokens in sanitizeOrgPolicies', async () => {

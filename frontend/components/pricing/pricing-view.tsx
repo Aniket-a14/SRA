@@ -76,7 +76,7 @@ export function PricingView() {
                                     : "bg-foreground/10 text-foreground"
                             }`}
                         >
-                            -20%
+                            Save up to 20%
                         </span>
                     </button>
                 </div>

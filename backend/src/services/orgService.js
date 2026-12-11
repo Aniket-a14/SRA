@@ -7,7 +7,7 @@ import { encryptData, maskSensitiveData } from '../utils/dataEncryption.js';
 import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
 import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
 import { orderLimitCents } from './billing/orderLimit.js';
-import { ORG_VIEWER_CAP, ORG_VIEWER_ROLE } from './planService.js';
+import { evaluateOrgAccess, ORG_VIEWER_CAP, ORG_VIEWER_ROLE } from './planService.js';
 import {
     assertOrgAccess,
     assertOrgCapability,
@@ -325,6 +325,36 @@ export async function listOrganizations(userId) {
     }));
 }
 
+/**
+ * One free trial at a time per owner. Every organization starts with a 7 day trial that also
+ * lifts the owner's personal limits, so without this a person could open a new organization
+ * each week and never pay. An organization that is paid, canceled or suspended does not count;
+ * one that is still in its trial, or whose trial ended without a plan, does. Known gap: an
+ * owner who deletes the unpaid organization can start a new trial, since nothing survives the
+ * delete to remember it. Closing that needs a marker on the user. Runs inside the
+ * creating transaction under a lock on the owner's row, so two requests cannot both pass.
+ */
+export async function assertNoOpenTrial(tx, userId, now = new Date()) {
+    if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    }
+    const owned = await tx.organization.findMany({
+        where: { ownerId: userId },
+        select: { id: true, name: true, createdAt: true, billing: { select: { status: true, onboardingStatus: true, trialEndsAt: true } } }
+    });
+    const open = (owned || []).find((org) => {
+        const { reason } = evaluateOrgAccess(org, now);
+        return reason === 'trial' || reason === 'trial_ended';
+    });
+    if (open) {
+        throw httpError(
+            409,
+            `You already have an organization on a free trial (${open.name}). Activate a plan for it before you create another.`,
+            'ORG_TRIAL_IN_USE'
+        );
+    }
+}
+
 export async function createOrganization(userId, { name, slug = null, domain = null, branding = null, policies = null }) {
     const trimmedName = String(name || '').trim();
     const candidateBase = slug ? baseSlugFromName(slug) : baseSlugFromName(trimmedName);
@@ -336,15 +366,16 @@ export async function createOrganization(userId, { name, slug = null, domain = n
             ? candidateBase
             : `${candidateBase}-${crypto.randomBytes(attempt === 0 ? 2 : 3).toString('hex')}`;
         try {
-            createdOrg = await prisma.$transaction((tx) =>
-                createOrganizationInTx(tx, userId, {
+            createdOrg = await prisma.$transaction(async (tx) => {
+                await assertNoOpenTrial(tx, userId);
+                return createOrganizationInTx(tx, userId, {
                     name: trimmedName,
                     slug: candidateSlug,
                     domain,
                     branding,
                     initialPolicies
-                })
-            );
+                });
+            });
             break;
         } catch (err) {
             if (err?.code === 'P2002' && (!slug || attempt === 0)) {

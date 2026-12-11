@@ -2,7 +2,7 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PricingView } from "@/components/pricing/pricing-view";
-import { PRICING_FAQS, PRICING_TIERS, resolveTierAction } from "@/content/pricing";
+import { PRICING_COMPARISON, PRICING_FAQS, PRICING_TIERS, resolveTierAction } from "@/content/pricing";
 
 vi.mock("next/link", () => ({
     default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => (
@@ -67,7 +67,7 @@ describe("PricingView & Pricing Catalog", () => {
         expect(faqText).toContain("Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each.");
         expect(faqText).not.toMatch(/\$19|\$15 a month|\$180/);
         expect(byId("pro").annualSavingsNote).toBe("Save 17% billed annually ($120/year)");
-        expect(faqText.split("Annual billing saves about 17% on Pro and 20% on Team.").length - 1).toBe(2);
+        expect(faqText.split("Annual billing saves about 17% on Pro and 20% on Team.").length - 1).toBe(1);
     });
 
     it("routes Organization to self-serve registration and Pro/Team to /settings/upgrade with plan and cycle", () => {
@@ -102,5 +102,59 @@ describe("PricingView & Pricing Catalog", () => {
         render(<PricingView />);
         const headers = screen.getAllByRole("columnheader").map((el) => el.textContent?.trim());
         expect(headers).toEqual(["Capability", "Personal", "Pro", "Team", "Organization"]);
+    });
+
+    describe("what the page promises matches what the product does", () => {
+        const byId = (id: string) => PRICING_TIERS.find((t) => t.id === id)!;
+        const row = (feature: RegExp) => PRICING_COMPARISON.find((r) => feature.test(r.feature))!;
+
+        it("does not list as Pro extras what Personal already has", () => {
+            const pro = byId("pro").highlights.join(" ");
+            expect(pro).not.toMatch(/GitHub Issues/i);
+            expect(pro).not.toMatch(/Learns from your finalised/i);
+            expect(row(/GitHub Issues/).personal).toBe(true);
+            expect(row(/Learns from your finalised/).personal).toBe(true);
+        });
+
+        it("says collaboration is open to every plan and the paid part is the managed workspace", () => {
+            const collab = row(/Invite people to a project/);
+            expect([collab.personal, collab.pro, collab.team, collab.organization]).toEqual([true, true, true, true]);
+            const workspace = row(/Team workspace: seats/);
+            expect([workspace.personal, workspace.pro, workspace.team, workspace.organization]).toEqual([false, false, true, true]);
+        });
+
+        it("states the fair-use ceiling wherever it says unlimited", () => {
+            const daily = row(/New analyses per day/);
+            for (const v of [daily.pro, daily.team, daily.organization]) expect(v).toBe("Unlimited (fair use)");
+            expect(PRICING_FAQS.map((f) => f.answer).join(" ")).toMatch(/up to 50 analyses in 24 hours and 10 at the same time/);
+        });
+
+        it("states audit retention for every plan and the longer Organization period", () => {
+            const audit = row(/^Audit log$/);
+            expect(String(audit.personal)).toMatch(/90 days/);
+            expect(String(audit.team)).toMatch(/90 days/);
+            expect(String(audit.organization)).toMatch(/7 years/);
+        });
+
+        it("does not call a free plan's tax invoices free", () => {
+            expect(row(/Tax invoices/).personal).not.toBe("Free");
+        });
+
+        it("tells the buyer the seat ceilings before they order past them", () => {
+            const billing = PRICING_FAQS.find((f) => /How are paid plans billed/.test(f.question))!.answer;
+            expect(billing).toMatch(/up to 50 extra people/);
+            expect(billing).toMatch(/10,000 people/);
+        });
+
+        it("answers the personal-and-organization question without an unrelated billing sentence", () => {
+            const faq = PRICING_FAQS.find((f) => /both personal and organization/.test(f.question))!;
+            expect(faq.answer).not.toMatch(/billing saves/i);
+            expect(faq.answer).toMatch(/one at a time/);
+        });
+
+        it("labels the annual toggle with the best saving, not a saving every plan gets", () => {
+            render(<PricingView />);
+            expect(screen.getByText("Save up to 20%")).toBeTruthy();
+        });
     });
 });

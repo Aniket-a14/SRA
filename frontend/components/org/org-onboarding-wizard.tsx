@@ -22,6 +22,9 @@ import type {
     OrgRole,
 } from "@/types/organization";
 
+/** SSO and IP allowlists are collected, never enforced yet, so the label must not promise setup. */
+export const SSO_REQUEST_LABEL = "Tell us you want SSO / SAML and a custom IP allowlist. These are not available yet; we will be in touch."
+
 const STEPS = [
     { id: 1, title: "Profile & Compliance" },
     { id: 2, title: "AI Providers" },
@@ -1058,9 +1061,7 @@ export function OrgOnboardingWizard({
                                     checked={ssoRequested}
                                     onChange={(e) => setSsoRequested(e.target.checked)}
                                 />
-                                {savesDirectly
-                                    ? "Tell us you want SSO / SAML and a custom IP allowlist (coming soon, we will be in touch)"
-                                    : "Request SSO / SAML & custom IP allowlist setup during 24-48h provisioning"}
+                                {SSO_REQUEST_LABEL}
                             </label>
                             {ssoRequested && (
                                 <Field label="IP allowlist / SSO IdP notes (optional)">
@@ -1124,7 +1125,7 @@ export function OrgOnboardingWizard({
                                     rows={3}
                                     value={customApprovalNotes}
                                     onChange={(e) => setCustomApprovalNotes(e.target.value)}
-                                    placeholder="e.g. Require QA Lead + Principal Architect dual electronic signature for FRS/DSW; enforce IP allowlist + SAML groups..."
+                                    placeholder="e.g. Require QA Lead + Principal Architect dual electronic signature for FRS/DSW"
                                 />
                             </Field>
                         </div>
