@@ -5,6 +5,7 @@ import { truncateOpaqueId } from './logScrubber.js';
 import { validateTeiUrl } from '../knowledge/embeddings/drivers.js';
 import { notifyCustomerOrgActivated } from './opsNotifier.js';
 import { sendCustomerEmail, setUpByHandEmail } from '../customerEmail.js';
+import { ORG_INCLUDED_PEOPLE } from '../../config/orgPlan.js';
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://sra-xi.vercel.app').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -84,7 +85,7 @@ export async function listOrgOnboardingOps({ db = prisma } = {}) {
             planTier: 'TRIAL',
             status: 'TRIALING',
             billingCycle: null,
-            seatLimit: 10,
+            seatLimit: ORG_INCLUDED_PEOPLE,
             dedicatedServerRegion: null,
             currentPeriodEnd: null,
             onboardingStatus: 'NEEDS_SETUP',
@@ -267,7 +268,7 @@ export async function updateOrgBillingOps({
             organizationId: org.id,
             planTier: updateData.planTier || 'TRIAL',
             status: updateData.status || 'MANUAL',
-            seatLimit: updateData.seatLimit ?? 10,
+            seatLimit: updateData.seatLimit ?? ORG_INCLUDED_PEOPLE,
             ...(updateData.dedicatedServerRegion !== undefined ? { dedicatedServerRegion: updateData.dedicatedServerRegion } : {}),
             onboardingStatus: updateData.onboardingStatus || 'ACTIVE',
             billingCycle: updateData.billingCycle ?? null,

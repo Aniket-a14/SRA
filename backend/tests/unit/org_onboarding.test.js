@@ -404,11 +404,11 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
             await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
         });
 
-        it('counts an organization with no billing row as 10 people', async () => {
+        it('counts an organization with no billing row as 20 people', async () => {
             mockPrisma.organizationBilling.findUnique.mockResolvedValue(null);
-            counts(9, 0);
+            counts(19, 0);
             await expect(invite()).resolves.toBeTruthy();
-            counts(8, 2);
+            counts(18, 2);
             await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED', statusCode: 403 });
         });
     });

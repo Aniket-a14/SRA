@@ -40,7 +40,7 @@ describe("PricingView & Pricing Catalog", () => {
         expect(label.className).toContain("text-4xl");
         expect(label.className).not.toContain("text-5xl");
         expect(label.parentElement?.className).toContain("flex-wrap");
-        const unit = screen.getByText("includes 10 people and 30 viewers, then $12/person/month");
+        const unit = screen.getByText("includes 20 people and 30 viewers, then $12/person/month");
         expect(unit.className).toContain("min-w-0");
         // A plain price keeps the large size.
         expect(screen.getByText("$0").className).toContain("text-5xl");
@@ -56,7 +56,7 @@ describe("PricingView & Pricing Catalog", () => {
         expect(byId("team").highlights.join(" ")).toMatch(/\$10 a month/);
         expect(byId("organization").highlights.join(" ")).toMatch(/unlimited analyses/i);
         expect(byId("organization").customPriceLabel).toBe("From $79/month");
-        expect(byId("organization").highlights.join(" ")).toMatch(/\$79\/month base plan includes 10 people plus 30 free viewers \(Auditors\), then \$12 per extra person/);
+        expect(byId("organization").highlights.join(" ")).toMatch(/\$79\/month base plan includes 20 people plus 30 free viewers \(Auditors\), then \$12 per extra person/);
         expect(byId("organization").highlights.join(" ")).toMatch(/dedicated server from \$299\/month, plus a one-time \$149 setup charge/i);
         expect(byId("organization").highlights.join(" ")).toMatch(/annual billing includes 2 months free/i);
         expect(byId("organization").priceNote).toMatch(/7 day free trial/);

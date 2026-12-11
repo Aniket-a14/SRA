@@ -15,6 +15,7 @@
 import logger from '../../config/logger.js';
 import { hashCheckoutToken, orgSelfServeProductIds, resolveOrgSeatsFromAddons, resolveOrgServerRegionFromAddons } from './orgCheckoutService.js';
 import { isIndividualTeamPayload, isRefundOrDisputeEvent, payloadProductIds } from './userPlanBilling.js';
+import { ORG_INCLUDED_PEOPLE } from '../../config/orgPlan.js';
 
 const SLA_HOURS = 48;
 export const ORG_OPS_GRANT_NOTICE_ACTION = 'ORG_PLAN_OPS_GRANT_SUBSCRIPTION';
@@ -402,10 +403,10 @@ export async function applyOrgPlanEvent(
             const paidSeats = Number(rawQty);
             const parsedSeats = Number.isFinite(paidSeats) && paidSeats > 1
                 ? paidSeats
-                : Number(existingBilling?.seatLimit || 10);
+                : Number(existingBilling?.seatLimit || ORG_INCLUDED_PEOPLE);
             seatLimit = Number.isFinite(parsedSeats) && parsedSeats > 0
                 ? Math.min(Math.round(parsedSeats), 10000)
-                : 10;
+                : ORG_INCLUDED_PEOPLE;
         }
 
         const serverRegionFromAddons = addonsSource
@@ -543,7 +544,7 @@ export async function applyOrgPlanEvent(
             planTier: existingBilling?.planTier || 'ORGANIZATION',
             status: transition.status,
             billingCycle: existingBilling?.billingCycle || null,
-            seatLimit: existingBilling?.seatLimit ?? 10,
+            seatLimit: existingBilling?.seatLimit ?? ORG_INCLUDED_PEOPLE,
             dedicatedServerRegion: existingBilling?.dedicatedServerRegion ?? null,
             dodoCustomerId: data.customer?.customer_id || data.customer_id || null,
             dodoSubscriptionId: subId,

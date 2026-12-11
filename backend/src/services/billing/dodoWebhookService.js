@@ -19,6 +19,7 @@ import {
     orgUnmatchedActivationSummary,
     resolveTargetOrganization
 } from './orgPlanBilling.js';
+import { ORG_INCLUDED_PEOPLE } from '../../config/orgPlan.js';
 
 const REPLAY_TOLERANCE_SECONDS = 300;
 
@@ -561,7 +562,7 @@ export async function processDodoWebhookEvent({
         eventType: resolvedType,
         planTier: orgRes.billing?.planTier || 'ORGANIZATION',
         status: orgRes.billing?.status || orgRes.transition.status,
-        seatLimit: orgRes.billing?.seatLimit ?? 10,
+        seatLimit: orgRes.billing?.seatLimit ?? ORG_INCLUDED_PEOPLE,
         ...(orgRes.billing?.dedicatedServerRegion ? { dedicatedServerRegion: orgRes.billing.dedicatedServerRegion } : {})
     });
 

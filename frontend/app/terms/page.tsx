@@ -110,7 +110,7 @@ export default function TermsPage() {
             <p>
                 A paid Team or Organization plan includes a number of seats: Team includes 5
                 people who write and edit, plus 20 viewers who cannot edit; Organization includes
-                10 people, plus 30 viewers (read-only Auditors) who do not use a seat. Extra people are billed per person, per month or per year on annual
+                20 people, plus 30 viewers (read-only Auditors) who do not use a seat. Extra people are billed per person, per month or per year on annual
                 billing, as shown at checkout. Team can add up to 50 extra seats and Organization up to 10,000 people when ordering online; write to us for more.
             </p>
             <p>

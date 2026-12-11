@@ -1,4 +1,5 @@
 import logger from '../../config/logger.js';
+import { ORG_INCLUDED_PEOPLE } from '../../config/orgPlan.js';
 
 const REQUEST_TIMEOUT_MS = 5000;
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://sra-xi.vercel.app').replace(/\/$/, '');
@@ -154,7 +155,7 @@ export async function notifyCustomerOrgActivated({
     orgName,
     orgSlug,
     planTier = 'TRIAL',
-    seatLimit = 10,
+    seatLimit = ORG_INCLUDED_PEOPLE,
     dedicatedTeiReady = false,
     fetchImpl = fetch
 } = {}) {

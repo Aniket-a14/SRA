@@ -7,6 +7,7 @@ import { validateTeiUrl } from './knowledge/embeddings/drivers.js';
 import { ingestBriefArtifact } from './ingestService.js';
 import { resolveUpdatedOrgPolicies, sanitizeOrgPolicies } from './orgService.js';
 import { notifyPlatformOps } from './superAdmin/opsNotifier.js';
+import { ORG_INCLUDED_PEOPLE } from '../config/orgPlan.js';
 
 const SLA_HOURS = 48;
 const TEI_TEST_TIMEOUT_MS = 5000;
@@ -111,7 +112,7 @@ export async function getOrgOnboardingState(userId, orgIdOrSlug) {
     const billing = orgRow?.billing || {
         planTier: 'TRIAL',
         status: 'TRIALING',
-        seatLimit: 10,
+        seatLimit: ORG_INCLUDED_PEOPLE,
         onboardingStatus: 'NEEDS_SETUP',
         opsContactEmail: null,
         intakeJson: null,
@@ -127,7 +128,7 @@ export async function getOrgOnboardingState(userId, orgIdOrSlug) {
         onboardingStatus: billing.onboardingStatus || 'NEEDS_SETUP',
         planTier: billing.planTier || 'TRIAL',
         billingStatus: billing.status || 'TRIALING',
-        seatLimit: billing.seatLimit ?? 10,
+        seatLimit: billing.seatLimit ?? ORG_INCLUDED_PEOPLE,
         trialEndsAt: billing.trialEndsAt instanceof Date
             ? billing.trialEndsAt.toISOString()
             : (billing.trialEndsAt || null),
@@ -407,7 +408,7 @@ export async function submitOrgOnboarding(userId, orgIdOrSlug, payload = {}) {
                 organizationId: organization.id,
                 planTier: 'TRIAL',
                 status: 'TRIALING',
-                seatLimit: 10,
+                seatLimit: ORG_INCLUDED_PEOPLE,
                 opsContactEmail,
                 intakeJson,
                 ...(savesDirectly

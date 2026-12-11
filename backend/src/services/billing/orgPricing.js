@@ -1,12 +1,13 @@
 import { ErrorCodes } from '../../utils/errorCodes.js';
 import { billingError } from './dodoApi.js';
+import { ORG_INCLUDED_PEOPLE } from '../../config/orgPlan.js';
 
 export const ORG_BILLING_CYCLES = Object.freeze(['monthly', 'annual']);
 export const ORG_SERVER_REGIONS = Object.freeze(['US', 'INDIA', 'EU', 'APAC']);
 export const ORG_DATA_REGIONS = Object.freeze(['US', 'INDIA', 'EU', 'APAC']);
 /** People the base plan already covers. Only people beyond this are charged for. */
-export const ORG_INCLUDED_PEOPLE = 10;
-/** The base plan always covers 10, so fewer would pay the same and still get 10 seats. */
+export { ORG_INCLUDED_PEOPLE };
+/** The base plan always covers them, so fewer would pay the same and still get the included seats. */
 export const MIN_ORG_SEATS = ORG_INCLUDED_PEOPLE;
 export const MAX_ORG_SEATS = 10000;
 
