@@ -68,10 +68,10 @@ export const PRICING_TIERS: PricingTier[] = [
         name: "Pro",
         badge: "Solo Unlimited",
         tagline: "For one person writing specifications with no daily limit.",
-        monthlyPrice: 19,
-        annualPrice: 15,
+        monthlyPrice: 12,
+        annualPrice: 10,
         unit: "per month",
-        annualSavingsNote: "Save 21% billed annually ($180/year)",
+        annualSavingsNote: "Save 17% billed annually ($120/year)",
         ctaLabel: "Get started with Pro",
         fallbackHref: "/auth/signup",
         upgradePath: "/settings/upgrade",
@@ -167,7 +167,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "How are paid plans billed?",
         answer:
-            "Pro is $19 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 20% on both plans. Organization is $79 a month and includes 10 people, then $12 a month for each extra person, with dedicated servers from $299 a month and a one-time $149 setup charge when selected. Organization annual billing includes 2 months free. Payments go through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices.",
+            "Pro is $12 a month for one person. Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each. Annual billing saves about 17% on Pro and 20% on Team. Organization is $79 a month and includes 10 people, then $12 a month for each extra person, with dedicated servers from $299 a month and a one-time $149 setup charge when selected. Organization annual billing includes 2 months free. Payments go through Dodo Payments, which accepts international cards, UPI and local methods and issues GST and VAT invoices.",
     },
     {
         question: "How does the Organization trial work?",
@@ -182,7 +182,7 @@ export const PRICING_FAQS: PricingFaq[] = [
     {
         question: "Can one account use both personal and organization workspaces?",
         answer:
-            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing saves about 20% on both Pro and Team.",
+            "Yes. Choose Personal / Team or Organization when you sign in. Annual billing saves about 17% on Pro and 20% on Team.",
     },
 ];
 

@@ -6,7 +6,7 @@ import { ErrorCodes } from '../utils/errorCodes.js';
  *
  *   Personal (free)       PERSONAL_DAILY_ANALYSES per rolling 24 hours. Personal only (cannot
  *                         create teams).
- *   Pro ($19 / month)     unlimited analyses for one person everywhere. Personal only (cannot
+ *   Pro ($12 / month)     unlimited analyses for one person everywhere. Personal only (cannot
  *                         create teams).
  *   Team ($49 / month)    one subscription, bought by one person, for a shared workspace of up to
  *                         TEAM_BASE_SEATS + teamExtraSeats seat holders (OWNER, ADMIN, EDITOR) plus

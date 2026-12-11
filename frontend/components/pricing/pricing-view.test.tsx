@@ -11,7 +11,7 @@ vi.mock("next/link", () => ({
 }));
 
 describe("PricingView & Pricing Catalog", () => {
-    it("renders Personal ($0), Pro ($19/$15), Team ($49/$39), and Organization tiers with Monthly/Annual toggle", () => {
+    it("renders Personal ($0), Pro ($12/$10), Team ($49/$39), and Organization tiers with Monthly/Annual toggle", () => {
         render(<PricingView />);
 
         expect(screen.getByRole("heading", { name: "Personal" })).toBeTruthy();
@@ -19,14 +19,14 @@ describe("PricingView & Pricing Catalog", () => {
         expect(screen.getByRole("heading", { name: "Team" })).toBeTruthy();
         expect(screen.getByRole("heading", { name: "Organization" })).toBeTruthy();
 
-        // Annual default: Personal $0, Pro $15, Team $39, Organization starts at $79/month
+        // Annual default: Personal $0, Pro $10, Team $39, Organization starts at $79/month
         expect(screen.getByText("$0")).toBeTruthy();
-        expect(screen.getByText("$15")).toBeTruthy();
+        expect(screen.getByText("$10")).toBeTruthy();
         expect(screen.getByText("$39")).toBeTruthy();
         expect(screen.getByText("From $79/month")).toBeTruthy();
 
         fireEvent.click(screen.getByRole("button", { name: "Monthly" }));
-        expect(screen.getByText("$19")).toBeTruthy();
+        expect(screen.getByText("$12")).toBeTruthy();
         expect(screen.getByText("$49")).toBeTruthy();
         expect(screen.getByText("From $79/month")).toBeTruthy();
     });
@@ -48,10 +48,11 @@ describe("PricingView & Pricing Catalog", () => {
         expect(byId("organization").upgradePath).toBeUndefined();
 
         const faqText = PRICING_FAQS.map((f) => f.answer).join(" ");
-        expect(faqText).toContain("Pro is $19 a month for one person.");
+        expect(faqText).toContain("Pro is $12 a month for one person.");
         expect(faqText).toContain("Team is $49 a month for a shared workspace of up to 5 people who write and edit, plus up to 20 viewers at no cost. Add more people for $10 a month each.");
-        expect(faqText).toContain("Annual billing saves about 20% on both plans");
-        expect(faqText).toContain("saves about 20% on both Pro and Team.");
+        expect(faqText).not.toMatch(/\$19|\$15 a month|\$180/);
+        expect(byId("pro").annualSavingsNote).toBe("Save 17% billed annually ($120/year)");
+        expect(faqText.split("Annual billing saves about 17% on Pro and 20% on Team.").length - 1).toBe(2);
     });
 
     it("routes Organization to self-serve registration and Pro/Team to /settings/upgrade with plan and cycle", () => {
