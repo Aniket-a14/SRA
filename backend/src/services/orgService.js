@@ -726,27 +726,23 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
         throw httpError(400, `An email address is required to invite someone as ${role}`, 'INVITE_EMAIL_REQUIRED');
     }
 
-    // People are what an organization pays for. Seats are always enforced for one that paid through
-    // checkout; for the rest, BILLING_ENFORCE_SEATS decides (off by default).
-    const seatBilling = typeof prisma.organizationBilling?.findUnique === 'function'
-        ? await prisma.organizationBilling.findUnique({
-            where: { organizationId: organization.id },
-            select: { seatLimit: true, status: true, dodoSubscriptionId: true }
-        })
-        : null;
-    const paidViaCheckout = Boolean(seatBilling?.dodoSubscriptionId) && ['ACTIVE', 'PAST_DUE'].includes(seatBilling?.status);
-    if ((process.env.BILLING_ENFORCE_SEATS === 'true' || paidViaCheckout) && typeof prisma.organizationBilling?.findUnique === 'function') {
-        const [billing, membersCount, pendingInvitesCount] = await Promise.all([
-            Promise.resolve(seatBilling),
-            prisma.organizationMember.count({ where: { organizationId: organization.id } }),
-            prisma.organizationInvite.count({
-                where: { organizationId: organization.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }
+    // People are what an organization pays for, so the seat limit applies to every organization:
+    // trial, paid, hand-managed or cancelled. One with no billing row counts as the default 10.
+    const [billing, membersCount, pendingInvitesCount] = await Promise.all([
+        typeof prisma.organizationBilling?.findUnique === 'function'
+            ? prisma.organizationBilling.findUnique({
+                where: { organizationId: organization.id },
+                select: { seatLimit: true }
             })
-        ]);
-        const seatLimit = billing?.seatLimit ?? 10;
-        if (membersCount + pendingInvitesCount >= seatLimit) {
-            throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Upgrade seats to invite more members.`, 'SEAT_LIMIT_REACHED');
-        }
+            : null,
+        prisma.organizationMember.count({ where: { organizationId: organization.id } }),
+        prisma.organizationInvite.count({
+            where: { organizationId: organization.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } }
+        })
+    ]);
+    const seatLimit = billing?.seatLimit ?? 10;
+    if (membersCount + pendingInvitesCount >= seatLimit) {
+        throw httpError(403, `Seat limit (${seatLimit}) reached for this organization. Remove a member or an open invite, or add seats from the billing page. If your plan is set up by us, write to ${SUPPORT_EMAIL}.`, 'SEAT_LIMIT_REACHED');
     }
 
     const rawToken = crypto.randomBytes(24).toString('base64url');
