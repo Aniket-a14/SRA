@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Getting Started
+- **Added** a key box to the Projects page for new accounts, with Settings and AI keys in the sidebar and AI providers first on the Settings page, so a first sign-in no longer has to hunt for where to paste an API key.
+
 ### Plans and Pricing
 - **Added** a renewal notice on the Billing page when a paid plan has passed its paid-through date, and the page no longer flashes blank while you sign in.
 - **Added** an organization setting, under Security, to let drafts learn from shared knowledge or not.

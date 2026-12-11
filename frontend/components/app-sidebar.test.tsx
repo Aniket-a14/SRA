@@ -6,6 +6,8 @@ import { AppSidebar } from "@/components/app-sidebar";
 let pathname = "/projects";
 let params: Record<string, string> = {};
 let activeTeamId: string | null = null;
+// What GET /settings/provider-keys returns; null leaves the request unanswered (still loading).
+let providerKeys: unknown[] | null = [{ provider: "GEMINI" }];
 const mockPush = vi.fn();
 const mockSetPersonalWorkspace = vi.fn();
 
@@ -37,9 +39,11 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 }));
 vi.mock("swr", () => ({
     default: (key: readonly [string, string] | null) => ({
-        data: key?.[0].endsWith("/projects")
-            ? projects
-            : { members: [{ id: "m1", role: "EDITOR", user: { name: "Grace Hopper" } }] },
+        data: key?.[0].endsWith("/settings/provider-keys")
+            ? (providerKeys ?? undefined)
+            : key?.[0].endsWith("/projects")
+                ? projects
+                : { members: [{ id: "m1", role: "EDITOR", user: { name: "Grace Hopper" } }] },
     }),
 }));
 vi.mock("@/lib/auth-context", () => ({
@@ -69,8 +73,28 @@ describe("AppSidebar", () => {
         pathname = "/projects";
         params = {};
         activeTeamId = null;
+        providerKeys = [{ provider: "GEMINI" }];
         mockPush.mockClear();
         mockSetPersonalWorkspace.mockClear();
+    });
+
+    it("keeps Settings and the AI keys page one click away, not only inside the profile menu", () => {
+        render(<AppSidebar />);
+        expect(screen.getByRole("link", { name: /^Settings$/ })).toHaveAttribute("href", "/settings");
+        expect(screen.getByRole("link", { name: /AI keys/ })).toHaveAttribute("href", "/settings#ai-providers");
+        expect(screen.queryByText("Add one")).toBeNull();
+    });
+
+    it("flags AI keys with a prompt while the account has none, and only then", () => {
+        providerKeys = [];
+        const view = render(<AppSidebar />);
+        expect(screen.getByRole("link", { name: /AI keys.*Add one/ })).toBeInTheDocument();
+        view.unmount();
+
+        // Still loading, or a failed check: no claim that the person has no key.
+        providerKeys = null;
+        render(<AppSidebar />);
+        expect(screen.queryByText("Add one")).toBeNull();
     });
 
     it("lists only personal work in the personal workspace", () => {

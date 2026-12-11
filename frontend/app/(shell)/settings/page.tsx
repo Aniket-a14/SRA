@@ -14,7 +14,7 @@ import { TokenUsageObservatory } from "@/components/token-usage-observatory"
 import { AuditLogViewer } from "@/components/audit-log-viewer"
 import { useAuth } from "@/lib/auth-context"
 import { redirect } from "next/navigation"
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import { describeCheckoutReturn } from "@/lib/team-checkout"
 import { usePlanUsage } from "@/lib/plan-usage"
 
@@ -26,6 +26,13 @@ export default function SettingsPage() {
     // The query string is only known in the browser; the server render sees none.
     const search = useSyncExternalStore(noSubscription, () => window.location.search, () => "")
     const checkoutNote = describeCheckoutReturn(new URLSearchParams(search))
+
+    // The page renders nothing while auth loads, so the browser's own jump to #ai-providers finds
+    // no element. Do it once the page is there.
+    useEffect(() => {
+        if (isLoading || !user || window.location.hash !== "#ai-providers") return
+        document.getElementById("ai-providers")?.scrollIntoView({ block: "start" })
+    }, [isLoading, user])
 
     if (!isLoading && !user) {
         redirect("/auth/login")
@@ -51,6 +58,14 @@ export default function SettingsPage() {
             )}
 
             <div className={`${PAGE_COLUMN} space-y-8 sm:space-y-10`}>
+                {/* First on the page: the one setting a new account must change before it can write. */}
+                <div id="ai-providers" className="min-w-0 scroll-mt-6 space-y-4">
+                    <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">AI providers</h2>
+                    <ProviderKeyManager />
+                    <IndexingChoiceCard />
+                    <SharedKnowledgeCard />
+                </div>
+
                 <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Account security</h2>
                     <SecuritySettings />
@@ -59,13 +74,6 @@ export default function SettingsPage() {
                 <div className="min-w-0 space-y-4">
                     <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">Activity &amp; Audit Trail</h2>
                     <AuditLogViewer />
-                </div>
-
-                <div className="min-w-0 space-y-4">
-                    <h2 className="text-xs font-mono uppercase tracking-wide text-muted-foreground">AI providers</h2>
-                    <ProviderKeyManager />
-                    <IndexingChoiceCard />
-                    <SharedKnowledgeCard />
                 </div>
 
                 <div className="min-w-0 space-y-4">

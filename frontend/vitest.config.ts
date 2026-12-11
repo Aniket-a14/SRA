@@ -20,7 +20,7 @@ export default defineConfig({
             "lib/**/*.test.ts",
             "lib/**/*.test.tsx",
             "components/**/*.test.tsx",
-            "tests/unit/**/*.test.ts",
+            "tests/unit/**/*.test.{ts,tsx}",
         ],
     },
     resolve: {
