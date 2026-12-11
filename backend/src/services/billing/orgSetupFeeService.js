@@ -15,7 +15,10 @@ import { billingError, dodoJsonRequest, frontendUrl } from './dodoApi.js';
 import { orgSetupProductFor } from './orgCheckoutService.js';
 import { ErrorCodes } from '../../utils/errorCodes.js';
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Each label of the domain excludes '.', so there is one way to split an address and no
+// backtracking: a hostile string of dots cannot make the match slow. Length is checked first.
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+const MAX_EMAIL_LENGTH = 254;
 
 export async function createOrgSetupFeeLink({
     orgId,
@@ -28,7 +31,7 @@ export async function createOrgSetupFeeLink({
     fetchImpl = fetch
 } = {}) {
     const to = String(email || '').trim().toLowerCase();
-    if (!EMAIL.test(to) || to.length > 254) {
+    if (to.length > MAX_EMAIL_LENGTH || !EMAIL.test(to)) {
         throw billingError('A valid customer email address is required for the payment link.', 400, ErrorCodes.VALIDATION_FAILED);
     }
     const productId = orgSetupProductFor(env);
