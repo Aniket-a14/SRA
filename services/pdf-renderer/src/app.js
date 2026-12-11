@@ -160,8 +160,12 @@ export function createApp({ compiler = compileWithTectonic } = {}) {
             return res.status(busyErr.statusCode || 503).json({ error: busyErr.message });
         }
 
-        const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-pdf-'));
+        // workDir is made inside the try, so the finally below always gives the slot back. Made
+        // before it, a failed mkdtemp (disk full, tmp unwritable) leaked the slot for good, and
+        // after MAX_CONCURRENT_PDF_JOBS such failures every request queued forever.
+        let workDir;
         try {
+            workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-pdf-'));
             const bundledFontsDir = resolveBundledPath('assets/fonts');
             if (bundledFontsDir && fsSync.existsSync(bundledFontsDir)) {
                 const targetFontsDir = path.join(workDir, 'fonts');
@@ -209,7 +213,7 @@ export function createApp({ compiler = compileWithTectonic } = {}) {
             return res.status(err.statusCode || 500).json({ error: err.message || 'PDF compilation error' });
         } finally {
             releaseSlot();
-            await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+            if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
         }
     });
 

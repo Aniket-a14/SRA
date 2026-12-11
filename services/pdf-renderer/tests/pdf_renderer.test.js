@@ -82,6 +82,30 @@ describe('@sra/pdf-renderer service', () => {
         expect(results.every((r) => r.status === 200)).toBe(true);
     });
 
+    test('gives the slot back when the work directory cannot be created', async () => {
+        process.env.NODE_ENV = 'test';
+        const mockCompiler = jest.fn().mockResolvedValue({ success: true, pdfBuffer: Buffer.from('%PDF-ok') });
+        const app = createApp({ compiler: mockCompiler });
+        const tex = '\\documentclass{article}\\begin{document}x\\end{document}';
+
+        // More failures than there are slots: with the slot leaked, the next request would
+        // queue forever instead of compiling.
+        const mkdtemp = jest.spyOn(fs, 'mkdtemp');
+        for (let i = 0; i < 3; i++) mkdtemp.mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+        try {
+            for (let i = 0; i < 3; i++) {
+                const failed = await request(app).post('/compile').send({ tex });
+                expect(failed.status).toBe(500);
+            }
+
+            const ok = await request(app).post('/compile').send({ tex });
+            expect(ok.status).toBe(200);
+            expect(mockCompiler).toHaveBeenCalledTimes(1);
+        } finally {
+            mkdtemp.mockRestore();
+        }
+    });
+
     test('tectonicCompiler builds safe CLI flags and prefers bundled static binary when present', async () => {
         expect(buildTectonicCliArgs({
             inputPath: '/tmp/main.tex',
