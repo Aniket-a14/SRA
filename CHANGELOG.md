@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Organization Plan
+- **Changed** the seat limit to apply to every organization, including trials and plans set up by hand, so an invite is refused once the people and open invites reach the limit.
 - **Changed** the setup wizard and Organization settings to stop asking for a region, since nothing used it. Regions already saved are kept.
 - **Changed** the pricing page to separate running your own indexing server from the dedicated server we run for you, and to show only the second as an add-on from $299 a month.
 - **Added** reminder emails to an organization owner on day 5 and day 7 of the trial, so the end of it is never a surprise.

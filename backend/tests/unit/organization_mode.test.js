@@ -12,6 +12,7 @@ const mockPrisma = {
     organizationMember: {
         findUnique: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(1),
         create: jest.fn(),
         update: jest.fn(),
         delete: jest.fn()
@@ -19,6 +20,7 @@ const mockPrisma = {
     organizationInvite: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
         create: jest.fn(),
         updateMany: jest.fn(),
         delete: jest.fn()

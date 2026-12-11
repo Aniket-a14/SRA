@@ -1,4 +1,4 @@
-import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 
 const mockNotifyOps = jest.fn(async () => ({ sentWebhook: true, sentEmail: true }));
 const mockNotifyActivated = jest.fn(async () => ({ sent: true }));
@@ -373,37 +373,40 @@ describe('Organization post-payment onboarding & SLA workflow', () => {
         expect(ok.invite.email).toBe('alice@acme-bio.com');
     });
 
-    describe('seats are enforced for an organization that paid through checkout', () => {
+    describe('seats are enforced for every organization', () => {
         const counts = (members, invites) => {
             mockPrisma.organizationMember.count.mockResolvedValue(members);
             mockPrisma.organizationInvite.count.mockResolvedValue(invites);
             mockPrisma.organizationInvite.create.mockResolvedValue({ id: 'inv-1', organizationId: 'org-1', email: 'a@acme-bio.com', role: 'MEMBER', expiresAt: new Date() });
         };
         const invite = () => createOrgInvite('user-owner', 'acme-bio', { role: 'MEMBER', email: 'a@acme-bio.com' });
-        afterEach(() => { delete process.env.BILLING_ENFORCE_SEATS; });
 
-        it('refuses the invite that would pass the people they bought, even with the global switch off', async () => {
+        it('refuses the invite that would pass the people they bought', async () => {
             counts(2, 1);
-            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 3, status: 'ACTIVE', dodoSubscriptionId: 'sub_1' });
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 3 });
             await expect(invite()).rejects.toMatchObject({ statusCode: 403, code: 'SEAT_LIMIT_REACHED' });
             counts(2, 0);
             await expect(invite()).resolves.toBeTruthy();
         });
 
-        it('treats a past-due paid organization the same', async () => {
-            counts(3, 0);
-            mockPrisma.organizationBilling.findUnique.mockResolvedValue({ seatLimit: 3, status: 'PAST_DUE', dodoSubscriptionId: 'sub_1' });
+        it.each([
+            ['trial', { seatLimit: 3, status: 'TRIALING', dodoSubscriptionId: null }],
+            ['hand-managed', { seatLimit: 3, status: 'MANUAL', dodoSubscriptionId: null }],
+            ['cancelled', { seatLimit: 3, status: 'CANCELED', dodoSubscriptionId: 'sub_1' }],
+            ['paid', { seatLimit: 3, status: 'ACTIVE', dodoSubscriptionId: 'sub_1' }],
+            ['past-due', { seatLimit: 3, status: 'PAST_DUE', dodoSubscriptionId: 'sub_1' }]
+        ])('applies the limit to a %s organization', async (_label, billing) => {
+            counts(2, 1);
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
             await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
         });
 
-        it('leaves a trial, a hand-managed or a cancelled plan alone unless the global switch is on', async () => {
-            counts(5, 5);
-            for (const billing of [{ seatLimit: 3, status: 'TRIALING', dodoSubscriptionId: null }, { seatLimit: 3, status: 'MANUAL', dodoSubscriptionId: null }, { seatLimit: 3, status: 'CANCELED', dodoSubscriptionId: 'sub_1' }, { seatLimit: 3, status: 'ACTIVE', dodoSubscriptionId: null }]) {
-                mockPrisma.organizationBilling.findUnique.mockResolvedValue(billing);
-                await expect(invite()).resolves.toBeTruthy();
-            }
-            process.env.BILLING_ENFORCE_SEATS = 'true';
-            await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+        it('counts an organization with no billing row as 10 people', async () => {
+            mockPrisma.organizationBilling.findUnique.mockResolvedValue(null);
+            counts(9, 0);
+            await expect(invite()).resolves.toBeTruthy();
+            counts(8, 2);
+            await expect(invite()).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED', statusCode: 403 });
         });
     });
 
