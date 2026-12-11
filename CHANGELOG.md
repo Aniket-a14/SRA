@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Command line and AI assistants
+- **Changed** the approval page for `sra auth login --browser` to match the sign-in pages, with a clearer warning when the command asks for admin access.
 - **Changed** the `/developers` page and the AI Assistants chapter to show how to add SRA to Codex, including that Codex only reads a project's settings in a folder you have trusted.
 - **Fixed** the approval page for `sra auth login --browser` opening blank, and the `/developers` page loading without its interactive parts (the code-block tabs). A new check fails the build if any page would ship without working scripts again.
 - **Added** `sra auth login --browser` (CLI 5.1.0): sign in to the command line through your browser, so Google and GitHub accounts no longer need a password or a hand-made key. `sra auth login` with no options now asks which way you want to sign in, and a failed password points you to the browser option.
