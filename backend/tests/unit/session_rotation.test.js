@@ -117,9 +117,19 @@ describe('refresh token rotation', () => {
         expect(b).not.toBeNull();
         expect(await rotateSession(b, 'ua', null)).toBeNull();
 
-        // Whichever response the browser applies last, its cookie still works.
+        // Whichever response the browser applies last, its cookie still works. The predecessor is
+        // checked first, and it is kept as it is (no new token): once the current token is used the
+        // predecessor is retired by design, so the order of these two lines matters.
+        expect(await refresh(first)).toBe(first);
         expect(await validateSession(a)).not.toBeNull();
-        expect(await refresh(first)).toEqual(expect.any(String));
+    });
+
+    it('retires the predecessor once the current token has been used', async () => {
+        const [first] = await chain(0);
+        const a = await rotateSession(await validateSession(first), 'ua', null);
+
+        expect(await validateSession(a)).not.toBeNull();
+        expect(await validateSession(first)).toBeNull();
     });
 
     it('rotates from the predecessor once the current token\'s response counts as lost', async () => {
