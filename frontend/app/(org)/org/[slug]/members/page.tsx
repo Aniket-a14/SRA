@@ -16,6 +16,7 @@ import { useAuthFetch } from "@/lib/hooks";
 import { ORG_ENDPOINTS, readApiJson } from "@/lib/org-api";
 import { useOrganizationDetail } from "@/lib/use-org-portal";
 import type { OrgRole } from "@/types/organization";
+import { ORG_INCLUDED_PEOPLE } from "@/lib/org-billing";
 
 const ASSIGNABLE_ROLES: OrgRole[] = [
     "MEMBER",
@@ -41,7 +42,7 @@ export default function OrgMembersPage() {
     const members = organization?.members || [];
     const invites = organization?.invites || [];
     const domainLocked = Boolean(organization?.policies?.security?.restrictInvitesToDomain && organization?.domain);
-    const seatLimit = organization?.billing?.seatLimit ?? 10;
+    const seatLimit = organization?.billing?.seatLimit ?? ORG_INCLUDED_PEOPLE;
     // Read-only Auditors are free viewers: they never use one of the paid seats.
     const { people: usedSeats, viewers: usedViewers } = countOrgHeadcount(members, invites)
     const emailRequired = inviteRole !== "MEMBER" || domainLocked;

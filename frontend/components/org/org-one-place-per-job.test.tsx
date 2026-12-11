@@ -16,7 +16,7 @@ const org = (billing: Partial<NonNullable<OrganizationRecord["billing"]>> = {}, 
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), myRole: "OWNER",
     capabilities: { canView: true, canViewAuditLogs: true, canCreateDocuments: true, canApproveBaselines: true, canManageTemplates: true, canManageTeams: true, canManageMembers: true, canManagePolicies: true, canManageKeys: true, canManageAdmins: true, canDeleteOrg: true },
     policies: { defaultFormatId: "ieee830", embeddings: { mode: "lexical_only", provisioningStatus: "PENDING_DEDICATED_TEI" }, ...policies },
-    billing: { planTier: "TRIAL", status: "TRIALING", seatLimit: 10, onboardingStatus: "NEEDS_SETUP", ...billing },
+    billing: { planTier: "TRIAL", status: "TRIALING", seatLimit: 20, onboardingStatus: "NEEDS_SETUP", ...billing },
     _count: { members: 3, teams: 0, projects: 0, templates: 0, suites: 0, analyses: 0 },
 } as OrganizationRecord);
 
@@ -170,7 +170,7 @@ describe("Billing: the server add-on explains itself and links to where it is us
     });
 
     it("shows the server's state on an active plan, with a link to manage indexing", () => {
-        render(<OrganizationBillingPanel organization={paid({ dedicatedServerRegion: "APAC", seatLimit: 10 })} onRefresh={vi.fn()} />);
+        render(<OrganizationBillingPanel organization={paid({ dedicatedServerRegion: "APAC", seatLimit: 20 })} onRefresh={vi.fn()} />);
         expect(screen.getByText(/dedicated indexing server in Asia-Pacific is being set up/)).toBeTruthy();
         expect(screen.getByRole("link", { name: "Manage indexing" }).getAttribute("href")).toBe("/org/acme-bio/settings/servers");
     });
@@ -224,28 +224,28 @@ describe("Review fixes: the paid rule is the same for every role, and the copy f
     })
 
     it("does the same when changing an active plan: typing is never clamped, and Preview change waits for a valid number", () => {
-        render(<OrganizationBillingPanel organization={paid({ seatLimit: 10 })} onRefresh={vi.fn()} />)
+        render(<OrganizationBillingPanel organization={paid({ seatLimit: 20 })} onRefresh={vi.fn()} />)
         const input = screen.getByRole("spinbutton", { name: "People" }) as HTMLInputElement
         const preview = screen.getByRole("button", { name: "Preview change" }) as HTMLButtonElement
         fireEvent.change(input, { target: { value: "1" } })
         expect(input.value).toBe("1")
-        expect(screen.getByRole("alert").textContent).toMatch(/At least 10: the base plan includes 10 people/)
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 20: the base plan includes 20 people/)
         expect(preview.disabled).toBe(true)
-        fireEvent.change(input, { target: { value: "12" } })
-        expect(input.value).toBe("12")
+        fireEvent.change(input, { target: { value: "22" } })
+        expect(input.value).toBe("22")
         expect(preview.disabled).toBe(false)
     })
 
-    it("lets you type 12 into People without it jumping to the minimum, and waits for a valid number before pricing", () => {
+    it("lets you type 22 into People without it jumping to the minimum, and waits for a valid number before pricing", () => {
         render(<OrganizationBillingPanel organization={org()} onRefresh={vi.fn()} />)
         const input = screen.getByRole("spinbutton", { name: "People" }) as HTMLInputElement
         const preview = screen.getByRole("button", { name: "Preview invoice" }) as HTMLButtonElement
         fireEvent.change(input, { target: { value: "1" } })
         expect(input.value).toBe("1")
-        expect(screen.getByRole("alert").textContent).toMatch(/At least 10: the base plan includes 10 people/)
+        expect(screen.getByRole("alert").textContent).toMatch(/At least 20: the base plan includes 20 people/)
         expect(preview.disabled).toBe(true)
-        fireEvent.change(input, { target: { value: "12" } })
-        expect(input.value).toBe("12")
+        fireEvent.change(input, { target: { value: "22" } })
+        expect(input.value).toBe("22")
         expect(screen.queryByRole("alert")).toBeNull()
         expect(preview.disabled).toBe(false)
         fireEvent.change(input, { target: { value: "" } })

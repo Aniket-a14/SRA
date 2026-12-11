@@ -109,7 +109,7 @@ test.describe("organization end-to-end setup, templates, shared keys, and links"
             // request; every other organization saves its setup directly (covered by unit tests).
             planTier: "ORGANIZATION",
             status: "MANUAL",
-            seatLimit: 10,
+            seatLimit: 20,
             onboardingStatus: "NEEDS_SETUP",
             opsContactEmail: null,
             intake: null,

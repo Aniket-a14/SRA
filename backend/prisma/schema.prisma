@@ -1343,7 +1343,7 @@ model OrganizationBilling {
   planTier              OrgPlanTier         @default(TRIAL)
   status                OrgBillingStatus    @default(TRIALING)
   billingCycle          String?
-  seatLimit             Int                 @default(10)
+  seatLimit             Int                 @default(20)
   dedicatedServerRegion String?
   dodoCustomerId        String?
   dodoSubscriptionId    String?             @unique

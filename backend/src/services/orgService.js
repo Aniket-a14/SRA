@@ -20,6 +20,7 @@ import {
     projectAccessWhere,
     resolveOrgAccess
 } from '../utils/ownership.js';
+import { ORG_INCLUDED_PEOPLE } from '../config/orgPlan.js';
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -272,7 +273,7 @@ export async function createOrganizationInTx(tx, userId, { name, slug, domain = 
                         create: {
                             planTier: 'TRIAL',
                             status: 'TRIALING',
-                            seatLimit: 10,
+                            seatLimit: ORG_INCLUDED_PEOPLE,
                             onboardingStatus: 'NEEDS_SETUP'
                         }
                     }
@@ -653,7 +654,7 @@ export async function transferOrgOwnership(userId, orgIdOrSlug, { userId: target
         // An Auditor who becomes owner stops being a free viewer, and the previous owner stays on as
         // an administrator, so the move adds one person. It needs a free seat like any invite would.
         if (target.role === ORG_VIEWER_ROLE) {
-            assertRoomFor('OWNER', await orgHeadcount(tx, organization.id), billing?.seatLimit ?? 10);
+            assertRoomFor('OWNER', await orgHeadcount(tx, organization.id), billing?.seatLimit ?? ORG_INCLUDED_PEOPLE);
         }
         if (billing?.dodoSubscriptionId && ['ACTIVE', 'PAST_DUE'].includes(billing.status)) {
             throw httpError(
@@ -876,7 +877,7 @@ export async function createOrgInvite(userId, orgIdOrSlug, { role = 'MEMBER', em
                 select: { seatLimit: true }
             })
             : null;
-        assertRoomFor(role, await orgHeadcount(tx, organization.id), billing?.seatLimit ?? 10);
+        assertRoomFor(role, await orgHeadcount(tx, organization.id), billing?.seatLimit ?? ORG_INCLUDED_PEOPLE);
 
         return tx.organizationInvite.create({
             data: {
@@ -1041,7 +1042,7 @@ export async function updateOrgMemberRole(userId, orgIdOrSlug, targetUserId, nex
             const billing = typeof tx.organizationBilling?.findUnique === 'function'
                 ? await tx.organizationBilling.findUnique({ where: { organizationId: organization.id }, select: { seatLimit: true } })
                 : null;
-            assertRoomFor(nextRole, await orgHeadcount(tx, organization.id), billing?.seatLimit ?? 10);
+            assertRoomFor(nextRole, await orgHeadcount(tx, organization.id), billing?.seatLimit ?? ORG_INCLUDED_PEOPLE);
         }
         const member = await tx.organizationMember.update({
             where: { id: existing.id },

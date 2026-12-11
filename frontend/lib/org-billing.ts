@@ -5,8 +5,8 @@ import { formatChargeAmount, type ImmediateCharge } from "@/lib/team-checkout"
 export type OrgRegion = "US" | "INDIA" | "EU" | "APAC"
 
 /** People the base plan already covers. Only people beyond this are charged for. */
-export const ORG_INCLUDED_PEOPLE = 10
-/** The base plan always covers 10, so fewer would pay the same and still get 10 seats. */
+export const ORG_INCLUDED_PEOPLE = 20
+/** The base plan always covers them, so fewer would pay the same and still get the included seats. */
 export const MIN_ORG_SEATS = ORG_INCLUDED_PEOPLE
 export const MAX_ORG_SEATS = 10000
 

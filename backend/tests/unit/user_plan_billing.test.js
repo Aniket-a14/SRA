@@ -469,8 +469,8 @@ describe('individual Team subscription (webhook)', () => {
                 fetchImpl
             });
             const { create, update } = mockPrisma.organizationBilling.upsert.mock.calls[0][0];
-            expect(create).toMatchObject({ planTier: 'ORGANIZATION', seatLimit: 10 });
-            expect(update).toMatchObject({ planTier: 'ORGANIZATION', seatLimit: 10 });
+            expect(create).toMatchObject({ planTier: 'ORGANIZATION', seatLimit: 20 });
+            expect(update).toMatchObject({ planTier: 'ORGANIZATION', seatLimit: 20 });
 
             process.env.DODO_PRODUCT_ENTERPRISE_ID = 'prod_ent';
             try {

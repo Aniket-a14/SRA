@@ -49,7 +49,7 @@ describe("public legal pages", () => {
         const terms = read("terms")
         expect(terms).toContain("within 14 days of your first payment")
         expect(terms).toContain("The seat limit applies to every organization, including a trial")
-        expect(terms).toContain("10 people, plus 30 viewers (read-only Auditors) who do not use a seat")
+        expect(terms).toContain("20 people, plus 30 viewers (read-only Auditors) who do not use a seat")
         expect(terms).toContain("free for 7 days")
         expect(terms).toContain("refundable until our team starts work on the server")
         expect(terms).toContain("governed by the laws of India")

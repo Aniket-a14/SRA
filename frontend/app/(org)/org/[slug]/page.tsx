@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ORG_ENDPOINTS, TEMPLATE_ENDPOINTS } from "@/lib/org-api";
 import { useOrganizationDetail, useOrgQuery } from "@/lib/use-org-portal";
 import { describeOrgTrial } from "@/lib/plan-usage";
+import { ORG_INCLUDED_PEOPLE } from "@/lib/org-billing";
 import { savesSetupDirectly } from "@/lib/dedicated-server";
 import { countOrgHeadcount } from "@/lib/org-seats";
 import type { DocumentTemplateRecord, OrgAuditLogEntry, OrgDocumentSummary, OrgProviderKeySummary } from "@/types/organization";
@@ -266,7 +267,7 @@ export default function OrganizationCockpitPage() {
                                     <div className="flex items-center gap-2 text-sm font-medium">
                                         Security, plan &amp; seats
                                         <StatusBadge tone={billing?.status === "ACTIVE" || billing?.status === "MANUAL" ? "success" : "neutral"}>
-                                            {billing?.planTier || "TRIAL"} · {activeSeats}/{billing?.seatLimit ?? 10} seats
+                                            {billing?.planTier || "TRIAL"} · {activeSeats}/{billing?.seatLimit ?? ORG_INCLUDED_PEOPLE} seats
                                         </StatusBadge>
                                     </div>
                                     <p className="mt-0.5 text-xs text-muted-foreground">

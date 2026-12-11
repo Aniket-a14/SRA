@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { RefundAnswer } from "@/components/admin/refund-answer";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ORG_INCLUDED_PEOPLE } from "@/lib/org-billing";
 import type { AdminOrgRecord, AdminOrgsOverview, PlatformAdminRole, RefundCheckResult } from "@/lib/admin-api";
 
 export interface OrgBillingUpdateInput {
@@ -63,7 +64,7 @@ export function OrgsPanel({
     const [planTier, setPlanTier] = useState<AdminOrgRecord["billing"]["planTier"]>("TRIAL");
     const [billingStatus, setBillingStatus] = useState<AdminOrgRecord["billing"]["status"]>("TRIALING");
     const [onboardingStatus, setOnboardingStatus] = useState<AdminOrgRecord["billing"]["onboardingStatus"]>("NEEDS_SETUP");
-    const [seatLimit, setSeatLimit] = useState("10");
+    const [seatLimit, setSeatLimit] = useState(String(ORG_INCLUDED_PEOPLE));
     const [trialEndsOn, setTrialEndsOn] = useState("");
     const [opsNotes, setOpsNotes] = useState("");
     const [teiUrl, setTeiUrl] = useState("");
