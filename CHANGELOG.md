@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Plans and Pricing
+- **Fixed** a gap where the person who inherits an organization when its owner's account is erased could delete it and start a new free trial.
 - **Changed** search for people who index with their own key so it also finds shared knowledge by meaning, not only by keyword.
 - **Added** a Billing page under Settings with your plan, usage bars, the date you are paid through, the next plan up, and a link to invoices.
 - **Changed** organizations so the free trial comes with your first one, and deleting it no longer resets it. Another organization needs a paid one, or a note to us.

@@ -145,6 +145,11 @@ async function settleOwnedOrganizations(tx, userId) {
                 data: { ownerId: successor.userId, authVersion: { increment: 1 } }
             });
             await tx.organizationMember.update({ where: { id: successor.id }, data: { role: 'OWNER' } });
+            // Whoever holds an organization has had its trial; the new owner must not be able to delete
+            // it and start another. The purge itself is never refused over trials.
+            if (typeof tx.$executeRaw === 'function') {
+                await tx.$executeRaw`UPDATE "User" SET "orgTrialUsedAt" = NOW() WHERE id = ${successor.userId} AND "orgTrialUsedAt" IS NULL`;
+            }
             logger.warn({ msg: 'Organization ownership transferred during account purge', organizationId: org.id, newOwnerId: successor.userId });
         } else {
             await tx.analysisSuite.deleteMany({ where: { organizationId: org.id } });
