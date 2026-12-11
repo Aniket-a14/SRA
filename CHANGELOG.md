@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 
 ### Reliability
 - **Changed** how SRA talks to Gemini to Google's current library. A Gemini reply that is blocked or comes back empty now stops the run with a clear message instead of passing an empty section along, and a rejected Gemini key now shows "key rejected, update it in Settings".
+- **Fixed** the daily backup check, which failed on 11 December because its test database was set up differently from the live one. The 11 December backup was not saved.
 
 ### Plans and Pricing
 - **Added** a renewal notice on the Billing page when a paid plan has passed its paid-through date, and the page no longer flashes blank while you sign in.

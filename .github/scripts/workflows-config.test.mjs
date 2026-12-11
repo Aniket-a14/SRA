@@ -101,5 +101,21 @@ test('automated-backup workflow provisions pg_trgm, vector, and uuid-ossp before
   const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
   assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;/);
   assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS \\"uuid-ossp\\" SCHEMA extensions;/);
-  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;/);
+  // pg_trgm moved to `extensions` in production (migration 20261211180000). A dump from there
+  // refers to `extensions.gin_trgm_ops`, so the drill database must have it in the same place;
+  // with SCHEMA public the restore fails and the backup is never uploaded.
+  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;/);
+  assert.doesNotMatch(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;/);
+});
+
+test('the backup drill follows production when a migration moves pg_trgm', () => {
+  // Reads the migrations, so a later move fails here, not at 02:00 UTC.
+  const backupWorkflow = fs.readFileSync(path.join(ROOT, '.github/workflows/automated-backup.yml'), 'utf8');
+  const migrationsDir = path.join(ROOT, 'backend/prisma/migrations');
+  const moves = fs.readdirSync(migrationsDir)
+    .filter((name) => /move_pg_trgm_to_extensions_schema/.test(name))
+    .map((name) => fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8'))
+    .join('\n');
+  assert.match(moves, /ALTER EXTENSION pg_trgm SET SCHEMA extensions/);
+  assert.match(backupWorkflow, /CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;/);
 });

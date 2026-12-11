@@ -136,7 +136,11 @@ jobs:
             GRANT USAGE ON SCHEMA extensions TO PUBLIC;
             CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;
             CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\" SCHEMA extensions;
-            CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+            -- pg_trgm lives in `extensions`, as on Supabase since migration
+            -- 20261211180000_move_pg_trgm_to_extensions_schema. pg_dump then writes the trigram
+            -- indexes as `extensions.gin_trgm_ops`, and a drill with pg_trgm in `public` fails
+            -- the restore on exactly that name. Keep this line in step with production.
+            CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA extensions;
             ALTER DATABASE sra_restore_drill SET search_path TO public, extensions;
             DO \$\$ BEGIN
               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sra_api_role') THEN CREATE ROLE sra_api_role NOLOGIN; END IF;
