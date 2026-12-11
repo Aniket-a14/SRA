@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Plans and Pricing
+- **Added** a renewal notice on the Billing page when a paid plan has passed its paid-through date, and the page no longer flashes blank while you sign in.
+- **Added** an organization setting, under Security, to let drafts learn from shared knowledge or not.
 - **Changed** the Organization plan to include 20 people instead of 10, at the same price. People beyond 20 are still charged per person.
 - **Fixed** a gap where the person who inherits an organization when its owner's account is erased could delete it and start a new free trial.
 - **Changed** search for people who index with their own key so it also finds shared knowledge by meaning, not only by keyword.

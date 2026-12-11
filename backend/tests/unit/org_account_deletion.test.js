@@ -69,6 +69,21 @@ describe('who inherits an organization purged anyway', () => {
         expect(pickOrgSuccessor([member('a', 'MEMBER', new Date())]).userId).toBe('a');
     });
 
+    it('prefers a member who holds no open trial, so the new owner does not end up with two', () => {
+        const holders = new Set(['a']);
+        expect(pickOrgSuccessor([member('a', 'ADMIN'), member('b', 'MEMBER')], holders).userId).toBe('b');
+    });
+
+    it('still hands the organization over when every member already holds a trial', () => {
+        const holders = new Set(['a', 'b']);
+        expect(pickOrgSuccessor([member('a', 'ADMIN'), member('b', 'MEMBER')], holders).userId).toBe('a');
+    });
+
+    it('keeps role order among members who hold no trial, and ranks a deleted account last', () => {
+        expect(pickOrgSuccessor([member('a', 'MEMBER'), member('b', 'ADMIN')], new Set()).userId).toBe('b');
+        expect(pickOrgSuccessor([member('a', 'ADMIN', new Date()), member('b', 'MEMBER')], new Set(['b'])).userId).toBe('b');
+    });
+
     it('returns nothing for a sole-member organization', () => {
         expect(pickOrgSuccessor([])).toBeNull();
     });

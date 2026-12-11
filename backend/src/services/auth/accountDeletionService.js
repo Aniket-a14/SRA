@@ -1,6 +1,8 @@
 import prisma from '../../config/prisma.js';
 import { getRedisClient } from '../../config/redis.js';
 import logger from '../../config/logger.js';
+import { evaluateOrgAccess } from '../planService.js';
+import { usersWithOpenTrial } from '../orgService.js';
 
 /**
  * Account erasure (GDPR Art. 17, CCPA right to delete), in two steps.
@@ -20,8 +22,10 @@ const ORG_SUCCESSOR_ORDER = ['ADMIN', 'STANDARDS_ARCHITECT', 'APPROVER', 'MEMBER
  * Who inherits an organization whose owner is being erased: live accounts before ones that are
  * themselves awaiting deletion, then by role, then by tenure (`members` arrives oldest first).
  */
-export function pickOrgSuccessor(members) {
-    const rank = (m) => (m.user?.deletedAt ? 100 : 0) + ORG_SUCCESSOR_ORDER.indexOf(m.role);
+export function pickOrgSuccessor(members, trialHolders = new Set()) {
+    // Live accounts first, then people who do not already hold an open trial (the new owner would
+    // otherwise hold two), then role. Never a reason to refuse: with no better choice, anyone will do.
+    const rank = (m) => (m.user?.deletedAt ? 100 : 0) + (trialHolders.has(m.userId) ? 50 : 0) + ORG_SUCCESSOR_ORDER.indexOf(m.role);
     return [...members].sort((a, b) => rank(a) - rank(b))[0] || null;
 }
 
@@ -129,6 +133,8 @@ async function settleOwnedOrganizations(tx, userId) {
         where: { ownerId: userId },
         select: {
             id: true,
+            createdAt: true,
+            billing: { select: { status: true, onboardingStatus: true, trialEndsAt: true } },
             members: {
                 where: { userId: { not: userId } },
                 orderBy: { createdAt: 'asc' },
@@ -138,7 +144,13 @@ async function settleOwnedOrganizations(tx, userId) {
     });
 
     for (const org of owned) {
-        const successor = pickOrgSuccessor(org.members);
+        // An organization still in its trial must not give its new owner a second open trial, so
+        // prefer a member who holds none. A paid organization carries no trial, so any member will do.
+        let trialHolders = new Set();
+        if (org.members.length > 1 && ['trial', 'trial_ended'].includes(evaluateOrgAccess(org).reason)) {
+            trialHolders = await usersWithOpenTrial(tx, org.members.map((m) => m.userId));
+        }
+        const successor = pickOrgSuccessor(org.members, trialHolders);
         if (successor) {
             await tx.organization.update({
                 where: { id: org.id },
