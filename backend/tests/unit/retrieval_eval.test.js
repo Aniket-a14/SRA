@@ -41,22 +41,45 @@ describe('retrieval eval scoring', () => {
 describe('retrieval eval pass line', () => {
     const report = (over = {}) => ({
         mode: 'platform_hybrid', indexed: 1, supersededReturned: 0, foreignReturned: 0, ourStatementsLeaked: 0,
-        organizationChunksPooled: 0, contactsInIndex: 0, scores: { inProject: { recall10: 0.9 } }, ...over
+        organizationChunksPooled: 0, contactsInIndex: 0, personalWorkspaceLeak: 0, organizationWorkspaceLeak: 0,
+        previousVersionMissing: 0, linkedDocumentMissing: 0, personalSentinelMissing: 0, dependentRecall: 1,
+        ...over,
+        scores: {
+            inProject: { recall10: 0.9, ...over.scores?.inProject },
+            cross: { recall10: 0.8, ...over.scores?.cross },
+            byKind: { id: { recall10: 1, mrr: 0.9, ...over.scores?.byKind?.id } }
+        }
     });
 
     it('passes a clean run at or above the line', () => {
         expect(failures(report())).toEqual([]);
-        expect(failures(report({ mode: 'lexical_only', scores: { inProject: { recall10: 0.45 } } }))).toEqual([]);
+        expect(failures(report({ mode: 'lexical_only', scores: { inProject: { recall10: 0.48 } } }))).toEqual([]);
     });
 
     it.each([
-        ['supersededReturned'], ['foreignReturned'], ['ourStatementsLeaked'], ['organizationChunksPooled'], ['contactsInIndex']
+        ['supersededReturned'], ['foreignReturned'], ['ourStatementsLeaked'], ['organizationChunksPooled'], ['contactsInIndex'],
+        ['personalWorkspaceLeak'], ['organizationWorkspaceLeak'], ['personalSentinelMissing'], ['previousVersionMissing'], ['linkedDocumentMissing']
     ])('fails on a single %s', (key) => expect(failures(report({ [key]: 1 }))).toEqual([`${key} is 1, must be 0`]));
 
     it('fails when recall or coverage drops, or the mode is unknown', () => {
         expect(failures(report({ scores: { inProject: { recall10: 0.84 } } }))).toHaveLength(1);
         expect(failures(report({ indexed: 0.99 }))).toHaveLength(1);
         expect(failures(report({ mode: 'other' }))).toHaveLength(1);
+    });
+
+    it('fails when a dependent row is missed, in either mode', () => {
+        expect(failures(report({ dependentRecall: 8 / 9 }))).toEqual(['dependent rows returned 0.89 is under 1']);
+        expect(failures(report({ mode: 'lexical_only', dependentRecall: 0 }))).toHaveLength(1);
+    });
+
+    it('gates vector cross-project recall and exact-ID recall and MRR at the fixed targets', () => {
+        expect(failures(report({ scores: {
+            inProject: { recall10: 0.9 }, cross: { recall10: 0.79 }, byKind: { id: { recall10: 0.9, mrr: 0.8 } }
+        } }))).toEqual([
+            'cross-project recall@10 0.79 is under 0.8',
+            'requirement-ID recall@10 0.90 is under 1',
+            'requirement-ID MRR 0.80 is under 0.9'
+        ]);
     });
 });
 

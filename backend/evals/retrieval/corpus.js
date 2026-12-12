@@ -213,3 +213,15 @@ export const BRIEFS = [
     { kind: 'cross', project: 'payments', text: 'Send payers a nudge before an invoice falls due, only if they agreed to be messaged, like our other product does.', gold: ['cRemind', 'cConsent'] },
     { kind: 'cross', project: 'clinic', text: 'Keep records for a fixed period and then delete them, the same way the finance product does.', gold: ['vRetain'] }
 ];
+
+/**
+ * What depends on each warehouse user need, straight or through another row, as the documents
+ * above state it. "Change URS-002" must bring every one of these.
+ */
+export const DEPENDENTS = {
+    'URS-001': ['FRS-001', 'DS-001'],
+    'URS-002': ['FRS-002', 'DS-002'],
+    'URS-003': ['FRS-003'],
+    'URS-004': ['FRS-004', 'DS-003'],
+    'URS-005': ['FRS-005', 'DS-004']
+};

@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Search memory
+- **Changed** how SRA finds earlier work when drafting: it searches for each feature, fetches requirement IDs you name together with the rows that trace to and from them, ranks closer matches higher, reads the previous version and linked documents, and for team or organization work also looks in your other projects there. An analysis with no project now draws only on your own work.
 - **Changed** what SRA remembers from a finalized document: every format is now indexed in full (before, most formats indexed little or nothing). SRA now tries to remove email addresses, phone numbers and ID numbers before indexing. Names stay, so check your documents before finalizing.
 
 ### Command line and AI assistants

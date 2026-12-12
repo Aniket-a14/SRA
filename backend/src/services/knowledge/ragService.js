@@ -1,18 +1,23 @@
 import { Prisma } from '../../generated/prisma/index.js';
 import prisma from '../../config/prisma.js';
 import * as embeddingSvc from './embeddingService.js';
-import { normalizeQualityScore, reciprocalRankFusion, rerankWithModelOrFallback } from './rerankService.js';
+import { fuseByRelevance, normalizeQualityScore, rerankWithModelOrFallback } from './rerankService.js';
 import { getEmbeddingModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
 import { traverseGraph } from './graphService.js';
-import { analysisVisibilitySql, resolveProjectAccess } from '../../utils/ownership.js';
+import { analysisVisibilitySql, analysisWorkspaceVisibilitySql, personalAnalysisVisibilitySql, resolveProjectAccess } from '../../utils/ownership.js';
 import { getPoolReadAccess, sharedPoolSql } from '../sharedKnowledgeService.js';
+import { borrowFromWorkspace } from './retrievalContext.js';
+import { extractRequirementIds, followRequirementLinks, MAX_LINKED_ROWS } from './requirementLinks.js';
 
 // Global token limit for context injection (Layer 5 policy)
 // Increased to 32k tokens to leverage Gemini 2.5 Pro/Flash capacity while staying within Free Tier TPM limits.
 const CONTEXT_TOKEN_LIMIT = 32768;
+const MAX_CONTEXT_CHUNKS_PER_SOURCE = 8;
+const MAX_DIRECT_CONTEXT_CHUNKS_PER_SOURCE = 200;
 const DEFAULT_RETRIEVAL_LIMIT = 5;
 const SIMILARITY_THRESHOLD = 0.25;
+const MAX_LINK_INDEX_ROWS = 5000;
 const SPARSE_STOPWORDS = new Set([
     'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'our', 'are', 'was',
     'were', 'will', 'shall', 'should', 'must', 'have', 'has', 'had', 'not', 'but', 'can', 'could',
@@ -90,7 +95,25 @@ function buildSparseOrQuery(cleanedQuery) {
 }
 
 /**
- * Retrieves granular knowledge chunks based on hybrid semantic + lexical search and RRF reranking.
+ * True when everyone who can read this project could also be shown the rest of its workspace: no
+ * project guest from outside the team (or, for a project with no team, outside the organization).
+ */
+const noOutsideReadersSql = (project) => (project.teamId
+    ? Prisma.sql`NOT EXISTS (
+        SELECT 1 FROM "project_members" pm
+        WHERE pm."projectId" = ${project.id}
+            AND pm."userId" NOT IN (SELECT "userId" FROM "team_members" WHERE "teamId" = ${project.teamId})
+            AND pm."userId" NOT IN (SELECT "ownerId" FROM "teams" WHERE id = ${project.teamId})
+    )`
+    : Prisma.sql`NOT EXISTS (
+        SELECT 1 FROM "project_members" pm
+        WHERE pm."projectId" = ${project.id}
+            AND pm."userId" NOT IN (SELECT "userId" FROM "organization_members" WHERE "organizationId" = ${project.organizationId})
+            AND pm."userId" NOT IN (SELECT "ownerId" FROM "organizations" WHERE id = ${project.organizationId})
+    )`);
+
+/**
+ * Retrieves granular knowledge chunks based on hybrid semantic + lexical search, fused by relevance.
  * Scoped strictly to the requesting user's authorized personal, project, and team corpora.
  */
 export const retrieveContext = async (queryText, options = {}) => {
@@ -112,12 +135,14 @@ export const retrieveContext = async (queryText, options = {}) => {
 
         // Fail closed when an explicit projectId is passed and caller lacks project access.
         let resolvedOrgId = options.organizationId || null;
+        let resolvedProject = null;
         if (projectId && (typeof prisma.project?.findUnique === 'function' || typeof prisma.project?.findFirst === 'function')) {
             const access = await resolveProjectAccess(projectId, userId).catch(() => null);
             if (!access) {
                 return [];
             }
-            resolvedOrgId = resolvedOrgId || access?.project?.organizationId || access?.project?.team?.organizationId || null;
+            resolvedProject = access.project;
+            resolvedOrgId = resolvedOrgId || resolvedProject?.organizationId || resolvedProject?.team?.organizationId || null;
         }
 
         const startedAt = Date.now();
@@ -125,7 +150,18 @@ export const retrieveContext = async (queryText, options = {}) => {
         const cleanedQuery = sanitizeLexicalQuery(queryText);
         const sparseQueryInput = buildSparseOrQuery(cleanedQuery);
         const trgmQuery = cleanedQuery.slice(0, 120);
-        const ownVisibilitySql = analysisVisibilitySql(userId, projectId);
+        const ownVisibilitySql = projectId
+            ? analysisVisibilitySql(userId, projectId)
+            : personalAnalysisVisibilitySql(userId);
+        // Team and organization work also looks at the workspace's other projects, searched on their
+        // own so that they can never crowd this project's results out.
+        const sharesWorkspace = Boolean(projectId && (resolvedProject?.teamId || resolvedProject?.organizationId));
+        const workspaceVisibilitySql = sharesWorkspace ? analysisWorkspaceVisibilitySql(userId, resolvedProject) : null;
+        const otherProjectsSql = sharesWorkspace
+            ? Prisma.sql`${workspaceVisibilitySql} AND a."projectId" <> ${projectId}
+                AND ${noOutsideReadersSql(resolvedProject)}`
+            : null;
+        const exactReqIds = extractRequirementIds(queryText);
         // The shared pool is a second source next to the reader's own work, not a replacement:
         // it ignores the project filter (it is other people's work) and its rows are anonymous.
         // Off, the query is exactly what it was before the pool existed.
@@ -222,6 +258,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                     kc.tags,
                     kc."qualityScore",
                     kc."sourceAnalysisId",
+                    a."projectId" as project_id,
                     1 - (kc.embedding <=> ${vector}::vector) as similarity,
                     COALESCE(p.name, a.title, 'Historical Project') as source_title,
                     ${fromPool} as from_pool
@@ -257,7 +294,7 @@ export const retrieveContext = async (queryText, options = {}) => {
             fromPool: Prisma.sql`true`
         }));
 
-        const runSparseQuery = (db) => (
+        const runSparseQuery = (db, { visibility = visibilitySql, fromPool = fromPoolSql } = {}) => (
             sparseQueryInput.length > 2
                 ? db.$queryRaw`
                     SELECT
@@ -269,6 +306,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                         kc.tags,
                         kc."qualityScore",
                         kc."sourceAnalysisId",
+                        a."projectId" as project_id,
                         (
                             COALESCE(ts_rank_cd(kc."contentSearch", websearch_to_tsquery('english', ${sparseQueryInput})), 0)
                             + CASE
@@ -277,7 +315,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                               END
                         ) as "lexicalRank",
                         COALESCE(p.name, a.title, 'Historical Project') as source_title,
-                        ${fromPoolSql} as from_pool
+                        ${fromPool} as from_pool
                     FROM "KnowledgeChunk" kc
                     JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
                     LEFT JOIN "Project" p ON a."projectId" = p.id
@@ -286,7 +324,7 @@ export const retrieveContext = async (queryText, options = {}) => {
                         OR (length(${trgmQuery}) >= 3 AND COALESCE(kc."chunkText", '') % ${trgmQuery})
                     )
                     AND ${sparseActiveChunkSql}
-                    AND ${visibilitySql}
+                    AND ${visibility}
                     ORDER BY "lexicalRank" DESC
                     LIMIT ${overfetchLimit};
                 `
@@ -299,6 +337,45 @@ export const retrieveContext = async (queryText, options = {}) => {
                 : Promise.resolve([])
         );
 
+        const runExactRequirementSearch = () => exactReqIds.length
+            ? runBoundedRagTx(async (db) => await db.$queryRaw`
+                SELECT exact.*
+                FROM (
+                    SELECT kc.id, kc.hash, kc.type, kc.content, kc."chunkText", kc.tags,
+                        kc."qualityScore", kc."sourceAnalysisId", a."projectId" as project_id, a.version,
+                        NULL::float8 as similarity, 1::float8 as "lexicalRank",
+                        COALESCE(p.name, a.title, 'Historical Project') as source_title,
+                        kc.metadata->>'reqId' as req_id, COALESCE(a."rootId", a.id) as lineage,
+                        false as from_pool, true as exact_req,
+                        kc."chunkIndex",
+                        -- Every part of the newest version's statement shares rank 1.
+                        DENSE_RANK() OVER (
+                            PARTITION BY COALESCE(a."rootId", a.id), kc.metadata->>'reqId'
+                            ORDER BY a.version DESC, (kc.metadata->>'kind' = 'requirement') DESC
+                        ) as req_version_rank
+                    FROM "KnowledgeChunk" kc
+                    JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+                    LEFT JOIN "Project" p ON a."projectId" = p.id
+                    WHERE kc."isActive" = true AND a."isFinalized" = true
+                        AND kc.metadata->>'reqId' IN (${Prisma.join(exactReqIds)})
+                        AND ${ownVisibilitySql}
+                        -- An ID dropped by a newer version is not current, even if old rows linger.
+                        AND NOT EXISTS (
+                            SELECT 1 FROM "Analysis" newer
+                            JOIN "KnowledgeChunk" k ON k."sourceAnalysisId" = newer.id AND k."isActive" = true
+                            WHERE newer."rootId" = COALESCE(a."rootId", a.id) AND newer."isFinalized" = true
+                                AND newer.version > a.version
+                        )
+                ) exact
+                WHERE exact.req_version_rank = 1
+                ORDER BY exact.version DESC, exact."chunkIndex" ASC
+                LIMIT ${MAX_LINKED_ROWS};
+            ` || []).catch((err) => {
+                logger.warn({ msg: '[RAG Service] Exact requirement lookup failed', error: err.message });
+                return [];
+            })
+            : Promise.resolve([]);
+
         // Execute dense + sparse sequentially inside one bounded DB slot so a single
         // retrieveContext never consumes two pool connections simultaneously.
         const dbResult = await withRagDbSlot(async () => {
@@ -308,6 +385,7 @@ export const retrieveContext = async (queryText, options = {}) => {
 
             const sparseStart = Date.now();
             const sparse = await runSparseSearch();
+            const exact = await runExactRequirementSearch();
             const sMs = sparseQueryInput.length > 2 ? Date.now() - sparseStart : 0;
 
             let underfill = false;
@@ -330,34 +408,68 @@ export const retrieveContext = async (queryText, options = {}) => {
                 }
             }
 
-            return { denseMatches: dense, sparseMatches: sparse, denseMs: dMs, sparseMs: sMs, underfillFallback: underfill };
+            let otherDense = [];
+            let otherSparse = [];
+            if (otherProjectsSql) {
+                const scope = { visibility: otherProjectsSql, fromPool: Prisma.sql`false` };
+                const skipped = (err) => {
+                    logger.warn({ msg: '[RAG Service] Search of the workspace\'s other projects failed', error: err.message });
+                    return [];
+                };
+                if (vectorStr) otherDense = await runBoundedRagTx((db) => runDenseSearch(db, false, scope)).catch(skipped);
+                if (sparseQueryInput.length > 2) otherSparse = await runBoundedRagTx((db) => runSparseQuery(db, scope)).catch(skipped);
+            }
+
+            return { otherDense, otherSparse, denseMatches: dense, sparseMatches: sparse, exactMatches: exact, denseMs: dMs, sparseMs: sMs, underfillFallback: underfill };
         });
 
-        const { denseMatches, sparseMatches, denseMs, sparseMs, underfillFallback } = dbResult;
+        const { otherDense, otherSparse, denseMatches, sparseMatches, exactMatches, denseMs, sparseMs, underfillFallback } = dbResult;
 
-        // 3. Reciprocal Rank Fusion & Optional Feature-Flagged Reranking
-        const rankedResults = reciprocalRankFusion(denseMatches, sparseMatches);
+        // 3. Fusion by relevance & optional feature-flagged reranking
+        const rankedResults = fuseByRelevance(denseMatches, sparseMatches);
 
         // Admit strong semantic similarity OR real lexical matches without fabricating similarity.
-        const thresholdFiltered = rankedResults.filter(m => {
+        const relevant = (m) => {
             const hasDenseHit = typeof m.similarity === 'number' && Number.isFinite(m.similarity) && m.similarity >= SIMILARITY_THRESHOLD;
             const hasLexicalHit = typeof m.lexicalRank === 'number' && Number.isFinite(m.lexicalRank) && m.lexicalRank > 0;
             return hasDenseHit || hasLexicalHit;
-        });
+        };
 
-        const finalRanked = options.rerank === false
-            ? thresholdFiltered.slice(0, safeLimit)
-            : await rerankWithModelOrFallback(queryText, thresholdFiltered, {
-                limit: safeLimit,
-                providerConfig: options.providerConfig || null
-            });
+        // Requirements named by ID come first, and leave at least half the places to the search.
+        const exactIds = new Set(exactMatches.map((match) => match.id));
+        const otherRanked = fuseByRelevance(otherDense, otherSparse);
+        const searched = [...rankedResults, ...otherRanked].some((m) => !exactIds.has(m.id) && relevant(m));
+        // Places are counted in requirements, so the parts of a long one take only one.
+        const exactKey = (m) => (m.req_id ? `${m.lineage}\u0000${m.req_id}` : m.id);
+        const placedRequirements = new Set([...new Set(exactMatches.map(exactKey))]
+            .slice(0, searched ? Math.max(1, Math.floor(safeLimit / 2)) : safeLimit));
+        const exactPriority = exactMatches.filter((m) => placedRequirements.has(exactKey(m)));
+        const placed = new Set(exactPriority.map((match) => match.id));
+        const ownCandidates = rankedResults.filter((m) => !placed.has(m.id) && relevant(m));
+        const otherCandidates = otherRanked.filter((m) => !placed.has(m.id) && relevant(m));
+        const remainingLimit = Math.max(0, safeLimit - placedRequirements.size);
+        const extraParts = exactPriority.length - placedRequirements.size;
+
+        const rank = async (candidates) => {
+            if (remainingLimit === 0 || candidates.length === 0) return [];
+            return options.rerank === false
+                ? candidates.slice(0, remainingLimit)
+                : rerankWithModelOrFallback(queryText, candidates, {
+                    limit: remainingLimit,
+                    providerConfig: options.providerConfig || null
+                });
+        };
+        const finalRanked = [
+            ...exactPriority,
+            ...borrowFromWorkspace(await rank(ownCandidates), await rank(otherCandidates), remainingLimit)
+        ];
 
         // Fail closed: with the pool on, anything not positively marked as the reader's own is
         // treated as pooled, so a NULL or missing flag can never carry a title or id out.
         const isPooled = (m) => readPool && m.from_pool !== false;
 
         const vectorResults = finalRanked
-            .slice(0, safeLimit)
+            .slice(0, safeLimit + extraParts)
             .map(m => ({
                 id: m.id,
                 hash: m.hash,
@@ -366,6 +478,8 @@ export const retrieveContext = async (queryText, options = {}) => {
                 sourceAnalysisId: isPooled(m) ? null : m.sourceAnalysisId,
                 ...(isPooled(m) ? { fromPool: true } : {}),
                 type: m.type,
+                ...(m.exact_req || exactIds.has(m.id) ? { exactRequirementMatch: true } : {}),
+                ...(projectId && m.project_id === projectId ? { sameProject: true } : {}),
                 content: m.content,
                 ...(m.chunkText ? { chunkText: m.chunkText } : {}),
                 similarity: typeof m.similarity === 'number' && Number.isFinite(m.similarity) ? m.similarity : null,
@@ -434,6 +548,113 @@ export const retrieveContext = async (queryText, options = {}) => {
     }
 };
 
+/** Read active finalized rows directly for authoritative history and linked suite inputs. */
+export const retrieveDirectAnalysisChunks = async ({ userId, projectId = null, rootId = null, sourceAnalysisIds = [] } = {}) => {
+    if (!userId) throw new Error('retrieveDirectAnalysisChunks requires a userId');
+    if (!rootId && sourceAnalysisIds.length === 0) return [];
+    try {
+        let project = null;
+        if (projectId) {
+            const access = await resolveProjectAccess(projectId, userId).catch(() => null);
+            if (!access) return [];
+            project = access.project;
+        }
+        // History and linked documents live in the current project; nothing else is read for them.
+        const visibility = project
+            ? analysisVisibilitySql(userId, projectId)
+            : personalAnalysisVisibilitySql(userId);
+        const sources = [...new Set(sourceAnalysisIds.filter(Boolean))];
+        const sourceFilter = sources.length
+            ? Prisma.sql`a.id IN (${Prisma.join(sources)})`
+            : Prisma.sql`a.id = (
+                SELECT a.id FROM "Analysis" a
+                WHERE (a.id = ${rootId} OR a."rootId" = ${rootId})
+                    AND a."isFinalized" = true
+                    AND EXISTS (SELECT 1 FROM "KnowledgeChunk" k WHERE k."sourceAnalysisId" = a.id AND k."isActive" = true)
+                    AND ${visibility}
+                ORDER BY a.version DESC LIMIT 1
+            )`;
+        const rows = await prisma.$queryRaw`
+            SELECT context.id, context.hash, context.type, context.content, context."chunkText", context.tags,
+                context."qualityScore", context."sourceAnalysisId", context.project_id,
+                context.source_title, context.version, context.metadata
+            FROM (
+                SELECT kc.id, kc.hash, kc.type, kc.content, kc."chunkText", kc.tags,
+                    kc."qualityScore", kc."sourceAnalysisId", a."projectId" as project_id,
+                    a.title as source_title, a.version, kc.metadata,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY a.id
+                        ORDER BY CASE
+                            WHEN kc.metadata->>'kind' = 'requirement' OR kc.type = 'TABLE_ROW' THEN 0
+                            ELSE 1
+                        END ASC, kc."chunkIndex" ASC
+                    ) as source_rank
+                FROM "KnowledgeChunk" kc
+                JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+                WHERE a."isFinalized" = true AND kc."isActive" = true
+                    AND ${sourceFilter} AND ${visibility}
+            ) context
+            -- Documents above 200 active chunks retain requirement/table rows first, then
+            -- prose and diagrams by chunk order; remaining lower-priority rows are omitted.
+            WHERE context.source_rank <= ${MAX_DIRECT_CONTEXT_CHUNKS_PER_SOURCE}
+            ORDER BY context.version DESC, context.source_rank ASC;
+        `;
+        return rows.map((row) => ({ ...row, sourceTitle: row.source_title, sameProject: Boolean(projectId) }));
+    } catch (error) {
+        logger.warn({ msg: '[RAG Service] Direct finalized-document lookup failed', error: error.message });
+        return [];
+    }
+};
+
+/**
+ * The requirements a request names by ID, and the rows linked to them by traceability. Read from
+ * the current project (or the caller's own loose work, without links), straight from the index.
+ */
+export const retrieveNamedRequirements = async ({ userId, projectId = null, text = '' } = {}) => {
+    if (!userId) throw new Error('retrieveNamedRequirements requires a userId');
+    const ids = extractRequirementIds(text);
+    if (ids.length === 0) return [];
+    try {
+        if (projectId && !(await resolveProjectAccess(projectId, userId).catch(() => null))) return [];
+        const visibility = projectId
+            ? analysisVisibilitySql(userId, projectId)
+            : personalAnalysisVisibilitySql(userId);
+        const index = await prisma.$queryRaw`
+            SELECT kc.id, kc.metadata->>'reqId' as "reqId", kc.metadata->'upstreamIds' as "upstreamIds",
+                kc.metadata->>'kind' as kind, COALESCE(a."rootId", a.id) as lineage, a.version
+            FROM "KnowledgeChunk" kc
+            JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+            WHERE kc."isActive" = true AND a."isFinalized" = true
+                AND kc.metadata->>'reqId' IS NOT NULL AND ${visibility}
+            ORDER BY a.version DESC, kc."chunkIndex" ASC
+            LIMIT ${MAX_LINK_INDEX_ROWS};
+        `;
+        const found = followRequirementLinks(index, ids);
+        // Loose documents have no project to link within: only what was named comes back.
+        const linked = projectId ? found.linked : [];
+        const chosen = [...found.named, ...linked];
+        if (chosen.length === 0) return [];
+        const rows = await prisma.$queryRaw`
+            SELECT kc.id, kc.hash, kc.type, kc.content, kc."chunkText", kc.tags, kc."qualityScore",
+                kc."sourceAnalysisId", a."projectId" as project_id, a.title as source_title
+            FROM "KnowledgeChunk" kc
+            JOIN "Analysis" a ON kc."sourceAnalysisId" = a.id
+            WHERE kc.id IN (${Prisma.join(chosen)}) AND kc."isActive" = true AND ${visibility};
+        `;
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const named = new Set(found.named);
+        return chosen.filter((id) => byId.has(id)).map((id) => ({
+            ...byId.get(id),
+            sourceTitle: byId.get(id).source_title,
+            sameProject: Boolean(projectId),
+            ...(named.has(id) ? { exactRequirementMatch: true } : { contextCategory: 'depends' })
+        }));
+    } catch (error) {
+        logger.warn({ msg: '[RAG Service] Named requirement lookup failed', error: error.message });
+        return [];
+    }
+};
+
 /**
  * Formats retrieved chunks into a string for LLM prompt injection with token-awareness.
  * PILLAR 2: Aggressive prioritization of high-quality chunks.
@@ -441,58 +662,86 @@ export const retrieveContext = async (queryText, options = {}) => {
 export const formatRagContext = async (chunks) => {
     if (!chunks || chunks.length === 0) return "";
 
-    let contextHeader = "\n[RELEVANT_KNOWLEDGE_BASE_CONTEXT_START]\nThe following sections from similar finalized projects are provided for reference:\n\n";
-    let formattedContext = contextHeader;
+    const header = "\n[RELEVANT_KNOWLEDGE_BASE_CONTEXT_START]\nPrevious-version and linked-suite rows are authoritative: preserve their requirement IDs. Similar-work rows are examples only; borrow ideas from them, never their IDs.\n\n";
     // Use character-based token estimation (~4 chars/token) to avoid N+1 API calls
     const estimateTokens = (text) => Math.ceil(text.length / 4);
-    let currentTokens = estimateTokens(contextHeader);
 
-    // Prioritization: 1. Graph relationships, 2. Fused relevance (`finalScore`), 3. Similarity / Quality tie-breakers
-    const sortedChunks = [...chunks].sort((a, b) => {
-        if (a.type === 'GRAPH_RELATIONSHIPS' && b.type !== 'GRAPH_RELATIONSHIPS') return -1;
-        if (b.type === 'GRAPH_RELATIONSHIPS' && a.type !== 'GRAPH_RELATIONSHIPS') return 1;
-        const scoreA = typeof a.finalScore === 'number' ? a.finalScore : (typeof a.similarity === 'number' ? a.similarity : 0);
-        const scoreB = typeof b.finalScore === 'number' ? b.finalScore : (typeof b.similarity === 'number' ? b.similarity : 0);
-        if (scoreB !== scoreA) return scoreB - scoreA;
-        return normalizeQualityScore(b.qualityScore) - normalizeQualityScore(a.qualityScore);
-    });
+    const score = (a) => typeof a.finalScore === 'number' ? a.finalScore : (typeof a.similarity === 'number' ? a.similarity : 0);
+    const sortByRelevance = (a, b) => (score(b) - score(a))
+        || (normalizeQualityScore(b.qualityScore) - normalizeQualityScore(a.qualityScore));
+    // Other documents are limited so one cannot fill the prompt; this project's own are not.
+    const capSources = (items) => {
+        const counts = new Map();
+        return items.filter((chunk) => {
+            if (chunk.sameProject) return true;
+            const key = chunk.sourceAnalysisId || chunk.sourceTitle || chunk.id || 'unknown';
+            const count = counts.get(key) || 0;
+            if (count >= MAX_CONTEXT_CHUNKS_PER_SOURCE) return false;
+            counts.set(key, count + 1);
+            return true;
+        });
+    };
+
+    const groups = { graph: [], previous: [], linked: [], named: [], depends: [], similar: [] };
+    for (const chunk of chunks) {
+        if (chunk.type === 'GRAPH_RELATIONSHIPS') groups.graph.push(chunk);
+        else if (chunk.contextCategory === 'previous') groups.previous.push(chunk);
+        else if (chunk.contextCategory === 'linked') groups.linked.push(chunk);
+        else if (chunk.exactRequirementMatch) groups.named.push(chunk);
+        else if (chunk.contextCategory === 'depends') groups.depends.push(chunk);
+        else groups.similar.push(chunk);
+    }
+    const sections = [
+        { label: '', items: groups.graph },
+        { label: '[PREVIOUS VERSION OF THIS DOCUMENT — keep these IDs unchanged]', items: groups.previous.sort(sortByRelevance) },
+        { label: '[LINKED SUITE DOCUMENTS — preserve their upstream IDs]', items: groups.linked.sort(sortByRelevance) },
+        { label: '[REQUIREMENTS NAMED IN THE REQUEST — keep these IDs]', items: groups.named },
+        { label: '[ROWS LINKED TO THE NAMED REQUIREMENTS — keep their IDs and check each against the change]', items: groups.depends },
+        { label: '[SIMILAR WORK — borrow patterns only; do not reuse its IDs]', items: capSources(groups.similar.sort((a, b) => Number(Boolean(b.sameProject)) - Number(Boolean(a.sameProject)) || sortByRelevance(a, b))) }
+    ].filter((section) => section.items.length > 0);
 
     try {
-        for (let i = 0; i < sortedChunks.length; i++) {
-            const chunk = sortedChunks[i];
+        const render = (chunk, number) => {
             const sourceInfo = chunk.sourceTitle ? ` (from ${chunk.sourceTitle})` : "";
             const refTag = chunk.id ? ` [REF ${String(chunk.id).slice(0, 8)}]` : "";
-            const normalizedQ = normalizeQualityScore(chunk.qualityScore);
-            const qualityLabel = normalizedQ >= 0.85 ? " [GOLD STANDARD]" : "";
-
-            let chunkText = `--- REFERENCE ${i + 1}${refTag} (${chunk.type}${sourceInfo})${qualityLabel} ---\n`;
-            let contentStr = JSON.stringify(chunk.content, null, 2);
-
+            const qualityLabel = normalizeQualityScore(chunk.qualityScore) >= 0.85 ? " [GOLD STANDARD]" : "";
+            let contentStr = JSON.stringify(chunk.content);
             // Per-chunk safety cap before token check
             if (contentStr.length > 10000) {
                 contentStr = contentStr.substring(0, 10000) + "... [DOC_SLICE] ...";
             }
+            return `--- REFERENCE ${number}${refTag} (${chunk.type}${sourceInfo})${qualityLabel} ---\n${contentStr}\n\n`;
+        };
 
-            chunkText += contentStr + "\n\n";
-
-            const chunkTokens = estimateTokens(chunkText);
-
-            if (currentTokens + chunkTokens > CONTEXT_TOKEN_LIMIT) {
-                formattedContext += "--- [32768 TOKEN BUDGET REACHED: ADDITIONAL CONTEXT OMITTED] ---\n";
-                break;
-            }
-
-            formattedContext += chunkText;
-            currentTokens += chunkTokens;
+        let number = 0;
+        for (const section of sections) {
+            section.entries = section.items.map((chunk) => render(chunk, ++number));
+            section.size = section.entries.reduce((sum, entry) => sum + estimateTokens(entry), 0);
         }
+        // Every section gets a fair share of the budget, and small ones hand the rest on.
+        let left = CONTEXT_TOKEN_LIMIT - estimateTokens(header);
+        [...sections].sort((a, b) => a.size - b.size).forEach((section, index, all) => {
+            section.share = Math.min(section.size, Math.floor(left / (all.length - index)));
+            left -= section.share;
+        });
 
+        let formattedContext = header;
+        let omitted = false;
+        for (const section of sections) {
+            if (section.label) formattedContext += `\n${section.label}\n`;
+            let used = 0;
+            for (const entry of section.entries) {
+                used += estimateTokens(entry);
+                if (used > section.share) { omitted = true; break; }
+                formattedContext += entry;
+            }
+        }
+        if (omitted) formattedContext += "--- [32768 TOKEN BUDGET REACHED: ADDITIONAL CONTEXT OMITTED] ---\n";
+        return `${formattedContext}[RELEVANT_KNOWLEDGE_BASE_CONTEXT_END]\n`;
     } catch (tokenError) {
         logger.warn({ msg: "[RAG Service] Token counting failed, falling back to simple slicing", error: tokenError.message });
         return chunks.map(c => JSON.stringify(c.content)).join("\n\n").substring(0, 100000);
     }
-
-    formattedContext += "[RELEVANT_KNOWLEDGE_BASE_CONTEXT_END]\n";
-    return formattedContext;
 };
 
 /**

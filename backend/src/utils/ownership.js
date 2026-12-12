@@ -218,6 +218,39 @@ export const analysisVisibilitySql = (userId, projectId = null) => Prisma.sql`
     )
 `;
 
+/** Visibility for retrieval from one shared workspace, intersected with the existing ACL. */
+export const analysisWorkspaceVisibilitySql = (userId, project) => {
+    if (!project?.id) return analysisVisibilitySql(userId, null);
+    const visible = analysisVisibilitySql(userId, null);
+    if (project.teamId) {
+        return Prisma.sql`${visible} AND a."projectId" IN (
+            SELECT p.id FROM "Project" p WHERE p."teamId" = ${project.teamId}
+        )`;
+    }
+    if (project.organizationId) {
+        // Only other projects with no team: text from a team's project must not reach a document
+        // that organization members outside that team can read.
+        return Prisma.sql`${visible} AND a."projectId" IN (
+            SELECT p.id FROM "Project" p
+            WHERE p."organizationId" = ${project.organizationId} AND p."teamId" IS NULL
+        )`;
+    }
+    return Prisma.sql`${visible} AND a."projectId" = ${project.id}`;
+};
+
+/**
+ * A retrieval with no project: the caller's loose analyses and their own personal projects, never
+ * team or organization content.
+ */
+export const personalAnalysisVisibilitySql = (userId) => Prisma.sql`
+    (
+        (a."projectId" IS NULL AND a."userId" = ${userId})
+        OR a."projectId" IN (
+            SELECT id FROM "Project" WHERE "userId" = ${userId} AND "teamId" IS NULL AND "organizationId" IS NULL
+        )
+    )
+`;
+
 /**
  * Shared ownership-check for strictly single-owner user-scoped resources.
  * Throws 404 (not 403) on owner mismatch for non-disclosure.
