@@ -141,7 +141,8 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
             BACKEND_URL: 'https://backend.example.com'
         };
         mockTx.$queryRaw.mockResolvedValue([{ id: 'a-v2', isFinalized: false }]);
-        mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1' }]);
+        // By default an earlier finalized version is remembered.
+        mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1', version: 1, isFinalized: true }]);
         mockTx.analysis.update.mockResolvedValue({});
         mockTx.knowledgeChunk.updateMany.mockResolvedValue({ count: 2 });
         mockTx.knowledgeChunk.createMany.mockResolvedValue({ count: 3 });
