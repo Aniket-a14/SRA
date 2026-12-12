@@ -20,7 +20,8 @@ const mockTx = {
     },
     knowledgeChunk: {
         updateMany: jest.fn(),
-        createMany: jest.fn()
+        createMany: jest.fn(),
+        count: jest.fn()
     },
     graphEdge: {
         updateMany: jest.fn()
@@ -145,6 +146,11 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
         mockTx.knowledgeChunk.updateMany.mockResolvedValue({ count: 2 });
         mockTx.knowledgeChunk.createMany.mockResolvedValue({ count: 3 });
         mockTx.graphEdge.updateMany.mockResolvedValue({ count: 4 });
+        // Active memory belongs to the finalized versions of the chain this test set up.
+        mockTx.knowledgeChunk.count.mockImplementation(async ({ where }) => {
+            const chain = (await mockTx.analysis.findMany.mock.results.at(-1)?.value) || [];
+            return chain.filter((r) => r.isFinalized && where.sourceAnalysisId.in.includes(r.id)).length;
+        });
         mockDetectPersonNames.mockResolvedValue({ names: [], method: 'rules_only' });
     });
 
@@ -348,10 +354,29 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
         const titleOnly = { formatId: 'urs', projectTitle: 'Stock control', revisionHistory: [{ version: '2', description: 'Draft' }] };
 
         it('stores no chunks for a version with only a title when an earlier version is kept', async () => {
+            mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1', version: 1, isFinalized: true }]);
             const res = await finalize(structuredClone(titleOnly));
             expect(stored()).toHaveLength(0);
             expect(chunksStored(res)).toBe(0);
             expect(retired()).toBe(0);
+        });
+
+        it('stores a version with only a title when the earlier versions were never finalized', async () => {
+            mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1', version: 1, isFinalized: false }]);
+            const res = await finalize(structuredClone(titleOnly));
+            expect(stored().length).toBeGreaterThan(0);
+            expect(chunksStored(res)).toBe(stored().length);
+        });
+
+        it('stores a version with only a title when the earlier versions hold no active memory', async () => {
+            mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1', version: 1, isFinalized: true }]);
+            mockTx.knowledgeChunk.count.mockResolvedValue(0);
+            const res = await finalize(structuredClone(titleOnly));
+            expect(stored().length).toBeGreaterThan(0);
+            expect(chunksStored(res)).toBe(stored().length);
+            expect(mockTx.knowledgeChunk.count).toHaveBeenCalledWith({
+                where: { sourceAnalysisId: { in: ['a-v1'] }, isActive: true }
+            });
         });
 
         it('still stores a first version that holds only a title, since nothing earlier is kept', async () => {
@@ -400,7 +425,10 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
             ['older than a finalized v3', [{ id: 'a-v3', version: 3, isFinalized: true }], 'content', { stores: false, retires: false, signs: false }],
             ['older than a finalized v3', [{ id: 'a-v3', version: 3, isFinalized: true }], 'title only', { stores: false, retires: false, signs: false }],
             ['older than a draft v3', [{ id: 'a-v3', version: 3, isFinalized: false }], 'content', { stores: true, retires: true, signs: true }],
-            ['older than a draft v3', [{ id: 'a-v3', version: 3, isFinalized: false }], 'title only', { stores: false, retires: false, signs: true }]
+            ['older than a draft v3', [{ id: 'a-v3', version: 3, isFinalized: false }], 'title only', { stores: true, retires: true, signs: true }],
+            ['newer than a draft v1', [{ id: 'a-v1', version: 1, isFinalized: false }], 'content', { stores: true, retires: true, signs: true }],
+            ['newer than a draft v1', [{ id: 'a-v1', version: 1, isFinalized: false }], 'title only', { stores: true, retires: true, signs: true }],
+            ['newer than a finalized v1, beside an unfinalized copy', [{ id: 'a-v1', version: 1, isFinalized: true }, { id: 'a-v1-copy', version: 1, isFinalized: false }], 'title only', { stores: false, retires: false, signs: true }]
         ])('eval: %s, new version holds %s', async (_, chain, holds, expected) => {
             mockTx.analysis.findMany.mockResolvedValue(chain);
             const res = await finalize(holds === 'content' ? structuredClone(doc) : structuredClone(titleOnly));

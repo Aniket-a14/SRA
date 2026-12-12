@@ -1255,8 +1255,16 @@ export const finalizeAnalysis = async (req, res, next) => {
             // A version with nothing but its title, version and revision history keeps the earlier
             // versions' memory. Its own chunks stay out too: stored as active, they would make it
             // the newest version for ID lookup, link following and previous-version reads, which
-            // would then hide the requirements that were kept.
-            const keepEarlierMemory = priorAnalysisIds.length > 0 && !replacesEarlierMemory(chunks);
+            // would then hide the requirements that were kept. This only applies when an earlier
+            // version still has memory to keep; drafts that were never finalized have none.
+            let keepEarlierMemory = false;
+            if (priorAnalysisIds.length > 0 && !replacesEarlierMemory(chunks)) {
+                keepEarlierMemory = typeof tx.knowledgeChunk?.count === 'function'
+                    ? (await tx.knowledgeChunk.count({
+                        where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true }
+                    })) > 0
+                    : (chainRows || []).some((r) => r.isFinalized);
+            }
             storedChunks = outdated || keepEarlierMemory ? [] : chunks;
             if (priorAnalysisIds.length > 0) {
                 if (keepEarlierMemory) {
