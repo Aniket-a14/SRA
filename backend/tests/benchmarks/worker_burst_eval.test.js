@@ -5,6 +5,7 @@
  * the whole app, with real signatures checked by the real @upstash/qstash Receiver, through
  * every worker route past both old ceilings, and checks unsigned probing is still cut off.
  */
+import http from 'node:http';
 import { jest, describe, it, expect } from '@jest/globals';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -73,11 +74,27 @@ describe('eval: a QStash burst from one address is never refused', () => {
     }, 30_000);
 
     it('refuses a request with no signature before reading its body', async () => {
-        // 16 MB is over the 15 MB JSON limit, so a parsed request would get 413, not 401.
-        const huge = JSON.stringify({ pad: 'x'.repeat(16 * 1024 * 1024) });
-        const res = await request(app).post(ROUTES[0]).set('Content-Type', 'application/json')
-            .set('X-Forwarded-For', '192.0.2.44').send(huge);
-        expect(res.status).toBe(401);
+        // Only the headers are sent. A server that waited for the body would never answer, and one
+        // that parsed it would get 413: 16 MB is over the 15 MB JSON limit. Sending the 16 MB made
+        // the client's write race the server closing the connection (ECONNRESET under load).
+        const server = app.listen(0);
+        try {
+            const status = await new Promise((resolve, reject) => {
+                const req = http.request({
+                    host: '127.0.0.1', port: server.address().port, path: ROUTES[0], method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Content-Length': 16 * 1024 * 1024, 'X-Forwarded-For': '192.0.2.44' }
+                }, (res) => {
+                    resolve(res.statusCode);
+                    req.destroy();
+                });
+                req.on('error', reject);
+                req.flushHeaders();
+            });
+            expect(status).toBe(401);
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
     }, 30_000);
 
     it('counts unsigned requests with bodies the parser rejects, and stops them at the limit', async () => {
