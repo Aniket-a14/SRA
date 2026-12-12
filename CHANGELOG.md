@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 - **Changed** what SRA remembers from a finalized document: every format is now indexed in full (before, most formats indexed little or nothing). SRA now tries to remove email addresses, phone numbers and ID numbers before indexing. Names stay, so check your documents before finalizing.
 
 ### Command line and AI assistants
+- **Fixed** `sra status --watch --json` now reports `TIMEOUT` when the watch gives up while the run is still going, instead of the platform's `IN_PROGRESS`.
+- **Fixed** `sra mcp-setup` now writes Cursor's own `${env:NAME}` form in `.cursor/mcp.json`, so a key or address set in your shell reaches SRA in Cursor. Run `sra mcp-setup` again to update an existing file.
 - **Changed** the approval page for `sra auth login --browser` to match the sign-in pages, with a clearer warning when the command asks for admin access.
 - **Changed** the `/developers` page and the AI Assistants chapter to show how to add SRA to Codex, including that Codex only reads a project's settings in a folder you have trusted.
 - **Fixed** the approval page for `sra auth login --browser` opening blank, and the `/developers` page loading without its interactive parts (the code-block tabs). A new check fails the build if any page would ship without working scripts again.

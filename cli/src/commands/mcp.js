@@ -205,7 +205,7 @@ export async function mcpServe() {
 }
 
 /**
- * The environment block written for Claude Code and Cursor. Both variables carry a default
+ * The environment block written for Claude Code. Both variables carry a default
  * because Claude Code warns "Missing environment variables" about a bare `${NAME}` that is
  * unset, and an editor that cannot expand one passes the text through. The CLI treats an
  * empty key as "use the stored sign-in" and resolves the address default itself.
@@ -214,6 +214,21 @@ function mcpClientEnv() {
     return {
         SRA_API_KEY: '${SRA_API_KEY:-}',
         SRA_BACKEND_URL: `\${SRA_BACKEND_URL:-${DEFAULT_BACKEND_URL}}`
+    };
+}
+
+/**
+ * The environment block written for Cursor. Cursor's documented interpolation is
+ * `${env:NAME}`; it does not read the shell form above, and a stdio server's `env` entry
+ * replaces what the editor inherited. So the shell form would hand the server the literal
+ * text in place of a key set in the user's shell. When Cursor leaves a reference unresolved
+ * (an unset variable, or a name it withholds), `usableEnv` sees the leftover `${...}` and
+ * the CLI falls back to the stored sign-in and the default address.
+ */
+function cursorClientEnv() {
+    return {
+        SRA_API_KEY: '${env:SRA_API_KEY}',
+        SRA_BACKEND_URL: '${env:SRA_BACKEND_URL}'
     };
 }
 
@@ -267,7 +282,7 @@ export async function mcpSetup(options = {}) {
         sra: {
             command: 'sra',
             args: ['mcp'],
-            env: mcpClientEnv()
+            env: cursorClientEnv()
         }
     };
     await fs.writeFile(cursorPath, `${JSON.stringify(existingCursor, null, 2)}\n`, 'utf8');

@@ -51,6 +51,36 @@ describe('Phase 5 CLI: MCP client configuration generator & handlers', () => {
         expect(volere.baselineState).toBe('UNAVAILABLE');
         expect(volere.requirements.map((r) => r.reqId)).toEqual(['VFR-1']);
     });
+    // Eval: whatever Cursor hands the server for each variable it was given, the CLI ends up
+    // with the real value or falls back to the stored sign-in and the default address. It never
+    // sends leftover `${...}` text to the platform as a key or an address.
+    test.each([
+        ['the key set in the shell', 'sra_live_abc123', 'sra_live_abc123'],
+        ['an unresolved reference', '${env:SRA_API_KEY}', undefined],
+        ['an empty value', '', undefined],
+        ['whitespace', '   ', undefined],
+        ['a reference to an unset variable left inside text', 'Bearer ${env:SRA_API_KEY}', undefined]
+    ])('eval: Cursor passes %s for SRA_API_KEY', async (_, passed, expected) => {
+        const { usableEnv } = await import('../src/lib/url.js');
+        expect(usableEnv(passed)).toBe(expected);
+    });
+
+    test.each([
+        ['a URL set in the shell', 'https://sra.example.com/api/', 'https://sra.example.com'],
+        ['an unresolved reference', '${env:SRA_BACKEND_URL}', 'https://sra-backend-six.vercel.app'],
+        ['an empty value', '', 'https://sra-backend-six.vercel.app']
+    ])('eval: Cursor passes %s for SRA_BACKEND_URL', async (_, passed, expected) => {
+        const { resolveBackendUrl } = await import('../src/lib/url.js');
+        const before = process.env.SRA_BACKEND_URL;
+        process.env.SRA_BACKEND_URL = passed;
+        try {
+            expect(resolveBackendUrl({})).toBe(expected);
+        } finally {
+            if (before === undefined) delete process.env.SRA_BACKEND_URL;
+            else process.env.SRA_BACKEND_URL = before;
+        }
+    });
+
     test('mcpSetup generates env-var-only configs for Codex CLI, Claude Code, and Cursor without leaking secrets', async () => {
         const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sra-mcp-setup-'));
         try {
@@ -73,7 +103,12 @@ describe('Phase 5 CLI: MCP client configuration generator & handlers', () => {
 
             const cursorJson = JSON.parse(await fs.readFile(path.join(tmpDir, '.cursor/mcp.json'), 'utf8'));
             expect(cursorJson.mcpServers.sra.args).toEqual(['mcp']);
-            expect(cursorJson.mcpServers.sra.env).toEqual(claudeJson.mcpServers.sra.env);
+            // Cursor reads `${env:NAME}`, not the shell form Claude Code uses.
+            expect(cursorJson.mcpServers.sra.env).toEqual({
+                SRA_API_KEY: '${env:SRA_API_KEY}',
+                SRA_BACKEND_URL: '${env:SRA_BACKEND_URL}'
+            });
+            expect(JSON.stringify(cursorJson)).not.toMatch(/:-/);
         } finally {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }

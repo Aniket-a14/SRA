@@ -129,7 +129,18 @@ export async function status(options = {}) {
         try {
             const refreshed = await api.get(`/api/analyze/${analysisId}?mode=sync`);
             const latest = refreshed?.data || refreshed;
-            if (latest?.id) finalSummary = buildSummary(latest);
+            if (latest?.id) {
+                // The platform's record wins once it shows the run finished. While it still says
+                // the run is going, a watch that gave up (TIMEOUT) has to say so: reporting the
+                // platform's IN_PROGRESS would tell a script the watch is still useful to wait on.
+                const settled = ['COMPLETED', 'FAILED'].includes(latest.status);
+                const refreshedSummary = buildSummary(latest);
+                finalSummary = {
+                    ...refreshedSummary,
+                    status: settled ? latest.status : outcome.status,
+                    resultQuality: refreshedSummary.resultQuality ?? outcome.resultQuality
+                };
+            }
         } catch {
             if (outcome.status === 'FAILED') {
                 finalSummary.failureReason = await fetchFailureReason(analysisId);
