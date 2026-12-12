@@ -168,6 +168,41 @@ describe('the reason an analysis failed', () => {
         });
     });
 
+    test('`sra status --watch --json` reports TIMEOUT when the watch gives up while the run is still going', async () => {
+        jest.spyOn(configManager, 'load').mockResolvedValue({ analysisId: 'a1' });
+        get
+            .mockResolvedValueOnce({ data: { id: 'a1', status: 'IN_PROGRESS', version: 1, title: 'Running', metadata: {} } })
+            .mockResolvedValueOnce({ data: { id: 'a1', status: 'IN_PROGRESS', version: 1, title: 'Running', metadata: {} } });
+        mockFollowAnalysis.mockResolvedValue({ status: 'TIMEOUT' });
+
+        await status({ watch: true, json: true });
+        expect(process.exitCode).toBe(1);
+        expect(logged.json).toHaveLength(1);
+        expect(logged.json[0]).toMatchObject({ analysisId: 'a1', status: 'TIMEOUT', failureReason: null });
+    });
+
+    // Eval: the status a script reads after `--watch --json`, for each way a watch can end
+    // and each state the platform reports on the refresh.
+    test.each([
+        ['TIMEOUT', 'IN_PROGRESS', 'TIMEOUT'],
+        ['TIMEOUT', 'PENDING', 'TIMEOUT'],
+        ['TIMEOUT', 'COMPLETED', 'COMPLETED'],
+        ['TIMEOUT', 'FAILED', 'FAILED'],
+        ['COMPLETED', 'COMPLETED', 'COMPLETED'],
+        ['FAILED', 'FAILED', 'FAILED']
+    ])('eval: watch ended %s, platform says %s, JSON says %s', async (ended, platform, expected) => {
+        jest.spyOn(configManager, 'load').mockResolvedValue({ analysisId: 'a1' });
+        get
+            .mockResolvedValueOnce({ data: { id: 'a1', status: 'IN_PROGRESS', version: 1, title: 'Running', metadata: {} } })
+            .mockResolvedValueOnce({ data: { id: 'a1', status: platform, version: 1, title: 'Run', resultQuality: platform === 'COMPLETED' ? 'FULL' : null, metadata: {} } })
+            .mockResolvedValue({ data: { metadata: {} } });
+        mockFollowAnalysis.mockResolvedValue({ status: ended, resultQuality: ended === 'COMPLETED' ? 'FULL' : undefined });
+
+        await status({ watch: true, json: true });
+        const summaries = logged.json.filter((entry) => entry && entry.analysisId === 'a1');
+        expect(summaries.at(-1).status).toBe(expected);
+    });
+
     test('`sra status` stays quiet about reasons for an analysis that did not fail', async () => {
         jest.spyOn(configManager, 'load').mockResolvedValue({ analysisId: 'a1' });
         get.mockResolvedValue({
