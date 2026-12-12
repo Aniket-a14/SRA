@@ -341,6 +341,75 @@ describe('RAG Lifecycle: Finalize chunking, lineage superseding & QStash backfil
             expect(retired()).toBe(1);
         });
 
+        const chunksStored = (res) => res.json.mock.calls[0][0].data.chunksStored;
+        const signatureWrites = () => mockTx.$executeRaw.mock.calls
+            .filter(([sql]) => sql.join('').includes('"vectorSignature"')).length;
+        const settle = () => new Promise((resolve) => setImmediate(resolve));
+        const titleOnly = { formatId: 'urs', projectTitle: 'Stock control', revisionHistory: [{ version: '2', description: 'Draft' }] };
+
+        it('stores no chunks for a version with only a title when an earlier version is kept', async () => {
+            const res = await finalize(structuredClone(titleOnly));
+            expect(stored()).toHaveLength(0);
+            expect(chunksStored(res)).toBe(0);
+            expect(retired()).toBe(0);
+        });
+
+        it('still stores a first version that holds only a title, since nothing earlier is kept', async () => {
+            mockTx.analysis.findMany.mockResolvedValue([]);
+            const res = await finalize(structuredClone(titleOnly));
+            expect(chunksStored(res)).toBe(stored().length);
+        });
+
+        it('gives an outdated version no reuse signature and reports nothing stored', async () => {
+            mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v3', version: 3, isFinalized: true }]);
+            const res = await finalize(structuredClone(doc));
+            expect(signatureWrites()).toBe(0);
+            expect(chunksStored(res)).toBe(0);
+        });
+
+        it('queues no vector backfill for an outdated version', async () => {
+            process.env.MOCK_AI = 'false';
+            mockEmbedTextWithMeta.mockResolvedValue({ vector: Array(768).fill(0.1), embeddingModel: 'bge-base-en-v1.5' });
+            // The embedding service is down, so every chunk would be left without a vector.
+            mockEmbedBatchWithMeta.mockResolvedValue({ vectors: [], embeddingModel: null });
+            const { enqueueKnowledgeBackfill } = await import('../../src/services/queueService.js');
+            mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v3', version: 3, isFinalized: true }]);
+            await finalize(structuredClone(doc));
+            await settle();
+            expect(enqueueKnowledgeBackfill).not.toHaveBeenCalled();
+
+            // The same document as the newest version does queue one.
+            jest.clearAllMocks();
+            mockTx.analysis.findMany.mockResolvedValue([{ id: 'a-v1', version: 1, isFinalized: true }]);
+            mockEmbedBatchWithMeta.mockResolvedValue({ vectors: [], embeddingModel: null });
+            mockEmbedTextWithMeta.mockResolvedValue({ vector: Array(768).fill(0.1), embeddingModel: 'bge-base-en-v1.5' });
+            mockDetectPersonNames.mockResolvedValue({ names: [], method: 'rules_only' });
+            await finalize(structuredClone(doc));
+            await settle();
+            expect(enqueueKnowledgeBackfill).toHaveBeenCalledTimes(1);
+        });
+
+        // Eval: every combination of what came before and what the new version holds.
+        // What is remembered must match what the response says was stored, and an
+        // older version's memory is only retired when this version replaces it.
+        it.each([
+            ['first version', [], 'content', { stores: true, retires: false, signs: true }],
+            ['first version', [], 'title only', { stores: true, retires: false, signs: true }],
+            ['newer than v1', [{ id: 'a-v1', version: 1, isFinalized: true }], 'content', { stores: true, retires: true, signs: true }],
+            ['newer than v1', [{ id: 'a-v1', version: 1, isFinalized: true }], 'title only', { stores: false, retires: false, signs: true }],
+            ['older than a finalized v3', [{ id: 'a-v3', version: 3, isFinalized: true }], 'content', { stores: false, retires: false, signs: false }],
+            ['older than a finalized v3', [{ id: 'a-v3', version: 3, isFinalized: true }], 'title only', { stores: false, retires: false, signs: false }],
+            ['older than a draft v3', [{ id: 'a-v3', version: 3, isFinalized: false }], 'content', { stores: true, retires: true, signs: true }],
+            ['older than a draft v3', [{ id: 'a-v3', version: 3, isFinalized: false }], 'title only', { stores: false, retires: false, signs: true }]
+        ])('eval: %s, new version holds %s', async (_, chain, holds, expected) => {
+            mockTx.analysis.findMany.mockResolvedValue(chain);
+            const res = await finalize(holds === 'content' ? structuredClone(doc) : structuredClone(titleOnly));
+            expect(stored().length > 0).toBe(expected.stores);
+            expect(chunksStored(res)).toBe(stored().length);
+            expect(retired()).toBe(expected.retires ? 1 : 0);
+            expect(signatureWrites()).toBe(expected.signs ? 1 : 0);
+        });
+
         it('pools requirement statements only', async () => {
             mockDetectPersonNames.mockResolvedValue({ names: [], method: 'ai' });
             await finalize(structuredClone(doc));

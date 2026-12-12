@@ -1204,6 +1204,9 @@ export const finalizeAnalysis = async (req, res, next) => {
             };
         });
 
+        // What this finalize actually puts into memory; decided inside the transaction, where the
+        // other versions of the document are read under the row lock.
+        let storedChunks = [];
         await prisma.$transaction(async (tx) => {
             if (typeof tx.$queryRaw === 'function') {
                 const lockedRows = await tx.$queryRaw`
@@ -1249,8 +1252,14 @@ export const finalizeAnalysis = async (req, res, next) => {
             if (outdated) {
                 logger.warn({ msg: '[Finalize] A newer version is already remembered; this one is not added', analysisId: id });
             }
+            // A version with nothing but its title, version and revision history keeps the earlier
+            // versions' memory. Its own chunks stay out too: stored as active, they would make it
+            // the newest version for ID lookup, link following and previous-version reads, which
+            // would then hide the requirements that were kept.
+            const keepEarlierMemory = priorAnalysisIds.length > 0 && !replacesEarlierMemory(chunks);
+            storedChunks = outdated || keepEarlierMemory ? [] : chunks;
             if (priorAnalysisIds.length > 0) {
-                if (!replacesEarlierMemory(chunks)) {
+                if (keepEarlierMemory) {
                     logger.warn({ msg: '[Finalize] Nothing to remember in this version; earlier versions are kept', analysisId: id });
                 } else {
                     if (typeof tx.knowledgeChunk?.updateMany === 'function') {
@@ -1276,14 +1285,15 @@ export const finalizeAnalysis = async (req, res, next) => {
                 }
             });
 
-            if (embeddingVector && embeddingVector.length > 0) {
+            // An outdated version is not reusable memory either, so it gets no reuse signature.
+            if (!outdated && embeddingVector && embeddingVector.length > 0) {
                 const vectorString = `[${embeddingVector.join(',')}]`;
                 await tx.$executeRaw`UPDATE "Analysis" SET "vectorSignature" = ${vectorString}::vector, "embeddingModel" = COALESCE(${signatureEmbeddingModel}::text, "embeddingModel") WHERE "id" = ${id}`;
             }
 
-            if (chunks.length > 0 && !outdated) {
+            if (storedChunks.length > 0) {
                 await tx.knowledgeChunk.createMany({
-                    data: chunks.map(chunk => ({
+                    data: storedChunks.map(chunk => ({
                         id: chunk.id,
                         type: chunk.type,
                         content: chunk.content,
@@ -1304,7 +1314,7 @@ export const finalizeAnalysis = async (req, res, next) => {
                     }))
                 });
 
-                const chunksWithVectors = chunks.filter(c => c.embedding && c.embedding.length > 0);
+                const chunksWithVectors = storedChunks.filter(c => c.embedding && c.embedding.length > 0);
                 if (chunksWithVectors.length > 0) {
                     const payload = chunksWithVectors.map(c => ({
                         id: c.id,
@@ -1338,7 +1348,7 @@ export const finalizeAnalysis = async (req, res, next) => {
             actorId: req.user.userId
         });
 
-        const hasUnembeddedChunks = chunks.some((c) => !c.embedding || c.embedding.length === 0);
+        const hasUnembeddedChunks = storedChunks.some((c) => !c.embedding || c.embedding.length === 0);
         if (process.env.MOCK_AI !== 'true' && hasUnembeddedChunks) {
             import('../services/queueService.js')
                 .then(({ enqueueKnowledgeBackfill }) => (
@@ -1357,7 +1367,7 @@ export const finalizeAnalysis = async (req, res, next) => {
         return successResponse(res, {
             message: "Analysis finalized and saved for reuse",
             id: id,
-            chunksStored: chunks.length
+            chunksStored: storedChunks.length
         });
     } catch (error) {
         next(error);
