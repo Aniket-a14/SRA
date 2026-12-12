@@ -116,6 +116,66 @@ const noOutsideReadersSql = (project) => (project.teamId
  * Retrieves granular knowledge chunks based on hybrid semantic + lexical search, fused by relevance.
  * Scoped strictly to the requesting user's authorized personal, project, and team corpora.
  */
+/**
+ * Who may see what for one reader in one project: project access (null when denied), the
+ * organization, and shared-pool access. A search of many queries resolves this once.
+ */
+const resolveRetrievalScope = async ({ userId, projectId = null, organizationId = null }) => {
+    let resolvedOrgId = organizationId || null;
+    let resolvedProject = null;
+    // Fail closed when an explicit projectId is passed and caller lacks project access.
+    if (projectId && (typeof prisma.project?.findUnique === 'function' || typeof prisma.project?.findFirst === 'function')) {
+        const access = await resolveProjectAccess(projectId, userId).catch(() => null);
+        if (!access) return { denied: true };
+        resolvedProject = access.project;
+        resolvedOrgId = resolvedOrgId || resolvedProject?.organizationId || resolvedProject?.team?.organizationId || null;
+    }
+    const poolAccess = await getPoolReadAccess(userId, resolvedOrgId);
+    return { denied: false, resolvedProject, resolvedOrgId, poolAccess };
+};
+
+const embedQueries = async (queries, context, label) => {
+    if (typeof embeddingSvc.embedBatchWithMeta !== 'function') return [];
+    try {
+        const res = await embeddingSvc.embedBatchWithMeta(queries, context);
+        return queries.map((_, index) => {
+            const vector = res?.vectors?.[index];
+            return Array.isArray(vector) && vector.length > 0 ? { vector, embeddingModel: res.embeddingModel || null } : null;
+        });
+    } catch (err) {
+        logger.warn({ msg: `[RAG Service] Batch ${label} embedding failed; each search embeds its own query`, error: err.message });
+        return [];
+    }
+};
+
+/**
+ * Prepare a search of many queries for one reader: access is resolved once and every query is
+ * embedded in one call (two for a reader who indexes with their own key and reads the pool),
+ * instead of once per query. Pass the result to retrieveContext as `options.batch` with the
+ * query's position as `options.batchIndex`. A query the batch has no vector for is embedded on
+ * its own, as before.
+ */
+export const prepareBatchRetrieval = async (queries, { userId, projectId = null, organizationId = null } = {}) => {
+    if (!userId) {
+        throw new Error('prepareBatchRetrieval requires a userId — retrieval is scoped to the requesting user');
+    }
+    const list = Array.isArray(queries) ? queries : [];
+    if (process.env.MOCK_AI === 'true' || list.length === 0) {
+        return { userId, projectId, scope: null, embeddings: [], poolEmbeddings: [] };
+    }
+    const scope = await resolveRetrievalScope({ userId, projectId, organizationId });
+    if (scope.denied) return { userId, projectId, scope, embeddings: [], poolEmbeddings: [] };
+    const [embeddings, poolEmbeddings] = await Promise.all([
+        embedQueries(list, { organizationId: scope.resolvedOrgId, userId, purpose: 'rag_query' }, 'query'),
+        // Pool chunks are embedded by the platform, so an own-key reader's queries are embedded
+        // a second time by the platform, for the pool search alone (see retrieveContext).
+        scope.poolAccess?.ownKey
+            ? embedQueries(list, { organizationId: null, userId: null, purpose: 'rag_query' }, 'pool query')
+            : []
+    ]);
+    return { userId, projectId, scope, embeddings, poolEmbeddings };
+};
+
 export const retrieveContext = async (queryText, options = {}) => {
     const { userId, projectId = null, limit = DEFAULT_RETRIEVAL_LIMIT, includeGraph = true } = options;
 
@@ -133,17 +193,19 @@ export const retrieveContext = async (queryText, options = {}) => {
             ? Math.max(1, Math.floor(parsedLimit))
             : DEFAULT_RETRIEVAL_LIMIT;
 
-        // Fail closed when an explicit projectId is passed and caller lacks project access.
-        let resolvedOrgId = options.organizationId || null;
-        let resolvedProject = null;
-        if (projectId && (typeof prisma.project?.findUnique === 'function' || typeof prisma.project?.findFirst === 'function')) {
-            const access = await resolveProjectAccess(projectId, userId).catch(() => null);
-            if (!access) {
-                return [];
-            }
-            resolvedProject = access.project;
-            resolvedOrgId = resolvedOrgId || resolvedProject?.organizationId || resolvedProject?.team?.organizationId || null;
+        // A batch prepared for this same reader and project carries the scope and the query's
+        // vectors; anything else resolves them here, as a single search always has.
+        const batch = options.batch && options.batch.userId === userId && options.batch.projectId === projectId && options.batch.scope
+            ? options.batch
+            : null;
+        const batchIndex = Number.isInteger(options.batchIndex) ? options.batchIndex : -1;
+        const scope = batch ? batch.scope : await resolveRetrievalScope({ userId, projectId, organizationId: options.organizationId });
+        if (scope.denied) {
+            return [];
         }
+        const { resolvedOrgId, resolvedProject, poolAccess } = scope;
+        const batchedEmbedding = batch ? batch.embeddings[batchIndex] : null;
+        const batchedPoolEmbedding = batch ? batch.poolEmbeddings[batchIndex] : null;
 
         const startedAt = Date.now();
         const overfetchLimit = safeLimit * 3;
@@ -165,7 +227,6 @@ export const retrieveContext = async (queryText, options = {}) => {
         // The shared pool is a second source next to the reader's own work, not a replacement:
         // it ignores the project filter (it is other people's work) and its rows are anonymous.
         // Off, the query is exactly what it was before the pool existed.
-        const poolAccess = await getPoolReadAccess(userId, resolvedOrgId);
         const readPool = poolAccess.allowed;
         const visibilitySql = readPool
             ? Prisma.sql`(${ownVisibilitySql} OR ${sharedPoolSql(userId)})`
@@ -179,7 +240,9 @@ export const retrieveContext = async (queryText, options = {}) => {
         // so their query is embedded a second time by the platform, for the pool search alone.
         // Reading the pool is their own switch (usePool), and this is the only thing it sends out.
         // It starts now so it runs beside the reader's own embedding instead of after it.
-        const poolEmbedPromise = poolAccess.ownKey && typeof embeddingSvc.embedTextWithMeta === 'function'
+        const poolEmbedPromise = batchedPoolEmbedding
+            ? Promise.resolve(batchedPoolEmbedding)
+            : poolAccess.ownKey && typeof embeddingSvc.embedTextWithMeta === 'function'
             ? Promise.resolve()
                 .then(() => embeddingSvc.embedTextWithMeta(queryText, { organizationId: null, userId: null, purpose: 'rag_query' }))
                 .catch((poolEmbedErr) => {
@@ -192,7 +255,10 @@ export const retrieveContext = async (queryText, options = {}) => {
         let vectorStr = null;
         let queryEmbeddingModel = safeGetEmbeddingModel();
         try {
-            if (typeof embeddingSvc.embedTextWithMeta === 'function') {
+            if (batchedEmbedding) {
+                vectorStr = `[${batchedEmbedding.vector.join(',')}]`;
+                queryEmbeddingModel = batchedEmbedding.embeddingModel || queryEmbeddingModel;
+            } else if (typeof embeddingSvc.embedTextWithMeta === 'function') {
                 const res = await embeddingSvc.embedTextWithMeta(queryText, {
                     organizationId: resolvedOrgId,
                     userId,

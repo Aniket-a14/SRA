@@ -32,7 +32,7 @@ import { leaseAborted } from './analysisJobState.js';
 import { STAGE_COST_MS, PipelinePausedError } from './pipelineBudget.js';
 import { triggerReconcileInBackground } from './opportunisticReconcile.js';
 import { EvalService } from './knowledge/evalService.js';
-import { retrieveContext, retrieveDirectAnalysisChunks, retrieveNamedRequirements, formatRagContext } from './knowledge/ragService.js';
+import { retrieveContext, prepareBatchRetrieval, retrieveDirectAnalysisChunks, retrieveNamedRequirements, formatRagContext } from './knowledge/ragService.js';
 import { MAX_RETRIEVAL_FEATURES, RETRIEVAL_RESULTS_PER_QUERY, buildBriefRetrievalQueries, buildFeatureRetrievalQueries, searchInGroups } from './knowledge/retrievalQueryBuilder.js';
 import { deduplicateRetrievalChunks } from './knowledge/retrievalContext.js';
 import { canReadSharedPool, countStillPooled } from './sharedKnowledgeService.js';
@@ -462,9 +462,18 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             // is looked up once, below or with the first piece.
             const searchFeatures = featureList.length > 0;
             const queries = searchFeatures ? buildFeatureRetrievalQueries(featureList) : buildBriefRetrievalQueries(text);
+            // Access is checked and every query embedded once for the whole search, not per query.
+            // If preparing fails, each search checks access and embeds its own query, as before.
+            const batch = await prepareBatchRetrieval(queries, {
+                userId, projectId, organizationId: settings?.organizationId || null
+            }).catch((err) => {
+                logger.warn({ msg: '[RAG] Batch retrieval setup failed; searching query by query', error: err?.message });
+                return null;
+            });
             allRecyclableChunks = await searchInGroups(queries, (query, index) => retrieveContext(query, {
                 userId, projectId, organizationId: settings?.organizationId || null,
-                limit: RETRIEVAL_RESULTS_PER_QUERY, includeGraph: !searchFeatures && index === 0
+                limit: RETRIEVAL_RESULTS_PER_QUERY, includeGraph: !searchFeatures && index === 0,
+                batch, batchIndex: index
             }));
 
             const retrievalScores = new Map(allRecyclableChunks

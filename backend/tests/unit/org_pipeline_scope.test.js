@@ -53,6 +53,7 @@ jest.unstable_mockModule('../../src/services/qualityService.js', () => ({
 }));
 jest.unstable_mockModule('../../src/services/knowledge/ragService.js', () => ({
     retrieveContext: jest.fn(async () => []),
+    prepareBatchRetrieval: jest.fn(async () => null),
     retrieveNamedRequirements: jest.fn().mockResolvedValue([]),
     retrieveDirectAnalysisChunks: jest.fn(async () => []),
     formatRagContext: jest.fn(async () => '')
