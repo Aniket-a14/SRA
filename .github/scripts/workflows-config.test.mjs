@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -149,6 +150,31 @@ test('the backup is opened and uploaded before the drill, so a drill problem can
     backupWorkflow.indexOf('- name: Upload verified backup to artifact storage')
   );
   assert.match(verifyStep, /backup-cli\.js inspect/);
+});
+
+test('the drill can only ever touch the drill database', () => {
+  const run = read('.github/scripts/run-restore-drill.sh');
+  // backup-cli loads backend/.env without overriding; a production DATABASE_URL there must not
+  // reach the drill. The export has to come before the first backup-cli call.
+  const pin = run.indexOf('export DATABASE_URL="$DIRECT_URL"');
+  assert.notEqual(pin, -1, 'run-restore-drill.sh must pin DATABASE_URL to DIRECT_URL');
+  assert.ok(pin < run.indexOf('backup-cli.js'), 'the pin must come before the first backup-cli call');
+});
+
+test('"no backup found" guards can fire: xargs never runs ls with no files', () => {
+  const backupWorkflow = read('.github/workflows/automated-backup.yml');
+  // Without -r, GNU xargs runs `ls -t` once with no arguments, which lists the current
+  // directory, so LATEST_BACKUP was never empty and an unrelated file could be uploaded.
+  assert.doesNotMatch(backupWorkflow, /xargs -0 ls/);
+  assert.equal([...backupWorkflow.matchAll(/xargs -0r ls -t/g)].length, 3);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xargs-'));
+  fs.mkdirSync(path.join(dir, 'backups'));
+  fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+  const latest = (flags) => spawnSync('bash', ['-c',
+    `find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs ${flags} ls -t | head -1`],
+    { cwd: dir, encoding: 'utf8' }).stdout.trim();
+  assert.equal(latest('-0r'), '');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('the drill scripts are valid bash', () => {

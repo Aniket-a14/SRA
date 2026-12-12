@@ -13,6 +13,10 @@ set -euo pipefail
 
 BACKUP_NAME=${1:?usage: run-restore-drill.sh <backup file name>}
 : "${DIRECT_URL:?DIRECT_URL must point at the ephemeral drill database}"
+# backup-cli loads backend/.env, which does not override what is already set. Pin DATABASE_URL to
+# the drill database too, so a DATABASE_URL in that file (production, on a developer machine) can
+# never be the database this drill reads, inspects or restores into.
+export DATABASE_URL="$DIRECT_URL"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 INSPECT=$(mktemp)
 trap 'rm -f "$INSPECT"' EXIT

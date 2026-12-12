@@ -78,7 +78,7 @@ jobs:
           BACKUP_DIR: ./backups
         run: |
           # Newest by mtime; find (not ls) so unusual filenames survive.
-          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0r ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found to verify"; exit 1; }
           node scripts/backup-cli.js verify "$(basename "$LATEST_BACKUP")"
           # `verify` only checksums the file. `inspect` decrypts it (GCM fails on a wrong key or a
@@ -112,7 +112,7 @@ jobs:
             echo "Object store backup secrets not configured; skipping S3/R2 upload."
             exit 0
           fi
-          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0r ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for object store upload"; exit 1; }
           ENDPOINT_ARG=""
           [ -n "$BACKUP_S3_ENDPOINT" ] && ENDPOINT_ARG="--endpoint-url ${BACKUP_S3_ENDPOINT}"
@@ -134,7 +134,7 @@ jobs:
           BACKUP_DIR: ./backups
         run: |
           set -euo pipefail
-          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0 ls -t | head -1)
+          LATEST_BACKUP=$(find backups -maxdepth 1 -name '*.enc' -type f -print0 | xargs -0r ls -t | head -1)
           [ -n "$LATEST_BACKUP" ] || { echo "No backup file found for restore drill"; exit 1; }
           # The drill itself lives in a script so the CI job backup-drill.yml runs the same code
           # against a fixture database on every change that could break it.

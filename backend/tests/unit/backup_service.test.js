@@ -386,3 +386,107 @@ describe('BackupService: reading what a backup needs (restore drill)', () => {
         await expect(backupService.inspectBackup('missing.sql')).rejects.toThrow(/ENOENT/);
     });
 });
+
+/**
+ * A restore writes to one database and never moves on to another after a failure.
+ *
+ * pg_restore runs with -c (drop every object, then recreate it). restoreBackup used to try
+ * DIRECT_URL and, on any failure, retry the same clean-restore against DATABASE_URL. The restore
+ * drill sets DIRECT_URL to a throwaway database, but backup-cli loads backend/.env without
+ * overriding, so on a developer machine DATABASE_URL can still be production: one failed drill
+ * restore would then wipe and reload production.
+ */
+describe('BackupService: restore never falls through to another database', () => {
+    const DRILL = 'postgresql://postgres:secret@localhost:5433/sra_restore_drill';
+    const PRODUCTION = 'postgresql://postgres.prodref:prodpw@aws-1.supabase.com:5432/postgres';
+    let originalEnv;
+
+    const succeed = (cmd, args, options, cb) => {
+        if (typeof args === 'function') cb = args;
+        else if (typeof options === 'function') cb = options;
+        cb(null, { stdout: '', stderr: '' });
+    };
+    const fail = (cmd, args, options, cb) => {
+        if (typeof args === 'function') cb = args;
+        else if (typeof options === 'function') cb = options;
+        cb(Object.assign(new Error('Command failed'), { stderr: 'pg_restore: error: could not connect to server\n' }));
+    };
+    const restoreHosts = () => execFile.mock.calls
+        .filter(([cmd]) => cmd === 'pg_restore')
+        .map(([, args]) => `${args[args.indexOf('-h') + 1]}:${args[args.indexOf('-p') + 1]}/${args[args.indexOf('-d') + 1]}`);
+
+    beforeEach(() => {
+        originalEnv = { ...process.env };
+        jest.clearAllMocks();
+        Object.defineProperty(process, 'platform', { value: 'linux' });
+    });
+
+    afterEach(() => {
+        execFile.mockImplementation(succeed);
+        process.env = originalEnv;
+        jest.restoreAllMocks();
+    });
+
+    it('a failed restore into DIRECT_URL is never retried against DATABASE_URL', async () => {
+        process.env.DIRECT_URL = DRILL;
+        process.env.DATABASE_URL = PRODUCTION;
+        execFile.mockImplementation(fail);
+
+        await expect(backupService.restoreBackup('sample.sql', { schema: 'public', noOwner: true }))
+            .rejects.toThrow(/localhost:5433\/sra_restore_drill failed: .*could not connect/);
+
+        expect(restoreHosts()).toEqual(['localhost:5433/sra_restore_drill']);
+    });
+
+    it('restores into DIRECT_URL when both are set, and only there', async () => {
+        process.env.DIRECT_URL = DRILL;
+        process.env.DATABASE_URL = PRODUCTION;
+        execFile.mockImplementation(succeed);
+
+        await backupService.restoreBackup('sample.sql');
+
+        expect(restoreHosts()).toEqual(['localhost:5433/sra_restore_drill']);
+    });
+
+    it('uses DATABASE_URL only when DIRECT_URL is not set', async () => {
+        delete process.env.DIRECT_URL;
+        process.env.DATABASE_URL = DRILL;
+        execFile.mockImplementation(succeed);
+
+        await backupService.restoreBackup('sample.sql');
+
+        expect(restoreHosts()).toEqual(['localhost:5433/sra_restore_drill']);
+    });
+
+    it('refuses with neither variable set', async () => {
+        delete process.env.DIRECT_URL;
+        delete process.env.DATABASE_URL;
+
+        await expect(backupService.restoreBackup('sample.sql')).rejects.toThrow(/Neither DIRECT_URL nor DATABASE_URL/);
+        expect(restoreHosts()).toEqual([]);
+    });
+
+    // Eval: whatever the pair of targets and however the restore fails, pg_restore runs exactly
+    // once and only against the first configured target.
+    it.each([
+        ['connection refused', 'pg_restore: error: connection to server failed: Connection refused'],
+        ['bad password', 'pg_restore: error: password authentication failed for user "postgres"'],
+        ['restore error', 'pg_restore: error: could not execute query: ERROR: type "vector" does not exist'],
+        ['no stderr', ''],
+    ])('exactly one pg_restore attempt on failure (%s)', async (_label, stderr) => {
+        for (const [direct, database] of [[DRILL, PRODUCTION], [PRODUCTION, DRILL], [DRILL, `${DRILL}?sslmode=disable`]]) {
+            jest.clearAllMocks();
+            process.env.DIRECT_URL = direct;
+            process.env.DATABASE_URL = database;
+            execFile.mockImplementation((cmd, args, options, cb) => {
+                if (typeof args === 'function') cb = args;
+                else if (typeof options === 'function') cb = options;
+                cb(Object.assign(new Error('Command failed'), { stderr }));
+            });
+
+            await expect(backupService.restoreBackup('sample.sql')).rejects.toThrow(/pg_restore into/);
+            const target = new URL(direct);
+            expect(restoreHosts()).toEqual([`${target.hostname}:${target.port || '5432'}/${target.pathname.slice(1)}`]);
+        }
+    });
+});

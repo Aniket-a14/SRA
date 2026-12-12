@@ -143,6 +143,23 @@ class BackupService {
     }
 
     /**
+     * The one database a restore writes to: DIRECT_URL when it is set, otherwise DATABASE_URL.
+     *
+     * Unlike a dump, a restore never moves on to the other variable after a failure. It runs
+     * pg_restore -c, which drops every object before recreating it, and DIRECT_URL and
+     * DATABASE_URL need not name the same database. Falling through once let a failed drill
+     * restore (DIRECT_URL = the throwaway drill database) go on to clean-restore whatever
+     * DATABASE_URL held, which on a developer machine is often production.
+     */
+    resolveRestoreTarget() {
+        const target = process.env.DIRECT_URL || process.env.DATABASE_URL;
+        if (!target) {
+            throw new Error('Neither DIRECT_URL nor DATABASE_URL is configured');
+        }
+        return target;
+    }
+
+    /**
      * Refuse to start a dump that pg_dump will abort anyway.
      *
      * pg_dump will not dump a server newer than itself. This is exactly how the scheduled
@@ -438,57 +455,49 @@ class BackupService {
 
             // Restore database (Windows-compatible)
             logger.info({ backupFileName, schema: options.schema || null }, 'Restoring backup');
-            const connectionStrings = [...new Set([process.env.DIRECT_URL, process.env.DATABASE_URL].filter(Boolean))];
-            if (connectionStrings.length === 0) {
-                throw new Error('Neither DIRECT_URL nor DATABASE_URL is configured');
-            }
+            // One target only. pg_restore runs with -c (drop, then recreate), so a restore that
+            // failed on DIRECT_URL must never be retried on DATABASE_URL: the two can name
+            // different databases (the restore drill points DIRECT_URL at a throwaway database
+            // while backend/.env can still hold production's DATABASE_URL).
+            const connectionString = this.resolveRestoreTarget();
+            const dbUrl = new URL(connectionString);
+            const host = dbUrl.hostname;
+            const port = dbUrl.port || '5432';
+            const database = dbUrl.pathname.slice(1);
+            const user = dbUrl.username;
+            const password = decodeURIComponent(dbUrl.password);
+            const isWindows = process.platform === 'win32';
+            let pgpassFile = null;
 
-            let restoreSuccessful = false;
-            let lastError = null;
+            try {
+                if (isWindows) {
+                    pgpassFile = path.join(os.tmpdir(), '.pgpass');
+                    const pgpassContent = `${host}:${port}:${database}:${user}:${password}`;
+                    await fs.writeFile(pgpassFile, pgpassContent, { mode: 0o600 });
+                    process.env.PGPASSFILE = pgpassFile;
+                }
 
-            for (const connectionString of connectionStrings) {
-                const dbUrl = new URL(connectionString);
-                const host = dbUrl.hostname;
-                const port = dbUrl.port || '5432';
-                const database = dbUrl.pathname.slice(1);
-                const user = dbUrl.username;
-                const password = decodeURIComponent(dbUrl.password);
-                const isWindows = process.platform === 'win32';
-                let pgpassFile = null;
+                const execOptions = isWindows ? undefined : { env: { ...process.env, PGPASSWORD: password } };
+                const restoreArgs = ['-h', host, '-p', port, '-U', user, '-d', database, '-c', '--if-exists'];
+                if (options.noOwner) restoreArgs.push('--no-owner', '--no-privileges');
+                if (options.schema) restoreArgs.push('--schema', options.schema);
+                restoreArgs.push(restorePath);
 
-                try {
-                    if (isWindows) {
-                        pgpassFile = path.join(os.tmpdir(), '.pgpass');
-                        const pgpassContent = `${host}:${port}:${database}:${user}:${password}`;
-                        await fs.writeFile(pgpassFile, pgpassContent, { mode: 0o600 });
-                        process.env.PGPASSFILE = pgpassFile;
-                    }
-
-                    const execOptions = isWindows ? undefined : { env: { ...process.env, PGPASSWORD: password } };
-                    const restoreArgs = ['-h', host, '-p', port, '-U', user, '-d', database, '-c', '--if-exists'];
-                    if (options.noOwner) restoreArgs.push('--no-owner', '--no-privileges');
-                    if (options.schema) restoreArgs.push('--schema', options.schema);
-                    restoreArgs.push(restorePath);
-
-                    await execFileAsync('pg_restore', restoreArgs, execOptions);
-                    restoreSuccessful = true;
-                    break;
-                } catch (error) {
-                    lastError = error;
-                } finally {
-                    if (isWindows && pgpassFile) {
-                        try {
-                            await fs.unlink(pgpassFile);
-                        } catch {
-                            // Ignore cleanup errors
-                        } finally {
-                            delete process.env.PGPASSFILE;
-                        }
+                await execFileAsync('pg_restore', restoreArgs, execOptions);
+            } catch (error) {
+                const detail = String(error.stderr || error.message || '').trim().split('\n').slice(-3).join(' ');
+                throw new Error(`pg_restore into ${host}:${port}/${database} failed: ${detail}`, { cause: error });
+            } finally {
+                if (isWindows && pgpassFile) {
+                    try {
+                        await fs.unlink(pgpassFile);
+                    } catch {
+                        // Ignore cleanup errors
+                    } finally {
+                        delete process.env.PGPASSFILE;
                     }
                 }
             }
-
-            if (!restoreSuccessful) throw lastError;
 
             logger.info('Backup restored successfully');
             return { success: true };
