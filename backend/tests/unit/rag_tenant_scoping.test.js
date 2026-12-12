@@ -157,6 +157,15 @@ describe('searchGoldStandardFragments', () => {
         expect(values).toContain(USER_ID);
     });
 
+    it('offers requirement and feature statements only, never rows, prose or diagrams', async () => {
+        const { searchGoldStandardFragments } = await import('../../src/services/knowledge/ragService.js');
+
+        await searchGoldStandardFragments('login flow', null, USER_ID);
+
+        // Chunks written before `kind` existed are all requirements, hence the default.
+        expect(lastQuery().sql).toMatch(/COALESCE\(kc\.metadata->>'kind', 'requirement'\) IN \('requirement', 'feature'\)/);
+    });
+
     it('throws without a caller', async () => {
         const { searchGoldStandardFragments } = await import('../../src/services/knowledge/ragService.js');
 

@@ -83,7 +83,7 @@ export function SharedKnowledgeCard() {
         <fieldset className="space-y-3 rounded-xl border border-border p-4" aria-label="Shared knowledge">
             <legend className="px-1 text-sm font-medium">Shared knowledge</legend>
             <p className="text-xs text-muted-foreground">
-                Documents you finalize can help other people&apos;s drafts, and yours can learn from theirs. It is used only as background for the
+                Requirement statements you finalize can help other people&apos;s drafts, and yours can learn from theirs. It is used only as background for the
                 writing model. Nobody sees your document, its title or who wrote it. Documents in a team or organization are never shared.
             </p>
 

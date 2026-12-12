@@ -550,6 +550,8 @@ export const searchGoldStandardFragments = async (query, type = null, userId, op
             LEFT JOIN "Project" p ON a."projectId" = p.id
             WHERE kc.embedding IS NOT NULL
             AND kc."isActive" = true
+            -- A suggestion is appended to the document as a feature, so only statements qualify.
+            AND COALESCE(kc.metadata->>'kind', 'requirement') IN ('requirement', 'feature')
             AND (${activeEmbeddingModel}::text IS NULL OR kc."embeddingModel" = ${activeEmbeddingModel})
             AND a."isFinalized" = true
             AND ${visibilitySql}
