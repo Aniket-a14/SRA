@@ -28,7 +28,8 @@ jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => (
     extractGraph: mockExtractGraph
 }));
 jest.unstable_mockModule('../../src/services/providers/providerKeyService.js', () => ({
-    resolveProviderForUser: mockResolveProviderForUser
+    resolveProviderForUser: mockResolveProviderForUser,
+    resolveProviderKey: jest.fn()
 }));
 jest.unstable_mockModule('../../src/services/reconciliationService.js', () => ({
     runReconciliation: jest.fn()

@@ -24,7 +24,7 @@ export default function PrivacyPage() {
             eyebrow="Legal"
             title="Privacy Policy"
             summary="What we collect, why we have it, who else sees it, how long we keep it, and what you can require us to do about it."
-            lastUpdated="11 December 2026"
+            lastUpdated="12 December 2026"
         >
             <h2>Who we are</h2>
             <p>
@@ -134,26 +134,32 @@ export default function PrivacyPage() {
                         <td>Your chosen AI provider (Google, OpenAI, Anthropic, xAI or Groq)</td>
                         <td>
                             The text you submit for analysis, sent under <em>your own</em> API
-                            key. Their terms govern that processing — including whether they
-                            retain or train on it. See the note below.
+                            key. When you finalise a document that could share statements (see shared
+                            knowledge below), those requirement statements are also sent to check
+                            whether they name a person. Their terms govern that processing —
+                            including whether they retain or train on it. See the note below.
                         </td>
                     </tr>
                     <tr>
                         <td>Cloudflare (search indexing)</td>
                         <td>
-                            Passages of your requirements, turned into search data so earlier
-                            work can be found. These calls are made with our keys, not yours,
-                            unless you choose your own key for this in Settings (below). If you
-                            use your own key and keep shared knowledge on, the words of a
-                            search for shared passages are also turned into search data by
-                            Cloudflare, so they can be matched against the shared passages.
+                            Passages of your finalised documents, after we try to remove contact
+                            details and ID numbers (see below), turned into search data so earlier work can be found.
+                            While a draft is being written, your brief, draft sections and
+                            search words are turned into search data too, so they can be matched
+                            against that earlier work; personal details are not removed from
+                            these. These calls are made with our keys, not yours, unless you
+                            choose your own key for this in Settings (below). If you use your
+                            own key and keep shared knowledge on, the words of a search for
+                            shared passages still go to Cloudflare.
                         </td>
                     </tr>
                     <tr>
                         <td>Google or OpenAI, if you choose your own key for search indexing</td>
                         <td>
-                            The same passages, sent under <em>your own</em> key instead of ours,
-                            only after you pick that in Settings. Nothing goes to them for
+                            The same passages, briefs, draft sections and search words, sent
+                            under <em>your own</em> key instead of ours, only after you pick that
+                            in Settings. Nothing goes to them for
                             indexing otherwise. Their terms govern it; on Google&apos;s free tier,
                             Google may use what it receives to improve its products.
                         </td>
@@ -206,20 +212,33 @@ export default function PrivacyPage() {
 
             <h2>Your content stays yours</h2>
             <p>
-                Requirements you finalise are indexed so the system can reuse earlier work
-                when drafting something new. <strong>Reuse that you can see only draws on
+                Documents you finalise are indexed, including their requirements, tables,
+                text and diagrams, so the system can reuse earlier work when drafting
+                something new. <strong>Reuse that you can see only draws on
                 documents you can already open:</strong> your private work, and projects shared
                 with you through a team or an organization. Your requirements are never
                 suggested, listed or shown to someone who could not open them, and they are
                 not used to train any model.
             </p>
             <p>
-                <strong>Shared knowledge.</strong> On the Personal and Pro plans, requirements
-                you finalise outside any team or organization may also be used as anonymous
-                background for other people&apos;s drafts. They are added to what the writing
+                <strong>Check your documents for personal details.</strong> Names are left as
+                written, so remove any name or other detail you do not want indexed. Before
+                anything is indexed we try to remove email addresses, phone numbers, payment
+                card numbers, IP addresses and national ID numbers in common formats. Unusual
+                formats can be missed. Your document itself is not changed. This applies from
+                the next time you finalise; entries indexed before 12 December 2026 are as they
+                were.
+            </p>
+            <p>
+                <strong>Shared knowledge.</strong> On the Personal and Pro plans, requirement
+                statements you finalise outside any team or organization may also be used as
+                anonymous background for other people&apos;s drafts. Since 12 December 2026 a
+                statement is shared only after your AI provider has checked it and found no
+                person named in it. That check can miss one.
+                Tables, free text and diagrams are never shared. They are added to what the writing
                 model reads, never displayed, never named, and carry no title or author, but
                 they are sent to that other person&apos;s AI provider as part of their prompt.
-                Personal always shares; Pro can turn it off in Settings, which withdraws
+                On Personal, sharing is always on; Pro can turn it off in Settings, which withdraws
                 everything straight away. Documents in a team or organization are never
                 shared, and people who belong to one do not share even from their own
                 projects. Documents finalised before this feature launched are never shared.

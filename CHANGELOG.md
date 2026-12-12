@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Search memory
+- **Changed** what SRA remembers from a finalized document: every format is now indexed in full (before, most formats indexed little or nothing). SRA now tries to remove email addresses, phone numbers and ID numbers before indexing. Names stay, so check your documents before finalizing.
+
 ### Command line and AI assistants
 - **Changed** the approval page for `sra auth login --browser` to match the sign-in pages, with a clearer warning when the command asks for admin access.
 - **Changed** the `/developers` page and the AI Assistants chapter to show how to add SRA to Codex, including that Codex only reads a project's settings in a folder you have trusted.

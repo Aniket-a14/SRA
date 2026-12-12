@@ -26,6 +26,9 @@ import { ErrorCodes } from '../utils/errorCodes.js';
 import { createSSEStream } from '../utils/sseWriter.js';
 import { ensureProjectExists } from '../services/projectService.js';
 import { isValidFormatId, resolveFormatSpec } from '../formats/index.js';
+import { buildChunks, replacesEarlierMemory } from '../services/knowledge/chunkBuilder.js';
+import { redactPersonalData, readBrief, briefToText, personMatcher } from '../services/knowledge/redactPersonalData.js';
+import { detectPersonNames } from '../services/knowledge/personalData.js';
 import { resolveEffectiveFormatSpec } from '../services/templateService.js';
 import { buildContractsForAnalysis, ALLOWED_CONTRACT_TYPES } from '../services/codegen/index.js';
 import {
@@ -99,6 +102,8 @@ async function ensureOrgProject(userId, organizationId, srsData, text) {
     await invalidateProjectMembersCaches(created.id, userId);
     return created.id;
 }
+
+const VECTOR_WRITE_BATCH = 100;
 
 export const analyze = async (req, res, next) => {
     try {
@@ -1035,14 +1040,27 @@ export const finalizeAnalysis = async (req, res, next) => {
             projectId: analysis.projectId || null
         });
 
+        // What gets remembered is built from one copy of the document and its brief with contact details
+        // and ID numbers removed: chunks, similarity signature and reuse hints alike. The stored
+        // document is never changed.
+        const analysisProjectId = analysis.projectId || null;
+        const result = analysis.resultJson || {};
+        const spec = resolveFormatSpec(result);
+        const redacted = redactPersonalData({ document: result, brief: readBrief(analysis.inputText) });
+        // A failed redaction leaves these empty: nothing is indexed rather than something unredacted.
+        const safeResult = redacted.doc.document || {};
+        const signatureText = briefToText(redacted.doc.brief);
+
         let embeddingVector = [];
         let signatureEmbeddingModel = null;
         try {
-            if (process.env.MOCK_AI === 'true') {
+            if (!signatureText) {
+                // No redacted brief, so no signature.
+            } else if (process.env.MOCK_AI === 'true') {
                 embeddingVector = Array(768).fill(0.1);
                 signatureEmbeddingModel = 'bge-base-en-v1.5';
             } else if (typeof embeddingSvc.embedTextWithMeta === 'function') {
-                const res = await embeddingSvc.embedTextWithMeta(analysis.inputText.trim(), {
+                const res = await embeddingSvc.embedTextWithMeta(signatureText, {
                     userId: embeddingUserId,
                     organizationId: analysisOrgId,
                     purpose: 'chunk_index'
@@ -1050,22 +1068,11 @@ export const finalizeAnalysis = async (req, res, next) => {
                 embeddingVector = res?.vector || [];
                 signatureEmbeddingModel = res?.embeddingModel || null;
             } else if (typeof embeddingSvc.embedText === 'function') {
-                embeddingVector = await embeddingSvc.embedText(analysis.inputText.trim());
+                embeddingVector = await embeddingSvc.embedText(signatureText);
             }
         } catch (e) {
             logger.error({ err: e }, "Embedding generation failed, proceeding with finalization without vector");
         }
-
-        const result = analysis.resultJson || {};
-        const reqItemText = (item) => {
-            if (typeof item === 'string') return item;
-            if (item && typeof item === 'object') {
-                return [item.id, item.description, item.rationale, item.fitCriterion, item.verificationMethod]
-                    .filter(Boolean)
-                    .join(' ');
-            }
-            return '';
-        };
 
         const normalizeFeatureEntry = (entry, idx) => {
             if (typeof entry === 'string') {
@@ -1089,14 +1096,14 @@ export const finalizeAnalysis = async (req, res, next) => {
             return entry;
         };
 
-        const rawFeaturesSource = Array.isArray(result.systemFeatures)
-            ? result.systemFeatures
-            : Array.isArray(result.systemFunctions)
-                ? result.systemFunctions
-                : Array.isArray(result.functionalRequirements)
-                    ? result.functionalRequirements
-                    : Array.isArray(result.userStories)
-                        ? result.userStories.map((story) => ({
+        const rawFeaturesSource = Array.isArray(safeResult.systemFeatures)
+            ? safeResult.systemFeatures
+            : Array.isArray(safeResult.systemFunctions)
+                ? safeResult.systemFunctions
+                : Array.isArray(safeResult.functionalRequirements)
+                    ? safeResult.functionalRequirements
+                    : Array.isArray(safeResult.userStories)
+                        ? safeResult.userStories.map((story) => ({
                             name: story.epic || story.action || story.id || 'User Story',
                             description: `As a ${story.role || 'user'}, I want ${story.action || ''}, so that ${story.benefit || ''}`.trim(),
                             functionalRequirements: Array.isArray(story.acceptanceCriteria) ? story.acceptanceCriteria : []
@@ -1109,10 +1116,10 @@ export const finalizeAnalysis = async (req, res, next) => {
 
         const heuristicSignature = {
             domainTag: (
-                result?.introduction?.productScope
-                || result?.introduction?.scope
-                || result?.purpose?.businessProblem
-                || result?.overview?.vision
+                safeResult?.introduction?.productScope
+                || safeResult?.introduction?.scope
+                || safeResult?.purpose?.businessProblem
+                || safeResult?.overview?.vision
                 || "General"
             ).slice(0, 50),
             featuresTag: rawFeatures.map(f => String(f?.name || 'Feature').slice(0, 30)),
@@ -1124,7 +1131,6 @@ export const finalizeAnalysis = async (req, res, next) => {
             heuristicSignature: heuristicSignature
         };
 
-        const chunks = [];
         const normalizedAuditPct =
             normalizeScore(result.benchmarks?.qualityAudit?.overallScore, result.benchmarks?.qualityAudit?.scores)
             ?? normalizeScore(result.qualityAudit?.score, result.qualityAudit);
@@ -1132,107 +1138,31 @@ export const finalizeAnalysis = async (req, res, next) => {
             ? Math.min(1, Math.max(0, normalizedAuditPct / 100))
             : null;
 
-        const MAX_CHUNK_CHARS = 1600;
-        const buildBoundedItemGroups = (items, headerText) => {
-            if (!Array.isArray(items) || items.length === 0) return [];
-            const groups = [];
-            let current = [];
-            let currentLen = headerText.length;
-            for (const item of items) {
-                const text = reqItemText(item);
-                if (current.length > 0 && currentLen + text.length + 2 > MAX_CHUNK_CHARS) {
-                    groups.push(current);
-                    current = [item];
-                    currentLen = headerText.length + text.length;
-                } else {
-                    current.push(item);
-                    currentLen += text.length + 2;
-                }
-            }
-            if (current.length > 0) groups.push(current);
-            return groups;
+        const chunkDefs = buildChunks(safeResult, spec, {
+            analysisId: id,
+            projectId: analysisProjectId,
+            version: analysis.version || 1,
+            qualityScore: overallScore
+        });
+
+        // A statement is shared only when the author's own model has read it and found nobody in it.
+        // Nothing else is sent, and team or organization work is not sent at all.
+        const wordsOf = (def) => {
+            const values = briefToText([def.content, def.tags]).split('\n').filter((value) => !def.chunkText.includes(value));
+            return [def.chunkText, ...values].join('\n');
         };
-
-        const chunkDefs = [];
-        const analysisProjectId = analysis.projectId || null;
-
-        if (rawFeatures.length > 0) {
-            rawFeatures.forEach((feature) => {
-                const featureTitle = String(feature.name || 'Feature');
-                const featureDesc = String(feature.description || '');
-                const reqs = Array.isArray(feature.functionalRequirements) ? feature.functionalRequirements : [];
-                const header = `Feature: ${featureTitle}\nDescription: ${featureDesc}\nRequirements:\n`;
-                const groups = buildBoundedItemGroups(reqs, header);
-
-                if (groups.length === 0) {
-                    const chunkText = `Feature: ${featureTitle}\nDescription: ${featureDesc}`.slice(0, MAX_CHUNK_CHARS * 2);
-                    const contentStr = JSON.stringify(feature);
-                    chunkDefs.push({
-                        id: crypto.randomUUID(),
-                        type: 'FEATURE',
-                        content: feature,
-                        hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
-                        tags: [featureTitle],
-                        projectId: analysisProjectId,
-                        sourceAnalysisId: id,
-                        chunkText,
-                        chunkIndex: 0,
-                        qualityScore: overallScore
-                    });
-                } else {
-                    groups.forEach((reqGroup, partIdx) => {
-                        const partSuffix = groups.length > 1 ? ` (Part ${partIdx + 1}/${groups.length})` : '';
-                        const chunkContent = groups.length > 1
-                            ? { ...feature, functionalRequirements: reqGroup, part: `${partIdx + 1}/${groups.length}` }
-                            : feature;
-                        const contentStr = JSON.stringify(chunkContent);
-                        const reqTags = reqGroup.map(r => reqItemText(r).slice(0, 20)).filter(Boolean);
-                        const chunkText = `Feature: ${featureTitle}${partSuffix}\nDescription: ${featureDesc}\nRequirements:\n${reqGroup.map(reqItemText).join('\n')}`;
-                        chunkDefs.push({
-                            id: crypto.randomUUID(),
-                            type: 'FEATURE',
-                            content: chunkContent,
-                            hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
-                            tags: [featureTitle, ...reqTags],
-                            projectId: analysisProjectId,
-                            sourceAnalysisId: id,
-                            chunkText,
-                            chunkIndex: partIdx,
-                            qualityScore: overallScore
-                        });
-                    });
-                }
+        const shareable = sharedPool ? chunkDefs.filter((def) => def.poolable) : [];
+        let nameCheck = null;
+        if (shareable.length > 0) {
+            const promptSettings = analysis.metadata?.promptSettings || {};
+            nameCheck = await detectPersonNames(shareable.map(wordsOf).join('\n\n'), {
+                userId: req.user.userId,
+                organizationId: analysisOrgId,
+                provider: promptSettings.modelProvider,
+                modelName: promptSettings.modelName
             });
         }
-
-        const nfrSource = Array.isArray(result.nonFunctionalRequirements)
-            ? { GENERAL: result.nonFunctionalRequirements }
-            : (result.nonFunctionalRequirements || result.systemAttributes || null);
-
-        if (nfrSource && typeof nfrSource === 'object') {
-            for (const [category, reqs] of Object.entries(nfrSource)) {
-                if (Array.isArray(reqs) && reqs.length > 0) {
-                    const header = `Non-Functional Requirement - ${category}:\n`;
-                    const groups = buildBoundedItemGroups(reqs, header);
-                    groups.forEach((reqGroup, partIdx) => {
-                        const partSuffix = groups.length > 1 ? ` (Part ${partIdx + 1}/${groups.length})` : '';
-                        const contentStr = JSON.stringify(reqGroup);
-                        chunkDefs.push({
-                            id: crypto.randomUUID(),
-                            type: `NFR_${category.toUpperCase()}`,
-                            content: reqGroup,
-                            hash: crypto.createHash('sha256').update(contentStr).digest('hex'),
-                            tags: [category],
-                            projectId: analysisProjectId,
-                            sourceAnalysisId: id,
-                            chunkText: `Non-Functional Requirement - ${category}${partSuffix}:\n${reqGroup.map(reqItemText).join('\n')}`,
-                            chunkIndex: partIdx,
-                            qualityScore: overallScore
-                        });
-                    });
-                }
-            }
-        }
+        const mentionsPerson = personMatcher(nameCheck?.names);
 
         let batchEmbeddings = [];
         let activeEmbeddingModel = null;
@@ -1260,21 +1190,18 @@ export const finalizeAnalysis = async (req, res, next) => {
             }
         }
 
-        chunkDefs.forEach((def, idx) => {
-            chunks.push({
-                id: def.id,
-                type: def.type,
-                content: def.content,
-                chunkText: def.chunkText,
-                chunkIndex: def.chunkIndex,
-                projectId: def.projectId,
-                hash: def.hash,
-                tags: def.tags,
-                sourceAnalysisId: def.sourceAnalysisId,
-                embedding: Array.isArray(batchEmbeddings[idx]) && batchEmbeddings[idx].length > 0 ? batchEmbeddings[idx] : null,
-                embeddingModel: Array.isArray(batchEmbeddings[idx]) && batchEmbeddings[idx].length > 0 ? activeEmbeddingModel : null,
-                qualityScore: def.qualityScore
-            });
+        const chunks = chunkDefs.map((def, idx) => {
+            const embedded = Array.isArray(batchEmbeddings[idx]) && batchEmbeddings[idx].length > 0;
+            return {
+                ...def,
+                metadata: {
+                    ...def.metadata,
+                    ...(nameCheck ? { nameDetection: nameCheck.method } : {}),
+                    ...(analysis.suiteId ? { suiteId: analysis.suiteId, suiteSlotKey: analysis.suiteSlotKey } : {})
+                },
+                embedding: embedded ? batchEmbeddings[idx] : null,
+                embeddingModel: embedded ? activeEmbeddingModel : null
+            };
         });
 
         await prisma.$transaction(async (tx) => {
@@ -1313,22 +1240,31 @@ export const finalizeAnalysis = async (req, res, next) => {
                         OR: [{ id: rootChainId }, { rootId: rootChainId }],
                         NOT: { id }
                     },
-                    select: { id: true }
+                    select: { id: true, version: true, isFinalized: true }
                 })
                 : [];
-            const priorAnalysisIds = (chainRows || []).map((r) => r.id).filter(Boolean);
+            // Finalizing an older version after a newer one must not put the old text back in memory.
+            const outdated = (chainRows || []).some((r) => r.isFinalized && r.version > (analysis.version || 1));
+            const priorAnalysisIds = outdated ? [] : (chainRows || []).map((r) => r.id).filter(Boolean);
+            if (outdated) {
+                logger.warn({ msg: '[Finalize] A newer version is already remembered; this one is not added', analysisId: id });
+            }
             if (priorAnalysisIds.length > 0) {
-                if (typeof tx.knowledgeChunk?.updateMany === 'function') {
-                    await tx.knowledgeChunk.updateMany({
-                        where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true },
-                        data: { isActive: false, supersededAt: new Date() }
-                    });
-                }
-                if (typeof tx.graphEdge?.updateMany === 'function') {
-                    await tx.graphEdge.updateMany({
-                        where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true },
-                        data: { isActive: false }
-                    });
+                if (!replacesEarlierMemory(chunks)) {
+                    logger.warn({ msg: '[Finalize] Nothing to remember in this version; earlier versions are kept', analysisId: id });
+                } else {
+                    if (typeof tx.knowledgeChunk?.updateMany === 'function') {
+                        await tx.knowledgeChunk.updateMany({
+                            where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true },
+                            data: { isActive: false, supersededAt: new Date() }
+                        });
+                    }
+                    if (typeof tx.graphEdge?.updateMany === 'function') {
+                        await tx.graphEdge.updateMany({
+                            where: { sourceAnalysisId: { in: priorAnalysisIds }, isActive: true },
+                            data: { isActive: false }
+                        });
+                    }
                 }
             }
 
@@ -1345,7 +1281,7 @@ export const finalizeAnalysis = async (req, res, next) => {
                 await tx.$executeRaw`UPDATE "Analysis" SET "vectorSignature" = ${vectorString}::vector, "embeddingModel" = COALESCE(${signatureEmbeddingModel}::text, "embeddingModel") WHERE "id" = ${id}`;
             }
 
-            if (chunks.length > 0) {
+            if (chunks.length > 0 && !outdated) {
                 await tx.knowledgeChunk.createMany({
                     data: chunks.map(chunk => ({
                         id: chunk.id,
@@ -1356,7 +1292,10 @@ export const finalizeAnalysis = async (req, res, next) => {
                         ...(chunk.projectId ? { projectId: chunk.projectId } : {}),
                         ...(chunk.embeddingModel ? { embeddingModel: chunk.embeddingModel } : {}),
                         isActive: true,
-                        sharedPool,
+                        // Only requirement statements may leave the workspace, and only those the name
+                        // check read and found nobody in.
+                        sharedPool: sharedPool && chunk.poolable && nameCheck?.method === 'ai' && !mentionsPerson(wordsOf(chunk)),
+                        metadata: chunk.metadata,
                         hash: chunk.hash,
                         tags: chunk.tags,
                         qualityScore: chunk.qualityScore,
@@ -1374,15 +1313,17 @@ export const finalizeAnalysis = async (req, res, next) => {
 
                     logger.info(`[Layer 5] Executing batch vector update for ${chunksWithVectors.length} chunks`);
 
-                    await tx.$executeRaw`
-                        UPDATE "KnowledgeChunk" AS k
-                        SET embedding = v.new_embedding::vector
-                        FROM (
-                            SELECT (val->>'id') AS v_id, (val->>'em') AS new_embedding
-                            FROM jsonb_array_elements(${JSON.stringify(payload)}::jsonb) AS val
-                        ) AS v
-                        WHERE k.id::text = v.v_id::text;
-                    `;
+                    for (let offset = 0; offset < payload.length; offset += VECTOR_WRITE_BATCH) {
+                        await tx.$executeRaw`
+                            UPDATE "KnowledgeChunk" AS k
+                            SET embedding = v.new_embedding::vector
+                            FROM (
+                                SELECT (val->>'id') AS v_id, (val->>'em') AS new_embedding
+                                FROM jsonb_array_elements(${JSON.stringify(payload.slice(offset, offset + VECTOR_WRITE_BATCH))}::jsonb) AS val
+                            ) AS v
+                            WHERE k.id::text = v.v_id::text;
+                        `;
+                    }
                     logger.info("[Layer 5] Batch update successful.");
                 }
             }

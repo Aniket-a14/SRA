@@ -5,6 +5,7 @@ import { getUtilityModel } from '../../config/models.js';
 import logger from '../../config/logger.js';
 import { readGraphStatus } from './graphStatus.js';
 import { assertProjectAccess, projectAccessWhere } from '../../utils/ownership.js';
+import { redactPersonalData, readBrief, briefToText } from './redactPersonalData.js';
 
 // Graph Extraction Prompt
 const GRAPH_EXTRACTION_PROMPT = `
@@ -76,16 +77,34 @@ export const extractGraph = async (text, projectId, prismaClient = prisma, provi
     if (provider === 'GEMINI') {
         try { modelName = getUtilityModel(); } catch { modelName = undefined; }
     }
+    // Contact details and ID numbers are not sent on; names are left, as in the search index.
+    const { doc, failed } = redactPersonalData({ text: readBrief(text) });
+    if (failed) {
+        logger.warn('Skipping Graph Extraction: personal data could not be removed.');
+        return { skipped: true };
+    }
+
     const agent = new BaseAgent("Graph Extractor", { provider, apiKey: providerConfig?.apiKey, modelName });
-    const prompt = GRAPH_EXTRACTION_PROMPT.replace("{{text}}", text);
+    // A function, so a "$&" in the document is not read as a replacement pattern.
+    const prompt = GRAPH_EXTRACTION_PROMPT.replace("{{text}}", () => briefToText(doc.text));
 
     const graphData = await agent.callLLM(prompt, 0.2, true);
 
     if (!graphData || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
         throw new Error('Graph extraction returned an unusable result');
     }
-    await storeGraph(graphData, projectId, prismaClient, sourceAnalysisId);
+    await storeGraph(withoutPlaceholders(graphData), projectId, prismaClient, sourceAnalysisId);
     return { stored: true };
+};
+
+/** Drop nodes named after what redaction left behind ("[email]", "[phone]"), and their edges. */
+const withoutPlaceholders = ({ nodes, edges }) => {
+    const redacted = /\[(?:email|phone|card|ip|nationalId|personal)\]/;
+    const keep = (name) => !redacted.test(String(name ?? ''));
+    return {
+        nodes: nodes.filter((node) => keep(node?.name)),
+        edges: edges.filter((edge) => keep(edge?.source) && keep(edge?.target))
+    };
 };
 
 const nodeKey = (name, type) => `${name}::${type}`;

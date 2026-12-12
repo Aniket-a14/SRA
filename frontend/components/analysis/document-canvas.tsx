@@ -636,6 +636,11 @@ export function DocumentCanvas({
                                         Once finalized, this specification version is locked against edits or regeneration.
                                         Further changes will create a new version.
                                     </AlertDialogDescription>
+                                    <AlertDialogDescription>
+                                        Finalized documents are indexed to help later drafts. SRA tries to remove email
+                                        addresses, phone, card and ID numbers and IP addresses. Names stay. Check for
+                                        anything you do not want indexed first.
+                                    </AlertDialogDescription>
                                 </AlertDialogHeader>
                                 <AlertDialogFooter>
                                     <AlertDialogCancel>Cancel</AlertDialogCancel>

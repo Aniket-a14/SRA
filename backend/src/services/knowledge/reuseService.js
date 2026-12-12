@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 import * as embeddingSvc from './embeddingService.js';
 import logger from '../../config/logger.js';
 import { analysisVisibilitySql } from '../../utils/ownership.js';
+import { readBrief, briefToText } from './redactPersonalData.js';
 
 /**
  * Look for an existing finalized analysis close enough to reuse, referenced or drawn on.
@@ -26,7 +27,7 @@ export const findReuseCandidate = async (text, userId, options = {}) => {
             let embeddingVector = null;
             let embeddingModel = null;
             if (typeof embeddingSvc.embedTextWithMeta === 'function') {
-                const res = await embeddingSvc.embedTextWithMeta(text, {
+                const res = await embeddingSvc.embedTextWithMeta(briefToText(readBrief(text)), {
                     userId,
                     organizationId: options?.organizationId || null,
                     purpose: 'reuse_check'
@@ -34,7 +35,7 @@ export const findReuseCandidate = async (text, userId, options = {}) => {
                 embeddingVector = res?.vector || null;
                 embeddingModel = res?.embeddingModel || null;
             } else if (typeof embeddingSvc.embedText === 'function') {
-                embeddingVector = await embeddingSvc.embedText(text);
+                embeddingVector = await embeddingSvc.embedText(briefToText(readBrief(text)));
             }
 
             // Search for similar analyses (cosine distance) with iterative HNSW scan + exact fallback

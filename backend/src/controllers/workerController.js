@@ -201,7 +201,9 @@ export const extractGraphJob = async (req, res, next) => {
             return withSpan('worker.extract_graph', {
                 links: req.body?.traceparent ? [req.body.traceparent] : [],
                 attributes: { 'sra.analysis.id': analysisId, 'sra.project.id': projectId }
-            }, () => withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig, analysisId)));
+            }, async () => {
+                return withWorkerBudget(null, () => extractGraph(analysis.inputText, projectId, undefined, providerConfig, analysisId));
+            });
         }, { finalAttempt: retried >= GRAPH_JOB_RETRIES });
 
         if (deliveryKey) {
