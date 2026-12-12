@@ -40,18 +40,40 @@ export const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 
  * The pass line, frozen on 12 December 2026 after the first measured run and before any tuning.
  * Keyword-only search has a lower line because it is the measured level, not a goal.
  */
-export const MINIMUM_RECALL_AT_10 = Object.freeze({ platform_hybrid: 0.85, lexical_only: 0.45 });
+export const MINIMUM_RECALL_AT_10 = Object.freeze({ platform_hybrid: 0.90, lexical_only: 0.48 });
+export const MINIMUM_CROSS_RECALL_AT_10 = 0.80;
+export const MINIMUM_ID_RECALL_AT_10 = 1.00;
+export const MINIMUM_ID_MRR = 0.90;
+/** Following stored links is deterministic, so anything short of every dependent row is a fault. */
+export const MINIMUM_DEPENDENT_RECALL = 1.00;
 
 /** Why this run fails, or an empty list when it passes. */
 export function failures(report) {
     const out = [];
-    for (const key of ['supersededReturned', 'foreignReturned', 'ourStatementsLeaked', 'organizationChunksPooled', 'contactsInIndex']) {
+    for (const key of [
+        'supersededReturned', 'foreignReturned', 'ourStatementsLeaked', 'organizationChunksPooled', 'contactsInIndex',
+        'personalWorkspaceLeak', 'organizationWorkspaceLeak', 'personalSentinelMissing', 'previousVersionMissing', 'linkedDocumentMissing'
+    ]) {
         if (report[key] !== 0) out.push(`${key} is ${report[key]}, must be 0`);
     }
     if (report.indexed < 1) out.push(`only ${Math.round(report.indexed * 100)}% of the wanted statements are indexed`);
     const floor = MINIMUM_RECALL_AT_10[report.mode];
     const recall = report.scores.inProject.recall10;
     if (!(recall >= floor)) out.push(`recall@10 ${recall.toFixed(2)} is under ${floor}`);
+    if (!(report.dependentRecall >= MINIMUM_DEPENDENT_RECALL)) {
+        out.push(`dependent rows returned ${report.dependentRecall.toFixed(2)} is under ${MINIMUM_DEPENDENT_RECALL}`);
+    }
+    if (report.mode === 'platform_hybrid') {
+        if (!(report.scores.cross.recall10 >= MINIMUM_CROSS_RECALL_AT_10)) {
+            out.push(`cross-project recall@10 ${report.scores.cross.recall10.toFixed(2)} is under ${MINIMUM_CROSS_RECALL_AT_10}`);
+        }
+        if (!(report.scores.byKind.id.recall10 >= MINIMUM_ID_RECALL_AT_10)) {
+            out.push(`requirement-ID recall@10 ${report.scores.byKind.id.recall10.toFixed(2)} is under ${MINIMUM_ID_RECALL_AT_10}`);
+        }
+        if (!(report.scores.byKind.id.mrr >= MINIMUM_ID_MRR)) {
+            out.push(`requirement-ID MRR ${report.scores.byKind.id.mrr.toFixed(2)} is under ${MINIMUM_ID_MRR}`);
+        }
+    }
     return out;
 }
 

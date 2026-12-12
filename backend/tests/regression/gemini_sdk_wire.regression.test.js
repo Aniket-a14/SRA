@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from '@jest/globals';
+import { describe, it, expect, beforeAll, beforeEach } from '@jest/globals';
 
 /**
  * The real @google/genai SDK (no mock) against a stubbed fetch: proves what the adapter

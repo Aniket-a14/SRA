@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { reciprocalRankFusion, rerankWithModelOrFallback } from '../../src/services/knowledge/rerankService.js';
+import { fuseByRelevance, rerankWithModelOrFallback } from '../../src/services/knowledge/rerankService.js';
 import { EvalService } from '../../src/services/knowledge/evalService.js';
 
 /**
@@ -103,7 +103,7 @@ describe('RAG Retrieval Quality & Ranking Benchmark Suite', () => {
         let ndcgSum = 0;
 
         for (const item of LABELED_BENCHMARK) {
-            const fused = reciprocalRankFusion(item.dense, item.sparse);
+            const fused = fuseByRelevance(item.dense, item.sparse);
             const reranked = await rerankWithModelOrFallback(item.query, fused, { limit: 5, enabled: false });
             const top5Ids = reranked.map((r) => r.id);
             const relSet = new Set(item.relevantIds);
@@ -128,7 +128,7 @@ describe('RAG Retrieval Quality & Ranking Benchmark Suite', () => {
             { id: 'exact-hit', similarity: 0.94, qualityScore: 0.60 },
             { id: 'noisy-gold', similarity: 0.68, qualityScore: 100 } // normalized to 1.0
         ];
-        const ranked = reciprocalRankFusion(dense, []);
+        const ranked = fuseByRelevance(dense, []);
         expect(ranked.map((r) => r.id)).toEqual(['exact-hit', 'noisy-gold']);
     });
 
@@ -143,5 +143,24 @@ describe('RAG Retrieval Quality & Ranking Benchmark Suite', () => {
 
         expect(typeof greenfield.faithfulness).toBe('number');
         expect(typeof grounded.faithfulness).toBe('number');
+    });
+
+    it('prefers a clearly closer match over one that only appears in both lists', () => {
+        const dense = [0.82, 0.55, 0.54, 0.53, 0.52, 0.51].map((similarity, i) => ({ id: i === 0 ? 'close' : `far${i}`, similarity }));
+
+        const ranked = fuseByRelevance(dense, [{ id: 'far1', lexicalRank: 0.1 }, { id: 'other', lexicalRank: 0.9 }]);
+
+        expect(ranked[0].id).toBe('close');
+        expect(ranked.map((r) => r.finalScore)).toEqual([...ranked.map((r) => r.finalScore)].sort((a, b) => b - a));
+    });
+
+    it('does not let a hair of similarity between two results outweigh an exact keyword match', () => {
+        const ranked = fuseByRelevance(
+            [{ id: 'near', similarity: 0.861 }, { id: 'exact', similarity: 0.86 }],
+            [{ id: 'exact', lexicalRank: 0.9 }]
+        );
+
+        expect(ranked[0].id).toBe('exact');
+        expect(fuseByRelevance([], [])).toEqual([]);
     });
 });

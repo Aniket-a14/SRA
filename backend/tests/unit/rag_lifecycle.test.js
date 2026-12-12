@@ -67,6 +67,8 @@ jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     analysisAccessWhere: (userId) => ({ userId }),
     projectAccessWhere: (userId) => ({ userId }),
     analysisVisibilitySql: jest.fn(),
+    analysisWorkspaceVisibilitySql: jest.fn(),
+    personalAnalysisVisibilitySql: jest.fn(),
     assertOwned: jest.fn(),
     evaluateProjectAccess: jest.fn(),
     assertAnalysisAccess: jest.fn(),

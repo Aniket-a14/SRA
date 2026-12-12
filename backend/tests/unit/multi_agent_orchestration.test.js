@@ -67,6 +67,8 @@ jest.unstable_mockModule('../../src/services/qualityService.js', () => ({
 }));
 jest.unstable_mockModule('../../src/services/knowledge/ragService.js', () => ({
     retrieveContext: jest.fn().mockResolvedValue([]),
+    retrieveNamedRequirements: jest.fn().mockResolvedValue([]),
+    retrieveDirectAnalysisChunks: jest.fn().mockResolvedValue([]),
     formatRagContext: jest.fn().mockResolvedValue('')
 }));
 jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => ({

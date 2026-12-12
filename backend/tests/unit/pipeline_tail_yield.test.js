@@ -108,6 +108,8 @@ jest.unstable_mockModule('../../src/services/progressService.js', () => ({ publi
 
 jest.unstable_mockModule('../../src/services/knowledge/ragService.js', () => ({
     retrieveContext: jest.fn().mockResolvedValue([]),
+    retrieveNamedRequirements: jest.fn().mockResolvedValue([]),
+    retrieveDirectAnalysisChunks: jest.fn().mockResolvedValue([]),
     formatRagContext: jest.fn().mockResolvedValue('')
 }));
 

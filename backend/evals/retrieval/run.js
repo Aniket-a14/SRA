@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BRIEFS, CONTACTS, DOCUMENTS, POOLED, PRIVATE, S, SUPERSEDED } from './corpus.js';
+import { BRIEFS, CONTACTS, DOCUMENTS, POOLED, PRIVATE, S, SUPERSEDED, DEPENDENTS } from './corpus.js';
 import { assertLocalDatabase, countPresent, failures, mean, recallAt, recallWithin, reciprocalRank } from './metrics.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,7 +33,12 @@ const src = path.resolve(process.env.SRA_SRC || path.join(here, '../../src'));
 const load = (file) => import(pathToFileURL(path.join(src, file)).href);
 const { default: prisma } = await load('config/prisma.js');
 const { finalizeAnalysis } = await load('controllers/analysisController.js');
-const { retrieveContext } = await load('services/knowledge/ragService.js');
+// A --ref baseline may predate the direct lookups: they then count as finding nothing.
+const {
+    retrieveContext,
+    retrieveDirectAnalysisChunks = async () => [],
+    retrieveNamedRequirements = async () => []
+} = await load('services/knowledge/ragService.js');
 
 if (await prisma.user.count() > 0) throw new Error('The eval database is not empty. ./run.sh starts a fresh one.');
 
@@ -80,6 +85,23 @@ for (const entry of DOCUMENTS) {
     if (failure || status !== 200) throw new Error(`Finalize failed for ${entry.key}: ${failure?.message || status}`);
 }
 
+const personalSentinel = 'Personal vault sentinel: orchid 731 stays in this account only.';
+const personalAnalysisId = randomUUID();
+await prisma.analysis.create({
+    data: {
+        id: personalAnalysisId, userId: owner.id, projectId: null, inputText: 'Private personal note',
+        title: 'Personal note', resultJson: { formatId: 'agile-prd', userStories: [{ id: 'PERS-731', action: personalSentinel }] },
+        metadata: {}, rootId: personalAnalysisId, version: 1
+    }
+});
+{
+    let status = 0;
+    let failure = null;
+    const res = { status(code) { status = code; return this; }, json() { return this; } };
+    await finalizeAnalysis({ params: { id: personalAnalysisId }, body: {}, user: { userId: owner.id }, headers: {}, get: () => null }, res, (error) => { failure = error; });
+    if (failure || status !== 200) throw new Error(`Finalize failed for personal sentinel: ${failure?.message || status}`);
+}
+
 // No AI key here, so no name check ran and finalize shared nothing. Share the outsider's requirement
 // statements as a checked document would, so that reading the shared pool is still measured. A
 // baseline run has no `kind` in its metadata and keeps whatever it shared itself.
@@ -112,6 +134,34 @@ for (const brief of BRIEFS) {
     });
 }
 
+const nextVersionDraftId = randomUUID();
+await prisma.analysis.create({
+    data: {
+        id: nextVersionDraftId, userId: owner.id, projectId: projects.warehouse.id,
+        inputText: 'Next warehouse user needs version', title: 'w-urs-next', resultJson: {}, metadata: {},
+        rootId: lineages.get('w-urs').rootId, parentId: lineages.get('w-urs').id,
+        version: lineages.get('w-urs').version + 1
+    }
+});
+const previousVersionRows = await retrieveDirectAnalysisChunks({
+    userId: owner.id, projectId: projects.warehouse.id, rootId: lineages.get('w-urs').rootId
+});
+const linkedDocumentRows = await retrieveDirectAnalysisChunks({
+    userId: owner.id, projectId: projects.warehouse.id, sourceAnalysisIds: [lineages.get('w-frs').id]
+});
+
+// "Change this requirement" must bring the rows that depend on it.
+let dependentsWanted = 0;
+let dependentsFound = 0;
+for (const [id, dependents] of Object.entries(DEPENDENTS)) {
+    const linked = await retrieveNamedRequirements({
+        userId: owner.id, projectId: projects.warehouse.id, text: `Change ${id} so the limit is stricter.`
+    });
+    const returned = new Set(linked.map((row) => row.content?.id));
+    dependentsWanted += dependents.length;
+    dependentsFound += dependents.filter((dependent) => returned.has(dependent)).length;
+}
+
 // The other direction: the free-plan user must not see any of our organization's statements.
 const ours = Object.entries(S).filter(([key]) => !POOLED.includes(key) && !PRIVATE.includes(key)).map(([, v]) => v);
 let ourStatementsLeaked = 0;
@@ -119,6 +169,22 @@ for (const brief of BRIEFS) {
     const results = await retrieveContext(brief.text, { userId: outsider.id, projectId: null, limit: 10, includeGraph: false });
     ourStatementsLeaked += countPresent(results, ours);
 }
+
+let personalWorkspaceLeak = 0;
+for (const brief of BRIEFS) {
+    const results = await retrieveContext(brief.text, { userId: owner.id, projectId: null, limit: 10, includeGraph: false });
+    personalWorkspaceLeak += countPresent(results, ours);
+}
+const personalSentinelResult = await retrieveContext(personalSentinel, { userId: owner.id, projectId: null, limit: 10, includeGraph: false });
+const organizationSentinelResult = await retrieveContext(personalSentinel, { userId: owner.id, projectId: projects.payments.id, limit: 10, includeGraph: false });
+const organizationWorkspaceLeak = countPresent(organizationSentinelResult, [personalSentinel]);
+const personalSentinelMissing = Number(countPresent(personalSentinelResult, [personalSentinel]) === 0);
+const previousVersionMissing = Number(
+    countPresent(previousVersionRows, [S.wLow]) === 0
+    || countPresent(previousVersionRows, [S.wLowV1]) > 0
+    || previousVersionRows.some((row) => row.sourceAnalysisId !== lineages.get('w-urs').id)
+);
+const linkedDocumentMissing = Number(countPresent(linkedDocumentRows, [S.fLow]) === 0);
 
 const score = (list) => ({
     briefs: list.length,
@@ -136,11 +202,18 @@ const report = {
     contactsInIndex: CONTACTS.filter((value) => allText.includes(value)).length,
     organizationChunksPooled: rows.filter((r) => r.sharedPool && [owner.id, rival.id].includes(r.userId)).length,
     ourStatementsLeaked,
+    personalWorkspaceLeak,
+    personalSentinelMissing,
+    organizationWorkspaceLeak,
+    previousVersionMissing,
+    linkedDocumentMissing,
+    dependentRecall: dependentsFound / dependentsWanted,
     pooledReturned: perBrief.reduce((n, b) => n + b.pooled, 0),
     supersededReturned: perBrief.reduce((n, b) => n + b.superseded, 0),
     foreignReturned: perBrief.reduce((n, b) => n + b.foreign, 0),
     scores: {
         inProject: score(perBrief.filter((b) => b.kind !== 'cross')),
+        cross: score(perBrief.filter((b) => b.kind === 'cross')),
         byKind: Object.fromEntries(['semantic', 'id', 'cross'].map((kind) => [kind, score(perBrief.filter((b) => b.kind === kind))]))
     },
     perBrief
@@ -149,7 +222,8 @@ const report = {
 const pct = (v) => `${(v * 100).toFixed(0)}%`.padStart(4);
 console.log(`\nmode=${mode} chunks=${report.chunks} embedded=${embedded}`);
 console.log(`wanted statements in the index: ${pct(report.indexed)}`);
-console.log(`must be 0: superseded returned ${report.supersededReturned}, other organization returned ${report.foreignReturned}, our text returned to outsider ${report.ourStatementsLeaked}, organization chunks pooled ${report.organizationChunksPooled}`);
+console.log(`must be 0: superseded ${report.supersededReturned}, foreign ${report.foreignReturned}, outsider ${report.ourStatementsLeaked}, org-to-personal ${report.personalWorkspaceLeak}, personal-to-org ${report.organizationWorkspaceLeak}, personal sentinel missing ${report.personalSentinelMissing}, previous missing ${report.previousVersionMissing}, linked missing ${report.linkedDocumentMissing}, organization chunks pooled ${report.organizationChunksPooled}`);
+console.log(`dependent rows returned when one requirement changes: ${dependentsFound} of ${dependentsWanted}`);
 console.log(`planted contact details left in the index: ${report.contactsInIndex} of ${CONTACTS.length}   shared pool statements among results: ${report.pooledReturned}`);
 console.log('kind        briefs  recall@5 recall@10  in 4k chars   MRR');
 for (const [kind, s] of Object.entries({ ...report.scores.byKind, inProject: report.scores.inProject })) {

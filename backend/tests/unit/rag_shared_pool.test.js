@@ -72,9 +72,9 @@ describe('retrieveContext with the pool', () => {
         expect(all.length).toBeGreaterThanOrEqual(2);
         for (const sql of all) {
             expect(sql).toContain('kc."sharedPool" = true');
-            expect(sql).toMatch(/\) OR \( kc\."sharedPool" = true/);
+            expect(sql).toContain('OR ( kc."sharedPool" = true');
             expect(sql).toContain('as from_pool');
-            expect(sql).toMatch(/\(\s*\(\s*\(\?::text IS NULL OR a\."projectId"/);
+            expect(sql).toMatch(/a\."projectId" IS NULL AND a\."userId" = \?/);
         }
     });
 
@@ -148,7 +148,7 @@ describe('retrieveContext with the pool', () => {
         const dense = queries()[0];
         const where = dense.slice(dense.indexOf('WHERE kc.embedding IS NOT NULL'));
         const [ownHalf, poolHalf] = where.split('kc."sharedPool" = true');
-        expect(ownHalf).toContain('a."projectId" = ?::text');
+        expect(ownHalf).toContain('a."projectId" = ?');
         expect(poolHalf).not.toContain('?::text IS NULL OR a."projectId"');
     });
 });
@@ -181,7 +181,7 @@ describe('readers who index with their own key', () => {
         const dense = denseQueries();
         expect(dense).toHaveLength(2);
         const [ownPass, poolPass] = dense;
-        expect(ownPass).toMatch(/\) OR \( kc\."sharedPool" = true/);
+        expect(ownPass).toContain('OR ( kc."sharedPool" = true');
         expect(poolPass).toContain('kc."sharedPool" = true');
         expect(poolPass).not.toMatch(/\) OR \( kc\."sharedPool"/);
         expect(poolPass).toContain('true as from_pool');

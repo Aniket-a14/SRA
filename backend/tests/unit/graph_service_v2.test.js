@@ -60,6 +60,8 @@ jest.unstable_mockModule('../../src/utils/ownership.js', () => ({
     invalidateTeamMembersCaches: jest.fn(),
     analysisAccessWhere: jest.fn(() => ({})),
     analysisVisibilitySql: jest.fn(() => ({})),
+    analysisWorkspaceVisibilitySql: jest.fn(() => ({})),
+    personalAnalysisVisibilitySql: jest.fn(() => ({})),
     assertOwned: jest.fn(),
 }));
 jest.unstable_mockModule('../../src/services/queueService.js', () => ({

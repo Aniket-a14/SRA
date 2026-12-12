@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import { extractCanonicalRequirements } from '../../contracts/requirements.js';
 import { ALL_BUILTIN_FORMAT_SPECS } from '../../formats/index.js';
+import { REQUIREMENT_ID_PATTERN } from './requirementLinks.js';
 
 export const MAX_CHUNK_CHARS = 1600;
 
@@ -22,7 +23,7 @@ const INTERNAL_KEYS = new Set([
     'qualityAudit', 'benchmarks', 'alignmentResult', 'layer3Status', 'diff', 'missingLogic', 'contradictions'
 ]);
 
-const ID_RE = /^[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,10})*-?\d+(?:\.\d+)*$/;
+const ID_RE = new RegExp(`^${REQUIREMENT_ID_PATTERN}$`);
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const humanize = (key) => String(key).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());

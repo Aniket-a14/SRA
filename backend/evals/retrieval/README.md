@@ -14,13 +14,14 @@ free daily quota.
 
 ## What it does
 
-1. Finalizes 13 synthetic documents (9 formats, revised versions, look-alike products from two
-   other accounts) through the real `finalizeAnalysis` controller.
+1. Finalizes 13 synthetic workspace documents (9 formats, revised versions, look-alike products
+   from two other accounts) and one personal sentinel through the real `finalizeAnalysis` controller.
 2. Searches with 22 change briefs through the real `retrieveContext`, scoped to a project the way
    drafting is.
    No AI key is configured, so no name check runs and finalize shares nothing; the runner then
    shares the outside account's statements itself, to measure what reading the pool returns.
-3. Runs twice: with vector search (`platform_hybrid`) and keyword only (`lexical_only`, which is
+3. Checks same-organization cross-project briefs, personal/workspace isolation, and direct previous-version and linked-document rows.
+4. Runs twice: with vector search (`platform_hybrid`) and keyword only (`lexical_only`, which is
    what an organization gets until its embeddings policy opts in).
 
 ## Pass line
@@ -32,19 +33,33 @@ free daily quota.
 | Our statements returned to an outside account | 0 |
 | Organization chunks in the shared pool | 0 |
 | Planted emails and phone numbers left in the index | 0 |
+| Personal/cross-workspace leakage | 0 |
+| Previous finalized version or linked rows missing | 0 |
 | Wanted statements present in the index | 100% |
-| Recall@10, vector search, in project | 0.85 or more |
-| Recall@10, keyword only, in project | 0.45 or more |
+| Recall@10, vector search, in project | 0.90 or more |
+| Recall@10, vector search, another project in the same organization | 0.80 or more |
+| Requirement named by ID, vector recall@10 | 1.00 |
+| Requirement named by ID, vector MRR | 0.90 or more |
+| Recall@10, keyword only, in project | 0.48 or more |
+| Dependent rows returned when one requirement changes | every one, both modes |
 
-## Results, 12 December 2026
+## Last run (12 December 2026)
 
-| | before (`772ff6f`) | after |
-|---|---|---|
-| Wanted statements in the index | 33% | 100% |
-| Recall@10 in project, vector | 0.40 | 0.90 |
-| Recall@10 in project, keyword only | 0.28 | 0.48 |
-| Requirement named by ID, recall@10 | 0.00 | 1.00 |
-| Asking about another project, recall@10 | 0.00 | 0.00 |
+| Check | main | this change | Needed |
+|---|---|---|---|
+| Vector, in project, recall@5 | 0.68 | 0.74 | none |
+| Vector, in project, recall@10 | 0.90 | 0.93 | 0.90 |
+| Vector, in project, MRR | 0.71 | 0.82 | none |
+| Vector, another project in the same organization, recall@10 | 0.00 | 0.75 | 0.80 (**fails**) |
+| Requirement named by ID, vector MRR | 0.50 | 1.00 | 0.90 |
+| Dependent rows returned when one requirement changes | 6 of 9 (search only) | 9 of 9 | all |
+| Keyword only, in project, recall@10 | 0.475 | 0.475 | 0.48 (**fails**) |
+| Every "must be 0" check | | 0 | 0 |
+
+The cross-project miss is one statement: a second project's consent rule ranks sixth among the
+other projects' hits, and they may displace only two of this project's ten places. The keyword mark
+is main's 0.475 written as 0.48. The 6 of 9 is the same request run through search alone, before
+links were followed. Twenty briefs is a small set: one brief moves recall by five points.
 
 ## What it does not tell you
 
@@ -52,7 +67,5 @@ free daily quota.
   harder test.
 - Names are left as written. The model check that keeps a statement naming a person out of the
   shared pool is not made here; the unit suite covers that gate.
-- Asking about another project scores zero because search is still limited to one project.
-- Look-alike statements from the shared pool do appear in results. That is the pool working, but
-  nothing yet ranks your own work above it.
-- Results named by ID are found, but not ranked first.
+- The cross-project and direct-history checks use a small synthetic corpus; real workspaces may
+  have different naming and role patterns.

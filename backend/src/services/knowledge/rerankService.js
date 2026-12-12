@@ -1,13 +1,20 @@
 /**
- * Deterministic Reciprocal Rank Fusion (RRF) Reranker with Quality Prior.
- * Combines dense pgvector cosine similarity ranks with sparse Postgres tsvector lexical
- * ranks and merges item metadata without external API calls.
+ * Deterministic relevance-first fusion of pgvector and tsvector results, with no external calls.
+ *
+ * score = z(cosine similarity) + 1.5 * keyword score / best keyword score
+ *
+ * Scores are compared, not just positions, so a clearly closer match is not traded for one that
+ * merely appears in both lists (measured in the PALabs brain research, ADR-001, and on the SRA
+ * retrieval eval: recall@5 69% to 74%).
  */
 
-const RRF_K = 60;
-// Calibrated strictly below the top RRF rank-1 -> rank-2 step (1/61 - 1/62 = ~0.000264)
-// so quality acts as a gentle prior / tie-breaker rather than overriding relevance rank.
-const MAX_QUALITY_BOOST = 0.0002;
+const KEYWORD_WEIGHT = 1.5;
+// With fewer similarities than this, their spread is noise: a tiny gap would outweigh an exact
+// keyword match, so a minimum spread applies.
+const MIN_RESULTS_FOR_SPREAD = 5;
+const MIN_SPREAD = 0.1;
+// `finalScore` is by position, so results of different queries can be merged.
+const POSITION_OFFSET = 60;
 
 /**
  * Normalize qualityScore into [0, 1], accepting both 0..1 floats and 0..100 percentages.
@@ -48,55 +55,51 @@ function mergeCandidateMetadata(existing, incoming) {
 }
 
 /**
- * Calculates Reciprocal Rank Fusion scores across dense and sparse ranked lists.
+ * Merge and order one query's dense and keyword results.
  * @param {Array<{id: string, similarity?: number, lexicalRank?: number, qualityScore?: number}>} denseList
  * @param {Array<{id: string, similarity?: number, lexicalRank?: number, qualityScore?: number}>} sparseList
  */
-export function reciprocalRankFusion(denseList = [], sparseList = [], weights = { dense: 1.0, sparse: 0.8 }) {
-    const scores = new Map();
+export function fuseByRelevance(denseList = [], sparseList = []) {
     const itemMap = new Map();
-    const denseWeight = typeof weights?.dense === 'number' && Number.isFinite(weights.dense) ? weights.dense : 1.0;
-    const sparseWeight = typeof weights?.sparse === 'number' && Number.isFinite(weights.sparse) ? weights.sparse : 0.8;
+    for (const item of [...denseList, ...sparseList]) {
+        if (item?.id) itemMap.set(item.id, mergeCandidateMetadata(itemMap.get(item.id), item));
+    }
+    const items = [...itemMap.values()];
 
-    denseList.forEach((item, rank) => {
-        if (!item?.id) return;
-        itemMap.set(item.id, mergeCandidateMetadata(itemMap.get(item.id), item));
-        const currentScore = scores.get(item.id) || 0;
-        scores.set(item.id, currentScore + denseWeight / (RRF_K + rank + 1));
-    });
+    const similarities = items.map((item) => item.similarity).filter(Number.isFinite);
+    const count = similarities.length;
+    const mean = similarities.reduce((sum, value) => sum + value, 0) / (count || 1);
+    const deviation = Math.sqrt(similarities.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (count || 1));
+    const spread = Math.max(deviation, count < MIN_RESULTS_FOR_SPREAD ? MIN_SPREAD : 0) || 1;
+    // A keyword-only result ranks with the least similar one on the similarity side.
+    const floor = count ? (Math.min(...similarities) - mean) / spread : 0;
+    const bestKeyword = items.reduce((best, item) => (Number.isFinite(item.lexicalRank) ? Math.max(best, item.lexicalRank) : best), 0);
 
-    sparseList.forEach((item, rank) => {
-        if (!item?.id) return;
-        itemMap.set(item.id, mergeCandidateMetadata(itemMap.get(item.id), item));
-        const currentScore = scores.get(item.id) || 0;
-        scores.set(item.id, currentScore + sparseWeight / (RRF_K + rank + 1));
-    });
+    const scored = items.map((item) => ({
+        item,
+        normalizedQualityScore: normalizeQualityScore(item.qualityScore),
+        score: (Number.isFinite(item.similarity) ? (item.similarity - mean) / spread : floor)
+            + (bestKeyword > 0 && item.lexicalRank > 0 ? (KEYWORD_WEIGHT * item.lexicalRank) / bestKeyword : 0)
+    }));
+    scored.sort((a, b) => (
+        (Math.abs(b.score - a.score) > 1e-9 ? b.score - a.score : 0)
+        || b.normalizedQualityScore - a.normalizedQualityScore
+        || (b.item.similarity ?? 0) - (a.item.similarity ?? 0)
+        || String(a.item.id).localeCompare(String(b.item.id))
+    ));
 
-    const results = [];
-    scores.forEach((rrfScore, id) => {
-        const item = itemMap.get(id);
-        const normalizedQuality = normalizeQualityScore(item.qualityScore);
-        const qualityBoost = normalizedQuality * MAX_QUALITY_BOOST;
-        results.push({
-            ...item,
-            normalizedQualityScore: normalizedQuality,
-            finalScore: rrfScore + qualityBoost,
-        });
-    });
-
-    return results.sort((a, b) => {
-        if (b.finalScore !== a.finalScore) return b.finalScore - a.finalScore;
-        const simDiff = (b.similarity ?? 0) - (a.similarity ?? 0);
-        if (simDiff !== 0) return simDiff;
-        return String(a.id).localeCompare(String(b.id));
-    });
+    return scored.map(({ item, normalizedQualityScore }, index) => ({
+        ...item,
+        normalizedQualityScore,
+        finalScore: 1 / (POSITION_OFFSET + index + 1)
+    }));
 }
 
 /**
  * Optional two-stage listwise reranker over top hybrid RRF candidates.
  * Strictly feature-flagged (`ENABLE_LLM_RERANKER=true`) and runs ONLY on a caller-supplied
  * BYOK `providerConfig` — never consumes a platform key, falling back deterministically to
- * calibrated RRF ordering whenever disabled, mocked, timed out, or unconfigured.
+ * the fused ordering whenever disabled, mocked, timed out, or unconfigured.
  */
 export async function rerankWithModelOrFallback(queryText, candidates = [], options = {}) {
     const {

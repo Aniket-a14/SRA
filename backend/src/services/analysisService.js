@@ -32,7 +32,9 @@ import { leaseAborted } from './analysisJobState.js';
 import { STAGE_COST_MS, PipelinePausedError } from './pipelineBudget.js';
 import { triggerReconcileInBackground } from './opportunisticReconcile.js';
 import { EvalService } from './knowledge/evalService.js';
-import { retrieveContext, formatRagContext } from './knowledge/ragService.js';
+import { retrieveContext, retrieveDirectAnalysisChunks, retrieveNamedRequirements, formatRagContext } from './knowledge/ragService.js';
+import { MAX_RETRIEVAL_FEATURES, RETRIEVAL_RESULTS_PER_QUERY, buildBriefRetrievalQueries, buildFeatureRetrievalQueries, searchInGroups } from './knowledge/retrievalQueryBuilder.js';
+import { deduplicateRetrievalChunks } from './knowledge/retrievalContext.js';
 import { canReadSharedPool, countStillPooled } from './sharedKnowledgeService.js';
 import {
     loadUpstreamSuiteContext,
@@ -456,30 +458,44 @@ async function runAnalysis(userId, text, projectId, parentId, rootId, settings, 
             emitProgress('rag_retrieval', 'Looking at your earlier documents for anything to reuse...');
             let allRecyclableChunks = [];
 
-            // Surgical RAG: Search for EACH identified feature (defer graph traversal to one consolidated step)
-            if (featureList.length > 0) {
-                const featureRetrievalPromises = featureList.slice(0, 8).map(async (feature) => {
-                    const query = feature.name || (typeof feature === 'string' ? feature : "");
-                    if (!query) return [];
-                    return await retrieveContext(query, { userId, projectId, organizationId: settings?.organizationId || null, limit: 2, includeGraph: false });
-                });
-                const featureResults = await Promise.all(featureRetrievalPromises);
-                allRecyclableChunks = featureResults.flat();
-            } else {
-                // Fallback to general context
-                allRecyclableChunks = await retrieveContext(text.substring(0, 200), { userId, projectId, organizationId: settings?.organizationId || null, limit: 5, includeGraph: true });
+            // One search per feature (name and description), else the brief in pieces. Graph context
+            // is looked up once, below or with the first piece.
+            const searchFeatures = featureList.length > 0;
+            const queries = searchFeatures ? buildFeatureRetrievalQueries(featureList) : buildBriefRetrievalQueries(text);
+            allRecyclableChunks = await searchInGroups(queries, (query, index) => retrieveContext(query, {
+                userId, projectId, organizationId: settings?.organizationId || null,
+                limit: RETRIEVAL_RESULTS_PER_QUERY, includeGraph: !searchFeatures && index === 0
+            }));
+
+            const retrievalScores = new Map(allRecyclableChunks
+                .filter((chunk) => chunk.id)
+                .map((chunk) => [chunk.id, chunk.finalScore ?? chunk.similarity ?? chunk.lexicalRank]));
+            const attachRelevance = (chunk) => {
+                const score = retrievalScores.get(chunk.id);
+                if (typeof score === 'number' && Number.isFinite(score)) chunk.finalScore = score;
+                return chunk;
+            };
+            const previousChunks = await retrieveDirectAnalysisChunks({ userId, projectId, rootId: rootId || parentId });
+            previousChunks.forEach((chunk) => { chunk.contextCategory = 'previous'; attachRelevance(chunk); });
+            allRecyclableChunks.push(...previousChunks);
+            const linkedIds = [...new Set([...(upstreamSuiteContext?.upstreamDocsBySlot?.values?.() || [])].map((doc) => doc.id).filter(Boolean))];
+            if (linkedIds.length > 0) {
+                const linkedChunks = await retrieveDirectAnalysisChunks({ userId, projectId, sourceAnalysisIds: linkedIds });
+                linkedChunks.forEach((chunk) => { chunk.contextCategory = 'linked'; attachRelevance(chunk); });
+                allRecyclableChunks.push(...linkedChunks);
             }
 
+            // IDs named in the brief itself are looked up whatever the feature searches contain.
+            allRecyclableChunks.push(...await retrieveNamedRequirements({ userId, projectId, text }));
+
             // De-duplicate by stable chunk ID or hash before falling back to content serialization
-            const uniqueChunks = Array.from(
-                new Map(allRecyclableChunks.map(c => [c.id || c.hash || JSON.stringify(c.content), c])).values()
-            );
+            const uniqueChunks = deduplicateRetrievalChunks(allRecyclableChunks);
 
             // Consolidated GraphRAG lookup once per Pillar 2 step (instead of repeating per feature query)
             if (projectId && featureList.length > 0) {
                 const seedEntities = [...new Set(
                     featureList
-                        .slice(0, 8)
+                        .slice(0, MAX_RETRIEVAL_FEATURES)
                         .map(f => (typeof f === 'string' ? f : f?.name))
                         .filter(name => typeof name === 'string' && name.trim().length > 0)
                 )];

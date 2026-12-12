@@ -53,6 +53,8 @@ jest.unstable_mockModule('../../src/services/qualityService.js', () => ({
 }));
 jest.unstable_mockModule('../../src/services/knowledge/ragService.js', () => ({
     retrieveContext: jest.fn(async () => []),
+    retrieveNamedRequirements: jest.fn().mockResolvedValue([]),
+    retrieveDirectAnalysisChunks: jest.fn(async () => []),
     formatRagContext: jest.fn(async () => '')
 }));
 jest.unstable_mockModule('../../src/services/knowledge/graphService.js', () => ({
@@ -94,6 +96,7 @@ jest.unstable_mockModule('../../src/services/knowledge/evalService.js', () => ({
 }));
 
 const { performAnalysis } = await import('../../src/services/analysisService.js');
+const { retrieveNamedRequirements } = await import('../../src/services/knowledge/ragService.js');
 
 const prevMockAi = process.env.MOCK_AI;
 
@@ -153,5 +156,15 @@ describe('deferred project creation', () => {
         await run({});
 
         expect(mockPrisma.project.create.mock.calls[0][0].data).not.toHaveProperty('organizationId');
+    });
+});
+
+describe('requirement IDs named in the brief', () => {
+    it('are looked up from the brief itself, for this user and project', async () => {
+        await performAnalysis('user-1', 'Change URS-002 to a full day', null, null, null, { format: 'volere' }, 'a-1');
+
+        expect(retrieveNamedRequirements).toHaveBeenCalledWith(expect.objectContaining({
+            userId: 'user-1', text: 'Change URS-002 to a full day'
+        }));
     });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, jest } from '@jest/globals';
-import { reciprocalRankFusion, normalizeQualityScore } from '../../src/services/knowledge/rerankService.js';
+import { fuseByRelevance, normalizeQualityScore } from '../../src/services/knowledge/rerankService.js';
 import { createReviewSnapshot, stringifyForPrompt } from '../../src/utils/promptCompaction.js';
 import { normalizeScore, isApprovedStatus } from '../../src/services/pipeline/reflectionStage.js';
 import { recordStreamMetrics, getTelemetrySnapshot } from '../../src/utils/telemetry.js';
@@ -12,8 +12,8 @@ import { geminiSchemaToZod } from '../../src/utils/geminiSchemaToZod.js';
 
 describe('SRA 29-Parameter Architecture Verification Suite', () => {
 
-    describe('Parameter 1 & 8 & 27: RRF Hybrid Reranking Engine', () => {
-        it('merges dense and sparse search lists using Reciprocal Rank Fusion', () => {
+    describe('Parameter 1 & 8 & 27: Hybrid Fusion Engine', () => {
+        it('merges dense and sparse search lists by relevance', () => {
             const denseList = [
                 { id: 'chunk-1', similarity: 0.95, qualityScore: 0.8 },
                 { id: 'chunk-2', similarity: 0.85, qualityScore: 0.8 },
@@ -23,9 +23,9 @@ describe('SRA 29-Parameter Architecture Verification Suite', () => {
                 { id: 'chunk-3', lexicalRank: 0.80, qualityScore: 0.8 },
             ];
 
-            const reranked = reciprocalRankFusion(denseList, sparseList);
+            const reranked = fuseByRelevance(denseList, sparseList);
             expect(reranked.length).toBe(3);
-            // chunk-2 appears in both dense and sparse, so its combined RRF reciprocal rank should be highest
+            // chunk-2 appears in both dense and sparse, so its combined score should be highest
             expect(reranked[0].id).toBe('chunk-2');
             expect(reranked[0].lexicalRank).toBe(0.99);
             expect(reranked[0].finalScore).toBeGreaterThan(reranked[1].finalScore);
@@ -37,7 +37,7 @@ describe('SRA 29-Parameter Architecture Verification Suite', () => {
             expect(normalizeQualityScore(92)).toBe(0.92);
             expect(normalizeQualityScore(250)).toBe(1);
 
-            const ranked = reciprocalRankFusion(
+            const ranked = fuseByRelevance(
                 [{ id: 'b-item', similarity: 0.8, qualityScore: -10 }],
                 [
                     { id: 'a-item', lexicalRank: 0.9, qualityScore: 95 },
@@ -47,11 +47,10 @@ describe('SRA 29-Parameter Architecture Verification Suite', () => {
             expect(ranked.find((r) => r.id === 'b-item').content).toEqual({ text: 'sparse metadata' });
             expect(ranked.find((r) => r.id === 'a-item').normalizedQualityScore).toBe(0.95);
 
-            // Exact score & similarity tie (equal dense/sparse weights) breaks deterministically by ID ascending
-            const tied = reciprocalRankFusion(
+            // An exact score tie breaks deterministically by ID ascending
+            const tied = fuseByRelevance(
                 [{ id: 'chunk-z', similarity: 0.9 }, { id: 'chunk-a', similarity: 0.9 }],
-                [{ id: 'chunk-a', lexicalRank: 0.9 }, { id: 'chunk-z', lexicalRank: 0.9 }],
-                { dense: 1.0, sparse: 1.0 }
+                [{ id: 'chunk-a', lexicalRank: 0.9 }, { id: 'chunk-z', lexicalRank: 0.9 }]
             );
             expect(tied.map((x) => x.id)).toEqual(['chunk-a', 'chunk-z']);
         });
@@ -80,7 +79,7 @@ describe('SRA 29-Parameter Architecture Verification Suite', () => {
 
             let reciprocalRankSum = 0;
             for (const c of evalCases) {
-                const top3 = reciprocalRankFusion(c.dense, c.sparse).slice(0, 3);
+                const top3 = fuseByRelevance(c.dense, c.sparse).slice(0, 3);
                 const rankIndex = top3.findIndex((item) => item.id === c.expectedId);
                 expect(rankIndex).toBeGreaterThanOrEqual(0);
                 reciprocalRankSum += 1 / (rankIndex + 1);
