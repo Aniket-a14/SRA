@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Search memory
 - **Changed** how SRA finds earlier work when drafting: it searches for each feature, fetches requirement IDs you name together with the rows that trace to and from them, ranks closer matches higher, reads the previous version and linked documents, and for team or organization work also looks in your other projects there. An analysis with no project now draws only on your own work.
 - **Changed** what SRA remembers from a finalized document: every format is now indexed in full (before, most formats indexed little or nothing). SRA now tries to remove email addresses, phone numbers and ID numbers before indexing. Names stay, so check your documents before finalizing.
+- **Fixed** a finalized version with only a title or revision history no longer hides the earlier version's requirements from search. Finalizing an older version after a newer one no longer offers that older version for reuse, and the result no longer counts chunks that were not stored.
 
 ### Command line and AI assistants
 - **Changed** the approval page for `sra auth login --browser` to match the sign-in pages, with a clearer warning when the command asks for admin access.
