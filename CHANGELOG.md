@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 ### Reliability
 - **Changed** how SRA talks to Gemini to Google's current library. A Gemini reply that is blocked or comes back empty now stops the run with a clear message instead of passing an empty section along, and a rejected Gemini key now shows "key rejected, update it in Settings".
 - **Fixed** the daily backup check, which failed on 11 December because its test database was set up differently from the live one. The 11 December backup was not saved.
+- **Fixed** a failed backup restore moving on to the database in `DATABASE_URL` after `DIRECT_URL` failed. A restore drops and recreates every table, so on a machine whose `backend/.env` holds the live database, a failed restore drill could have replaced live data. A restore now writes to one database only, the drill pins both variables to its own database, and the nightly backup's "no backup file found" checks work again.
 - **Changed** the daily backup so it is saved before the restore check runs, and the check now builds its test database from the backup itself, confirms every table came back, and runs on every change that could break it.
 
 ### Plans and Pricing
