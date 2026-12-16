@@ -1,0 +1,513 @@
+openapi: 3.0.0
+info:
+  title: Smart Requirements Analyzer API
+  description: API for multi-format Software Requirements Specification generation (IEEE 830, ISO 29148, Volere, Agile PRD).
+  version: 1.1.0
+servers:
+  - url: http://localhost:3000
+    description: Local server
+  - url: https://sra-backend-six.vercel.app
+    description: Production server
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearerAuth: []
+paths:
+  /:
+    get:
+      operationId: getSystemOverview
+      summary: Backend system overview
+      description: Returns runtime metadata, live dependency health, supported capabilities, rate limits, and mounted endpoint groups
+      tags: [System]
+      security: []
+      responses:
+        '200':
+          description: Detailed backend overview payload
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: System health check
+      description: Returns the current health status of the system including database and embedding connectivity
+      tags: [System]
+      responses:
+        '200':
+          description: System is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+        '503':
+          description: System is degraded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+  /api/v1/health/metrics:
+    get:
+      operationId: getHealthMetrics
+      summary: Runtime telemetry snapshot
+      description: Returns authenticated request latency percentiles, AI token usage, and cache hit metrics
+      tags: [System]
+      responses:
+        '200':
+          description: Telemetry snapshot
+  /api/v1/formats:
+    get:
+      operationId: listFormats
+      summary: List supported specification formats
+      description: Returns canonical format descriptors for IEEE 830, ISO 29148, Volere, and Agile PRD
+      tags: [Formats]
+      responses:
+        '200':
+          description: Format descriptors list
+  /api/v1/auth/register:
+    post:
+      operationId: registerUser
+      summary: Register a new user
+      description: Creates a new user account with email and password
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, name]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 6
+                name:
+                  type: string
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /api/v1/auth/login:
+    post:
+      operationId: loginUser
+      summary: Login user
+      description: Authenticates a user and returns a JWT token
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        type: string
+  /api/v1/analyze/start:
+    post:
+      operationId: startAnalysis
+      summary: Start a new analysis job
+      description: Queues a new requirements analysis job for processing
+      tags: [Analysis]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inputText, projectId]
+              properties:
+                inputText:
+                  type: string
+                  description: The raw requirements text to analyze
+                projectId:
+                  type: string
+                  description: UUID of the project
+      responses:
+        '202':
+          description: Analysis started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      jobId:
+                        type: string
+                      status:
+                        type: string
+  /api/v1/analyze/{id}:
+    get:
+      operationId: getAnalysis
+      summary: Get analysis results
+      description: Retrieves the results of a completed or checkpointed analysis job
+      tags: [Analysis]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: The analysis ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Analysis results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+  /api/v1/analyze/{id}/resume:
+    post:
+      operationId: resumeAnalysis
+      summary: Resume an interrupted analysis job
+      description: Re-queues a failed or stalled analysis from its latest persisted stage checkpoint
+      tags: [Analysis]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Analysis resume queued
+  /api/v1/analyze/sample:
+    post:
+      operationId: openSampleDocument
+      summary: Open the sample specification
+      description: Puts a finished example IEEE 830 specification in the caller's own workspace, or returns the one already there. Calls no AI model and does not use the plan's daily analysis allowance.
+      tags: [Analysis]
+      responses:
+        '200':
+          description: The caller's existing sample document
+        '201':
+          description: Sample document created
+  /api/v1/analyze/export-pdf:
+    post:
+      operationId: exportAnalysisPdf
+      summary: Export specification document to PDF
+      description: Renders LaTeX specification output via Tectonic with concurrency-bounded worker control
+      tags: [Analysis]
+      responses:
+        '200':
+          description: Compiled PDF binary stream
+        '503':
+          description: PDF worker busy or unavailable
+  /api/v1/collab/{id}/state:
+    get:
+      operationId: getCollabState
+      summary: Get collaborative document state
+      description: Returns the current persisted Yjs CRDT state vector/snapshot, docEpoch, contentRevision, active peers, and caller capabilities
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current CRDT document state
+  /api/v1/collab/{id}/sync:
+    post:
+      operationId: syncCollabUpdate
+      summary: Apply collaborative CRDT delta
+      description: Atomically merges an encoded Yjs binary update with EPOCH_MISMATCH and ANALYSIS_FINALIZED conflict guards
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Update merged
+        '409':
+          description: Document epoch mismatch or analysis already finalized
+  /api/v1/collab/{id}/comments:
+    get:
+      operationId: listCollabComments
+      summary: List persisted review comments
+      description: Lists section-anchored review threads and resolution metadata for an analysis
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comments retrieved
+    post:
+      operationId: createCollabComment
+      summary: Create persisted review comment
+      description: Adds a new review thread anchored to a specification section for authorized project or team members
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Comment created
+  /api/v1/collab/{id}/comments/{commentId}:
+    patch:
+      operationId: updateCollabComment
+      summary: Update or resolve review comment
+      description: Edits body or toggles resolved state on an existing review comment
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: commentId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comment updated
+    delete:
+      operationId: deleteCollabComment
+      summary: Delete review comment
+      description: Deletes a review comment when caller is author or holds moderation capability
+      tags: [Collaboration]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: commentId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comment deleted
+  /api/v1/teams:
+    get:
+      operationId: listTeams
+      summary: List user team workspaces
+      description: Returns all team workspaces the authenticated user owns or belongs to, along with member roles and capabilities
+      tags: [Teams]
+      responses:
+        '200':
+          description: Team workspaces retrieved
+    post:
+      operationId: createTeam
+      summary: Create a team workspace
+      description: Creates a new Team workspace with caller assigned as OWNER
+      tags: [Teams]
+      responses:
+        '201':
+          description: Team workspace created
+  /api/v1/teams/{id}:
+    get:
+      operationId: getTeam
+      summary: Get team workspace details
+      description: Returns team metadata, member roster, projects, pending invites, and caller capabilities
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Team details retrieved
+    put:
+      operationId: updateTeam
+      summary: Update team workspace
+      description: Updates team name or description when caller holds ADMIN+ role
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Team updated
+    delete:
+      operationId: deleteTeam
+      summary: Delete team workspace
+      description: Deletes a team workspace and releases team projects (setNull) back to their custodians; requires OWNER
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Team deleted
+  /api/v1/teams/{id}/invites:
+    post:
+      operationId: createTeamInvite
+      summary: Create team invite link
+      description: Issues a hashed URL-fragment team invitation for ADMIN or EDITOR or VIEWER membership
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Team invite created
+  /api/v1/teams/invites/accept:
+    post:
+      operationId: acceptTeamInvite
+      summary: Accept a team workspace invite
+      description: Validates the SHA-256 invite token transactionally and adds the caller to the team
+      tags: [Teams]
+      responses:
+        '200':
+          description: Invite accepted
+  /api/v1/teams/{id}/members/{memberId}:
+    patch:
+      operationId: updateTeamMemberRole
+      summary: Update team member role
+      description: Updates a team member role (`ADMIN`, `EDITOR`, `VIEWER`) and invalidates active member caches
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: memberId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Member role updated
+    delete:
+      operationId: removeTeamMember
+      summary: Remove team member
+      description: Removes a team member, transfers team project custody away from the departing member, and revokes SSE/cache access
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: memberId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Member removed
+  /api/v1/teams/{id}/leave:
+    post:
+      operationId: leaveTeam
+      summary: Leave a team workspace
+      description: Removes caller membership (non-owner) and transfers any remaining team project custody to the team owner
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Left team workspace
+  /api/v1/teams/{id}/projects:
+    post:
+      operationId: assignProjectToTeam
+      summary: Move project into team workspace
+      description: Attaches a project into a team workspace under explicit team custody rules
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Project attached to team
+  /api/v1/teams/{id}/projects/{projectId}:
+    delete:
+      operationId: detachProjectFromTeam
+      summary: Detach project from team workspace
+      description: Moves a team project back into a personal workspace when caller holds ownership permission
+      tags: [Teams]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: projectId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Project detached from team
