@@ -1,0 +1,32 @@
+name: Close issues waiting for details
+
+# An issue labelled needs-info gets a reminder after 14 quiet days and is closed 7 days later.
+# Any reply from the reporter removes the wait. Reopening is always welcome.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-labels: needs-info
+          days-before-issue-stale: 14
+          days-before-issue-close: 7
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: stale
+          remove-stale-when-updated: true
+          stale-issue-message: >
+            We are still waiting for the details asked for above. If you can add them, we will pick
+            this up again. Otherwise this issue closes in 7 days, and you can reopen it any time.
+          close-issue-message: >
+            Closing because the details were not added. Reopen it or open a new issue with the
+            requested information and we will take another look.

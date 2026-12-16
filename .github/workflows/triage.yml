@@ -1,0 +1,34 @@
+name: Triage
+
+# Adds an area label to a new issue from the "Where did it happen?" answer in the form.
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const body = context.payload.issue.body || '';
+            const areas = [
+              [/CLI \(the sra command\)/i, 'cli'],
+              [/SRA web app/i, 'web-app'],
+              [/^\s*API\s*$/im, 'api'],
+              [/Documentation or this repository/i, 'docs'],
+            ];
+            const labels = areas.filter(([re]) => re.test(body)).map(([, label]) => label);
+            if (labels.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                labels,
+              });
+            }
