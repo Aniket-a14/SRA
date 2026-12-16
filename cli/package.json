@@ -33,10 +33,10 @@
     "homepage": "https://sra-xi.vercel.app",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/Aniket-a14/SRA.git"
+        "url": "git+https://github.com/sra-labs/SRA.git"
     },
     "bugs": {
-        "url": "https://github.com/Aniket-a14/SRA/issues"
+        "url": "https://github.com/sra-labs/SRA/issues"
     },
     "dependencies": {
         "@babel/parser": "8.1.3",

@@ -3,7 +3,7 @@
 Turn rough notes or an old specification into a clear, reviewed requirements document. Pick an
 industry standard or your own company template, and keep the document matched to your code.
 
-**[Open SRA](https://sra-xi.vercel.app)** · [Release notes](./CHANGELOG.md) · [Report a problem or ask for a feature](https://github.com/Aniket-a14/SRA/issues)
+**[Open SRA](https://sra-xi.vercel.app)** · [Release notes](./CHANGELOG.md) · [Report a problem or ask for a feature](https://github.com/sra-labs/SRA/issues)
 
 ![SRA home page](./assets/overview.png)
 
