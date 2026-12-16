@@ -1,0 +1,23 @@
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask how to do something with SRA or the CLI. Please do not paste keys, tokens or private document text.
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Commands you ran and what you saw. `sra doctor` output helps.
+  - type: input
+    id: version
+    attributes:
+      label: CLI version
+      description: Output of `sra --version`, if relevant.

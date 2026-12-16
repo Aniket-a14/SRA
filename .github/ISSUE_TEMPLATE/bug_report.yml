@@ -1,45 +1,73 @@
-name: Bug Report
-description: File a report to help us improve SRA.
-labels: ["bug"]
+name: Bug report
+description: Something in the SRA CLI, the API description or the website is not working as expected.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to fill out this bug report!
+        Thanks for reporting this. A good report is the fastest way to a fix.
+        **Never paste API keys, tokens or the contents of `credentials.json`.** Remove them from logs first.
+        For a security problem, use the private report link on the issue chooser instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - CLI (the sra command)
+        - SRA web app
+        - API
+        - Documentation or this repository
+        - Not sure
+    validations:
+      required: true
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: Also tell us, what did you expect to happen?
-      placeholder: Tell us what you see!
+      description: Describe what you saw.
+      placeholder: "Running `sra check` printed ... and exited with code 1."
     validations:
       required: true
   - type: textarea
-    id: reproduction-steps
+    id: expected
     attributes:
-      label: Reproduction Steps
-      description: How do we trigger this bug?
-      placeholder: |
-        1. Go to '...'
-        2. Click on '....'
-        3. Scroll down to '....'
-        4. See error
+      label: What did you expect to happen?
     validations:
       required: true
-  - type: dropdown
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `sra init` in ...
+        2. Run `sra analyze requirements.md --format iso29148`
+        3. See the error
+    validations:
+      required: true
+  - type: input
     id: version
     attributes:
-      label: Version
-      description: What version of SRA are you using?
-      options:
-        - v3.0.x (Current)
-        - v2.2.x (Maintenance)
-        - Other
-    validations:
-      required: true
+      label: CLI version
+      description: Output of `sra --version`. Leave blank if the problem is not in the CLI.
+      placeholder: "5.2.2"
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and Node.js version
+      description: For example macOS 26 and Node 26.9, or run `sra doctor`.
   - type: textarea
     id: logs
     attributes:
-      label: Relevant Log Output
-      description: Please copy and paste any relevant log output. This will be automatically formatted into code blocks.
+      label: Output or logs
+      description: Paste the output. Add `--verbose` to the command for more detail. It is formatted as code automatically.
       render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched existing issues and did not find this one.
+          required: true
+        - label: I removed any keys, tokens and private document text from what I pasted.
+          required: true

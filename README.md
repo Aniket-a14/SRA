@@ -23,6 +23,7 @@
   <a href="#the-command-line-tool">CLI</a> ·
   <a href="./openapi/openapi.yaml">API</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/sra-labs/SRA/discussions">Discussions</a> ·
   <a href="https://github.com/sra-labs/SRA/issues">Issues</a>
 </p>
 
@@ -121,8 +122,10 @@ The SRA web app and backend are developed in a private repository and are not pu
 
 ## Support and feedback
 
-- **A bug or a question:** [open an issue](https://github.com/sra-labs/SRA/issues/new/choose) and
-  include the version from `sra --version` and what you expected.
+- **A question or an idea:** start a [discussion](https://github.com/sra-labs/SRA/discussions).
+  Answers there help the next person too.
+- **A bug:** [open an issue](https://github.com/sra-labs/SRA/issues/new/choose) and include the
+  version from `sra --version` and what you expected.
 - **A feature request:** open an issue and describe the problem it would solve.
 - **A security problem:** follow [SECURITY.md](./SECURITY.md). Please do not open a public issue.
 

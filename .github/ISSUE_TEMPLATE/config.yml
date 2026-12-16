@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/sra-labs/SRA/discussions/new?category=q-a
+    about: How do I...? Questions about using SRA or the CLI go in Discussions, where others can find the answer too.
+  - name: Share an idea
+    url: https://github.com/sra-labs/SRA/discussions/new?category=ideas
+    about: Not sure it is a full feature request yet? Start a conversation first.
+  - name: Report a security problem
+    url: https://github.com/sra-labs/SRA/security/advisories/new
+    about: Please report vulnerabilities privately here. Do not open a public issue.
