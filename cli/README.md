@@ -1,12 +1,27 @@
-# SRA CLI
+<p align="center">
+  <a href="https://sra-xi.vercel.app">
+    <img src="https://raw.githubusercontent.com/sra-labs/SRA/main/assets/logo.png" alt="SRA" width="80" height="80">
+  </a>
+</p>
 
-> **Bridging requirements and code through spec-driven development.**
+<h1 align="center">SRA CLI</h1>
 
-The SRA CLI connects a source repository to a Software Requirements Specification generated
-on the [SRA platform](https://sra-xi.vercel.app). It can start an analysis, follow it
-live, pull the resulting document down, trace requirements to the files that implement them,
-and publish that traceability back — in either direction, including generating a specification
-*from* an existing codebase.
+<p align="center">
+  Bridge requirements and code. Generate, sync, trace and verify specifications from your terminal.
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/sra-srs-cli"><img alt="npm version" src="https://img.shields.io/npm/v/sra-srs-cli?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/sra-srs-cli"><img alt="npm downloads" src="https://img.shields.io/npm/dm/sra-srs-cli?style=flat-square"></a>
+  <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
+  <img alt="Node 26 or newer" src="https://img.shields.io/badge/node-%E2%89%A526-339933?style=flat-square">
+</p>
+
+The SRA CLI connects a source repository to a Software Requirements Specification generated on
+the [SRA platform](https://sra-xi.vercel.app). It can start an analysis, follow it live, pull the
+resulting document down, trace requirements to the files that implement them, and publish that
+traceability back, in either direction, including generating a specification *from* an existing
+codebase.
 
 ---
 
@@ -22,7 +37,7 @@ pnpm dlx sra-srs-cli doctor     # or run without installing
 - **Node.js** >= 26. `sra doctor` checks this.
 - **An SRA account.** Sign in with `sra auth login` (below).
 - **A provider API key configured on your account.** Generation is BYOK on every provider,
-  including Gemini — the platform's own key funds embeddings only, so `analyze` and `reverse`
+  including Gemini. The platform's own key funds embeddings only, so `analyze` and `reverse`
   cannot run without one. `sra doctor` reports whether you have one.
 
 ---
@@ -107,7 +122,6 @@ sra reverse --notes "Internal billing tool for the finance team."
 | `sra list` / `sra projects` | Lists analyses / projects on the account. |
 | `sra formats` | Shows the specification formats the platform can generate. |
 | `sra doctor` | Diagnoses setup, credentials, connectivity and provider keys. |
-
 | `sra impact [reqIds...]` | Shows what a change to a requirement touches. |
 | `sra export` / `sra import <file>` | Writes XLSX, CSV, TSV or ReqIF / brings an existing document in. |
 | `sra templates` | Lists templates, or compiles your own document into one. |
@@ -193,7 +207,7 @@ and nothing else. Add `--verbose` (or set `DEBUG`) for request-level tracing.
 ### `sra analyze [source]` & `sra resume`
 
 Reads a file, or stdin when passed `-` or piped to. Queues the analysis, then streams the
-pipeline's real stages — product owner, RAG retrieval, architect, drafting, review — over the
+pipeline's real stages (product owner, RAG retrieval, architect, drafting, review) over the
 platform's SSE channel, falling back to polling when live progress is unavailable. On success
 it syncs the result automatically.
 
@@ -220,8 +234,8 @@ Run options on `sra analyze`:
 
 ### `sra reverse`
 
-Reduces the repository to a structural digest — dependency manifests, module layout, HTTP
-interface, data entities, exported symbols — and runs it through the same multi-agent pipeline
+Reduces the repository to a structural digest (dependency manifests, module layout, HTTP
+interface, data entities, exported symbols) and runs it through the same multi-agent pipeline
 the web app uses. Generation stays server-side deliberately: it runs on your own provider key,
 so a CLI-local model path would need a second key and would drift from what the platform
 produces.
@@ -236,7 +250,7 @@ sra reverse --format agile-prd -y  # generate without the confirmation prompt
 ```
 
 After generation it proposes `verification_files` for each requirement group by matching the
-requirement's own terms back against the files it read — the document was written *from* this
+requirement's own terms back against the files it read. The document was written *from* this
 code, so those links exist by construction. They are marked `proposed`, never `verified`, until
 `sra check` confirms them.
 
@@ -244,8 +258,8 @@ code, so those links exist by construction. They are marked `proposed`, never `v
 
 Two levels, answering different questions:
 
-- **default** — do the linked files exist? Cheap enough for a pre-commit hook.
-- **`--deep`** — do those files actually mention the requirement's own identifiers? Catches a
+- **default**: do the linked files exist? Cheap enough for a pre-commit hook.
+- **`--deep`**: do those files actually mention the requirement's own identifiers? Catches a
   link that pointed somewhere real and then rotted as the code moved.
 
 Neither is a correctness proof, and the output says so. `--suggest` proposes files for groups
@@ -260,7 +274,7 @@ or a requirement that was renumbered or removed). The warning never changes the 
 Publishes verification results **format-aware**. For formats with a feature section (IEEE 830),
 it patches `verification_files` onto the matching feature objects, preserving every field the
 CLI never sees. For formats without one (Volere, ISO 29148, Agile PRD) it writes only the
-format-independent `metadata.cliTraceability` record — inventing an IEEE section to hold CLI
+format-independent `metadata.cliTraceability` record, because inventing an IEEE section to hold CLI
 state would corrupt the document with a section the format does not define.
 
 Either way, the web app renders the traceability for every format. Updates are in place by
@@ -281,9 +295,9 @@ retains the first requirement in `x-sra-req-id` and lists all associated IDs in 
 
 | File | Purpose | Committed? |
 |---|---|---|
-| `sra.config.json` | Platform URL and the linked analysis/project ids. May hold a token. | No — auto-gitignored |
+| `sra.config.json` | Platform URL and the linked analysis/project ids. May hold a token. | No, auto-gitignored |
 | `~/.config/sra/credentials.json` | The key from `sra auth login`, outside every repository. | Never |
-| `sra.spec.json` | The synced specification plus local verification state. | Yes — it is the traceability record |
+| `sra.spec.json` | The synced specification plus local verification state. | Yes, it is the traceability record |
 | `sra.digest.txt` | Only written by `sra reverse --dry-run`. | No |
 
 ---
@@ -319,6 +333,13 @@ Layout: `src/api` (HTTP client with retry, `Retry-After` handling and SSE), `src
 
 ---
 
+## Help and feedback
+
+- Run `sra doctor` first. It checks your Node version, sign-in, connectivity and provider keys.
+- Report a bug or ask for a feature: [github.com/sra-labs/SRA/issues](https://github.com/sra-labs/SRA/issues).
+- Release notes: [CHANGELOG](https://github.com/sra-labs/SRA/blob/main/CHANGELOG.md).
+- Security problems: see [SECURITY.md](https://github.com/sra-labs/SRA/blob/main/SECURITY.md).
+
 ## License
 
-MIT. See [LICENSE](./LICENSE).
+[MIT](./LICENSE).
