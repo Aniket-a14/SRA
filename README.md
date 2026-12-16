@@ -133,7 +133,8 @@ The SRA web app and backend are developed in a private repository and are not pu
 
 This repository mirrors the CLI and the API description from our private monorepo, so code
 changes are made there. Issues are read and acted on. If you have a fix in mind, describe it in
-an issue and we will work it in.
+an issue and we will work it in. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the details and
+the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ## License
 
